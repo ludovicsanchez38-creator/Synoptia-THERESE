@@ -627,7 +627,15 @@ class _Copie:
         def communes(ligne: list[str]) -> str:
             return _ligne_lue([ligne[b] if b < len(ligne) else "" for b in sorted(colonnes)])
 
-        paires = aligner([_ligne_lue(x) for x in grille], [communes(x) for x in neuve], str, ressemblance)
+        intitules = Counter(_ligne_lue(x).partition(" | ")[0] for x in grille)
+
+        def meme_ligne(a: str, b: str) -> float:
+            """« Fermeture | Non | Porte 3 à régler » devenue « Fermeture | Oui » : le même intitulé, la même ligne."""
+            nom = a.partition(" | ")[0]
+            note: float = max(ressemblance(a, b), 0.8 if nom == b.partition(" | ")[0] and intitules[nom] == 1 and not nom[:1].isdigit() else 0.0)
+            return note
+
+        paires = aligner([_ligne_lue(x) for x in grille], [communes(x) for x in neuve], str, meme_ligne)
         if self.permis.traduction and len(grille) == len(neuve):
             paires = [(r, r) for r in range(len(neuve))]
         paires = [(0, 0), *[(a, b) for a, b in paires if a and b]]

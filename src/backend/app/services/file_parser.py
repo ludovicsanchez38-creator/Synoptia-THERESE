@@ -231,13 +231,12 @@ def _ligne_de_tableur(cellules: Iterable[str]) -> str:
     )
 
 
-def _extract_csv(file_path: Path) -> str:
-    """Extract text from CSV files."""
+def separateur_du_csv(text: str, suffixe: str) -> str:
+    """Le signe qui sépare les colonnes, lu comme THÉRÈSE le montre au modèle."""
     import csv
-    from io import StringIO
 
-    text = _extract_plain_text(file_path).removeprefix("\ufeff")
-    separateur = "\t" if file_path.suffix.lower() == ".tsv" else ","
+    text = text.removeprefix("\ufeff")
+    separateur = "\t" if suffixe.lower() == ".tsv" else ","
     if separateur == ",":
         # Si les lignes n’ont pas toutes leurs cellules, l’en-tête peut
         # encore départager un export Excel français et un CSV à virgules.
@@ -248,6 +247,16 @@ def _extract_csv(file_path: Path) -> str:
                 break
             except csv.Error:
                 continue
+    return separateur
+
+
+def _extract_csv(file_path: Path) -> str:
+    """Extract text from CSV files."""
+    import csv
+    from io import StringIO
+
+    text = _extract_plain_text(file_path).removeprefix("\ufeff")
+    separateur = separateur_du_csv(text, file_path.suffix)
     reader = csv.reader(StringIO(text), delimiter=separateur)
 
     lines = []
@@ -576,6 +585,7 @@ def _extract_xlsx(file_path: Path) -> str:
         logger.warning("openpyxl not installed, cannot extract XLSX")
         return "[XLSX extraction unavailable - install openpyxl]"
 
+    from app.services.retouche.affichage import cases_repetees
     from app.services.retouche.calcul import masques, valeurs_manquantes
     from openpyxl.utils import get_column_letter
 
@@ -589,8 +599,9 @@ def _extract_xlsx(file_path: Path) -> str:
     for ws in wb.worksheets:
         output.append(f"## Feuille : {ws.title}\n")
         with wb._archive.open(ws._worksheet_path) as brut:
-            cachees = [get_column_letter(a) if a == b else f"{get_column_letter(a)} à {get_column_letter(b)}"
-                       for a, b in masques(ws, brut.read(200_000))]
+            xml = brut.read(8_000_000)
+        cachees = [get_column_letter(a) if a == b else f"{get_column_letter(a)} à {get_column_letter(b)}" for a, b in masques(ws, xml[:200_000])]
+        fusions = [x.decode() for x in re.findall(rb'<mergeCell ref="([A-Z0-9:]+)"', xml)]
         if cachees or ws.sheet_state != "visible":
             quoi = "Cette feuille est masquée" if ws.sheet_state != "visible" else f"Colonnes masquées dans ce fichier : {', '.join(cachees)}"
             output.append(f"[{quoi}. Rien de masqué ne va dans un document neuf sans le dire à l'utilisateur.]\n")
@@ -598,10 +609,16 @@ def _extract_xlsx(file_path: Path) -> str:
             if lignes_lues >= MAX_XLSX_LIGNES:
                 lignes_ignorees += 1
                 continue
-            output.append(_ligne_de_tableur(
+            valeurs = [
                 _valeur_xlsx(manquantes.get((ws.title, numero, colonne)) if cellule.value is None else cellule.value,
                              getattr(cellule, "number_format", None))
-                for colonne, cellule in enumerate(row, 1)))
+                for colonne, cellule in enumerate(row, 1)]
+            for (_, colonne), (_, porteuse) in cases_repetees(
+                    [x for x in fusions if re.fullmatch(rf"[A-Z]+{numero}:[A-Z]+{numero}", x)],
+                    lambda _, c, lues=tuple(valeurs): bool(lues[c - 1]), len(valeurs)).items():
+                if colonne <= len(valeurs):
+                    valeurs[colonne - 1] = valeurs[porteuse - 1]
+            output.append(_ligne_de_tableur(valeurs))
             lignes_lues += 1
     wb.close()
 

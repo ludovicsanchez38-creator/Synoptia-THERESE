@@ -299,6 +299,8 @@ async def download_file(file_id: str):
                 ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
                 ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
+                ".csv": "text/csv",
+                ".tsv": "text/tab-separated-values",
                 ".html": "text/html",
                 ".pdf": "application/pdf",
                 ".md": "text/markdown",

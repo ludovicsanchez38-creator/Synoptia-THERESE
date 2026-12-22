@@ -216,3 +216,57 @@ def test_une_duree_de_plus_d_un_jour():
     from app.services.retouche.affichage import heure_affichee
 
     assert heure_affichee(D.timedelta(days=3, hours=8)) == "80:00" and heure_affichee(D.time(8, 5)) == "08:05"
+
+
+@pytest.fixture
+def planning(tmp_path: Path) -> Path:
+    w = xlsxwriter.Workbook(str(tmp_path / "planning.xlsx"))
+    f, gris = w.add_worksheet("Planning"), w.add_format({"bg_color": "#BDD7EE", "align": "center"})
+    jour = w.add_format({"num_format": "ddd dd"})
+    f.merge_range("A1:F1", "Planning de janvier", w.add_format({"bold": True}))
+    f.write("A2", "Équipe")
+    for k in range(5):
+        f.write_datetime(1, k + 1, D.datetime(2027, 1, 4 + k), jour)
+    f.write("A3", "Ada")
+    f.merge_range("B3:F3", "Congés", gris)
+    f.write_row("A4", ["Bob", "Atelier", "Atelier", "Chantier", "Chantier", "Atelier"])
+    f.write("A6", "Jours d'atelier")
+    f.write_formula("B6", '=COUNTIF(B3:F4,"Atelier")', None, 3)
+    w.close()
+    return tmp_path / "planning.xlsx"
+
+
+def test_une_case_sur_cinq_jours_se_lit_chaque_jour(planning, tmp_path):
+    texte = _markdown(planning)
+    assert "| Ada | Congés | Congés | Congés | Congés | Congés |" in texte and texte.count("Planning de janvier") == 1
+    assert not retoucher_classeur(planning, texte, tmp_path / "s.xlsx").change()
+
+
+def test_un_seul_jour_change_et_la_case_se_coupe_la(planning, tmp_path):
+    texte = _markdown(planning).replace("Congés | Congés | Congés | Congés | Congés |", "Congés | Congés | Congés | Congés | Atelier |")
+    bilan = retoucher_classeur(planning, texte, tmp_path / "s.xlsx", permis=permis("Ada est à l'atelier vendredi"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert {str(x) for x in f.merged_cells.ranges} == {"A1:F1", "B3:E3"} and (f["B3"].value, f["F3"].value) == ("Congés", "Atelier")
+    assert f["F3"].fill.fgColor.rgb == "FFBDD7EE" and _montre(tmp_path / "s.xlsx")["Planning!B6"] == 4 and len(bilan.modifies) == 1
+
+
+def test_une_personne_de_plus_au_planning(planning, tmp_path):
+    texte = _markdown(planning).replace("| Bob |", "| Zoé | Atelier | Atelier | Atelier | Atelier | Atelier |\n| Bob |")
+    bilan = retoucher_classeur(planning, texte, tmp_path / "s.xlsx", permis=permis("Ajoute Zoé à l'atelier"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert [f.cell(4, c).value for c in range(1, 7)] == ["Zoé", *["Atelier"] * 5] and len(bilan.ajoutes) == 1
+    assert _montre(tmp_path / "s.xlsx")["Planning!B7"] == 8
+
+
+def test_une_fiche_sans_en_tete(tmp_path):
+    """« Nom | Valeur » sur dix lignes, sans tableau : elle partait au gabarit de THÉRÈSE."""
+    w = openpyxl.Workbook()
+    for x in (["Fiche chantier"], [], ["Client", "M. Fictif"], ["Adresse", "8 rue Inventée"], ["Montant HT", 1200], ["TVA", "=B5*0.2"], ["Remarque", "Accès par la cour"]):
+        w.active.append(x)
+    w.save(tmp_path / "fiche.xlsx")
+    texte = ("| Fiche chantier | |\n| --- | --- |\n| | |\n| Client | Mme Aubert |\n| Adresse | 8 rue Inventée |\n| Téléphone | 04 92 00 00 00 |\n"
+             "| Montant HT | 1 500 € |\n| TVA | 300 € |\n| Remarque | Accès par la cour |")
+    bilan = retoucher_classeur(tmp_path / "fiche.xlsx", texte, tmp_path / "s.xlsx", permis=permis("C'est pour Mme Aubert, 04 92 00 00 00, 1500 €"))
+    lues = _montre(tmp_path / "s.xlsx")
+    assert [lues[f"Sheet!B{r}"] for r in range(3, 9)] == ["Mme Aubert", "8 rue Inventée", "04 92 00 00 00", 1500, 300, "Accès par la cour"]
+    assert len(bilan.modifies) == 2 and len(bilan.ajoutes) == 1

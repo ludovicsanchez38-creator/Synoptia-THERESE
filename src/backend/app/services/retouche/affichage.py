@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Iterable
 from datetime import datetime, time, timedelta
 from typing import Any
+
+from openpyxl.utils import range_boundaries
 
 #: « 0 », « # », un texte entre guillemets, un signe échappé, un espace, un point entre guillemets.
 _JETON_RE = re.compile(r'(?P<chiffres>[0#]+)|"(?P<texte>[^"]*)"|\\(?P<signe>.)|(?P<libre>[ \u00a0\u202f/-])')
@@ -69,3 +72,21 @@ def en_jours(valeur: time | timedelta) -> float:
     """La fraction de jour que le tableur garde."""
     duree = valeur if isinstance(valeur, timedelta) else timedelta(hours=valeur.hour, minutes=valeur.minute, seconds=valeur.second)
     return duree / timedelta(days=1)
+
+
+def cases_repetees(fusions: Iterable[str], remplie: Callable[[int, int], bool], largeur: int) -> dict[tuple[int, int], tuple[int, int]]:
+    """« Congés », sur une case qui couvre lundi à vendredi : chacun de ces jours se lit « Congés ».
+
+    Une fusion sur une seule ligne, à côté d'autres cases remplies. Le titre d'une feuille, seul sur
+    sa ligne, ne se répète pas. Rend, pour chaque case couverte, celle qui porte le texte."""
+    par_ligne: dict[int, list[tuple[int, int]]] = {}
+    for fusion in fusions:
+        c1, l1, c2, l2 = range_boundaries(fusion)
+        if l1 == l2 and c2 > c1 and c2 - c1 < 60:
+            par_ligne.setdefault(l1, []).append((c1, c2))
+    couvertes = {}
+    for ligne, plages in par_ligne.items():
+        dedans = {c for a, b in plages for c in range(a, b + 1)}
+        if len(plages) > 1 or any(remplie(ligne, c) for c in range(1, largeur + 1) if c not in dedans):
+            couvertes |= {(ligne, c): (ligne, a) for a, b in plages for c in range(a + 1, b + 1)}
+    return couvertes

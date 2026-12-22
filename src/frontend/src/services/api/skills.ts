@@ -97,6 +97,7 @@ export async function downloadSkillFile(fileId: string, fallbackFilename?: strin
     pptx: 'Présentation PowerPoint',
     xlsx: 'Tableur Excel',
     xlsm: 'Tableur Excel avec macros',
+    csv: 'Fichier CSV',
     pdf: 'Document PDF',
   }[ext] || 'Document';
 

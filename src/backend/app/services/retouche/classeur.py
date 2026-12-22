@@ -14,10 +14,12 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from app.services.retouche.affichage import (
+    cases_repetees,
     en_jours,
     est_une_heure,
     heure_affichee,
@@ -211,6 +213,10 @@ class _Copie:
         self.origine = {id(c): (c.value, tuple(c._style or ()), c) for f in self.classeur.worksheets for c in f._cells.values()}
         self.titres = [f.title for f in self.classeur.worksheets]
         self.calques: list[tuple[Any, list[list[str]]]] = []
+        #: Les cases couvertes par une fusion sur une ligne : le modèle y lit le texte de la première.
+        self.couvertes = {f.title: cases_repetees([str(x) for x in f.merged_cells.ranges], partial(self._remplie, f), f.max_column)
+                          for f in self.classeur.worksheets}
+        self.defusionnees: list[list[Any]] = []
         self.decalages: list[Decalage] = []
         #: Formules dont l'adresse a bougé ou rétréci, et cases dont la colonne ou la ligne change de taille.
         self.a_recalculer: dict[int, Any] = {}
@@ -237,6 +243,8 @@ class _Copie:
     # -- lire
 
     def _texte(self, feuille: Any, ligne: int, colonne: int) -> str:
+        if not self.decalages:
+            ligne, colonne = self.couvertes[feuille.title].get((ligne, colonne), (ligne, colonne))
         cellule = self.calcule[feuille.title].cell(ligne, colonne)
         return _affiche(cellule.value, cellule.number_format or "")
 
@@ -409,6 +417,7 @@ class _Copie:
             self._calquer(feuille, grille, [z for z in zones if z.propose.grille is grille], zones)
         for feuille, grille in self.calques:
             self._calquer(feuille, grille, [], zones)
+        self._refusionner()
         self._nommer_les_colonnes()
         self._accorder_les_calculs(zones)
         for zone in zones:
@@ -662,7 +671,8 @@ class _Copie:
                 propose = zone.propose.grille[rang][b].strip()
                 cellule = zone.feuille.cell(ligne, colonne)
                 if isinstance(cellule, MergedCell):
-                    continue
+                    if rang <= zone.propose.tete or not propose or (cellule := self._couper_la_fusion(zone.feuille, ligne, colonne, propose)) is None:
+                        continue
                 neuve = rang in zone.neuves or b in zone.colonnes_neuves
                 if rang <= zone.propose.tete:
                     if (propose and not neuve and isinstance(cellule.value, int | float) and not isinstance(cellule.value, bool)
@@ -681,6 +691,33 @@ class _Copie:
                     self._ecrire_neuve(zone, zones, rang, b, cellule, propose)
                 else:
                     self._changer(zone, zones, rang, cellule, propose)
+
+    def _couper_la_fusion(self, feuille: Any, ligne: int, colonne: int, propose: str) -> Any:
+        """« Congés » couvre la semaine, et vendredi devient « Atelier » : la case fusionnée se coupe là."""
+        fusion = next((m for m in feuille.merged_cells.ranges if m.min_row <= ligne <= m.max_row and m.min_col <= colonne <= m.max_col), None)
+        if fusion is None or fusion.min_row != fusion.max_row or propose.startswith("="):
+            return None
+        porteuse = feuille.cell(ligne, fusion.min_col)
+        if _valeur_lue(propose).casefold() == self._texte_actuel(porteuse).casefold():
+            return None
+        colonnes = range(fusion.min_col, fusion.max_col + 1)
+        feuille.unmerge_cells(str(fusion))
+        for c in colonnes:
+            _copier_l_aspect(porteuse, feuille.cell(ligne, c))
+            feuille.cell(ligne, c).value = porteuse.value
+        self.defusionnees.append([feuille.cell(ligne, c) for c in colonnes])
+        return feuille.cell(ligne, colonne)
+
+    def _refusionner(self) -> None:
+        """Les jours qui portent encore le même texte redeviennent une seule case."""
+        for cases in self.defusionnees:
+            debut = 0
+            while debut < len(cases):
+                fin = next((r for r in range(debut + 1, len(cases)) if cases[r].value != cases[debut].value), len(cases))
+                if fin - debut > 1:
+                    cases[debut].parent.merge_cells(start_row=cases[debut].row, end_row=cases[debut].row,
+                                                    start_column=cases[debut].column, end_column=cases[fin - 1].column)
+                debut = fin
 
     def _ecrit_a_cote(self, zone: _Zone, ligne: int, propose: str) -> bool:
         """« Lot 1 - Préparation » recopié dans la colonne voisine : la ligne le porte déjà."""

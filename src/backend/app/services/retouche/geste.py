@@ -29,8 +29,10 @@ CLE_RETOUCHE = "_retouche"
 CLE_ECRAN = "_retouche_ecran"
 FORMATS = frozenset({"docx", "xlsx", "pptx"})
 #: Un classeur à macros reste un classeur à macros : son bouton continue de marcher.
-_SUFFIXES = {"docx": (".docx",), "xlsx": (".xlsx", ".xlsm"), "pptx": (".pptx",)}
-_MIME_A_MACROS = "application/vnd.ms-excel.sheet.macroEnabled.12"
+_SUFFIXES = {"docx": (".docx",), "xlsx": (".xlsx", ".xlsm", ".csv", ".tsv"), "pptx": (".pptx",)}
+_MIMES = {".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12", ".csv": "text/csv", ".tsv": "text/tab-separated-values"}
+#: « Fais-en un Excel » : le .csv n'est alors que la matière d'un classeur neuf.
+_EN_CLASSEUR_RE = re.compile(r"\b(?:excel|xlsx|classeur|graphi\w+|formule\w*|feuille\w*|onglet\w*|couleur\w*)\b", re.IGNORECASE)
 #: Au-delà, le fichier se relit trop lentement pour préparer une carte.
 TAILLE_MAXIMALE = 25 * 1024 * 1024
 #: Sous cette part commune, la demande porte sur un autre document : rien à dire.
@@ -48,6 +50,7 @@ _GARDER_RE = re.compile(r"\b(?:gard|conserv|même\s|sans\s+(?:toucher|changer|mo
 REFAIT = (
     "« {nom} » est refait avec la mise en page de THÉRÈSE : ses couleurs, ses polices, son en-tête et son pied de page "
     "ne sont pas repris.")
+REFAIT_EN_CLASSEUR = "« {nom} » est rendu en classeur Excel, pas dans son format d'origine."
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,10 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
         from app.services.retouche.word import retoucher_word
 
         bilan = retoucher_word(chemin, contenu, sortie, titre=titre, permis=droits)
+    elif fmt == "xlsx" and chemin.suffix.lower() in (".csv", ".tsv"):
+        from app.services.retouche.texte_csv import retoucher_csv
+
+        bilan = retoucher_csv(chemin, contenu, sortie, permis=droits)
     elif fmt == "xlsx":
         from app.services.retouche.classeur import retoucher_classeur
 
@@ -132,7 +139,7 @@ def _meme_document(source: Path, contenu: str) -> bool:
 
 def _essayer(fmt: str, source: _Source, contenu: str, titre: str | None, message: str, passages: list[dict[str, Any]]) -> Bilan:
     with TemporaryDirectory(prefix="therese-retouche-") as dossier:
-        return retoucher(fmt, source.chemin, contenu, Path(dossier) / f"essai.{fmt}", titre=titre, message=message, passages=passages)
+        return retoucher(fmt, source.chemin, contenu, Path(dossier) / f"essai{source.chemin.suffix.lower()}", titre=titre, message=message, passages=passages)
 
 
 async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversation_id: str | None, message: str) -> str:
@@ -153,6 +160,8 @@ async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversatio
     titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
     proche: _Source | None = None
     for source in await _fichiers_du_fil(session, conversation_id, fmt):
+        if source.chemin.suffix.lower() in (".csv", ".tsv") and _EN_CLASSEUR_RE.search(message):
+            continue
         try:
             bilan = await asyncio.to_thread(_essayer, fmt, source, contenu, titre, message, passages)
         except NonRetouchable as refus:
@@ -197,7 +206,7 @@ async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversatio
         return note
     if proche is None:
         return ""
-    avis = REFAIT.format(nom=proche.nom)
+    avis = (REFAIT_EN_CLASSEUR if proche.chemin.suffix.lower() in (".csv", ".tsv") else REFAIT).format(nom=proche.nom)
     arguments[ASPECT_INCHANGE] = " ".join(p for p in (arguments.get(ASPECT_INCHANGE), avis) if p)
     return f" À dire à l'utilisateur : {avis} N'écris pas que le reste est conservé tel quel."
 
@@ -218,9 +227,9 @@ async def deposer_la_retouche(
     identifiant = skill.generate_file_id()
     nom = str(pose.get("nom") or "")
     sortie = skill.get_output_path(identifiant, Path(nom).stem or requete.title or "document")
-    a_macros = Path(nom).suffix.lower() == ".xlsm"
-    if a_macros:
-        sortie = sortie.with_suffix(".xlsm")
+    suffixe = Path(nom).suffix.lower()
+    if suffixe in _MIMES:
+        sortie = sortie.with_suffix(suffixe)
 
     def ecrire() -> Bilan:
         source = validate_file_path(str(pose.get("chemin") or ""))
@@ -238,7 +247,7 @@ async def deposer_la_retouche(
         return None
     resultat = SkillResult(
         file_id=identifiant, file_path=sortie, file_name=sortie.name, file_size=sortie.stat().st_size,
-        mime_type=_MIME_A_MACROS if a_macros else skill.get_mime_type(), format=skill.output_format,
+        mime_type=_MIMES.get(suffixe) or skill.get_mime_type(), format=skill.output_format,
         avertissement=recu(nom, bilan),
     )
     registre._file_cache[identifiant] = resultat

@@ -158,3 +158,34 @@ def test_une_ligne_de_toute_la_largeur_reste_dans_son_tableau(tmp_path):
 def test_des_lignes_a_tabulations_de_longueurs_differentes():
     (tableau,) = blocs("Famille\tPrix HT\t\tDélai\n\n\tFourni\tPosé\n\nVolets\t290 €\t412 €\t5 semaines")
     assert [len(x) for x in tableau.lignes] == [4, 4, 4]
+
+
+def test_un_meme_intitule_est_la_meme_ligne_et_vider_retire(tmp_path):
+    """« Remplis sans réserve et vide la liste » : la ligne « Fermeture » se dédoublait, la liste restait."""
+    d = Document()
+    d.add_paragraph("Réserves")
+    d.add_paragraph("Joint à reprendre sur la porte du garage.")
+    _tableau(d, [("Point", "Conforme", "Observation"), ("Aplomb", "Oui", ""), ("Fermeture", "Non", "Porte 3 à régler, voir avec le client")])
+    d.save(tmp_path / "fiche.docx")
+    texte = "Réserves\n\n| Point | Conforme | Observation |\n| --- | --- | --- |\n| Aplomb | Oui | |\n| Fermeture | Oui | |"
+    bilan = retoucher_word(tmp_path / "fiche.docx", texte, tmp_path / "s.docx", permis=permis("Réception sans réserve, et vide la liste des réserves"))
+    s = Document(str(tmp_path / "s.docx"))
+    assert [c.text for c in s.tables[0].rows[2].cells] == ["Fermeture", "Oui", ""] and len(s.tables[0].rows) == 3
+    assert [p.text for p in s.paragraphs] == ["Réserves"] and not bilan.gardes
+
+
+def test_le_devis_et_le_sommaire_recrits_autrement(tmp_path):
+    """Vu avec Mistral : « Date : 18/12/2026 » pour une ligne de tableau, un sommaire à trois colonnes,
+    un retour à la ligne tapé dans une case."""
+    d = Document()
+    _tableau(d, [("Date", "18/12/2026"), ("Client", "Mme Fictive\n8 rue Inventée")])
+    for x in ("Article 1 Objet\t1", "Article 2 Prix\t2", "Article 3 Délais\t2"):
+        d.add_paragraph(x)
+    _tableau(d, [("Pour l’entreprise\nAda Fictive", "Pour le client\nBob Inventé")])
+    d.save(tmp_path / "devis.docx")
+    texte = ("**Date :** 19/12/2026  \n**Client :** Mme Fictive  \n8 rue Inventée\n\n| Article | Titre | Page |\n| --- | --- | --- |\n"
+             "| Article 1 | Objet | 1 |\n| Article 2 | Prix | 2 |\n| Article 3 | Délais | 2 |\n\n"
+             "| Pour l’entreprise  \nAda Fictive | Pour le client  \nBob Inventé |\n| --- | --- |")
+    bilan = retoucher_word(tmp_path / "devis.docx", texte, tmp_path / "s.docx", permis=permis("Date du 19"))
+    assert _tout(tmp_path / "s.docx") == [x.replace("18/12", "19/12") for x in _tout(tmp_path / "devis.docx")]
+    assert bilan.modifies == [("18/12/2026", "19/12/2026")] and not bilan.ajoutes
