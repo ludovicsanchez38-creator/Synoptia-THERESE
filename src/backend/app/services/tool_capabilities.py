@@ -80,7 +80,7 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
     if "read_emails" in tool_names:
         capabilities += ("- **read_emails** : Lire les emails de l'utilisateur. Avec max_results de 1 à 3 et l'adresse ou l'objet, tu as leur texte entier. Tu n'ouvres pas leurs pièces jointes : dis-lui d'ouvrir "
             "le message dans Mail, « Enregistrer » à côté de la pièce, puis de la joindre ici avec le trombone. "
-            "« Transfère ce mail » : reprends le message d'origine mot pour mot, avec son auteur et sa date.\n")
+            "« Transfère ce mail », « fais suivre la facture de X » : send_email avec le message d'origine mot pour mot, son auteur et sa date ; ne renvoie vers Mail que s'il porte des « Pièces jointes ».\n")
     if "send_email" in tool_names:
         capabilities += "- **send_email** : Envoyer un email depuis le compte de l'utilisateur. « Écris à… », « dis à… », « préviens… » : c'est cet outil, pas un texte à recopier.\n"
         if "read_emails" in tool_names:
