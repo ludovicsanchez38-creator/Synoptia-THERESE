@@ -219,6 +219,10 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 "le contenu produit n'est pas exploitable (aucun tableau de données)"
             )
 
+        for data in tables:
+            # « ## Feuille : Chantiers », tel que le classeur joint a été lu : l'onglet s'appelle « Chantiers ».
+            if isinstance(titre_lu := data.get("title"), str):
+                data["title"] = re.sub(r"^\s*(?:feuille|onglet)\s*(?:\d+\s*)?:\s*(?=\S)", "", titre_lu, flags=re.IGNORECASE)
         if len(tables) == 1 and not tables[0].get("_json"):
             _eviter_le_double_total_des_heures(tables[0])
         retablir_missions(tables, params.metadata)

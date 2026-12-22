@@ -13,7 +13,13 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 
 from app.models.entities import Message
-from app.services.retouche.commun import Bilan, NonRetouchable, permis
+from app.services.retouche.commun import (
+    Bilan,
+    NonRetouchable,
+    blocs,
+    permis,
+    sans_marques,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -39,6 +45,9 @@ TAILLE_MAXIMALE = 25 * 1024 * 1024
 _PART_COMMUNE = 0.3
 #: Un aspect demandé pour tout le document : le gabarit le porte, pas la copie.
 _ASPECT_DU_DOCUMENT = ("fond", "accents", "titres", "theme", "police", "grand", "centre")
+
+#: « Mets-les en rouge », « surligne ceux qui sont en retard » : des lignes, pas tout le document.
+_DES_LIGNES_RE = re.compile(r"-les\b|\b(?:ceux|celles|lignes?|surlign\w*)\b", re.IGNORECASE)
 
 #: « Remets-le en forme », « plus joli » : la personne veut une autre présentation, pas la sienne.
 _AUTRE_PRESENTATION_RE = re.compile(
@@ -142,6 +151,20 @@ def _essayer(fmt: str, source: _Source, contenu: str, titre: str | None, message
         return retoucher(fmt, source.chemin, contenu, Path(dossier) / f"essai{source.chemin.suffix.lower()}", titre=titre, message=message, passages=passages)
 
 
+def _lignes_designees(arguments: dict[str, Any], message: str, contenu: str) -> list[dict[str, Any]]:
+    """« Mets-les en rouge » : la personne dit la couleur, le modèle nomme les lignes. Le reste du fichier ne change pas."""
+    from app.services.style_document import style_dans
+
+    couleur = next(iter((arguments.get("_style_demande") or {}).get("accents") or []), None)
+    dit, siens = str(arguments.get("style") or ""), style_dans(message) or {}
+    if not couleur or any(siens.get(x) for x in _ASPECT_DU_DOCUMENT if x != "accents") or not _DES_LIGNES_RE.search(message):
+        return []
+    # Une ligne citée en entier (« | C-04 | École | En cours | ») se nomme par sa première case, pas par les autres.
+    dit = re.sub(r"«\s*\|?\s*([^|«»]+)\|[^«»]*»", r" \1 ", dit)
+    noms = {n for b in blocs(contenu) for ligne in b.lignes[1:] if len(n := sans_marques(next((x for x in ligne if x.strip()), "")).strip()) >= 3}
+    return [{"texte": n, "couleur": couleur} for n in sorted(noms) if re.search(rf"(?<!\w){re.escape(n)}(?!\w)", dit)]
+
+
 async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversation_id: str | None, message: str) -> str:
     """Pose sur la carte le fichier à retoucher. Rend ce que le modèle peut en dire."""
     from app.services.skills.demande_de_document import ASPECT_INCHANGE
@@ -157,6 +180,8 @@ async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversatio
     style = arguments.get("_style_demande") or {}
     aspect = any(style.get(cle) for cle in _ASPECT_DU_DOCUMENT)
     passages = [m for m in style.get("mots") or [] if isinstance(m, dict)]
+    if designees := _lignes_designees(arguments, message, contenu):
+        passages, aspect = [*passages, *designees], False
     titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
     proche: _Source | None = None
     for source in await _fichiers_du_fil(session, conversation_id, fmt):

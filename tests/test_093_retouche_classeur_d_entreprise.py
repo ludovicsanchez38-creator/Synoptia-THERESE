@@ -605,3 +605,33 @@ def test_retirer_des_lignes_et_trier_le_reste(tmp_path):
     f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
     assert [[c.value for c in r] for r in f["A2:D5"]] == [["Tasseau", 62, 11, "=B2*C2"], ["Poignée", 35, 19, "=B3*C3"], ["Charnière", 140, 4, "=B4*C4"], ["Total", "=SUM(B2:B4)", None, "=SUM(D2:D4)"]]
     assert len(bilan.retires) == 2 and not bilan.ajoutes and not bilan.gardes
+
+
+@pytest.mark.parametrize(("message", "designees"), [
+    ("Lesquels sont en retard ? Mets-les en rouge", ["C-04"]), ("Mets le tableau en rouge", []), ("Mets-les en rouge sur fond noir", [])])
+def test_des_lignes_a_colorer_ne_refont_pas_tout_le_fichier(tmp_path, message, designees):
+    """« Mets-les en rouge » : le modèle nommait la ligne dans l'aspect voulu, et le classeur était refait au gabarit, puis refusé."""
+    from app.services.retouche.geste import _lignes_designees, retoucher
+
+    w = openpyxl.Workbook()
+    for x in (["N°", "Client", "Facturé"], ["C-01", "Mairie", 5520], ["C-04", "École", 11592], ["Total", None, "=SUM(C2:C3)"], ["École", "voir la feuille", None]):
+        w.active.append(x)
+    w.save(tmp_path / "suivi.xlsx")
+    texte = "| N° | Client | Facturé |\n| --- | --- | --- |\n| C-01 | Mairie | 5520 |\n| C-04 | École | 11592 |\n| Total | | 17112 |\n| École | voir la feuille | |"
+    demande = {"style": "Texte en rouge sur la ligne « | C-04 | École | 11592 | », sans colorer les autres.", "_style_demande": {"accents": ["C2282D"]}}
+    passages = _lignes_designees(demande, message, texte)
+    assert [x["texte"] for x in passages] == designees
+    if designees:
+        bilan = retoucher("xlsx", tmp_path / "suivi.xlsx", texte, tmp_path / "s.xlsx", message=message, passages=passages)
+        f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+        assert bilan.aspects == ["C-04"] and [f[f"C{r}"].font.color is not None and str(f[f"C{r}"].font.color.rgb).endswith("C2282D") for r in (2, 3, 4)] == [False, True, False]
+
+
+async def test_le_gabarit_nomme_ses_onglets_comme_le_fichier_lu(tmp_path):
+    """« ## Feuille : Synthèse », tel que THÉRÈSE lit un classeur : l'onglet devenait « Feuille Synthèse », et ses formules ne visaient plus rien."""
+    from app.services.skills.base import SkillParams
+    from app.services.skills.xlsx_generator import XlsxSkill
+
+    texte = "## Feuille : Ventes\n\n| Mois | Montant |\n| --- | --- |\n| Janvier | 100 |\n| Février | 200 |\n\n## Feuille : Synthèse\n\n| Nom | Valeur |\n| --- | --- |\n| Ventes | =SUM(Ventes!B2:B3) |"
+    rendu = await XlsxSkill(tmp_path).execute(SkillParams(title="Suivi", content=texte))
+    assert openpyxl.load_workbook(rendu.file_path).sheetnames == ["Ventes", "Synthèse"]
