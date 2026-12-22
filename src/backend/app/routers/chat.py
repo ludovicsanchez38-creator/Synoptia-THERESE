@@ -6261,6 +6261,8 @@ async def _executer_outils_et_continuer(
         tc.arguments = redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name))
         if tc.name == "create_invoice":
             tc.arguments, refus_du_brouillon = brouillon_facture.preparer(tc.arguments)
+            if tc.arguments.get("document_type") == "avoir" and refus_du_brouillon is None and session is not None:
+                refus_du_brouillon = await brouillon_facture.rattacher_l_avoir(tc.arguments, session)
         if tc.name in ("send_email", "generate_document"):
             from app.services.marquage_ia import provenance_ia
             effective = context.config_effective or llm_service.config
@@ -6641,6 +6643,11 @@ async def _executer_outils_et_continuer(
                         continue
                 else:
                     contact_carte = await session.get(Contact, identifiant_contact)
+                    if contact_carte is None and "read_contact" in noms_offerts:
+                        # Un identifiant inventé donnait une carte vouée à « Contact introuvable » après l'accord.
+                        tool_results.append(ToolResult(tool_call_id=tc.id, result=devis_du_contact.SANS_FICHE, is_error=True))
+                        exec_records.append((tc.name, devis_du_contact.SANS_FICHE, True))
+                        continue
                 if contact_carte is not None:
                     pending_arguments["_contact_ecran"] = contact_carte.display_name
             if tc.name == "create_task" and any(
@@ -7796,7 +7803,7 @@ _DEMENTI = re.compile(
 )
 _NOMS_DES_CARTES = {
     "create_task": r"t[âa]che", "create_calendar_event": r"rendez-vous|[ée]v[ée]nement|agenda",
-    "create_contact": r"contact", "create_project": r"projet", "create_invoice": r"devis|facture",
+    "create_contact": r"contact", "create_project": r"projet", "create_invoice": r"devis|facture|\b(?:un |cet |l['’])avoir\b",
 }
 
 

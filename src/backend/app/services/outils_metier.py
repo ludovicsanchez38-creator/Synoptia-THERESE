@@ -51,12 +51,15 @@ OUTILS_METIER = [
             'Dans ce cas, omets contact_id : la carte de la tâche suivra l’accord sur le contact.'
         )},
     }, ['title']),
-    _outil('create_invoice', 'Préparer un BROUILLON de facture ou de devis dans Devis et factures, jamais un document Word/Excel. Demander le client ou les montants manquants. Écriture seulement après Confirmer ; aucune émission ni envoi.', {
+    _outil('create_invoice', 'Préparer un BROUILLON de facture, de devis ou d’avoir dans Devis et factures, jamais un document Word/Excel. Demander le client ou les montants manquants. Écriture seulement après Confirmer ; aucune émission ni envoi.', {
         'contact_id': {'type': 'string', 'description': 'Identifiant obtenu avec read_contact.'},
         'lier_au_contact_en_attente': {'type': 'boolean', 'description': (
             'Vrai si le client n’a pas de fiche et que create_contact est demandé dans ce tour : omets alors contact_id.'
         )},
-        'document_type': {'type': 'string', 'enum': ['facture', 'devis']},
+        'document_type': {'type': 'string', 'enum': ['facture', 'devis', 'avoir']},
+        'facture_origine': {'type': 'string', 'description': (
+            'Avoir seulement : référence de la facture émise qu’il corrige ou annule. Ses lignes portent le montant rendu, en positif.'
+        )},
         'tva_applicable': {'type': 'boolean'},
         'currency': {'type': 'string', 'enum': ['EUR', 'CHF', 'USD', 'GBP', 'CAD']},
         'due_date': {'type': 'string', 'description': (
@@ -124,6 +127,9 @@ async def _mention_de_tva_a_declarer(tva_applicable: bool, session: AsyncSession
     profil = await get_user_profile(session)
     if profil is not None and profil.sans_tva():
         return ''
+    if profil is not None and (profil.tva_intra or '').strip():
+        # Une société assujettie (client étranger, exonération d'un chantier) n'est pas en franchise.
+        return ' Sans TVA : écris-en le motif dans les notes, il s’imprime sur la pièce.'
     return (' Pour y imprimer la mention légale (« TVA non applicable, art. 293 B… »), choisis ton régime de TVA dans '
             'Paramètres, rubrique Profil : je ne te le redemanderai plus.')
 
@@ -151,8 +157,10 @@ async def executer_outil_metier(
             return json.dumps({'success': True, 'task_id': tache.id, 'message': f'Tâche créée : {tache.title}.'}, ensure_ascii=False)
         if nom == 'programmer':
             return await _programmer(arguments, session)
-        if arguments.get('document_type') not in ('facture', 'devis'):
-            raise HTTPException(400, 'Choisis une facture ou un devis en brouillon.')
+        if arguments.get('document_type') not in ('facture', 'devis', 'avoir'):
+            raise HTTPException(400, 'Choisis une facture, un devis ou un avoir en brouillon.')
+        if arguments['document_type'] == 'avoir' and not arguments.get('converted_from_id'):
+            raise HTTPException(400, 'Choisis la facture que cet avoir corrige.')
         if not arguments.get('lines'):
             raise HTTPException(400, 'Ajoute au moins une ligne au brouillon.')
         demande_facture = CreateInvoiceRequest.model_validate(arguments)
@@ -161,7 +169,11 @@ async def executer_outil_metier(
             raise HTTPException(400, 'Choisis le client du projet courant pour ce brouillon.')
         facture = await invoices.create_invoice(demande_facture, session)
         suite = await _mention_de_tva_a_declarer(facture.tva_applicable, session)
-        return json.dumps({'success': True, 'invoice_id': facture.id, 'message': f'Brouillon de {facture.document_type} créé dans Devis et factures.{suite}'}, ensure_ascii=False)
+        if facture.document_type != 'devis':
+            # Le PDF d'un brouillon n'a pas de numéro : la personne le remettait avant de l'émettre.
+            suite += (" Elle prend son numéro quand tu la passes à « Envoyée »" if facture.document_type == 'facture'
+                      else " Il prend son numéro quand tu le passes à « Envoyé »") + " ; télécharge le PDF ensuite."
+        return json.dumps({'success': True, 'invoice_id': facture.id, 'message': f"Brouillon {'d’avoir' if facture.document_type == 'avoir' else 'de ' + facture.document_type} créé dans Devis et factures.{suite}"}, ensure_ascii=False)
     except ValidationError:
         return json.dumps({'success': False, 'message': 'Vérifie les champs obligatoires, les dates et les montants de la carte.'}, ensure_ascii=False)
     except HTTPException as erreur:

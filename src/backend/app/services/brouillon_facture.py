@@ -15,9 +15,11 @@ import unicodedata
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
-from app.models.schemas import CreateInvoiceRequest
+from app.models.schemas import CreateInvoiceRequest, InvoiceLineRequest
 from app.services.outils_metier import regime_du_profil
 from pydantic import ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 _CENTIME = Decimal("0.01")
 _REMISE_RE = re.compile(r"remise|rabais|reduction|ristourne|geste|promo|discount|offert", re.IGNORECASE)
@@ -111,7 +113,7 @@ def _deduire(deduction: dict[str, Any], lignes: list[dict[str, Any]], devise: st
     base = sum(map(_total, visees), Decimal(0))
     if montant > base:
         return (f"« {deduction['description']} » ({_euros(montant, devise)} HT) dépasse ce qu’il y a à facturer ({_euros(base, devise)} HT). "
-                "Un montant à rendre au client est un avoir, dans Devis et factures.")
+                "Un montant à rendre au client est un avoir : document_type avoir, avec facture_origine.")
     parts = [(montant * _total(ligne) / base).quantize(_CENTIME, ROUND_FLOOR) for ligne in visees]
     reste = int((montant - sum(parts)) / _CENTIME)
     for rang in sorted(range(len(visees)), key=lambda r: montant * _total(visees[r]) / base - parts[r], reverse=True)[:reste]:
@@ -140,10 +142,14 @@ def preparer(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
         for ligne in lignes:
             ligne["tva_rate"] = Decimal(0)
     if motif is None:
+        if demande.get("document_type") == "avoir" and all(_total(ligne) <= 0 for ligne in lignes):
+            # « Remboursement : -100 » : un avoir s'écrit en montants positifs, c'est son type qui le retranche.
+            for ligne in lignes:
+                ligne["quantity"], ligne["unit_price_ht"] = abs(ligne["quantity"]), abs(ligne["unit_price_ht"])
         deductions = [ligne for ligne in lignes if _total(ligne) < 0]
         lignes = [ligne for ligne in lignes if _total(ligne) >= 0]
         if not lignes:
-            motif = "il ne porte que des montants négatifs. Un montant à rendre au client est un avoir, dans Devis et factures."
+            motif = "il ne porte que des montants négatifs. Un montant à rendre au client est un avoir : document_type avoir, avec facture_origine."
         for deduction in deductions:
             motif = motif or _deduire(deduction, lignes, str(demande.get("currency") or "EUR"))
     if motif is not None:
@@ -158,6 +164,36 @@ def preparer(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
         detail = " ; ".join(f"{'.'.join(str(x) for x in e['loc'])} : {e['msg']}" for e in erreur.errors()[:3])
         return demande, REFUS.format(motif=f"un champ n’est pas valable ({detail}).")
     return prets, None
+
+
+async def rattacher_l_avoir(arguments: dict[str, Any], session: AsyncSession) -> str | None:
+    """Pose sur l'avoir le client et la facture qu'il corrige, ou dit au modèle ce qui l'empêche.
+
+    « Fais un avoir de 100 € à Mme Delmas » finissait par un Word à la place, sans numéro ni lien
+    avec la facture. Les vérifications sont celles de l'émission, faites avant la carte."""
+    from app.models.entities import Invoice
+    from app.routers.invoices import _au_centime, _facture_citee_emise, _montants_de_ligne
+
+    reference = str(arguments.get("facture_origine") or "").strip()
+    if not reference:
+        return REFUS.format(motif="un avoir corrige une facture : donne sa référence dans facture_origine. Cherche-la avec search_invoices.")
+    origine = (await session.execute(
+        select(Invoice).where(func.lower(Invoice.invoice_number) == reference.lower(), Invoice.document_type == "facture"))).scalar_one_or_none()
+    if origine is None or not _facture_citee_emise(origine):
+        return REFUS.format(motif=(f"« {reference} » n’est pas une facture émise. Un brouillon se corrige ou se supprime dans Devis et factures, sans avoir. "
+                                   "Sinon, cherche la bonne référence avec search_invoices."))
+    lies = (await session.execute(select(Invoice).where(Invoice.document_type == "avoir", Invoice.converted_from_id == origine.id))).scalars().all()
+    deja = sum(piece.total_ttc for piece in lies if piece.status in ("sent", "paid", "overdue"))
+    lignes = [InvoiceLineRequest(**ligne) for ligne in arguments["lines"]]
+    total = _au_centime(sum(_montants_de_ligne(ligne, arguments.get("tva_applicable") is not False)[1] for ligne in lignes))
+    if (reste := _au_centime(origine.total_ttc - deja)) < total:
+        return REFUS.format(motif=(f"cet avoir ({total:.2f} TTC) dépasse ce qui reste à corriger sur {origine.invoice_number} ({reste:.2f} TTC"
+                                   f"{', avoirs déjà émis déduits' if deja else ''})."))
+    arguments.update(facture_origine=origine.invoice_number, converted_from_id=origine.id, contact_id=origine.contact_id, currency=origine.currency)
+    if origine.client_address:
+        arguments["client_address"] = origine.client_address
+    arguments.pop("lier_au_contact_en_attente", None)
+    return None
 
 
 def _simple(valeur: Decimal) -> int | float:
