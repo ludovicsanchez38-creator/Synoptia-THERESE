@@ -1541,9 +1541,11 @@ class CodeGenSkill(BaseSkill):
             result.file_path.unlink(missing_ok=True)
             raise LivrableFaux(erreurs)
         result.gabarit_standard = True
-        result.avertissement = self._avertissement(
+        avis = self._avertissement(
             result.file_path, params, code=code_tente, constats=result.constats_graphiques
         )
+        # Celui du gabarit (« ne tient pas sur une page ») reste dit.
+        result.avertissement = " ".join(p for p in (result.avertissement, avis) if p) or None
         return result
 
     def _palette_du_code(self, params: SkillParams) -> dict[str, str]:

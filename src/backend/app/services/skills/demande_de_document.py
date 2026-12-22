@@ -11,6 +11,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from app.services.skills.une_page import une_page_demandee
 from app.services.style_document import (
     aspects_hors_de_portee,
     mise_en_valeur_demandee,
@@ -80,13 +81,15 @@ def demande_lue(messages: Sequence[str], fmt: str, style_du_modele: str | None =
         lues["_style_demande"] = {**style, "mots": [{**mot, "case": True} for mot in style.get("mots") or []]} if style.get("mots") else style
     if fmt == "pptx" and (nombre := nombre_de_diapositives(messages)):
         lues["_nb_diapositives"] = nombre
+    if fmt in ("docx", "pdf") and une_page_demandee(list(messages)):
+        lues["_une_page"] = True
     return lues
 
 
 #: Ce que le fichier n'aura pas, dit à la personne sur le reçu : le modèle,
 #: prévenu, annonçait parfois quand même « tout est centré, les plats en rouge ».
 ASPECT_INCHANGE = "_aspect_inchange"
-CLES_DE_LA_DEMANDE = ("_style_demande", "_nb_diapositives", ASPECT_INCHANGE)
+CLES_DE_LA_DEMANDE = ("_style_demande", "_nb_diapositives", "_une_page", ASPECT_INCHANGE)
 #: Posée quand le moteur a lu les messages de la personne : le registre ne
 #: relit pas la demande dans le titre du document.
 DEMANDE_LUE = "_demande_lue"

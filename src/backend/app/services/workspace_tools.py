@@ -1124,7 +1124,7 @@ async def _generate_document(
                 "_formules_facturation": args.get("_formules_facturation") is True,
                 "_reglement_inconnu": args.get("_reglement_inconnu") is True,
                 "_graphiques_demandes": args.get("_graphiques_demandes") is True,
-                **{cle: args[cle] for cle in ("_demande_lue", "_style_demande", "_nb_diapositives") if cle in args},
+                **{cle: args[cle] for cle in ("_demande_lue", "_style_demande", "_nb_diapositives", "_une_page") if cle in args},
             }),
             content, args,
         ))

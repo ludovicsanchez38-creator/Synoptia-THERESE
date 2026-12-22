@@ -104,7 +104,11 @@ class PdfSkill(BaseSkill):
 
         # Comme les autres documents, la génération ne bloque pas le chat.
         # Le rendu en mémoire évite de laisser un fichier incomplet en cas d'erreur.
-        contenu = await asyncio.to_thread(self._construire, params)
+        avis = None
+        if params.metadata.get("_une_page"):
+            contenu, avis = await asyncio.to_thread(self._sur_une_page, params)
+        else:
+            contenu = await asyncio.to_thread(self._construire, params)
         with output_path.open("xb") as fichier:
             fichier.write(contenu)
         return SkillResult(
@@ -114,9 +118,21 @@ class PdfSkill(BaseSkill):
             file_size=len(contenu),
             mime_type=self.get_mime_type(),
             format=self.output_format,
+            avertissement=avis,
         )
 
-    def _construire(self, params: SkillParams) -> bytes:
+    def _sur_une_page(self, params: SkillParams) -> tuple[bytes, str | None]:
+        """« Un PDF d'une page » : le texte se resserre par paliers, sans devenir illisible."""
+        from app.services.skills.une_page import TROP_LONG
+        from pypdf import PdfReader
+
+        for serre in (1.0, 0.92, 0.85, 0.8):
+            rendu = self._construire(params, serre)
+            if (pages := len(PdfReader(BytesIO(rendu)).pages)) == 1:
+                return rendu, None
+        return rendu, TROP_LONG.format(pages=pages)
+
+    def _construire(self, params: SkillParams, serre: float = 1.0) -> bytes:
         theme = SYNOPTIA_THEME
         styles = theme.get_styles()
         corps = ParagraphStyle(
@@ -139,13 +155,17 @@ class PdfSkill(BaseSkill):
             )
             for niveau, taille in ((1, 16), (2, 13), (3, 11))
         }
+        titre_du_document = ParagraphStyle("DocumentTitre", parent=styles["title"])
+        for style in (corps, liste, citation, code, *titres.values(), titre_du_document) if serre < 1 else ():
+            style.fontSize, style.leading = style.fontSize * serre, style.leading * serre
+            style.spaceBefore, style.spaceAfter = style.spaceBefore * serre**3, style.spaceAfter * serre**3
         tampon = BytesIO()
         document = SimpleDocTemplate(
             tampon, pagesize=A4, title=params.title, author="THÉRÈSE",
             leftMargin=theme.margin_left * mm, rightMargin=theme.margin_right * mm,
-            topMargin=20 * mm, bottomMargin=28 * mm,
+            topMargin=20 * serre**2 * mm, bottomMargin=28 * serre * mm,
         )
-        elements: list[Flowable] = [Paragraph(_texte(params.title), styles["title"])]
+        elements: list[Flowable] = [Paragraph(_texte(params.title), titre_du_document)]
         lignes = unicodedata.normalize("NFC", params.content).strip().splitlines()
         sauts = positions_des_sauts(lignes)
         paragraphe: list[str] = []

@@ -24,6 +24,7 @@ from app.services.skills.lettre_docx import est_une_lettre, rendre_la_lettre
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
 from app.services.skills.marques_document import montants_insecables
 from app.services.skills.prompts_de_code import PROMPTS
+from app.services.skills.une_page import tenir_sur_une_page
 from app.services.style_document import (
     Palette,
     charte_enregistree,
@@ -183,6 +184,8 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         # Ajouter le footer Synoptia
         self._add_footer(doc, palette)
 
+        avis = tenir_sur_une_page(doc) if params.metadata.get("_une_page") else None
+
         # Sauvegarder
         doc.save(str(output_path))
 
@@ -198,6 +201,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             file_size=file_size,
             mime_type=self.get_mime_type(),
             format=self.output_format,
+            avertissement=avis,
         )
 
     @staticmethod
