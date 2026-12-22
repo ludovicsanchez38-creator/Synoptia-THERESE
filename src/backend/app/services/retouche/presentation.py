@@ -13,6 +13,7 @@ from app.services.retouche.cartes import ajouter, deplier, deplier_les_paires, r
 from app.services.retouche.cartes_composees import (
     Grille,
     ajouter_une_carte,
+    cadres_a_part,
     cartes_neuves,
     decouper,
     garder_les_mots_entiers,
@@ -354,7 +355,7 @@ class _Copie:
         composee = grille(arbre)
         if composee is not None:
             self._cartes_composees(arbre, composee, proposee)
-        deja = {id(f) for r in composee.rangees for f in r} if composee is not None else set()
+        deja = {id(f) for f in composee.formes} if composee is not None else set()
         for rangee in rangees(arbre, lambda f: [x.texte for x in _lignes_de(f)]):
             if any(id(f) in deja for f in rangee.formes):
                 continue  # Un nom ou un prix d'une carte à plusieurs cadres n'est pas une carte à lui seul.
@@ -390,6 +391,11 @@ class _Copie:
                 connues = set(lues)
                 j = fin + 1 if avant is None else j + hauteur
 
+    @staticmethod
+    def _sur(element: Any, cadres: list[Any]) -> bool:
+        siens = {id(f) for f in cadres}
+        return any(id(p) in siens for p in element.iterancestors())
+
     def _cartes_composees(self, arbre: Any, cartes: Grille, proposee: _Proposee) -> None:
         """Un fond, un nom, un prix : les cadres d'une carte s'ajoutent et s'enlèvent ensemble."""
         lues = [x for x in _lignes(arbre) if not x.mobilier]
@@ -398,7 +404,7 @@ class _Copie:
         portees = [(x.texte, cartes.carte_de(x.element)) for x in lues]
         modeles = {c: [t for t, porte in portees if porte == c] for c in range(cartes.nombre)}
         parties = [c for c, textes in modeles.items() if textes and all(self.permis.retire(t) for t in textes[:1])
-                   and not any(r in couples for r, (_, porte) in enumerate(portees) if porte == c)]
+                   and not any(r in couples and not self._sur(lues[r].element, cadres_a_part(cartes, c)) for r, (_, porte) in enumerate(portees) if porte == c)]
         neuves = cartes_neuves(portees, couples, [b.texte for b in nouvelles], cartes.nombre, cartes.par_rangee(arbre))
         taille = (self.presentation.slide_width or 0, self.presentation.slide_height or 0)
         for apres, suite in sorted(neuves, key=lambda x: -x[0]):
@@ -406,10 +412,12 @@ class _Copie:
             if len(suite) < min(2, len(modele)) or (len(suite) == 1 and len(modele) > 1):
                 continue
             for lignes in reversed(decouper(suite, modele)):
+                rang = cartes.modele(max(apres, 0), len(lignes), {c: len(t) for c, t in modeles.items()})
+                modele = modeles[rang]
                 textes = repartir([sans_marques(x) for x in lignes], modele)
                 if textes is None:
                     raise NonRetouchable("carte de forme différente", 1.0)
-                cadres = ajouter_une_carte(arbre, cartes, apres, taille)
+                cadres = ajouter_une_carte(arbre, cartes, apres, taille, rang)
                 siens = {id(f) for f in cadres}
                 places = [x for x in _lignes(arbre) if any(id(p) in siens for p in x.element.iterancestors())] if len(cadres) else []
                 for ligne, texte in zip(places, textes, strict=True):
@@ -424,6 +432,9 @@ class _Copie:
         if not neuves:
             for rang in reversed(parties):
                 if cartes.nombre - 1 >= 1:
+                    # « Le plus choisi », que le modèle a laissé alors que sa carte s'en va.
+                    badge = {cle(x.texte) for x in lues if self._sur(x.element, cadres_a_part(cartes, rang))}
+                    proposee.corps = [b for b in proposee.corps if cle(b.texte) not in badge]
                     retirer_une_carte(cartes, rang)
                     self.bilan.retires.append(" / ".join(modeles[rang]))
 
