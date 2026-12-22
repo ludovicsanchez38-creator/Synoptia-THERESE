@@ -24,6 +24,7 @@ import { EmailPriorityBadge } from './EmailPriorityBadge';
 import { mapEmailList } from '../prototype/emailReadModels';
 import { useExternalActionConfirmation } from '../app/useExternalActionConfirmation';
 import { dateDeCourrier } from '../../lib/dateDeCourrier';
+import { duPlusRecent } from '../../lib/duPlusRecent';
 import { Spinner } from '../ui/Spinner';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
@@ -345,10 +346,10 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
       if (errorMessages.length > 0) {
         console.warn(`BUG-061b: ${errorMessages.length}/${result.messages.length} emails en erreur:`, errorMessages[0]?.error);
       }
-      const mappedMessages = mapEmailList(
+      const mappedMessages = duPlusRecent(mapEmailList(
         result.messages,
         useEmailStore.getState().messages,
-      );
+      ));
 
       if (controller.signal.aborted) return;
 
@@ -474,7 +475,7 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
         result.messages,
         useEmailStore.getState().messages,
       ).filter((m) => !deja.has(m.id));
-      setMessages([...useEmailStore.getState().messages, ...mapped]);
+      setMessages(duPlusRecent([...useEmailStore.getState().messages, ...mapped]));
       setPageToken(result.nextPageToken ?? null);
       setHasMore(Boolean(result.nextPageToken));
     } catch (err) {
