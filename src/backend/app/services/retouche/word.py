@@ -60,6 +60,10 @@ _ENVELOPPES = tuple(qn(x) for x in (
 _RIEN_RE = re.compile(r"^(?:aucune?s?|néant|sans objet|rien à signaler|r\.?a\.?s\.?)\b[^,;:]{0,25}$", re.IGNORECASE)
 #: « Fais la même lettre pour… », « remplis cette fiche pour… » : un document repris pour quelqu'un d'autre.
 _REPRISE_RE = re.compile(r"\b(?:m[êe]mes?|pareil\w*|remplis|refais|reprends)\b[^;\n]{0,80}\bpour\b", re.IGNORECASE)
+#: « M. Régis Amphoux », « Client | Cave Lou Tastevin » : à qui était le premier document.
+_CIVILITE_ET_NOM_RE = re.compile(r"\b(?:M|MM|Mme|Mlle|Monsieur|Madame|Dr|Me)\.?\s+((?:[A-ZÀ-Þ][A-Za-zÀ-ÿ'’-]+\s?){1,3})")
+_LIGNE_DU_CLIENT_RE = re.compile(r"^(?:client|cliente|destinataire|nom|société|entreprise|à l['’]attention de)\s*(?:\||:)\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_GENRES_DE_CLIENTS = frozenset(["Cave", "Hôtel", "Mairie", "Restaurant", "Société", "Garage", "Cabinet", "Agence", "École", "Résidence", "Association", "Maison", "Domaine", "Madame", "Monsieur"])
 _NOTE_RE = re.compile(r"^\s*(?:\[Notes? de (?:bas de page|fin)\]|\[\^\d+\]\s*:)\s*", re.IGNORECASE)
 _APPEL_RE = re.compile(r"(?<=\S)\[\^?\d{1,3}\]")
 
@@ -851,6 +855,8 @@ class _Copie:
                 if connues[b]:
                     _teindre(rangs[connues[b]].cases, teintees, teintes)
                 continue
+            if not any(x.strip() for x in ligne) and not self.permis.vide and not re.search(r"\blignes?\b", self.permis.message, re.IGNORECASE):
+                continue  # « Pour le domaine | Pour la cave », et une ligne vide dessous que le modèle ajoute pour signer.
             # Une ligne nouvelle imite sa voisine du dessus, jamais une ligne à cases fusionnées si une autre existe.
             avant = max((connues[k] for k in connues if k < b), default=0)
             modele = max((r for r in simples if r <= avant), default=min(simples))
@@ -1052,7 +1058,7 @@ class _Copie:
         if not _REPRISE_RE.search(self.permis.message):
             return set()
         voulus = {i: cle(nouveaux[j].texte) for j, i in inverses.items()}
-        partis: set[int] = set()
+        partis: set[int] = self._qui_nomment_le_premier(anciens, nouveaux, voulus)
         debut = 0
         while debut < len(anciens):
             fin = debut
@@ -1066,6 +1072,23 @@ class _Copie:
                 partis |= {i for i in bloc if i not in voulus}
             debut = fin + 1
         return partis
+
+    @staticmethod
+    def _qui_nomment_le_premier(anciens: list[_Unite], nouveaux: list[Bloc], voulus: dict[int, str]) -> set[int]:
+        """« Refais ce bon pour l'hôtel » : « M. Amphoux rend les 20 caisses », que le modèle n'a pas recopié, partait chez l'hôtel (0.93, passe 8).
+        Un nom propre du premier document, absent du second, et un passage qui le porte encore : ce passage ne le concerne pas."""
+        def lu(unite: _Unite) -> str:
+            return "\n".join(" | ".join(x) for x in unite.grille) if unite.genre == "tableau" else unite.texte
+
+        def noms(texte: str) -> set[str]:
+            apres_civilite = " ".join(m[1] for m in _CIVILITE_ET_NOM_RE.finditer(texte))
+            nomme = " ".join(m[1] for m in _LIGNE_DU_CLIENT_RE.finditer(texte))
+            return {x for x in re.findall(r"\b[A-ZÀ-Þ][A-Za-zÀ-ÿ'’-]{3,}", f"{apres_civilite} {nomme}") if x not in _GENRES_DE_CLIENTS}
+
+        nouveau = "\n".join("\n".join(" | ".join(x) for x in b.lignes) if b.genre == "tableau" else b.texte for b in nouveaux)
+        partis = {n for i, a in enumerate(anciens) if i in voulus for n in noms(lu(a)) if n not in nouveau}
+        return {i for i, a in enumerate(anciens) if i not in voulus and a.genre == "paragraphe" and not _est_titre(a.element)
+                and any(re.search(rf"\b{re.escape(n)}\b", a.texte) for n in partis)}
 
     @staticmethod
     def _remplaces_par_rien(anciens: list[_Unite], nouveaux: list[Bloc], inverses: dict[int, int]) -> set[int]:
