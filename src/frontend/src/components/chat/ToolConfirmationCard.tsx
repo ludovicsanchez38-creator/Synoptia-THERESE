@@ -12,6 +12,7 @@ import {
 import { arreterLaTache, confirmTool, etatDeLaTache } from '../../services/api/chat';
 import { ApiError } from '../../services/api/core';
 import { useContactsStore } from '../../stores/contactsStore';
+import { auCentime, montantsDeLigne } from '../../lib/auCentime';
 import { joursEnClair } from '../../lib/joursEnClair';
 import { libelleDuCompte, useChatStore, type CompteEtapes } from '../../stores/chatStore';
 import { useVoletFichiersStore } from '../../stores/voletFichiersStore';
@@ -267,12 +268,24 @@ function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>):
   }
   if (key === 'lines' && Array.isArray(raw)) {
     const sansTva = args.tva_applicable === false;
-    return [libelle, lignesDuBrouillon(args).map((ligne, i) => (
+    const lues = lignesDuBrouillon(args);
+    const montants = lues.map((ligne) => montantsDeLigne(Number(ligne.quantity ?? 1), Number(ligne.unit_price_ht), Number(ligne.tva_rate ?? 20), !sansTva));
+    const ht = auCentime(montants.reduce((somme, m) => somme + m.ht, 0));
+    const ttc = auCentime(montants.reduce((somme, m) => somme + m.ttc, 0));
+    // Le montant qu'on accepte se lit sur la carte : la réponse au-dessus est celle du modèle.
+    const total = Number.isFinite(ht) && Number.isFinite(ttc) && (
+      <div key="total" className="mt-1 font-semibold" data-testid="carte-total">
+        {sansTva || ttc === ht
+          ? <>Total : {montant(ttc, args.currency)}{sansTva ? '' : ' (TVA 0 %)'}</>
+          : <>Total : {montant(ttc, args.currency)} TTC ({montant(ht, args.currency)} HT + {montant(auCentime(ttc - ht), args.currency)} de TVA)</>}
+      </div>
+    );
+    return [libelle, [...lues.map((ligne, i) => (
       <div key={i}>
         {String(ligne.description ?? '')} : {String(ligne.quantity ?? 1).replace('.', ',')} × {montant(ligne.unit_price_ht ?? 0, args.currency)} HT
         {sansTva ? '' : ` ; TVA ${tauxDeLigne(ligne)} %`}
       </div>
-    ))];
+    )), total]];
   }
   if (typeof raw === 'boolean') return [libelle, raw ? 'oui' : 'non'];
   if (typeof raw === 'string') {

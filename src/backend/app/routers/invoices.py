@@ -754,7 +754,11 @@ def _montants_de_ligne(
     total_ht = _au_centime(ligne.quantity * ligne.unit_price_ht)
     if not tva_applicable:
         return total_ht, total_ht
-    total_ttc = _au_centime(total_ht * (1 + ligne.tva_rate / 100))
+    # 0.93 : « 9,99 € TTC » devenait 10,00 € : aucun HT au centime ne donne 9,99 à 20 %. Un prix à plus de deux
+    # décimales vient d'un prix TTC ; le TTC se calcule alors sur lui. L'écran fait pareil (`montantsDeLigne`).
+    exact = ligne.quantity * ligne.unit_price_ht
+    vient_du_ttc = round(ligne.unit_price_ht, 2) != ligne.unit_price_ht and abs(exact - total_ht) > 1e-6
+    total_ttc = _au_centime((exact if vient_du_ttc else total_ht) * (1 + ligne.tva_rate / 100))
     return total_ht, total_ttc
 
 

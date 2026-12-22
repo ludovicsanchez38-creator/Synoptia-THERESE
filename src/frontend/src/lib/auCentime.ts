@@ -11,3 +11,16 @@ export function auCentime(valeur: number): number {
   const centimes = Math.round(Number(`${Math.abs(valeur)}e2`));
   return (signe * centimes) / 100 || 0;
 }
+
+/**
+ * HT et TTC d'une ligne, miroir de `_montants_de_ligne` (moteur). Un prix à plus
+ * de deux décimales vient d'un prix TTC : le TTC se calcule alors sur lui, sinon
+ * « 9,99 € TTC » s'affiche 10,00 € (aucun HT au centime n'y mène à 20 %).
+ */
+export function montantsDeLigne(quantite: number, prixHt: number, taux: number, tvaApplicable = true): { ht: number; ttc: number } {
+  const exact = quantite * prixHt;
+  const ht = auCentime(exact);
+  if (!tvaApplicable) return { ht, ttc: ht };
+  const vientDuTtc = auCentime(prixHt) !== prixHt && Math.abs(exact - ht) > 1e-6;
+  return { ht, ttc: auCentime((vientDuTtc ? exact : ht) * (1 + taux / 100)) };
+}

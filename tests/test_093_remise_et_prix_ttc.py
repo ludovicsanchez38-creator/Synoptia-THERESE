@@ -51,7 +51,7 @@ def test_une_remise_se_repartit_au_centime(lignes, ht, ttc, prix):
 
 
 @pytest.mark.parametrize(("ttc", "quantite", "taux", "attendu"), [
-    (100, 3, 20, 300.0), (45, 1, 20, 45.0), ("1 200,00 €", 1, 10, 1200.0), (19.90, 7, 5.5, 139.3), (250, 2, 20, 500.0),
+    (100, 3, 20, 300.0), (45, 1, 20, 45.0), (9.99, 1, 20, 9.99), (99.99, 1, 20, 99.99), ("1 200,00 €", 1, 10, 1200.0), (19.90, 7, 5.5, 139.3), (250, 2, 20, 500.0),
 ])
 def test_un_prix_ttc_retombe_sur_son_montant(ttc, quantite, taux, attendu):
     prets, refus = brouillon_facture.preparer({"document_type": "facture", "lines": [

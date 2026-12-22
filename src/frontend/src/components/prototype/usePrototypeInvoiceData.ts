@@ -18,7 +18,7 @@ import type { ReadResource } from './usePrototypeReadData';
 export interface InvoiceWorkspaceData {
   invoices: Invoice[];
   contacts: Contact[];
-  billingProfile: { is_complete: boolean; missing: string[] } | null;
+  billingProfile: { is_complete: boolean; missing: string[]; sans_tva?: boolean } | null;
   unavailableSources: string[];
   // B-574 : vrai quand la page de contacts est pleine, donc peut-être tronquée.
   contactsTronques?: boolean;
