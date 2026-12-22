@@ -131,3 +131,14 @@ async def test_un_escompte_accorde_n_est_pas_dementi(client, monkeypatch, tmp_pa
 
     _, texte = await _pdf(client, monkeypatch, tmp_path, document_type="devis", notes=note, modifier=convertir if converti else None)
     assert note in texte and ("Escompte pour paiement anticipé : néant" in texte) == neant
+
+
+@pytest.mark.parametrize(("genre", "attendu"), [("avoir", False), ("facture", True)])
+def test_un_avoir_n_a_pas_d_echeance(tmp_path, genre, attendu):
+    chemin = InvoicePDFGenerator(output_dir=str(tmp_path)).generate_invoice_pdf(
+        invoice_data={"invoice_number": "FACT-1", "document_type": genre, "issue_date": "2026-12-22", "due_date": "2027-01-21", "status": "sent",
+                      "tva_applicable": True, "subtotal_ht": 100, "total_tax": 20, "total_ttc": 120, "notes": "", "lines": [
+                          {"description": "Geste commercial", "quantity": 1, "unit_price_ht": 100, "tva_rate": 20, "total_ht": 100, "total_ttc": 120}]},
+        contact_data={"name": "Bob"}, user_profile=PROFIL)
+    texte = PdfReader(chemin).pages[0].extract_text() or ""
+    assert ("échéance" in texte) == attendu and ("21/01/2027" in texte) == attendu

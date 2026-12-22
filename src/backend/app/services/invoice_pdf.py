@@ -549,7 +549,8 @@ class InvoicePDFGenerator:
         info_data = [
             [numero_label, invoice_data["invoice_number"]],
             ["Date d’émission", issue_date],
-            ["Valable jusqu’au" if document_type == "devis" else "Date d’échéance", due_date],
+            # Un avoir ne réclame rien : une échéance y faisait croire à une somme due.
+            *([] if document_type == "avoir" else [["Valable jusqu’au" if document_type == "devis" else "Date d’échéance", due_date]]),
             # 0.93 : le PDF d'un devis se remet au client avant d'être marqué « Envoyé » ;
             # « Statut : Brouillon » s'imprimait donc sur la pièce qu'il signe.
             *([] if document_type == "devis" and invoice_data["status"] == "draft" else [["Statut", status_label]]),
