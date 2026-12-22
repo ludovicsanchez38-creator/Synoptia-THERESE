@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.shared import Cm, Pt
+from docx.shared import Cm, Pt, RGBColor
 
 from .markdown_docx import _add_formatted_text, nettoyer_controles_xml
 
@@ -55,9 +55,10 @@ def _sans_marques_de_titre(ligne: str) -> str:
     return re.sub(r"\s{2,}$", "", re.sub(r"^#{1,6}\s+", "", ligne)).strip()
 
 
-def rendre_la_lettre(doc: Any, contenu: str) -> None:
+def rendre_la_lettre(doc: Any, contenu: str, *, accent: str | None = None) -> None:
     """Écrit la lettre dans le document. Tout le texte y est, sauf le titre du
-    document placé en tête par le modèle : l'objet le dit déjà."""
+    document placé en tête par le modèle : l'objet le dit déjà. Une lettre n'a
+    pas de titre : la couleur demandée va au nom de l'expéditeur et à l'objet."""
     brutes = [ligne.strip() for ligne in nettoyer_controles_xml(contenu).split("\n")]
     while brutes and (not brutes[0] or brutes[0].startswith("# ")):
         brutes.pop(0)
@@ -105,12 +106,22 @@ def rendre_la_lettre(doc: Any, contenu: str) -> None:
             if droite:
                 mise.left_indent = Cm(9)
 
+    def colorer(run: Any) -> None:
+        run.bold = True
+        if accent:
+            run.font.color.rgb = RGBColor.from_string(accent)
+
     bloc_serre(expediteur)
+    if accent and expediteur:
+        for run in doc.paragraphs[-len(expediteur)].runs:
+            colorer(run)
     bloc_serre(destinataire, droite=True, avant=14)
     bloc_serre(dates, droite=True, avant=14)
     for rang, objet in enumerate(objets):
         para = doc.add_paragraph()
         _add_formatted_text(para, objet if "**" in objet else re.sub(r"^([^:]+:)", r"**\1**", objet))
+        if accent and para.runs:
+            colorer(para.runs[0])
         para.paragraph_format.space_before = Pt(18 if rang == 0 else 0)
         para.paragraph_format.space_after = Pt(14 if rang == len(objets) - 1 else 2)
 

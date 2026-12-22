@@ -149,7 +149,7 @@ from app.services.providers.base import (
 )
 from app.services.qdrant import get_qdrant_service
 from app.services.skills.base import SkillExecuteRequest
-from app.services.skills.demande_de_document import poser_la_demande
+from app.services.skills.demande_de_document import note_sur_l_aspect, poser_la_demande
 from app.services.skills.guides_de_format import guide_pour
 from app.services.slash_commands import (
     SlashCommandOutcome,
@@ -6573,6 +6573,7 @@ async def _executer_outils_et_continuer(
                 _noter_sortie_demandee(pending_arguments, demande_document)
                 # 0.93 : le style et le nombre demandés suivent le document.
                 poser_la_demande(pending_arguments, _messages_de_la_personne(context))
+                note_d_aspect = note_sur_l_aspect(pending_arguments, demande_document)
                 pending_arguments.pop("_filtres_colonnes", None)
                 pending_arguments.pop("_echeance_30_jours", None)
                 if str(pending_arguments.get("format", "")).strip().lower() == "xlsx":
@@ -6596,6 +6597,7 @@ async def _executer_outils_et_continuer(
                         " Cette création ne dépose aucune copie dans « sortie ». "
                         "Après confirmation, l’utilisateur pourra télécharger le document."
                     )
+                consigne_suite += note_d_aspect
                 # L’aperçu porte les formules recalées. Une seconde rédaction à partir
                 # des arguments bruts peut inventer une livraison ou d’autres échéances.
                 facturation_a_confirmer = (

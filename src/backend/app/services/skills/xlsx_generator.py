@@ -48,7 +48,11 @@ from app.services.skills.formules_tableur import (
 )
 from app.services.skills.graphiques_classeur import extraire_consignes, poser_graphiques
 from app.services.skills.guides_de_format import GUIDE_EXCEL
-from app.services.skills.habillage_classeur import habiller, preparer_l_impression
+from app.services.skills.habillage_classeur import (
+    habiller,
+    preparer_l_impression,
+    retoucher_l_aspect,
+)
 from app.services.skills.markdown_table import cellules_markdown
 from app.services.skills.prompts_de_code import PROMPTS
 from app.services.skills.tableau_sans_entete import rendre_l_entete_aux_formules
@@ -281,6 +285,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         palette = palette_des_pages(params.metadata.get("_style_demande"))
         try:
             habiller(wb, poses, palette)
+            retoucher_l_aspect(wb, params.metadata.get("_style_demande"))
         except Exception:  # noqa: BLE001 - un classeur juste part même sans habillage
             logger.exception("[xlsx-pro] habillage du classeur impossible")
         constats = poser_graphiques(

@@ -287,7 +287,8 @@ GENERATE_DOCUMENT_TOOL = {
                     "type": "string",
                     "description": (
                         "Seulement si l'utilisateur demande un aspect : fond, couleurs, police, avec ses mots "
-                        "(« fond blanc, accent terracotta »). Jamais de consigne graphique dans content."
+                        "(« fond blanc, accent terracotta »). Un passage à colorer se cite tel qu'écrit dans content : "
+                        "« Marie Durand » en vert. Jamais de consigne graphique dans content."
                     ),
                 },
                 "content": {

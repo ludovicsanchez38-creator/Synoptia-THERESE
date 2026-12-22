@@ -11,7 +11,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
-from app.services.style_document import style_demande
+from app.services.style_document import parle_d_aspect, passages_presents, style_demande
 
 _EN_LETTRES = {
     "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "six": 6, "sept": 7, "huit": 8, "neuf": 9, "dix": 10,
@@ -62,6 +62,36 @@ CLES_DE_LA_DEMANDE = ("_style_demande", "_nb_diapositives")
 #: Posée quand le moteur a lu les messages de la personne : le registre ne
 #: relit pas la demande dans le titre du document.
 DEMANDE_LUE = "_demande_lue"
+
+
+def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
+    """Ce que le modèle peut annoncer de l'aspect, et rien de plus. « Texte
+    agrandi, nom en vert » s'écrivait pour un fichier resté identique."""
+    if not parle_d_aspect(dernier_message):
+        return ""
+    fmt = str(arguments.get("format") or "").strip().lower()
+    style = arguments.get("_style_demande") or {}
+    if fmt == "pdf":
+        return (" Aspect : ce PDF garde la mise en page standard, sans la couleur ni la taille demandées. "
+                "Dis-le, et propose un Word si l'aspect compte.")
+    appliques, absents = [], []
+    if any(style.get(cle) for cle in ("fond", "accents", "titres", "theme")):
+        appliques.append("les couleurs demandées")
+    if style.get("police"):
+        appliques.append(f"la police {style['police']}")
+    if style.get("grand"):
+        if fmt == "pptx":
+            absents.append("la taille du texte ne change pas dans un PowerPoint, chaque diapositive l'ajuste")
+        else:
+            appliques.append("un texte plus gros")
+    presents, manquants = passages_presents(style, str(arguments.get("content") or ""))
+    appliques += [f"« {passage} » en couleur" for passage in presents]
+    absents += [f"« {passage} » n'est pas écrit ainsi dans le document, il ne change pas de couleur" for passage in manquants]
+    note = f" Aspect que le fichier aura : {', '.join(appliques)}." if appliques else (
+        " Aspect : le fichier garde sa mise en page, aucune des retouches d'aspect du message n'a été comprise.")
+    if absents:
+        note += f" À dire à l'utilisateur : {' ; '.join(absents)}."
+    return note + " N'annonce aucun autre changement d'aspect."
 
 
 def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str]) -> None:

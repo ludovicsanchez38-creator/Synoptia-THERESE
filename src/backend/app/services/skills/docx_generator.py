@@ -24,7 +24,12 @@ from app.services.skills.lettre_docx import est_une_lettre, rendre_la_lettre
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
 from app.services.skills.marques_document import montants_insecables
 from app.services.skills.prompts_de_code import PROMPTS
-from app.services.style_document import Palette, charte_enregistree, palette_des_pages
+from app.services.style_document import (
+    Palette,
+    charte_enregistree,
+    colorer_les_passages,
+    palette_des_pages,
+)
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
@@ -158,7 +163,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         # (Title puis Heading 1, proposition de Karim du 06/12).
         contenu = retirer_code_python(params.content)
         if est_une_lettre(contenu):
-            rendre_la_lettre(doc, contenu)
+            rendre_la_lettre(doc, contenu, accent=palette.accent_texte if palette.origine == "demande" else None)
         else:
             titre_du_contenu = self._titre_en_tete(contenu)
             if titre_du_contenu is None:
@@ -168,6 +173,9 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             )
             self._resserrer(doc)
             self._titre_sur_une_ligne(doc)
+
+        if (style or {}).get("mots"):
+            self._colorer_les_passages(doc, style, palette)
 
         # Ajouter le footer Synoptia
         self._add_footer(doc, palette)
@@ -188,6 +196,16 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             mime_type=self.get_mime_type(),
             format=self.output_format,
         )
+
+    @staticmethod
+    def _colorer_les_passages(doc: Any, style: dict[str, Any] | None, palette: Palette) -> None:
+        """« Mets « Volpi Plomberie » en vert », dans le texte et les tableaux."""
+        def poser(run: Any, couleur: str) -> None:
+            run.font.color.rgb = RGBColor.from_string(couleur)
+
+        cellules = [c for table in doc.tables for ligne in table.rows for c in ligne.cells]
+        for paragraphe in [*doc.paragraphs, *(p for cellule in cellules for p in cellule.paragraphs)]:
+            colorer_les_passages(paragraphe, style, palette.fond, poser)
 
     def _setup_styles(self, doc: Any, palette: Palette | None = None, corps: float | None = None) -> None:
         """Page A4, polices et couleurs du document, dans les styles : ce que

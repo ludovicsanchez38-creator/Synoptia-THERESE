@@ -20,6 +20,7 @@ façade à repeindre ou des poubelles jaunes ne colorent pas le document.
 from __future__ import annotations
 
 import colorsys
+import copy
 import math
 import re
 import unicodedata
@@ -126,13 +127,51 @@ _ECRITURE_RE = re.compile(
 )
 #: « Fond noir et texte jaune » : une couleur vive de texte est l'accent ; « texte noir » n'en est pas un.
 _TEXTE_RE = re.compile(rf"\btextes?\s+(?:(?:en|de couleur|couleur)\s+)?(?P<c>{_COULEUR})")
+#: Une retouche nomme la couleur, pas ce qu'elle colore : « mets-le en vert »,
+#: « la même chose en orange », « remplace le bleu par du vert ». « Mets en
+#: rouge les montants négatifs » vise autre chose que le document.
+_LE_DOCUMENT = rf"(?:{_DOCUMENTS}|lettre|courrier|affiche|page|fiche|mise en page|tout|ca|cela)"
+_RETOUCHE_RE = re.compile(
+    rf"\b(?:re)?(?:mets|mettre|met|mettez|passe[rz]?|fais|faire|faites)(?:[-\s]+(?:le|la|les|moi|ca|cela|tout))+\s+(?:plutot\s+)?en\s+"
+    rf"(?P<c>{_SUITE_DE_COULEURS})(?!\s+(?:les?|la|l'|ce|ces|mon|ma|mes|si|quand|tout|toutes?|tous|sur)\b)"
+    rf"|\b(?:re)?(?:mets|mettre|met|mettez|passe[rz]?)\s+(?:(?:le|la|les|mon|ma|mes|ce|cette|tout)\s+)*{_LE_DOCUMENT}\s+(?:plutot\s+)?en\s+(?P<c1>{_SUITE_DE_COULEURS})"
+    rf"|\b(?:la|le) meme(?:\s+(?:chose|document|lettre|{_DOCUMENTS}))?\s+(?:mais\s+)?en\s+(?P<c2>{_SUITE_DE_COULEURS})"
+    rf"|(?:^|[.!?\n]\s*)(?:(?:et|mais|non|finalement|en fait)\s*,?\s+)?plutot\s+en\s+(?P<c3>{_SUITE_DE_COULEURS})"
+    rf"|\b(?:change[rz]?|remplace[rz]?)\s+(?:le|la|les)\s+(?:{_COULEUR}|couleurs?)\s*(?:,|:|par|en|pour|et)\s*(?:mets\s+)?(?:du\s+|le\s+|de la\s+|en\s+)?(?P<c4>{_COULEUR})"
+)
+#: « Mets « Volpi Plomberie » en vert », « mets le total en rouge » : un
+#: passage du document, pas le document.
+_ENTRE_GUILLEMETS_RE = re.compile(r"[«“\"]\s*(?P<t>[^«»“”\"\n]{2,120}?)\s*[»”\"](?P<suite>[^\n]{0,60})")
+_EN_COULEUR_RE = re.compile(rf"\s*,?\s*(?:(?:soit|est|sera|ecrit|en gras|bien|plutot|et|aussi)\s+){{0,3}}en\s+(?P<c>{_COULEUR})")
+_PASSAGE_RE = re.compile(
+    rf"(?:^|[.;,!?\n]\s*|\b(?:et|puis|mais)\s+)(?:mets|mettez|ecris|affiche|colore)\s+(?P<t>[^.;,:!?\n«»\"]{{2,60}}?)\s+(?:en gras et\s+)?en\s+(?P<c>{_COULEUR})"
+)
+#: « … et la colonne Statut en vert » : la suite d'une énumération.
+_PASSAGE_SUIVANT_RE = re.compile(rf"\s*(?:,|et|,\s*et)\s+(?P<t>(?:le |la |les |l')[^.;,:!?\n«»\"]{{2,60}}?)\s+en\s+(?P<c>{_COULEUR})")
+#: « Mon nom », « la phrase sur les devis » : le modèle, qui a le document,
+#: donne les mots exacts dans l'argument `style`.
+_PASSAGE_A_TRADUIRE_RE = re.compile(r"^(?:mon|ma|mes|notre|nos)\b|^(?:la |les |ce |cette |le )?(?:phrases?|passages?|paragraphes?|parties?)\b")
+_ARTICLES_RE = re.compile(r"^(?:(?:le|la|les|l'|un|une|ce|cette|moi|mots?|ligne|colonne|cases?)\s*(?:de\s+|du\s+)?(?<=[\s'])\s*)+")
 #: Un document qui se lit de loin : une affiche, une consigne au mur.
 _GRAND_RE = re.compile(
     r"\b(?:gros|grands?)\s+(?:caracteres|texte|lettres)\b|\b(?:grosse|grande)\s+(?:police|ecriture|taille de (?:texte|police))\b"
     r"|\b(?:ecri(?:t|te|s|re)|police|texte|caracteres)\s+(?:en\s+)?(?:tres\s+|bien\s+|assez\s+)?(?:gros|grands?)\b"
     r"|\bli(?:se|sent|re|sible|sibles)\s+(?:meme\s+)?de\s+loin\b"
+    # Une retouche compare : « écris plus gros », « le texte est trop petit ».
+    r"|\becri(?:s|t|re|te|vez)\s+(?:(?:le|la|les|tout|ca|en|un peu|beaucoup|encore|bien)\s+){0,3}plus\s+(?:gros|grand)\b"
+    r"|\b(?:texte|police|ecriture|caracteres|lettres)\s+(?:(?:en|un peu|beaucoup|encore|bien)\s+){0,2}plus\s+(?:gros(?:se)?s?|grande?s?)\b"
+    r"|\bmets(?:[-\s](?:le|la|les|moi|ca|tout))*\s+en\s+(?:(?:un peu|beaucoup|encore)\s+)?plus\s+(?:gros|grand)\b"
+    r"|\bagrandi(?:s|r|ssez|t)?\s+(?:un peu\s+|encore\s+)?(?:le texte|la police|l'ecriture|les caracteres|les lettres|tout)\b"
+    r"|\baugmente[rz]?\s+(?:un peu\s+)?la\s+(?:taille|police)\b"
+    r"|\b(?:texte|police|ecriture|caracteres|lettres|c'est|est)\s+(?:(?:est|sont|un peu|beaucoup|encore|bien)\s+){0,2}trop\s+petite?s?\b"
+)
+#: Le retour : « finalement c'est trop gros », « remets une taille normale ».
+_PETIT_RE = re.compile(
+    r"\btaille\s+(?:normale|habituelle|standard)\b|\b(?:texte|police|ecriture|caracteres|lettres|c'est|est)\s+(?:(?:est|sont|un peu|beaucoup|vraiment)\s+){0,2}trop\s+(?:gros(?:se)?s?|grande?s?)\b"
+    r"|\b(?:ecri(?:s|t|re|te|vez)|texte|police|ecriture|caracteres|lettres)\s+(?:(?:en|un peu|beaucoup|encore)\s+){0,2}plus\s+petite?s?\b"
 )
 _UNE_COULEUR_RE = re.compile(_COULEUR)
+_RETRAIT_RE = re.compile(r"\b(?:enleve[rz]?|retire[rz]?|supprime[rz]?|vire[rz]?|change[rz]?|remplace[rz]?|ote[rz]?)\s+(?:[^.;\n]{0,60}\b(?:et|,)\s+)?(?:moi\s+)?(?:ce |le |la |les |ces )?$")
 _NEGATION_RE = re.compile(r"(?:\bpas de|\bpas d'|\bpas en|\bsans|\bevite[rsz]?|\bni|\bjamais de|\bplus de|\bnon,?|\bau lieu d[eu])\s+(?:\w+\s+){0,2}$")
 _POLICE_RE = re.compile(r"\b(?:police|typo(?:graphie)?|font)\s+(?:de caracteres?\s+)?(?:en\s+|:\s*|=\s*)?(?P<p>arial|calibri|cambria|garamond|georgia|helvetica|verdana|trebuchet(?: ms)?|times(?: new roman)?|tahoma|century gothic|segoe ui|aptos|candara|corbel|constantia|palatino(?: linotype)?|book antiqua|rockwell|futura|gill sans(?: mt)?|didot|optima)\b")
 #: « Reprends ma charte » : la demande précédente ne vaut plus.
@@ -141,7 +180,8 @@ _RETOUR_CHARTE_RE = re.compile(r"\b(?:ma|notre|la)\s+charte\b(?![^.\n]{0,60}#)|\
 #: propose le modèle n'est pas celui de la personne.
 _PARLE_DE_STYLE_RE = re.compile(
     r"\b(?:couleurs?|styles?|fonds?|themes?|charte|ambiance|tons?|design|look|police|typo|accents?|palette|sobre|"
-    r"coloree?s?|elegante?|chic|chaleureu(?:x|se)|esprit|graphi(?:que|sme)|caracteres|lettres|ecriture)\b"
+    r"coloree?s?|elegante?|chic|chaleureu(?:x|se)|esprit|graphi(?:que|sme)|caracteres|lettres|ecriture|"
+    r"plus gros|plus grosse|plus grand|trop petit|agrandi[rs]?)\b"
 )
 _AMBIANCE_RE = re.compile(
     rf"\b(?:styles?|themes?|ambiance|esprit|look|design|rendu|mise en page)\b{_ENTRE}(?P<a>clair|lumineu(?:x|se)|epuree?|"
@@ -265,30 +305,66 @@ def _couleurs_lues(texte: str) -> list[str]:
 def _trouver(motif: re.Pattern[str], texte: str) -> str | None:
     """Premier passage du motif qui n'est pas nié (« pas de fond noir »)."""
     for trouve in motif.finditer(texte):
-        if _NEGATION_RE.search(texte[: trouve.start()]):
+        if _NEGATION_RE.search(texte[: trouve.start()]) or _RETRAIT_RE.search(texte[: trouve.start()]):
             continue
         return next((g for g in trouve.groups() if g), None)
     return None
 
 
+def _fond_retire(texte: str) -> bool:
+    """« Enlève le fond noir » : un fond clair, faute d'en nommer un autre."""
+    return any(
+        _RETRAIT_RE.search(texte[: m.start()]) and (couleur := _couleur_lue(m["c"])) and est_sombre(couleur)
+        for m in _FOND_RE.finditer(texte)
+    )
+
+
+def _passages_colores(message: str) -> list[dict[str, str]]:
+    """Les passages dont la personne donne la couleur, avec ses mots."""
+    lus: dict[str, str] = {}
+    for cite in _ENTRE_GUILLEMETS_RE.finditer(message):
+        if (dit := _EN_COULEUR_RE.match(_plat(cite["suite"]))) and (couleur := _couleur_lue(dit["c"])):
+            lus.setdefault(cite["t"].strip(), couleur)
+    plat = _plat(message)
+    nommes = []
+    for premier in _PASSAGE_RE.finditer(plat):
+        nommes.append(premier)
+        while suivant := _PASSAGE_SUIVANT_RE.match(plat, nommes[-1].end()):
+            nommes.append(suivant)
+    for nomme in nommes:
+        if _PASSAGE_A_TRADUIRE_RE.match(nomme["t"].strip()):
+            continue
+        passage = _ARTICLES_RE.sub("", nomme["t"]).strip()
+        generique = re.fullmatch(rf"(?:{_LE_DOCUMENT}|titres?|sous-titres?|en-?tetes?|bandeaux?|textes?|fonds?|accents?|[-\s]*)", passage)
+        if len(passage) > 2 and not generique and (couleur := _couleur_lue(nomme["c"])):
+            lus.setdefault(passage, couleur)
+    return [{"texte": texte, "couleur": couleur} for texte, couleur in lus.items()]
+
+
 def style_dans(message: str) -> dict[str, Any] | None:
     """Le style que dit un message, ou None. Clés possibles : fond, accents
     (liste), titres, police, theme, discret (thème qui cède à la charte),
-    grand (gros caractères, à lire de loin)."""
+    grand (gros caractères, à lire de loin ; faux quand la personne revient à
+    la taille normale), mots (passages colorés)."""
     if not message:
         return None
     texte = _plat(message)
     lu: dict[str, Any] = {}
+    if mots := _passages_colores(message):
+        lu["mots"] = mots
     if fond := _trouver(_FOND_RE, texte):
         lu["fond"] = _couleur_lue(fond)
     elif clarte := _trouver(_FOND_CLAIR_RE, texte):
         lu["theme"] = "clair" if clarte.startswith("clair") else "nuit"
+    elif _fond_retire(texte):
+        lu["theme"] = "clair"
     if accent := _trouver(_ACCENT_RE, texte):
         lu["accents"] = _couleurs_lues(accent)
     if titres := _trouver(_TITRES_RE, texte):
         lu["titres"] = _couleur_lue(titres)
     if "accents" not in lu:
-        generales = _trouver(_COULEURS_DE_RE, texte) or _trouver(_STYLE_RE, texte) or _trouver(_ECRITURE_RE, texte)
+        generales = (_trouver(_COULEURS_DE_RE, texte) or _trouver(_STYLE_RE, texte) or _trouver(_ECRITURE_RE, texte)
+                     or _trouver(_RETOUCHE_RE, texte))
         couleurs = [c for c in _couleurs_lues(generales or "") if c not in (lu.get("fond"), lu.get("titres"))]
         if couleurs:
             lu["accents"] = couleurs
@@ -302,9 +378,11 @@ def style_dans(message: str) -> dict[str, Any] | None:
         theme = next((nom for motif, nom in _AMBIANCES if re.match(motif, ambiance)), None)
         lu["theme"] = theme or _THEME_DISCRET
         lu["discret"] = theme is None
-    if _GRAND_RE.search(texte):
+    if _PETIT_RE.search(texte):
+        lu["grand"] = False
+    elif _GRAND_RE.search(texte):
         lu["grand"] = True
-    lu = {cle: valeur for cle, valeur in lu.items() if valeur}
+    lu = {cle: valeur for cle, valeur in lu.items() if valeur or cle == "grand"}
     return lu or None
 
 
@@ -326,11 +404,18 @@ def _reprend_ses_couleurs(proposition: str, siennes: set[str]) -> bool:
     return vives <= siennes and (bool(vives) or len(proposees & siennes) >= 2)
 
 
+def parle_d_aspect(message: str) -> bool:
+    """Le message demande un aspect : couleur, taille, police, fond."""
+    plat = _plat(message or "")
+    return bool(style_dans(message)) or bool(_PARLE_DE_STYLE_RE.search(plat)) or bool(
+        re.search(rf"\ben\s+{_COULEUR}", plat) and re.search(r"\bmet(?:s|tre|tez)\b", plat))
+
+
 def _style_propose(proposition: str) -> dict[str, Any]:
     """L'argument `style` ne parle que d'aspect : une couleur vive qu'aucune
     tournure ne place (« vert profond pour les titres ») est l'accent."""
     lu = style_dans(proposition) or style_dans(f"style : {proposition}") or {}
-    if "accents" not in lu and "titres" not in lu:
+    if "accents" not in lu and "titres" not in lu and "mots" not in lu:
         nommees = [m[0] for m in _UNE_COULEUR_RE.finditer(_plat(proposition))]
         vives = [c for nom in nommees if not _familles(nom) <= _NEUTRES and (c := _couleur_lue(nom)) and c != lu.get("fond")]
         if vives:
@@ -351,7 +436,9 @@ def style_demande(messages: Iterable[str], proposition_du_modele: str | None = N
     for message in messages:
         if lu := style_dans(message):
             # « En plus gros » complète les couleurs déjà demandées.
-            partiel = {**lu, **partiel}
+            deja = {mot["texte"] for mot in partiel.get("mots", [])}
+            mots = [*partiel.get("mots", []), *(m for m in lu.get("mots", []) if m["texte"] not in deja)]
+            partiel = {**lu, **partiel, **({"mots": mots} if mots else {})}
             if any(cle in lu for cle in ("fond", "accents", "titres", "theme")):
                 return partiel
         plat = _plat(message or "")
@@ -360,8 +447,68 @@ def style_demande(messages: Iterable[str], proposition_du_modele: str | None = N
         parle_de_style = parle_de_style or bool(_PARLE_DE_STYLE_RE.search(plat))
         siennes |= _familles(message or "")
     if proposition_du_modele and (parle_de_style or _reprend_ses_couleurs(proposition_du_modele, siennes)):
-        return {**_style_propose(proposition_du_modele), **partiel} or None
+        propose = _style_propose(proposition_du_modele)
+        if "mots" in partiel and "mots" in propose:
+            # « Mets mon nom en bleu » : le modèle sait quel nom.
+            partiel = {**partiel, "mots": [*propose["mots"], *partiel["mots"]]}
+        return {**propose, **partiel} or None
     return partiel or None
+
+
+# --- Passages colorés ----------------------------------------------------------
+
+
+def _lettre_a_lettre(texte: str) -> str:
+    """À plat, une lettre pour une lettre : les positions restent les mêmes."""
+    return "".join((_plat(c) or " ")[0] if not c.isspace() else " " for c in texte)
+
+
+def passages_presents(demande: dict[str, Any] | None, contenu: str) -> tuple[list[str], list[str]]:
+    """Les passages à colorer qui sont dans le document, et les absents."""
+    plat = _lettre_a_lettre(contenu)
+    presents, absents = [], []
+    for mot in (demande or {}).get("mots") or []:
+        (presents if _lettre_a_lettre(mot["texte"]) in plat else absents).append(mot["texte"])
+    return presents, absents
+
+
+def portions_colorees(texte: str, demande: dict[str, Any] | None) -> list[tuple[int, int, str]]:
+    """(début, fin, couleur) de chaque passage à colorer dans ce texte, sans
+    recouvrement, dans l'ordre."""
+    plat, prises = _lettre_a_lettre(texte), []
+    for mot in (demande or {}).get("mots") or []:
+        for trouve in re.finditer(rf"(?<!\w){re.escape(_lettre_a_lettre(mot['texte']))}(?!\w)", plat):
+            if all(trouve.end() <= a or trouve.start() >= b for a, b, _ in prises):
+                prises.append((trouve.start(), trouve.end(), str(mot["couleur"])))
+    return sorted(prises)
+
+
+def colorer_les_passages(paragraphe: Any, demande: dict[str, Any] | None, fond: str, poser: Any) -> bool:
+    """Colore dans un paragraphe Word ou PowerPoint les passages demandés :
+    les fragments se coupent aux bornes, le reste garde sa mise en forme. Une
+    couleur qui se perdrait dans le fond est foncée ou éclaircie."""
+    portions = portions_colorees("".join(run.text for run in paragraphe.runs), demande)
+    if not portions:
+        return False
+    for debut, fin, couleur in portions:
+        for borne in (debut, fin):
+            position = 0
+            for run in paragraphe.runs:
+                longueur = len(run.text)
+                if position < borne < position + longueur:
+                    element = run._r
+                    element.addnext(copy.deepcopy(element))
+                    texte = run.text
+                    suivant = next(autre for i, autre in enumerate(paragraphe.runs) if i and paragraphe.runs[i - 1]._r is element)
+                    run.text, suivant.text = texte[: borne - position], texte[borne - position:]
+                    break
+                position += longueur
+        position = 0
+        for run in paragraphe.runs:
+            if debut <= position < fin and run.text:
+                poser(run, lisible_sur(couleur, fond, 3.0))
+            position += len(run.text)
+    return True
 
 
 # --- Palettes --------------------------------------------------------------------

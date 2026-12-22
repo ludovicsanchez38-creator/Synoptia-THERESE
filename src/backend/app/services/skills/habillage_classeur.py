@@ -11,6 +11,7 @@ ligne et ne change ni valeur ni formule, seulement ce qui se voit.
 
 from __future__ import annotations
 
+import copy
 import datetime
 import logging
 import math
@@ -21,7 +22,7 @@ from typing import Any
 
 from app.services.skills.apercu_classeur import NOTE_DES_SAISIES, valeur_affichee
 from app.services.skills.formules_tableur import references_de, valeurs_des_formules
-from app.services.style_document import Palette, contraste, melange
+from app.services.style_document import Palette, contraste, lisible_sur, melange, portions_colorees
 from openpyxl.formatting.rule import CellIsRule, FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -29,6 +30,8 @@ from openpyxl.utils import get_column_letter
 logger = logging.getLogger(__name__)
 
 _FOND_DE_SAISIE = "FFF8E1"
+#: « Écris plus gros » : tout grandit ensemble, colonnes et lignes comprises.
+_AGRANDIR = 1.35
 #: Les mots d'une formule qui appellent un geste : « À recommander », « En retard ».
 _ALERTE_RE = re.compile(
     r"\bà commander\b|\brecommander\b|réapprovisionn|\balerte\b|\brupture\b|\bretard\b|dépass|\burgent|insuffisant|\bmanqu|"
@@ -291,6 +294,47 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
         if entetes:
             large = max(entete_de[entetes[0]] or {1: ""}) > 7
             ws.freeze_panes = f"{'B' if large else 'A'}{entetes[0] + 1}"
+
+
+def retoucher_l_aspect(wb: Any, demande: dict[str, Any] | None) -> None:
+    """Les passages colorés et les gros caractères demandés. Un libellé de
+    ligne colore sa ligne, un en-tête sa colonne : « mets le total en rouge »
+    vise le montant autant que le mot."""
+    for ws in wb.worksheets:
+        a_colorer: dict[tuple[int, int], str] = {}
+        for rangee in ws.iter_rows():
+            for cellule in rangee:
+                if not isinstance(cellule.value, str) or _est_formule(cellule.value):
+                    continue
+                for debut, fin, couleur in portions_colorees(cellule.value, demande):
+                    cases = {(cellule.row, cellule.column)}
+                    libelle = re.sub(r"\s*\([^)]*\)\s*$", "", cellule.value).strip()
+                    if fin - debut >= len(libelle) and cellule.row > 1:
+                        entete = bool(cellule.fill.fill_type) and cellule.font.bold and not _TOTAL_RE.match(cellule.value)
+                        if entete:
+                            cases = {(r, cellule.column) for r in range(cellule.row + 1, ws.max_row + 1)
+                                     if ws.cell(row=r, column=1).fill.fill_type or ws.cell(row=r, column=cellule.column).border.bottom.style}
+                        elif cellule.column == 1:
+                            cases = {(cellule.row, c) for c in range(1, ws.max_column + 1)}
+                    for case in cases:
+                        a_colorer.setdefault(case, lisible_sur(couleur, "FFFFFF", 3.0))
+        for (ligne, colonne), couleur in a_colorer.items():
+            case = ws.cell(row=ligne, column=colonne)
+            police = copy.copy(case.font)
+            police.color = couleur
+            case.font = police
+        if (demande or {}).get("grand"):
+            for rangee in ws.iter_rows():
+                for case in rangee:
+                    if case.value is not None or case.font.sz:
+                        police = copy.copy(case.font)
+                        police.sz = round((case.font.sz or 11) * _AGRANDIR)
+                        case.font = police
+            for dimension in [*ws.column_dimensions.values()]:
+                dimension.width = round((dimension.width or 9) * _AGRANDIR, 1)
+            for rang in ws.row_dimensions.values():
+                if rang.height:
+                    rang.height = round(rang.height * _AGRANDIR, 1)
 
 
 def preparer_l_impression(wb: Any, poses: list[Any]) -> None:

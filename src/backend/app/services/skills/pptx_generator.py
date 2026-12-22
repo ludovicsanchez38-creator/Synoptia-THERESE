@@ -41,6 +41,7 @@ from app.services.style_document import (
     PALETTE_PAR_DEFAUT,
     POLICE_DES_DIAPOSITIVES,
     Palette,
+    colorer_les_passages,
     palette_des_diapositives,
 )
 from pptx import Presentation
@@ -1108,6 +1109,13 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
             for morceau in _tenir_dans_les_diapositives(slide_data, exact=nombre is not None):
                 self._add_content_slide(prs, morceau, palette, exact=nombre is not None)
 
+        if (style := params.metadata.get("_style_demande") or {}).get("mots"):
+            for forme in [forme for diapositive in prs.slides for forme in diapositive.shapes]:
+                cadres = [c.text_frame for ligne in forme.table.rows for c in ligne.cells] if forme.has_table else (
+                    [forme.text_frame] if forme.has_text_frame else [])
+                for paragraphe in [p for cadre in cadres for p in cadre.paragraphs]:
+                    colorer_les_passages(paragraphe, style, palette.fond, _encrer)
+
         # Sauvegarder
         prs.save(str(output_path))
 
@@ -1460,6 +1468,10 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         fill = background.fill
         fill.solid()
         fill.fore_color.rgb = color
+
+
+def _encrer(run: Any, teinte: str) -> None:
+    run.font.color.rgb = couleur(teinte)
 
 
 # --- 0.91 : le fichier part du plan que l'utilisateur a vu -------------------
