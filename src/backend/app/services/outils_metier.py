@@ -169,29 +169,26 @@ def _jour_de_l_echeance(due_date: str | None) -> dict[str, str]:
     return {'echeance': f'{jour_en_clair(jour)} {jour.year}'}
 
 
-async def _projets_en_cours(session: AsyncSession, project_id: str | None, conversation_id: str | None) -> dict[str, Any]:
+async def _projets_en_cours(session: AsyncSession, project_id: str | None) -> dict[str, Any]:
     """0.93 : « quels sont mes projets en cours ? » répondait « aucun projet » : aucun outil ne les lisait.
 
-    Même cloison que la fiche d'un client : un projet né dans une autre conversation se compte, sans son nom."""
+    Décision de Ludo du 22/12 : ils se nomment tous, ceux nés en discutant compris. Une conversation
+    rattachée à un projet, elle, n'en lit qu'un : le sien."""
     from app.models.entities import Project
-    from app.services.memory_tools import _cloison_projets
     from sqlmodel import col, select
 
     ouverts = select(Project).where(col(Project.status).in_(("active", "on_hold")))
     if project_id is not None:
-        visibles = list((await session.execute(ouverts.where(Project.id == project_id))).scalars().all())
-    else:
-        visibles = list((await session.execute(
-            _cloison_projets(ouverts, "global", None, conversation_id).order_by(col(Project.updated_at).desc()).limit(50))).scalars().all())
+        ouverts = ouverts.where(Project.id == project_id)
+    trouves = list((await session.execute(ouverts.order_by(col(Project.updated_at).desc()))).scalars().all())
+    visibles = trouves[:50]
     noter_lecture('project', [p.id for p in visibles])
-    ailleurs = 0 if project_id is not None else len((await session.execute(select(Project.id).where(
-        col(Project.status).in_(("active", "on_hold")), Project.scope == "conversation", col(Project.id).not_in([p.id for p in visibles])))).scalars().all())
     return {
         **({'projets_en_cours': [
             {'id': p.id, 'nom': p.name, **({'statut': 'en pause'} if p.status == 'on_hold' else {}),
              **({'budget': p.budget} if p.budget is not None else {})} for p in visibles]} if visibles else {}),
-        **({'projets_nes_dans_d_autres_conversations': (
-            f"{ailleurs} : dis qu'ils existent ; leur nom se lit dans la rubrique Projets")} if ailleurs else {}),
+        **({'autres_projets_en_cours': (
+            f"{len(trouves) - 50} de plus, moins récents : dis-le ; la rubrique Projets les montre tous")} if len(trouves) > 50 else {}),
     }
 
 
@@ -210,7 +207,7 @@ async def executer_outil_metier(
             noter_lecture('task', [t.id for t in lignes])
             return json.dumps({
                 'tasks': [t.model_dump() | _jour_de_l_echeance(t.due_date) for t in lignes], 'limit': 200, **await _programme(session, arguments.get('status')),
-                **(await _projets_en_cours(session, project_id, conversation_id) if arguments.get('status') in (None, 'todo', 'in_progress') else {}),
+                **(await _projets_en_cours(session, project_id) if arguments.get('status') in (None, 'todo', 'in_progress') else {}),
             }, ensure_ascii=False)
         if nom == 'create_task':
             demande = CreateTaskRequest.model_validate({

@@ -97,15 +97,16 @@ async def test_un_suivi_en_panne_laisse_la_fiche(db_session, delmas, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_un_projet_ne_dans_une_autre_conversation_se_compte_sans_se_nommer(db_session, delmas):
+async def test_un_projet_ne_dans_une_autre_conversation_se_nomme_sauf_depuis_un_autre_projet(db_session, delmas):
     """La fiche et le projet créés au même tour : la fiche est au carnet, le projet reste dans sa
-    conversation. D'une autre conversation, « aucun projet » était faux."""
+    conversation. Décision de Ludo du 22/12 : il se nomme partout, sauf depuis un autre projet."""
     contact, _ = delmas
     db_session.add(Project(name="Verrière discrète", contact_id=contact.id, scope="conversation", scope_id="fil"))
     await db_session.commit()
-    dehors = await _suivi(db_session, scope="global", conversation_id="un-autre-fil")
-    assert dehors["projets_nes_dans_d_autres_conversations"].startswith("1 :")
-    assert "Verrière" not in json.dumps(dehors, ensure_ascii=False)
-    dedans = await _suivi(db_session, scope="global", conversation_id="fil")
-    assert "Verrière discrète" in {p["nom"] for p in dedans["projets"]}
-    assert "projets_nes_dans_d_autres_conversations" not in dedans
+    for fil in ("un-autre-fil", "fil"):
+        lu = await _suivi(db_session, scope="global", conversation_id=fil)
+        assert "Verrière discrète" in {p["nom"] for p in lu["projets"]}
+        assert "projets_nes_dans_d_autres_conversations" not in lu
+    dossier = await _suivi(db_session, scope="project", scope_id="un-autre-projet", conversation_id="un-autre-fil")
+    assert dossier["projets_nes_dans_d_autres_conversations"].startswith("1 :")
+    assert "Verrière" not in json.dumps(dossier, ensure_ascii=False)

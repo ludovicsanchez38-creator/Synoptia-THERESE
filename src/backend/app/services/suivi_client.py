@@ -69,8 +69,14 @@ async def realisations(
     from app.services.memory_tools import _cloison_projets
 
     noms = _noms_du_contact(contact)
+    lisibles = select(Project.id)
+    lisibles = _cloison_projets(lisibles, scope, scope_id, conversation_id)
+    if scope != "project":
+        # Décision de Ludo du 22/12 : un projet né en discutant se nomme partout,
+        # sauf dans une conversation rattachée à un autre projet.
+        lisibles = lisibles.union(select(Project.id).where(Project.scope == "conversation"))
     visibles = (await session.execute(
-        _cloison_projets(select(Project), scope, scope_id, conversation_id).order_by(col(Project.created_at).desc()).limit(300)
+        select(Project).where(col(Project.id).in_(lisibles)).order_by(col(Project.created_at).desc()).limit(300)
     )).scalars().all()
     projets = [p for p in visibles if p.contact_id == contact.id or (p.contact_id is None and _parle_de(p.name, noms))]
     ids = [p.id for p in projets if p.contact_id == contact.id]
@@ -82,8 +88,8 @@ async def realisations(
              **({} if p.contact_id else {"rattachement": "par le nom"})}
             for p in projets[:_PAR_GENRE]
         ]
-    # Un projet né dans une conversation n'est lu que d'elle. Il est compté, sans
-    # son nom : « aucun projet » serait faux, et la personne sait où regarder.
+    # Depuis la conversation d'un autre projet, celui-ci se compte, sans son
+    # nom : « aucun projet » serait faux, et la personne sait où regarder.
     ailleurs = (await session.execute(
         select(Project.id).where(Project.contact_id == contact.id, Project.scope == "conversation",
                                  col(Project.id).not_in({p.id for p in visibles}))
