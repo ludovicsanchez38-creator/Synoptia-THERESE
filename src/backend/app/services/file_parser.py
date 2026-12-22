@@ -444,6 +444,7 @@ def _extract_pptx(file_path: Path) -> str:
     raison technique. Les zones de texte, y compris les formes groupées,
     les tableaux et les notes du présentateur sont inclus.
     """
+    from app.services.retouche.graphique import lire_un_graphique
     from pptx import Presentation
     from pptx.shapes.autoshape import Shape
     from pptx.shapes.base import BaseShape
@@ -475,6 +476,9 @@ def _extract_pptx(file_path: Path) -> str:
                         cellules.append(" ".join(texte.splitlines()).strip())
                     if any(cellules):
                         lignes.append("\t".join(cellules))
+            elif isinstance(forme, GraphicFrame) and forme.has_chart:
+                # Les valeurs d'un graphique, écrites comme THÉRÈSE les demande au modèle.
+                lignes += lire_un_graphique(forme.chart)
         notes = ""
         if diapositive.has_notes_slide:
             zone_de_notes = diapositive.notes_slide.notes_text_frame

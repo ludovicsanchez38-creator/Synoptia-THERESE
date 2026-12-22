@@ -24,6 +24,11 @@ from app.services.retouche.commun import (
     ressemblance,
     sans_marques,
 )
+from app.services.retouche.graphique import (
+    corriger_un_graphique,
+    grille_du_graphique,
+    lire_un_graphique,
+)
 from app.services.retouche.texte_xml import poser_le_texte
 from app.services.style_document import colorer_les_passages
 from pptx import Presentation
@@ -34,6 +39,7 @@ from pptx.text.text import _Paragraph
 #: Une diapositive proposée et une diapositive d'origine de cette ressemblance sont la même.
 _MEME_DIAPOSITIVE = 0.45
 _ENTRE_DIAPOS_RE = re.compile(r"^\s*-{3,}\s*(?:Diapositive \d+\s*-{3,}\s*)?$", re.MULTILINE | re.IGNORECASE)
+_GRAPHIQUE_RE = re.compile(r"^\s*Graphique\s*:", re.IGNORECASE)
 _NOTES_RE = re.compile(r"^\s*(?:\[Notes\]|Notes?\s*(?:du présentateur|orateur)?\s*:)", re.IGNORECASE)
 
 
@@ -57,7 +63,7 @@ def _texte(paragraphe: Any) -> str:
 
 @dataclass
 class _Ligne:
-    element: Any  # a:p, ou a:tr d'un tableau
+    element: Any  # a:p, a:tr d'un tableau, ou rien pour une valeur de graphique
     texte: str
     tableau: bool = False
 
@@ -132,17 +138,23 @@ class _Copie:
         proposees = _proposees(contenu)
         if not proposees or not any(lues):
             raise NonRetouchable("présentation sans texte")
-        if any(re.match(r"\s*Graphique\s*:", b.texte) for p in proposees for b in p.corps):
-            raise NonRetouchable("graphique à dessiner")
-        paires = self._rapprocher(lues, proposees)
+        graphiques = [[f.chart for f in d.shapes if f.has_chart] for d in diapos]
+        avec_graphiques = [[*x, *(_Ligne(None, " | ".join(t.split("\t")), "\t" in t) for g in gs for t in lire_un_graphique(g))]
+                           for x, gs in zip(lues, graphiques, strict=True)]
+        paires = self._rapprocher(avec_graphiques, proposees)
         inverses = {j: i for i, j in paires.items()}
         for i, j in paires.items():
+            self._graphiques(graphiques[i], proposees[j])
+            self._colonnes(diapos[i], proposees[j])
+            lues[i] = list(_lignes(diapos[i].shapes._spTree))
             self._reporter_dans(lues[i], proposees[j])
         ordre: list[Any] = []
         ids = {id(d): x for d, x in zip(diapos, list(self.presentation.slides._sldIdLst), strict=True)}
         for j, proposee in enumerate(proposees):
             if j in inverses:
                 ordre.append(ids[id(diapos[inverses[j]])])
+            elif any(_GRAPHIQUE_RE.match(b.texte) for b in proposee.corps):
+                raise NonRetouchable("graphique à dessiner", 1.0)
             else:
                 modele = self._modele(diapos, lues, inverses, j)
                 ordre.append(self._diapo_neuve(diapos[modele], lues[modele], proposee))
@@ -183,6 +195,68 @@ class _Copie:
         if retrouve < PART_RETROUVEE * total:
             raise NonRetouchable("présentation trop différente de l'original", retrouve / total)
         return dict(sorted(paires.items()))
+
+    # -- les graphiques et les colonnes d'une diapositive retrouvée
+
+    def _graphiques(self, graphiques: list[Any], proposee: _Proposee) -> None:
+        """Le tableau qui précède « Graphique : … » porte les valeurs du graphique, pas un tableau de la diapositive."""
+        for graphique in graphiques:
+            grille = grille_du_graphique(graphique)
+            noms = {cle(x[0]).casefold() for x in grille[1:]}
+            tableaux = [r for r, b in enumerate(proposee.corps) if b.genre == "tableau"]
+            suivis = [r for r in tableaux if r + 1 < len(proposee.corps) and _GRAPHIQUE_RE.match(proposee.corps[r + 1].texte)]
+            semblables = [r for r in tableaux if noms and 2 * len(
+                noms & {cle(x[0]).casefold() for x in proposee.corps[r].lignes}) >= len(noms)]
+            choix = next((r for r in suivis if r in semblables), None)
+            if choix is None:
+                choix = suivis[0] if suivis and (self.permis.traduction or not semblables) else semblables[0] if semblables else None
+            if choix is None:
+                continue
+            bloc = proposee.corps.pop(choix)
+            if choix < len(proposee.corps) and _GRAPHIQUE_RE.match(proposee.corps[choix].texte):
+                proposee.corps.pop(choix)
+            corriger_un_graphique(graphique, bloc.lignes, self.permis, self.bilan)
+        if any(_GRAPHIQUE_RE.match(b.texte) for b in proposee.corps):
+            raise NonRetouchable("graphique à dessiner", 1.0)
+
+    def _colonnes(self, diapo: Any, proposee: _Proposee) -> None:
+        """Une colonne de plus (ou de moins, si la personne le demande) dans un tableau de la diapositive."""
+        for tableau in diapo.shapes._spTree.iter(qn("a:tbl")):
+            rangs = list(tableau.iterchildren(qn("a:tr")))
+            grille = [[" ".join(_texte(p) for p in tc.iter(qn("a:p"))).strip() for tc in r.iterchildren(qn("a:tc"))] for r in rangs]
+            premiers = {cle(x[0]).casefold() for x in grille if x and x[0]}
+            for bloc in proposee.corps:
+                if bloc.genre != "tableau" or 2 * len(premiers & {cle(x[0]).casefold() for x in bloc.lignes if x}) < len(premiers):
+                    continue
+                tete = bloc.lignes[0]
+                connues = {b: a for a, b in aligner(grille[0], tete, cle, ressemblance)}
+                en_trop = [a for a in range(len(grille[0])) if a not in connues.values()]
+                neuves = [b for b in range(len(tete)) if b not in connues]
+                if len(tete) == len(grille[0]) or (en_trop and neuves) or (en_trop and not self.permis.retrait):
+                    break
+                if any(tc.get("gridSpan") or tc.get("hMerge") or tc.get("vMerge") for tc in tableau.iter(qn("a:tc"))):
+                    raise NonRetouchable("colonne à changer dans un tableau à cases fusionnées", 1.0)
+                lignes = dict(aligner([x[0] for x in grille], [x[0] if x else "" for x in bloc.lignes], cle, ressemblance))
+                largeurs = tableau.find(qn("a:tblGrid"))
+                total = sum(int(c.get("w") or 0) for c in largeurs)
+                for a in reversed(en_trop):
+                    for rang in [largeurs, *rangs]:
+                        rang.remove([x for x in rang if x.tag in (qn("a:gridCol"), qn("a:tc"))][a])
+                    self.bilan.retires.append(f"colonne « {grille[0][a]} »")
+                for b in neuves:
+                    for r, rang in enumerate([largeurs, *rangs]):
+                        cases = [x for x in rang if x.tag in (qn("a:gridCol"), qn("a:tc"))]
+                        voisine = cases[max(b - 1, 0)]
+                        copie = copy.deepcopy(voisine)
+                        (voisine.addnext if b else voisine.addprevious)(copie)
+                        if r:
+                            ligne = bloc.lignes[lignes[r - 1]] if r - 1 in lignes else []
+                            _ecrire(next(copie.iter(qn("a:p"))), ligne[b] if b < len(ligne) else "")
+                    self.bilan.ajoutes.append(f"colonne « {sans_marques(tete[b])} »")
+                actuelles = sum(int(c.get("w") or 0) for c in largeurs)
+                for colonne in largeurs:
+                    colonne.set("w", str(int(colonne.get("w") or 0) * total // max(1, actuelles)))
+                break
 
     # -- dans une diapositive retrouvée
 

@@ -849,6 +849,33 @@ def _sans_consignes_graphiques(contenu: str) -> str:
     )
 
 
+_NOTE_D_ORATEUR_RE = re.compile(
+    r"^\s*(?:[-*]\s+)?(?:\*\*|_)?(?:\[Notes?\]|Notes?\s+(?:du|de\s+la|de\s+l['’])\s*(?:présentat\w+|orat\w+|intervenante?)\s*:)"
+    r"(?:\*\*|_)?\s*:?\s*(?P<texte>.*)$", re.IGNORECASE)
+
+
+def _separer_les_notes(contenu: str) -> tuple[str, dict[str, str]]:
+    """« [Notes] Remercier Mme Roche » est pour la personne qui parle : ses notes, jamais la
+    diapositive projetée. Rend le contenu sans elles, et les notes par titre de diapositive."""
+    gardees: list[str] = []
+    notes: dict[str, list[str]] = {}
+    titre, dedans = "", False
+    for ligne in contenu.split("\n"):
+        lu = _titre_de_diapositive(ligne.strip())
+        if lu is not None:
+            titre = lu
+        if trouvee := _NOTE_D_ORATEUR_RE.match(ligne):
+            dedans = True
+            notes.setdefault(_cle_de_titre(titre), []).append(trouvee["texte"].strip())
+            continue
+        dedans = dedans and bool(ligne.strip()) and lu is None and not re.match(r"\s*(?:-{3,}|\||[-*•]\s)", ligne)
+        if dedans:
+            notes[_cle_de_titre(titre)].append(ligne.strip())
+        else:
+            gardees.append(ligne)
+    return "\n".join(gardees), {t: "\n".join(x for x in lignes if x) for t, lignes in notes.items()}
+
+
 def _blocs(contenu: str) -> list[str]:
     return [b.strip() for b in re.split(r"\n[ \t]*-{3,}[ \t]*(?=\n|$)", "\n" + contenu) if b.strip()]
 
@@ -1089,7 +1116,8 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         nombre = nombre if isinstance(nombre, int) and nombre >= 2 else None
         # 0.91 : la première diapositive du modèle n'est plus doublée, son
         # sous-titre n'est plus une puce.
-        titre, sous_titre, slides_content = lire_le_plan(params.content, params.title, nombre)
+        contenu, notes = _separer_les_notes(params.content)
+        titre, sous_titre, slides_content = lire_le_plan(contenu, params.title, nombre)
         if not slides_content:
             # Revue 30/08 : sans slides Markdown, le repli collait le Python
             # (TRIANGLE) ou ne livrait que Titre + Merci.
@@ -1108,6 +1136,11 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                           "hauteur_titre": max(hauteurs, default=0) if commune < 36 else 0}
             for morceau in _tenir_dans_les_diapositives(slide_data, exact=nombre is not None):
                 self._add_content_slide(prs, morceau, palette, exact=nombre is not None)
+
+        for diapositive in prs.slides if notes else ():
+            affiche = next((f.text_frame.text for f in diapositive.shapes if f.has_text_frame and f.text_frame.text.strip()), "")
+            if dite := notes.pop(_cle_de_titre(affiche), ""):
+                diapositive.notes_slide.notes_text_frame.text = dite
 
         if (style := params.metadata.get("_style_demande") or {}).get("mots"):
             for forme in [forme for diapositive in prs.slides for forme in diapositive.shapes]:
