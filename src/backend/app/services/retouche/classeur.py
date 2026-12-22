@@ -66,6 +66,7 @@ _DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _DATE_ISO_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T]00:00(?::00)?)?$")
 _ANNEE_RE = re.compile(r"^(?:19|20)\d\d$")
 _LIGNES_MAX, _COLONNES_MAX = 5000, 80
+_TOTAL_RE = re.compile(r"^\W*(?:sous-?\s?)?total\b", re.IGNORECASE)
 _RECAPITULATIF_RE = re.compile(r"\b(?:sous-total|total|remise|rabais|escompte|tva|ttc|net|acompte|solde|reste|cumul|résultat|marge|bénéfice|différence|écart)\b", re.IGNORECASE)
 
 
@@ -726,6 +727,7 @@ class _Copie:
             self._decaler(zone.feuille, "ligne", apres + 1, zones)
             place = apres + 1
             modele = apres + 2 if avant_le_suivant else apres if apres != zone.entete else (zone.lignes_de.get(rang + 1) or apres + 2)
+            modele = self._ligne_semblable(zone, modele, _TOTAL_RE.search(_nom_de_la_ligne([sans_marques(x) for x in grille[rang]])) is not None)
             for colonne in range(1, zone.feuille.max_column + 1):
                 _copier_l_aspect(zone.feuille.cell(modele, colonne), zone.feuille.cell(place, colonne))
             self._memes_fusions(zone.feuille, modele, place)
@@ -895,9 +897,22 @@ class _Copie:
             dimension.width = voulue
             self.a_elargir[id(cellule)] = cellule
 
+    def _ligne_semblable(self, zone: _Zone, ligne: int, total: bool) -> int:
+        """Après « Sous-total escalier », la première ligne de la cuisine ressemble à « Rampe », pas au sous-total."""
+        def est_un_total(x: int) -> bool:
+            return _TOTAL_RE.search(_nom_de_la_ligne([self._montree(zone.feuille.cell(x, c)) for c in zone.colonnes])) is not None
+
+        if ligne <= zone.entete or est_un_total(ligne) == total:
+            return ligne
+        corps = sorted((x for x in {*zone.lignes_de.values()} if zone.entete < x < ligne), reverse=True)
+        return next((x for x in corps if est_un_total(x) == total), ligne)
+
     def _comme_au_dessus(self, zone: _Zone, cellule: Any, *, seule: bool = False) -> str:
         """La formule de la ligne du dessus, tirée vers le bas. `seule` : à condition qu'elle ne lise que sa ligne."""
-        dessus, rang = zone.feuille.cell(cellule.row - 1, cellule.column).value, cellule.row - 1
+        rang = cellule.row - 1
+        if ecrite := next((zone.propose.grille[r] for r, x in zone.lignes_de.items() if x == cellule.row and r in zone.neuves), None):
+            rang = self._ligne_semblable(zone, rang, _TOTAL_RE.search(_nom_de_la_ligne([sans_marques(x) for x in ecrite])) is not None)
+        dessus = zone.feuille.cell(rang, cellule.column).value
         if not isinstance(dessus, str) or not dessus.startswith("=") or rang not in zone.lignes_de.values() or rang == zone.entete:
             return ""
         lues = [a for a in adresses(dessus) if a.feuille is None and not a.fixe]
@@ -909,7 +924,8 @@ class _Copie:
 
         def suivre(feuille: str | None, colonne: int, ligne: int, _: int) -> tuple[int, int]:
             # Un cumul lit la case au-dessus de la sienne : il la suit aussi.
-            return colonne, ligne + (feuille is None and (ligne == rang or (ligne == rang - 1 and colonne == cellule.column)))
+            suit = feuille is None and (ligne == rang or (ligne == rang - 1 and colonne == cellule.column))
+            return colonne, ligne + suit * (cellule.row - rang)
 
         suite: str = transformer(dessus, suivre)
         return suite

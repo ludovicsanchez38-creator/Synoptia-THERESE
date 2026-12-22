@@ -17,7 +17,7 @@ from app.services.file_parser import extract_text
 from app.services.retouche.calcul import Calcul, EnErreur
 from app.services.retouche.classeur import retoucher_classeur
 from app.services.retouche.commun import permis
-from openpyxl.styles import Font
+from openpyxl.styles import Font, PatternFill
 
 _LISTE_2010 = (
     '<extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">'
@@ -487,3 +487,24 @@ def test_un_tri_change_l_ordre_pas_les_calculs(tmp_path):
     f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
     assert [[c.value for c in r] for r in f["A2:D5"]] == [["Perceuse", 1, 180, "=B2*C2"], ["Peinture", 4, 35, "=B3*C3"], ["Vis", 10, 2, "=B4*C4"], ["Total", None, None, "=SUM(D2:D4)"]]
     assert _montre(tmp_path / "s.xlsx")[f"{f.title}!D2"] == 180 and len(bilan.modifies) == 1 and not bilan.ajoutes and not bilan.gardes
+
+
+def test_un_bloc_de_plus_ne_prend_pas_l_habit_du_sous_total(tmp_path):
+    """« Ajoute la cuisine » après « Sous-total escalier » : ses lignes étaient en gras sur fond vert,
+    et leur montant gardait le prix écrit en dur."""
+    w = openpyxl.Workbook()
+    f = w.active
+    for x in (["Pièce", "Travaux", "Quantité", "Prix", "Montant"], ["Salon", "Murs", 42, 9.5, "=C2*D2"], [None, "Plafond", 24, 16, "=C3*D3"], [None, "Sous-total salon", None, None, "=SUM(E2:E3)"],
+              [], [None, None, None, "Total HT", "=E4"]):
+        f.append(x)
+    for c in range(1, 6):
+        f.cell(4, c).font, f.cell(4, c).fill = Font(bold=True), PatternFill("solid", fgColor="E8EFEA")
+    w.save(tmp_path / "devis.xlsx")
+    texte = ("| Pièce | Travaux | Quantité | Prix | Montant |\n| --- | --- | --- | --- | --- |\n| Salon | Murs | 42 | 9,5 | 399 |\n| | Plafond | 24 | 16 | 384 |\n| | Sous-total salon | | | 783 |\n"
+             "| Cuisine | Murs | 18 | 9,5 | =C5*9.5 |\n| | Plafond | 10 | 16 | 160 |\n| | Sous-total cuisine | | | =SUM(E5:E6) |\n| | | | | |\n| | | | Total HT | =E4+E7 |")
+    bilan = retoucher_classeur(tmp_path / "devis.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Ajoute la cuisine : murs 18 m² à 9,50 € et plafond 10 m² à 16 €"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert [f[f"E{r}"].value for r in range(5, 8)] == ["=C5*D5", "=C6*D6", "=SUM(E5:E6)"] and len(bilan.ajoutes) == 3
+    assert [bool(f[f"B{r}"].font.b) for r in range(2, 8)] == [False, False, True, False, False, True]
+    assert [f[f"B{r}"].fill.fill_type for r in range(4, 8)] == ["solid", None, None, "solid"]
+    assert _montre(tmp_path / "s.xlsx")[f"{f.title}!E9"] == 783 + 331

@@ -74,7 +74,7 @@ class Bilan:
 # --- Comparer deux textes -----------------------------------------------------
 
 _ESPACES_RE = re.compile(r"[\s\u00a0\u202f\u2009]+")
-_POINTILLES_RE = re.compile(r"([_.…·])(?:\s*\1){2,}")
+_POINTILLES_RE = re.compile(r"([_.…·])(?:\s*\1){2,}|([-–—=*~])(?:\s*\2){3,}")
 PUCE_RE = re.compile(r"^\s*(?:[•◦▪‣●○–*+-])\s+")
 _EQUIVALENTS = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "\u2011": "-", "\u00ad": None})
 
@@ -92,7 +92,7 @@ def cle(texte: str) -> str:
     """Deux passages de même clé sont le même : espaces, apostrophes, guillemets
     et longueur des pointillés ne comptent pas ; la casse compte."""
     texte = sans_marques(texte).translate(_EQUIVALENTS)
-    texte = _POINTILLES_RE.sub(r"\1\1\1", PUCE_RE.sub("", texte))
+    texte = PUCE_RE.sub("", _POINTILLES_RE.sub(lambda m: 3 * str(m[1] or m[2]), texte))  # « - - - - », à découper.
     texte = re.sub(r"\s+(?=[,.;:!?%€»)])|(?<=«)\s+", "", _ESPACES_RE.sub(" ", texte))
     return texte.strip()
 

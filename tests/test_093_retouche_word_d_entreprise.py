@@ -377,3 +377,14 @@ def test_une_carte_recrite_sur_le_meme_plan_se_retouche(tmp_path):
     p = Document(str(tmp_path / "s.docx")).paragraphs
     assert [x.text for x in p if x.style.name == "Quote"] == [x for x in texte.split("\n\n") if "€" in x]
     assert p[0].style.name == "Title" and len(p) == 11 and len(bilan.modifies) == 7 and not bilan.ajoutes
+
+
+def test_un_trait_a_decouper_garde_sa_longueur(tmp_path):
+    d = Document()
+    for x in ("Bulletin d’inscription, saison 2026-2027", "- " * 34 + "-", "Coupon à garder, signature : ..............................", "Rentrée le mercredi 9 septembre 2026, au dojo du stade."):
+        d.add_paragraph(x)
+    d.save(tmp_path / "bulletin.docx")
+    texte = "Bulletin d’inscription, saison 2027-2028\n\n" + "- " * 60 + "-\n\nCoupon à garder, signature : ..............\n\nRentrée le mercredi 9 septembre 2026, au dojo du stade."
+    bilan = retoucher_word(tmp_path / "bulletin.docx", texte, tmp_path / "s.docx", permis=permis("Passe à la saison 2027-2028"))
+    lus = [p.text for p in Document(str(tmp_path / "s.docx")).paragraphs]
+    assert lus[1] == "- " * 34 + "-" and lus[2].endswith("signature : ..............................") and len(bilan.modifies) == 1
