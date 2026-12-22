@@ -10,6 +10,16 @@ from pathlib import Path
 from typing import Any
 
 from app.services.retouche.cartes import ajouter, deplier, deplier_les_paires, rangees
+from app.services.retouche.cartes_composees import (
+    Grille,
+    ajouter_une_carte,
+    cartes_neuves,
+    decouper,
+    garder_les_mots_entiers,
+    grille,
+    repartir,
+    retirer_une_carte,
+)
 from app.services.retouche.classeur import lire_un_nombre
 from app.services.retouche.commun import (
     PART_RETROUVEE,
@@ -341,7 +351,13 @@ class _Copie:
     def _cartes(self, diapo: Any, proposee: _Proposee) -> None:
         """« Ajoute une formule Solo » : une carte de plus, à l'image de ses voisines."""
         arbre = diapo.shapes._spTree
+        composee = grille(arbre)
+        if composee is not None:
+            self._cartes_composees(arbre, composee, proposee)
+        deja = {id(f) for r in composee.rangees for f in r} if composee is not None else set()
         for rangee in rangees(arbre, lambda f: [x.texte for x in _lignes_de(f)]):
+            if any(id(f) in deja for f in rangee.formes):
+                continue  # Un nom ou un prix d'une carte à plusieurs cadres n'est pas une carte à lui seul.
             proposee.corps = deplier(proposee.corps, rangee)
             lues = [cle(x.texte) for x in _lignes(arbre)]
             textes = [cle(b.texte) for b in proposee.lignes()]
@@ -373,6 +389,43 @@ class _Copie:
                 lues = [cle(x.texte) for x in _lignes(arbre)]
                 connues = set(lues)
                 j = fin + 1 if avant is None else j + hauteur
+
+    def _cartes_composees(self, arbre: Any, cartes: Grille, proposee: _Proposee) -> None:
+        """Un fond, un nom, un prix : les cadres d'une carte s'ajoutent et s'enlèvent ensemble."""
+        lues = [x for x in _lignes(arbre) if not x.mobilier]
+        nouvelles = proposee.lignes()
+        couples = dict(_couples(lues, nouvelles))
+        portees = [(x.texte, cartes.carte_de(x.element)) for x in lues]
+        modeles = {c: [t for t, porte in portees if porte == c] for c in range(cartes.nombre)}
+        parties = [c for c, textes in modeles.items() if textes and all(self.permis.retire(t) for t in textes[:1])
+                   and not any(r in couples for r, (_, porte) in enumerate(portees) if porte == c)]
+        neuves = cartes_neuves(portees, couples, [b.texte for b in nouvelles], cartes.nombre, cartes.par_rangee(arbre))
+        taille = (self.presentation.slide_width or 0, self.presentation.slide_height or 0)
+        for apres, suite in sorted(neuves, key=lambda x: -x[0]):
+            modele = modeles[max(apres, 0)]
+            if len(suite) < min(2, len(modele)) or (len(suite) == 1 and len(modele) > 1):
+                continue
+            for lignes in reversed(decouper(suite, modele)):
+                textes = repartir([sans_marques(x) for x in lignes], modele)
+                if textes is None:
+                    raise NonRetouchable("carte de forme différente", 1.0)
+                cadres = ajouter_une_carte(arbre, cartes, apres, taille)
+                siens = {id(f) for f in cadres}
+                places = [x for x in _lignes(arbre) if any(id(p) in siens for p in x.element.iterancestors())] if len(cadres) else []
+                for ligne, texte in zip(places, textes, strict=True):
+                    if texte:
+                        self._changer(ligne, Bloc("texte", texte), dite=False)
+                    else:
+                        for noeud, _ in _noeuds(ligne.element):
+                            if noeud is not None:
+                                noeud.text = ""
+                garder_les_mots_entiers(cartes)
+                self.bilan.ajoutes.append(f"« {' / '.join(x for x in textes if x)} »")
+        if not neuves:
+            for rang in reversed(parties):
+                if cartes.nombre - 1 >= 1:
+                    retirer_une_carte(cartes, rang)
+                    self.bilan.retires.append(" / ".join(modeles[rang]))
 
     # -- dans une diapositive retrouvée
 
