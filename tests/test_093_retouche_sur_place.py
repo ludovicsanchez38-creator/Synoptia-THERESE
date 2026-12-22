@@ -257,6 +257,34 @@ def test_des_colonnes_de_marge(stock, tmp_path):
     assert f.parent["Résumé"]["B1"].value == "=Stock!G7"
 
 
+MARGES = "| Modèle | Quantité | Prix d'achat HT | Prix de vente TTC | Valeur | Marge (€) |\n| --- | --- | --- | --- | --- | --- |\n"
+
+
+def _avec_marge(ecart: int, total: str) -> str:
+    return MARGES + "\n".join(
+        f"| {n} | {q} | {a} | {v} | =B{r + ecart}*C{r + ecart} | =(D{r + ecart}/1.2-C{r + ecart})*B{r + ecart} |"
+        for r, (n, q, a, v) in enumerate((("Ville", 4, 310, 549), ("VTT", 4, 620, 1090), ("Gravel", 2, 980, 1690)), 2)) + f"\n{total}"
+
+
+@pytest.mark.parametrize("ecart", [0, 1, 2])
+def test_un_modele_qui_se_trompe_de_ligne_ne_fausse_rien(stock, tmp_path, ecart):
+    """Mistral Large comptait un titre absent : la marge de chaque vélo lisait la ligne d'en dessous."""
+    total = f"| Total | =SUM(B{2 + ecart}:B{4 + ecart}) | | | =SUM(E{2 + ecart}:E{4 + ecart}) | =SUM(F{2 + ecart}:F{4 + ecart}) |"
+    retoucher_classeur(stock, _avec_marge(ecart, total), tmp_path / "s.xlsx")
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx")["Stock"]
+    assert [f[f"F{r}"].value for r in (4, 5, 6, 7)] == [
+        "=(D4/1.2-C4)*B4", "=(D5/1.2-C5)*B5", "=(D6/1.2-C6)*B6", "=SUM(F4:F6)"]
+    assert f["B4"].value == 4
+
+
+def test_des_formules_incoherentes_ne_s_ecrivent_pas(stock, tmp_path):
+    texte = _avec_marge(0, "| Total | =SUM(B2:B4) | | | =SUM(E2:E4) | =SUM(F2:F4) |")
+    with pytest.raises(NonRetouchable, match="autre ligne"):
+        retoucher_classeur(stock, texte.replace("(D3/1.2-C3)*B3", "(D2/1.2-C2)*B4"), tmp_path / "s.xlsx")
+    with pytest.raises(NonRetouchable, match="elle-même"):
+        retoucher_classeur(stock, texte.replace("=SUM(F2:F4)", "=SUM(F2:F5)"), tmp_path / "s.xlsx")
+
+
 def test_une_feuille_recopiee_avec_son_titre(stock, tmp_path):
     texte = ("| Stock, décembre | | | | |\n| --- | --- | --- | --- | --- |\n| | | | | |\n"
              "| Modèle | Quantité | Prix d’achat HT | Prix de vente TTC | Valeur |\n| Ville | 6 | 310,00 € | 549 | =B4*C4 |\n"
@@ -264,6 +292,27 @@ def test_une_feuille_recopiee_avec_son_titre(stock, tmp_path):
     bilan = retoucher_classeur(stock, texte, tmp_path / "s.xlsx")
     assert openpyxl.load_workbook(tmp_path / "s.xlsx")["Stock"]["B5"].value == 5
     assert bilan.modifies == [("VTT : 4", "5")]
+
+
+def test_relire_un_classeur_ne_change_rien(tmp_path):
+    """Dates, téléphones, première case vide, notes et second tableau : le texte lu, recopié tel quel, ne modifie rien."""
+    from app.services.file_parser import extract_text
+
+    w = openpyxl.Workbook()
+    f = w.active
+    for rangee in (["Société", "Téléphone", "Depuis", "Montant"], ["Ferrier", "04 90 11 22 33", datetime(2026, 1, 5), 1240.5],
+                   [None, "06 11 22 33 44", datetime(2026, 12, 21), 85], [], ["Note", None, None, None], [],
+                   ["Taux", "Part"], ["TVA", 0.2], ["Remise", 0.055]):
+        f.append(rangee)
+    f["B8"].number_format = f["B9"].number_format = "0.0%"
+    source = tmp_path / "suivi.xlsx"
+    w.save(source)
+    texte = extract_text(source)
+    bilan = retoucher_classeur(source, texte, tmp_path / "s.xlsx")
+    assert not bilan.change() and bilan.gardes == []
+    bilan = retoucher_classeur(source, texte.replace("85", "95").replace("Remise", "Rabais"), tmp_path / "s.xlsx")
+    assert [apres for _, apres in bilan.modifies] == ["95", "Rabais"]
+    assert openpyxl.load_workbook(tmp_path / "s.xlsx").active["D3"].value == 95
 
 
 def test_une_ligne_part_seulement_si_on_le_demande(stock, tmp_path):
@@ -279,8 +328,8 @@ def test_une_ligne_part_seulement_si_on_le_demande(stock, tmp_path):
 
 
 def test_la_lecture_des_nombres_et_des_mots():
-    assert [lire_un_nombre(x) for x in ("1 240,50 €", "1,240.50", "12 %", "EC-03", "-5", "06 11 22", "3 kg")] == [
-        1240.5, 1240.5, 12, None, -5, 61122, None]
+    assert [lire_un_nombre(x) for x in ("1 240,50 €", "1,240.50", "12 %", "EC-03", "-5", "06 11 22", "3 kg", "12 34")] == [
+        1240.5, 1240.5, 12, None, -5, None, None, None]
     assert cle("**L’hôtel**  à _____ : 3 €") == cle("L'hôtel à ________: 3 €")
     assert mots_changes("de 200 € au départ", "de 300 € au départ") == [(3, 6, "300")]
     assert ressemblance("Une caution de 200 €", "Une caution de 300 €") > 0.7 > ressemblance("Assurance", "Annulation")

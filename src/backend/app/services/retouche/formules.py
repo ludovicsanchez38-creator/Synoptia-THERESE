@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from openpyxl.utils import column_index_from_string, get_column_letter
 
@@ -28,6 +29,34 @@ def nom_de_feuille(prefixe: str | None) -> str | None:
         return None
     nom = prefixe[:-1]
     return nom[1:-1].replace("''", "'") if nom.startswith("'") else nom
+
+
+@dataclass(frozen=True)
+class Adresse:
+    feuille: str | None
+    colonne: int
+    ligne: int
+    colonne_fin: int
+    ligne_fin: int
+    plage: bool
+    fixe: bool
+
+    def contient(self, colonne: int, ligne: int) -> bool:
+        return self.colonne <= colonne <= self.colonne_fin and self.ligne <= ligne <= self.ligne_fin
+
+
+def adresses(formule: str) -> list[Adresse]:
+    """Les cases et les plages que lit une formule."""
+    lues = []
+    for m in _ADRESSE_RE.finditer(formule):
+        if m["texte"]:
+            continue
+        colonne, ligne = column_index_from_string(m["col"].upper()), int(m["lig"])
+        lues.append(Adresse(
+            nom_de_feuille(m["feuille"]), colonne, ligne,
+            column_index_from_string(m["colb"].upper()) if m["colb"] else colonne, int(m["ligb"]) if m["ligb"] else ligne,
+            bool(m["colb"]), bool(m["l1"])))
+    return lues
 
 
 def transformer(formule: str, deplacer: Deplacer) -> str:

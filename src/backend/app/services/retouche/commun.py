@@ -184,7 +184,11 @@ _SEPARATEUR_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*
 _REGLE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,}|\[saut de page\])\s*$", re.IGNORECASE)
 
 
-def cellules(ligne: str) -> list[str]:
+def cellules(ligne: str, *, bordee: bool = True) -> list[str]:
+    ligne = ligne.strip("\r\n")
+    if not bordee or not ligne.lstrip().startswith("|"):
+        # Recopiée de la lecture du fichier : la dernière barre ouvre une case vide.
+        return [x.strip().replace("\\|", "|") for x in re.split(r"(?<!\\)\|", ligne)]
     ligne = ligne.strip()
     ligne = ligne.removeprefix("|")
     if ligne.endswith("|") and not ligne.endswith("\\|"):
@@ -196,17 +200,18 @@ def _tableau_recopie(lignes: list[str], rang: int) -> tuple[list[list[str]], int
     """Un tableau écrit comme le moteur l'a lu : des tabulations, ou des barres
     sans ligne de tirets, et parfois une ligne vide entre deux rangs."""
     signe = "\t" if "\t" in lignes[rang].strip() else "|"
-    nombre = lignes[rang].strip().count(signe)
+    nombre = lignes[rang].count(signe)
+    bordee = lignes[rang].lstrip().startswith("|")
     grille: list[list[str]] = []
     suivante = fin = rang
     while suivante < len(lignes):
-        ligne = lignes[suivante].strip()
+        ligne = lignes[suivante]
         suivante += 1
-        if not ligne:
+        if not ligne.strip():
             continue
         if ligne.count(signe) != nombre:
             break
-        grille.append([x.strip() for x in ligne.split("\t")] if signe == "\t" else cellules(ligne))
+        grille.append([x.strip() for x in ligne.split("\t")] if signe == "\t" else cellules(ligne, bordee=bordee))
         fin = suivante
     return grille, fin
 
