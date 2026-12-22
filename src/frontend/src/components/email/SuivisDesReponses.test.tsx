@@ -48,7 +48,8 @@ it('sans réponse, ouvre la relance à relire et n’envoie rien', async () => {
   const ouvrir = vi.fn(() => true);
   render(<SuivisDesReponses suiviDemande="s1" onOuvrirBrouillon={ouvrir} />);
   const bouton = await screen.findByRole('button', { name: 'Relire la relance' });
-  expect(screen.getByTestId('suivi-reponse')).toHaveFocus();
+  // Le focus se pose après l'affichage : sur une machine chargée, le bouton arrive avant lui.
+  await waitFor(() => expect(screen.getByTestId('suivi-reponse')).toHaveFocus());
   await act(async () => { fireEvent.click(bouton); });
   expect(ouvrir).toHaveBeenCalledWith({ id: 'relance-locale:x' });
   expect(vi.mocked(request).mock.calls.some(([route]) => String(route).includes('/messages'))).toBe(false);
