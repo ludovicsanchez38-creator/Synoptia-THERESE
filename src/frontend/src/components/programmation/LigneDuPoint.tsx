@@ -18,7 +18,7 @@ export function LigneDuPoint({ montrer }: { montrer: 'programme' | 'propose' }) 
   const [ouvert, setOuvert] = useState(false);
   const programme = point !== null || rappels.length > 0;
   // Un rappel du jour se lit ici : « 1 rappel à venir » laissait croire à une journée vide.
-  const duJour = rappels.filter((rappel) => rappel.prochaine_en_clair?.startsWith('aujourd'));
+  const duJour = rappels.filter((rappel) => rappel.prochaine_en_clair?.startsWith('aujourd')).sort((a, b) => a.heure.localeCompare(b.heure));
   const plusTard = rappels.length - duJour.length;
   if (!lu || demonstration || (!ouvert && programme !== (montrer === 'programme'))) return null;
   return (
