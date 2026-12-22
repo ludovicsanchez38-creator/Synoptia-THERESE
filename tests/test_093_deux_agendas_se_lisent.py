@@ -63,3 +63,12 @@ async def test_l_agenda_nomme_devient_celui_de_la_demande(client, db_session):
         assert destination["calendar_name"] == "Équipe du chantier" and not destination["error"]
     finally:
         workspace_tools.poser_ecran(calendar_id=None)
+
+
+async def test_un_rendez_vous_se_deplace_ou_qu_il_soit(client, db_session):
+    from app.services import changements
+
+    await _agenda(client, "Perso", ("Dentiste", "2027-03-02"))
+    await _agenda(client, "Pro", ("Assemblée de la coopérative", "2027-03-03"))
+    carte = await changements.preparer({"quoi": "rendez_vous", "geste": "modifier", "cible": "assemblée de la coopérative", "date": "2027-03-10"}, db_session, None)
+    assert "Assemblée de la coopérative" in carte["element"] and "10 mars" in carte["apres"] and "3 mars" in carte["avant"]
