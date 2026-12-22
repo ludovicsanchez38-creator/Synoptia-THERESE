@@ -320,7 +320,7 @@ def morceaux_en_gras(texte: str) -> list[tuple[str, bool]]:
 #: « Remplace 200 par 300 » ou « le prix sans la TVA » ne retirent rien : un passage que le
 #: modèle oublie alors reste dans le fichier.
 _RETRAIT_RE = re.compile(
-    r"\b(?:enl[eè]v|supprim|retir(?:e|es|ez|er|ons)\b|efface|ôte|vire[rz]?\b|garde\w*\s+(?:que|seulement|uniquement)|raccourci|"
+    r"\b(?:version|copie|exemplaire)\b[^.;\n]{0,60}\b(?:uniquement|seulement)\b|\b(?:enl[eè]v|supprim|retir(?:e|es|ez|er|ons)\b|efface|ôte|vire[rz]?\b|garde\w*\s+(?:que|seulement|uniquement)|raccourci|"
     r"(?:vide[rz]?|sors|sortez|sortir|raye[rz]?|barre[rz]?|élimine[rz]?)\s+(?:le|la|les|ce|cette|ces|tou\w+)\b|n['’]y a plus|plus besoin d|"
     r"all[eè]g|condens|résum|resum|coupe[rz]?\s+(?:le|la|les|ce|cette|ces|dans|au|un peu)\b|plus\s+court|fusionn|regroup)",
     re.IGNORECASE,

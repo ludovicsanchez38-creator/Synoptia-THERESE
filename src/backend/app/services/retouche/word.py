@@ -56,6 +56,8 @@ _COMPATIBLE = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 _ENVELOPPES = tuple(qn(x) for x in (
     "w:hyperlink", "w:ins", "w:moveTo", "w:fldSimple", "w:smartTag", "w:customXml", "w:sdtContent", "w:sdt"))
 #: « [Note de bas de page] Relevé fait en décembre » : ainsi le modèle a lu la note.
+#: « Réserves : aucune. », là où le fichier en listait trois.
+_RIEN_RE = re.compile(r"^(?:aucune?s?|néant|sans objet|rien à signaler|r\.?a\.?s\.?)\b[^,;:]{0,25}$", re.IGNORECASE)
 _NOTE_RE = re.compile(r"^\s*(?:\[Notes? de (?:bas de page|fin)\]|\[\^\d+\]\s*:)\s*", re.IGNORECASE)
 _APPEL_RE = re.compile(r"(?<=\S)\[\^?\d{1,3}\]")
 
@@ -519,7 +521,7 @@ class _Copie:
         inverses = {j: i for i, j in couples}
         self._modifier(anciens, nouveaux, connus)
         self._inserer(anciens, nouveaux, inverses, titre)
-        self._retirer(anciens, connus)
+        self._retirer(anciens, connus, self._remplaces_par_rien(anciens, nouveaux, inverses))
         self._mettre_en_valeur(contenu)
         return self.bilan
 
@@ -998,12 +1000,30 @@ class _Copie:
             copie.append(rang)
         return copie
 
-    def _retirer(self, anciens: list[_Unite], connus: dict[int, int]) -> None:
+    @staticmethod
+    def _remplaces_par_rien(anciens: list[_Unite], nouveaux: list[Bloc], inverses: dict[int, int]) -> set[int]:
+        """« Aucune. » à la place des trois réserves : elles s'en vont."""
+        partis: set[int] = set()
+        pris = set(inverses.values())
+        for j, bloc in enumerate(nouveaux):
+            if bloc.genre == "tableau" or not _RIEN_RE.match(cle(bloc.texte)) or not j or j - 1 not in inverses:
+                continue
+            i = inverses[j] if j in inverses else inverses[j - 1]
+            style = None
+            while (i := i + 1) < len(anciens) and i not in pris and anciens[i].genre == "paragraphe" and not _est_titre(anciens[i].element):
+                sien = anciens[i].element.find(f"{qn('w:pPr')}/{qn('w:pStyle')}")
+                if style is not None and style != (sien.get(qn("w:val")) if sien is not None else ""):
+                    break  # La liste seulement, pas la phrase qui la suit.
+                style = sien.get(qn("w:val")) if sien is not None else ""
+                partis.add(i)
+        return partis
+
+    def _retirer(self, anciens: list[_Unite], connus: dict[int, int], remplaces: set[int]) -> None:
         absents = [(i, a) for i, a in enumerate(anciens) if i not in connus]
         for i, ancien in absents:
             freres = [k for k, a in enumerate(anciens) if a.element is ancien.element]
             seul = all(k not in connus for k in freres)
-            if seul and self.permis.retire(ancien.lecture()):
+            if seul and (i in remplaces or self.permis.retire(ancien.lecture())):
                 parent = ancien.element.getparent()
                 if parent is not None and i == freres[0]:
                     proprietes = ancien.element.find(qn("w:pPr"))

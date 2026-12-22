@@ -440,3 +440,33 @@ def test_la_premiere_ligne_oubliee_d_un_tableau_reste_a_sa_place(tmp_path):
     bilan = retoucher_word(tmp_path / "fiche.docx", texte, tmp_path / "s.docx", permis=permis("Mets la date au 4 janvier 2027"))
     lus = [[c.text for c in r.cells] for r in Document(str(tmp_path / "s.docx")).tables[0].rows]
     assert lus == [["Référence", "A-14"], ["Date", "04/01/2027"], ["Lieu", "Volx"], ["Chef", "Luc"]] and len(bilan.modifies) == 1 and bilan.gardes == ["Référence | A-14"]
+
+
+def test_aucune_reserve_remplace_la_liste_des_reserves(tmp_path):
+    """« Sans réserve » : « Aucune. » s'ajoutait au-dessus des trois anciennes."""
+    d = Document()
+    d.add_paragraph("Réception du chantier des Oliviers")
+    d.add_paragraph("Les travaux ont été visités pièce par pièce, en présence du maître d’ouvrage et de l’entreprise, qui signent tous deux ce document.")
+    d.add_heading("Réserves", 1)
+    for x in ("Porte 3 à régler", "Joint du vitrage à reprendre", "Clé de la cave manquante"):
+        d.add_paragraph(x, style="List Bullet")
+    d.add_paragraph("Le présent document vaut réception au sens du code civil.")
+    d.add_paragraph("Fait en deux exemplaires, le jour de la visite.")
+    d.save(tmp_path / "reception.docx")
+    visite = "Les travaux ont été visités pièce par pièce, en présence du maître d’ouvrage et de l’entreprise, qui signent tous deux ce document."
+    texte = f"Réception du chantier École de Volx\n\n{visite}\n\n# Réserves\n\nAucune.\n\nFait en deux exemplaires, le jour de la visite."
+    bilan = retoucher_word(tmp_path / "reception.docx", texte, tmp_path / "s.docx", permis=permis("Remplis cette fiche pour l'école de Volx, sans réserve"))
+    lus = [p.text for p in Document(str(tmp_path / "s.docx")).paragraphs]
+    assert lus == ["Réception du chantier École de Volx", visite, "Réserves", "Aucune.", "Le présent document vaut réception au sens du code civil.", "Fait en deux exemplaires, le jour de la visite."]
+    assert len(bilan.retires) == 3 and bilan.gardes == ["Le présent document vaut réception au sens du code civil."]
+
+
+def test_une_version_pour_un_seul_cours_retire_les_autres(tmp_path):
+    d = Document()
+    d.add_paragraph("Bulletin d’inscription, à rendre avant la fin du mois")
+    _tableau(d, [("Cours", "Jour", "Prix"), ("Éveil", "Mercredi", "120 €"), ("Adultes", "Mardi", "210 €"), ("Taïso", "Lundi", "130 €")])
+    d.save(tmp_path / "bulletin.docx")
+    texte = "Bulletin d’inscription, à rendre avant la fin du mois\n\n| Cours | Jour | Prix |\n| --- | --- | --- |\n| Taïso | Lundi | 130 € |"
+    for demande, lignes in (("Fais-en une version pour le cours de taïso uniquement", 2), ("Change le prix pour les adultes uniquement", 4)):
+        retoucher_word(tmp_path / "bulletin.docx", texte, tmp_path / "s.docx", permis=permis(demande))
+        assert len(Document(str(tmp_path / "s.docx")).tables[0].rows) == lignes

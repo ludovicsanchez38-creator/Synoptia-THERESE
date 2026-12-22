@@ -23,6 +23,7 @@ from app.services.retouche.commun import (
     blocs,
     cle,
     morceaux_en_gras,
+    mots,
     ressemblance,
     sans_marques,
 )
@@ -195,6 +196,7 @@ class _Copie:
         for i, j in paires.items():
             self._graphiques(graphiques[i], proposees[j])
             self._colonnes(diapos[i], proposees[j])
+            self._sans_titre_invente(diapos[i], lues[i], proposees[j])
             self._cartes(diapos[i], proposees[j])
             lues[i] = list(_lignes(diapos[i].shapes._spTree))
             self._reporter_dans(lues[i], proposees[j])
@@ -310,6 +312,15 @@ class _Copie:
                 for colonne in largeurs:
                     colonne.set("w", str(int(colonne.get("w") or 0) * total // max(1, actuelles)))
                 break
+
+    def _sans_titre_invente(self, diapo: Any, lues: list[_Ligne], proposee: _Proposee) -> None:
+        """Trois grands chiffres, sans titre : le modèle en écrit un pour nommer la diapositive, « ## Chiffres clés »."""
+        titre = cle(proposee.titre)
+        if not titre or diapo.shapes.title is not None or len(proposee.lignes()) <= len(lues) or mots(titre) & self.permis.mots:
+            return
+        if max((ressemblance(cle(x.texte), titre) for x in lues), default=0.0) < 0.6 and not any(
+                titre.startswith(cle(x.texte) + " ") for x in lues):
+            proposee.titre = ""
 
     def _cartes(self, diapo: Any, proposee: _Proposee) -> None:
         """« Ajoute une formule Solo » : une carte de plus, à l'image de ses voisines."""

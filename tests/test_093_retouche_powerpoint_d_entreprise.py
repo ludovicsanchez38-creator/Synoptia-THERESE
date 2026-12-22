@@ -293,3 +293,19 @@ def test_une_personne_de_plus_dans_l_organigramme_fait_refaire_le_dessin(organig
     bilan = retoucher_presentation(organigramme, texte, tmp_path / "s.pptx", permis=permis("Ajoute Zoé au bureau"))
     pieces = _schema(tmp_path / "s.pptx")
     assert bilan.ajoutes == ["Zoé, bureau"] and list(pieces) == ["data1.xml"] and "dataModelExt" not in pieces["data1.xml"] and "Zoé, bureau" in extract_text(tmp_path / "s.pptx")
+
+
+@pytest.mark.parametrize("demande", ["Passe les portes posées à 45", "Ajoute une étape à la frise"])
+def test_un_titre_invente_ne_s_imprime_pas_sur_une_diapositive_sans_titre(tmp_path, demande):
+    """« ## Chiffres clés » au-dessus de trois grands chiffres : le titre s'imprimait par-dessus le premier."""
+    p = Presentation()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for rang, (haut, bas) in enumerate((("42", "portes posées"), ("98 %", "de clients satisfaits"), ("15 ans", "d’expérience"))):
+        for k, texte in enumerate((haut, bas)):
+            s.shapes.add_textbox(Inches(1 + 3 * rang), Inches(2 + k), Inches(2.5), Inches(1)).text_frame.text = texte
+    p.save(tmp_path / "chiffres.pptx")
+    voulu = "45" if "45" in demande else "42"
+    texte = f"## Chiffres clés\n{voulu}\nportes posées\n98 %\nde clients satisfaits\n15 ans\nd’expérience"
+    bilan = retoucher_presentation(tmp_path / "chiffres.pptx", texte, tmp_path / "s.pptx", permis=permis(demande))
+    lus = [f.text_frame.text for f in Presentation(str(tmp_path / "s.pptx")).slides[0].shapes]
+    assert lus == [voulu, "portes posées", "98 %", "de clients satisfaits", "15 ans", "d’expérience"] and not bilan.ajoutes
