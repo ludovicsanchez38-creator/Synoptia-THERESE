@@ -1,0 +1,80 @@
+"""« Comment je branche mon agenda Google ? », « où je change mon adresse ? » (0.93).
+
+Le modèle ne connaît pas les écrans de THÉRÈSE : il proposait une recherche sur le web, ou
+devinait des menus qui n'existent pas. Quand la question porte sur l'application, il reçoit
+les emplacements exacts, relevés à l'écran. Un libellé qui change ici change aussi là-bas :
+`tests/test_093_mode_d_emploi.py` relit les libellés dans les sources de l'interface.
+"""
+
+import re
+from typing import Any
+
+_QUESTION_RE = re.compile(
+    r"\b(?:o[uù] (?:est[- ]ce|se|je|on|puis|peut|sont|est|dois|trouve|faut)|comment (?:je|on|faire|puis|est[- ]ce|se|brancher|connecter|changer|"
+    r"ajouter|modifier|r[ée]gler|activer|d[ée]sactiver|supprimer|installer|mettre|configurer|cr[ée]er|sauvegarder|exporter|passer|voir|retrouver|annuler|arr[êe]ter|importer|utiliser|dicter)|"
+    r"(?:dans )?quel(?:le)? (?:menu|[ée]cran|rubrique|r[ée]glage|bouton)|je (?:ne )?(?:trouve|vois) (?:pas|plus)|"
+    r"(?:peux|peut|est[- ]ce que (?:tu peux|je peux|on peut)) .{0,40}\b(?:brancher|connecter|r[ée]glages?|param[èe]tres?))\b", re.IGNORECASE)
+_SUJET_RE = re.compile(
+    r"\b(?:th[ée]r[èe]se|r[ée]glages?|param[èe]tres?|appli(?:cation)?|logo|adresse|siret|tva|mentions?|agenda|calendrier|google|gmail|outlook|"
+    r"icloud|orange|bo[iî]te|mails?|messagerie|e-?mails?|odoo|connecteurs?|cl[ée]|mod[èe]le|mistral|claude|chatgpt|ollama|service d.ia|d[ée]pense|"
+    r"plafond|limite|rappels?|point du (?:matin|jour|soir)|t[âa]ches?|projets?|devis|factures?|m[ée]moire|fiches?|contacts?|clients?|consignes?|"
+    r"tutoie\w*|vouvoie\w*|th[èe]me|sombre|clair|police|taille|raccourcis?|dict[ée]e|micro|voix|images?|recherche web|sauvegarde\w*|exporte\w*|"
+    r"donn[ée]es|confidentialit[ée]|mises? [àa] jour|version|bug|discord|relances?|documents?)\b", re.IGNORECASE)
+
+#: (ce que la personne cherche, l'emplacement). Les libellés entre « » sont ceux de l'écran.
+EMPLACEMENTS: tuple[tuple[str, str], ...] = (
+    ("Nom, entreprise, adresse, SIRET, forme juridique, régime de TVA (imprimés sur les devis et factures)",
+     "« Paramètres », rubrique « Profil ». Les devis et factures ne portent pas de logo : THÉRÈSE ne sait pas encore en mettre"),
+    ("Consignes permanentes (tutoiement, ton, façon de répondre)", "« Paramètres », « Profil », bouton « Consignes de Thérèse »"),
+    ("Messagerie : la brancher", "bouton « Mail » en haut à droite, ou « Paramètres », « Connecteurs », « Comptes email »"),
+    ("Agenda Google, Outlook, iCloud ou autre : le brancher",
+     "« Agenda » en haut à droite, puis « Brancher un agenda ». La page propose « Connecter Google Agenda », « Connecter Outlook » et « Calendrier CalDAV » (iCloud, Nextcloud)"),
+    ("Odoo et les autres logiciels", "« Paramètres », « Connecteurs », « Catalogue des connecteurs »"),
+    ("Service d'IA, clé, modèle, plafonds de dépense", "« Paramètres », rubrique « Service d’IA »"),
+    ("Recherche web, dictée, génération d'images", "« Paramètres », rubrique « Services »"),
+    ("Thème clair ou sombre, taille du texte, modules affichés", "« Paramètres », « Accessibilité et affichage »"),
+    ("Sauvegarde, export, effacement des données", "« Paramètres », « Sécurité et confidentialité »"),
+    ("Version, mise à jour, signaler un bug", "« Paramètres », « À propos et mise à jour »"),
+    ("Point du matin et rappels : les régler ou les annuler", "« Accueil », carte « Ta journée », bouton « Régler »"),
+    ("Mails sans réponse et relances suivies", "« Mail », bouton « En attente »"),
+    ("Projets, Tâches, Devis et factures, Documents, Mémoire, Compétences", "barre de gauche, « Rubriques »"),
+    ("Clients et prospects", "bouton « Clients » en haut à droite"),
+)
+
+
+def question_sur_l_application(message: str) -> bool:
+    return bool(_QUESTION_RE.search(message or "") and _SUJET_RE.search(message))
+
+
+def note_du_mode_d_emploi(messages: list[str]) -> str:
+    """Les emplacements, seulement quand la dernière question (en tête de liste) porte sur l'application."""
+    if not messages or not question_sur_l_application(messages[0]):
+        return ""
+    lignes = "\n".join(f"- {quoi} : {ou}." for quoi, ou in EMPLACEMENTS)
+    return ("\n\n## Où se trouve quoi dans THÉRÈSE\nSi la question porte sur l'application que l'utilisateur a devant lui, réponds avec ces "
+            "emplacements exacts, sans recherche sur le web et sans inventer un menu. Ce qui n'y figure pas : dis que tu n'en es pas sûre et "
+            f"propose « Rechercher » (la loupe en haut à droite, ou Ctrl+K), qui ouvre n'importe quel écran.\n{lignes}\n")
+
+
+_DONNEES_RE = re.compile(
+    r"\b(?:donn[ée]es|informations?|infos?|fichiers|clients?|conversations?|messages?)\b.{0,60}\b(?:restent?|partent?|vont|sont (?:envoy|stock|h[ée]berg|gard)\w*|"
+    r"sort(?:ent)?|chez (?:moi|vous|toi)|en s[ée]curit[ée]|prot[ée]g\w+|quelque part|voir|lire)\b|\bo[uù] (?:vont|sont|partent) (?:mes|les|nos) (?:donn[ée]es|infos?|informations)|"
+    r"\bc['’ ]?est (?:bien )?(?:s[ée]curis[ée]|confidentiel|s[uû]r|priv[ée])\b|\brgpd\b", re.IGNORECASE)
+
+
+def note_des_donnees(messages: list[str], config: Any) -> str:
+    """0.93 : « mes données restent chez moi ou pas ? » recevait SQLCipher, Qdrant, puis « je ne connais pas ta
+    configuration ». Le service actif est connu : la réponse le nomme d'abord, en mots simples."""
+    if not messages or not _DONNEES_RE.search(messages[0]) or config is None:
+        return ""
+    from app.services.providers.base import nom_fournisseur
+
+    modele = str(getattr(config, "model", "") or "")
+    fournisseur = getattr(config, "provider", None)
+    local = str(getattr(fournisseur, "value", fournisseur)) == "ollama" and not modele.endswith((":cloud", "-cloud"))
+    ou = (f"un modèle installé sur cet ordinateur ({modele}) : le message y est traité"
+          if local else f"{nom_fournisseur(fournisseur)} ({modele}), un service en ligne : ce message et ce que tu lis pour y répondre lui sont envoyés")
+    return ("\n\n## Où vont les données en ce moment\nSi la question porte sur les données de l'utilisateur, commence par la réponse, en trois phrases simples "
+            f"au plus : elles sont rangées sur son ordinateur ; tu réponds en ce moment avec {ou} ; « Contrôle des données », en bas de la barre "
+            "de gauche, le montre. Les noms techniques et le détail du chiffrement ne viennent que s'il les demande. N'affirme rien de plus absolu "
+            "que ce qui est écrit plus haut.\n")

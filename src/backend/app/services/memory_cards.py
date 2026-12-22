@@ -474,7 +474,9 @@ async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, s
         protegees = (await session.execute(select(MemoryCard).where(col(MemoryCard.protected) == True))).scalars().all()  # noqa: E712
         contacts_projet = {c.id: c.scope_id for c in (await session.execute(select(Contact).where(col(Contact.scope) == 'project'))).scalars().all()}
         for protegee in protegees:
-            if _recouvre(f, protegee, contacts_projet):
+            if protegee.id == f.id and source is not None and _corrigee_par_la_personne(source, protegee):
+                continue
+            if _recouvre(f, protegee, contacts_projet) and await _meme_sujet(session, f, protegee):
                 raise RefusMemoire('Cette fiche est protégée par ta correction. Tu peux la modifier dans Mémoire.',
                                    409, protegee.id if protegee.id in {c.id for c in autorisees_chat} else None)
         if not existante and f.kind == 'correction':
@@ -569,6 +571,52 @@ def _recouvre(a: MemoryCard, b: MemoryCard, contacts: dict[str, str | None] | No
     if pa and pb and pa != pb:
         return False
     return not (a.contact_id and b.contact_id and a.contact_id != b.contact_id)
+
+
+#: Mots trop courants pour dire que deux fiches parlent de la même chose.
+_MOTS_COMMUNS = frozenset(normaliser(m) for m in (
+    'préfère', 'préfères', 'préférence', 'toujours', 'jamais', 'client', 'cliente', 'clients', 'monsieur', 'madame', 'mme', 'mlle',
+    'entreprise', 'société', 'changement', 'change', 'changé', 'correction', 'nouveau', 'nouvelle', 'maintenant', 'désormais', 'fait', 'être', 'avoir', 'tout', 'tous'))
+
+
+async def _meme_sujet(session: Any, a: MemoryCard, b: MemoryCard) -> bool:
+    """0.93 : après « le numéro de Mme Delorme a changé », « souviens-toi que mon tarif est de 48 € »
+    était refusé, comme toute fiche nouvelle : la protection ne regardait que les dossiers et les contacts.
+
+    Elle garde ce qu'elle protégeait, une seconde fiche qui contredit la correction : même fiche, ou un
+    mot en commun hors des noms de personnes. Le contenu reste tenu aux mots de la personne."""
+    from app.services.user_profile import get_user_profile
+
+    if a.id == b.id:
+        return True
+    # Le sujet d'une fiche sur soi est souvent son propre nom : il ne rapproche rien.
+    profil = await get_user_profile(session)
+    noms = mots(f"{getattr(profil, 'name', '') or ''} {getattr(profil, 'company', '') or ''}") if profil else set()
+    for identifiant in {a.contact_id, b.contact_id} - {None}:
+        if (contact := await session.get(Contact, identifiant)) is not None:
+            noms |= mots(' '.join(p for p in (contact.first_name, contact.last_name, contact.company) if p))
+    noms |= mots(a.subject) if a.contact_id else set()
+    noms |= mots(b.subject) if b.contact_id else set()
+
+    def sens(fiche: MemoryCard) -> set[str]:
+        return mots(f'{fiche.subject} {fiche.title} {fiche.content}') - _MOTS_COMMUNS - noms
+
+    return bool(sens(a) & sens(b))
+
+
+_CORRECTION_DITE_RE = re.compile(
+    r"\b(?:corrig|remplac|rectifi|en fait|finalement|plutot|desormais|maintenant|dorenavant|a change|change|n'est plus|ne sont plus|"
+    r"retiens|souviens|memorise|note que|erreur|trompe)")
+
+
+def _corrigee_par_la_personne(source: Message, fiche: MemoryCard) -> bool:
+    """« Finalement c'est 55 € » : la personne corrige elle-même la fiche déjà corrigée. Son message
+    suit la correction et la dit ; une phrase plus ancienne ou une demande en passant n'y touche pas."""
+    dit, corrigee = source.created_at, fiche.updated_at
+    if dit is None or corrigee is None:
+        return False
+    dit, corrigee = (i if i.tzinfo else i.replace(tzinfo=UTC) for i in (dit, corrigee))
+    return bool(dit > corrigee and _CORRECTION_DITE_RE.search(normaliser(source.content).replace('’', "'")))
 
 
 async def rendre_la_main(card_id: str, version: int) -> dict[str, Any]:

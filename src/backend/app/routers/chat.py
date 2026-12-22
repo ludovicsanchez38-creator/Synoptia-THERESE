@@ -175,6 +175,7 @@ from app.services.tool_confirmations import (
     canoniser_pour_connecteur,
     carte_retiree,
     cartes_du_fil,
+    cartes_soeurs,
     empreinte_action,
     en_attente_du_fil,
     en_attente_sauf_fichiers_a_refaire,
@@ -4377,6 +4378,10 @@ async def _do_stream_response(
         from app.services.tool_capabilities import note_des_connecteurs_en_panne
         context.system_prompt = (context.system_prompt or "") + note_des_connecteurs_en_panne(
             mcp_service, _messages_de_la_personne(context, 1))
+    from app.services.mode_d_emploi import note_des_donnees, note_du_mode_d_emploi
+    derniere = _messages_de_la_personne(context, 1)
+    context.system_prompt = (context.system_prompt or "") + note_du_mode_d_emploi(derniere) + note_des_donnees(
+        derniere, getattr(llm_service, "config", None))
     if "generate_document" in noms_offerts and dossier is None:
         # 0.93 : les données déjà reçues restent utilisables au message suivant.
         context.system_prompt = (context.system_prompt or "") + note_des_depots(conversation_id)
@@ -5018,7 +5023,8 @@ async def _do_stream_response(
             yield f"data: {json.dumps(fallback_chunk.model_dump())}\n\n"
 
     if (any(nom == "upsert_memory_card" and not erreur for nom, _, erreur in tool_outcomes)
-            and CONDITIONS_RELECTURE_FICHE not in full_content):
+            # Le modèle reprend souvent la première phrase : la redire entière faisait doublon.
+            and not re.search(r"est relue\b[^\n]{0,160}« Utiliser les fiches mémoire »", full_content)):
         notice_fiche = separateur_de_reprise(full_content, CONDITIONS_RELECTURE_FICHE) + CONDITIONS_RELECTURE_FICHE
         full_content += notice_fiche
         chunk = StreamChunk(type="text", content=notice_fiche, conversation_id=conversation_id)
@@ -5575,6 +5581,29 @@ def _taches_du_second_tour(appels: list[ToolCall], conversation_id: str) -> tupl
     return a_presenter, rattachee
 
 
+#: 0.93 : écritures qui peuvent suivre une première carte, et lectures qui les préparent.
+_ACTIONS_QUI_S_ENCHAINENT = frozenset({
+    "create_calendar_event", "create_contact", "create_invoice", "create_project", "create_task", "programmer", "send_email"})
+_LECTURES_D_UNE_SUITE = frozenset({
+    "invoice_totals", "list_calendar_events", "list_tasks", "read_contact", "read_emails", "search_emails", "search_invoices"})
+
+
+def _suites_apres_une_carte(
+    appels: list[ToolCall], posees: set[str], offerts: set[str], sans: set[str],
+) -> list[ToolCall]:
+    """0.93 : « Réponds à Lucas et note dans mes tâches de préparer la convention ».
+
+    La tâche se préparait pendant que le modèle cherchait le mail ; la réponse, prête au
+    tour suivant, disparaissait sans un mot. Une AUTRE action a maintenant sa carte. Chaque
+    outil déjà en carte est retiré : un modèle qui se répète (BUG-121) s'arrête toujours là."""
+    # Une recherche web rend la main au modèle après l'accord : il attend. Le résultat d'un
+    # connecteur (« __ ») va à l'écran, jamais au modèle : l'attendre arrêtait la demande en chemin.
+    if not posees or not {n for n in posees if "__" not in n} <= _ACTIONS_QUI_S_ENCHAINENT:
+        return []
+    permis = (_ACTIONS_QUI_S_ENCHAINENT | _LECTURES_D_UNE_SUITE) & offerts - posees - sans - {"create_task"}
+    return [a for a in appels if a.name in permis and not getattr(a, "arguments_invalides", False)]
+
+
 def _echeance_avant_emission(arguments: dict[str, Any]) -> str | None:
     """Le refus à rendre au modèle si l'échéance d'un brouillon précède son émission."""
     from datetime import datetime, timedelta
@@ -5869,6 +5898,30 @@ def _document_joint_dans_le_fil(context: Any) -> bool:
         return False
     return any(getattr(m, "role", None) == "user" and getattr(m, "contient_documents", None) is True
                for m in getattr(context, "messages", None) or [])
+
+
+#: 0.93 : où regarder ensuite quand la première recherche ne rend rien.
+_RECHERCHES_VOISINES = {
+    "search_invoices": ("search_emails",), "search_emails": ("search_invoices", "search_files"), "search_files": ("search_emails",),
+}
+
+
+def _chercher_ailleurs(tool_calls: list[ToolCall], tool_results: list[ToolResult], offerts: set[str]) -> set[str]:
+    """0.93 : « retrouve le montant que j'avais proposé à M. Rossi » s'arrêtait sur « aucun devis ».
+
+    Le prix était dans le mail envoyé. La première recherche vide renvoie une fois vers les autres
+    endroits offerts à ce tour, sans elle-même. Rend les outils à retirer, vide si rien d'autre n'est offert."""
+    noms = {tc.id: tc.name for tc in tool_calls}
+    vides = {noms.get(tr.tool_call_id, "") for tr in tool_results
+             if not tr.is_error and isinstance(tr.result, str) and _message_recherche_vide(noms.get(tr.tool_call_id, ""), tr.result) is not None}
+    ailleurs = sorted({voisin for nom in vides for voisin in _RECHERCHES_VOISINES.get(nom, ()) if voisin in offerts} - set(noms.values()))
+    if not ailleurs:
+        return set()
+    for tr in tool_results:
+        if noms.get(tr.tool_call_id, "") in vides and isinstance(tr.result, str):
+            tr.result += (f"\nCe n'est pas forcément absent : cherche maintenant avec {' ou '.join(ailleurs)}, puis réponds. Si rien ne vient, dis en une "
+                          "phrase où tu as regardé. N'invente ni montant, ni date, ni contenu.")
+    return vides
 
 
 def _prevenir_recherche_vide_avec_document(
@@ -6510,6 +6563,12 @@ async def _executer_outils_et_continuer(
                 schema_outil = next((t.get("function", {}).get("parameters") for t in tools or []
                                      if t.get("function", {}).get("name") == tc.name), None)
                 arguments_publics = canoniser_pour_connecteur(tc.name, dict(tc.arguments), schema_outil)
+                if mcp_odoo.est_outil_odoo(get_mcp_service(), tc.name) and (
+                        inventaire := mcp_odoo.au_lieu_de_l_inventaire(tc.name.split("__", 1)[1], arguments_publics, next(
+                            (m.content for m in reversed(context.messages) if m.role == "user" and isinstance(m.content, str)), ""))):
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=inventaire, is_error=True))
+                    exec_records.append((tc.name, inventaire, True))
+                    continue
             racine_page: ProjectSyncRoot | None = None
             if arguments_publics is not None and page_projet and tc.name == page_projet[0]:
                 chemin = arguments_publics.get("path")
@@ -6562,7 +6621,8 @@ async def _executer_outils_et_continuer(
                     (m.content for m in reversed(context.messages) if m.role == "user" and isinstance(m.content, str)), "")
                 fiche = projet_du_contact.fiche_du_projet(pending_arguments, [
                     ranger_civilite(a.arguments, derniere_demande) for a in allowed_calls
-                    if a.name == "create_contact" and not getattr(a, "arguments_invalides", False)])
+                    if a.name == "create_contact" and not getattr(a, "arguments_invalides", False)] or [
+                    carte for _, outil, carte in cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == "create_contact"])
                 consigne_suite = projet_du_contact.preparer_la_carte(
                     pending_arguments, fiche, await _contact_deja_present(session, fiche, conversation_id) if fiche else None)
             if tc.name == "create_task":
@@ -6670,8 +6730,11 @@ async def _executer_outils_et_continuer(
                     "Présente seulement la tâche à confirmer et le contact si sa fiche est indiquée."
                 )
             if tc.name == "send_email" and session is not None:
+                from app.services.email_response_generator import texte_de_courriel
                 from app.services.workspace_tools import reprendre_l_objet
 
+                if not pending_arguments.get("is_html") and isinstance(pending_arguments.get("body"), str):
+                    pending_arguments["body"] = texte_de_courriel(pending_arguments["body"])
                 pending_arguments.update(await reprendre_l_objet(
                     pending_arguments, next((m.content for m in reversed(context.messages) if m.role == "user"), ""), session))
             if tc.name == "generate_document":
@@ -7307,6 +7370,10 @@ async def _executer_outils_et_continuer(
         relance_creation = True
         outils_avant_relance = len(tool_outcomes)
         sans_resultat = False
+    elif sans_resultat and recherches_vides and not limites and not recherche_vide_deja_vue and (
+            vides := _chercher_ailleurs(tool_calls, tool_results, {n for n in noms_offerts if n})):
+        tools = [o for o in tools if _nom_d_outil(o) not in vides]
+        sans_resultat = False
     if sans_resultat:
         # Un inventaire sans mot-clé ne porte que sur les fichiers déjà
         # indexés. Le dossier rattaché peut encore contenir toutes les notes.
@@ -7527,13 +7594,21 @@ async def _executer_outils_et_continuer(
             tache_a_presenter = False
             # 0.93 : seule exception, la tâche demandée qui n'arrive qu'ici ; elle
             # a sa carte, une seule fois, et le tour n'offre plus que cet outil.
-            if (new_tool_calls and fin_outils and sensitive_pending and not apres_une_carte
-                    and "create_task" in noms_offerts and not annulation_observee()):
-                new_tool_calls, rattachee = _taches_du_second_tour(new_tool_calls, conversation_id)
-                if rattachee and _PHRASE_TACHE_APRES_CONTACT not in phrases_moteur:
-                    phrases_moteur.append(_PHRASE_TACHE_APRES_CONTACT)
+            # Une autre action, jamais encore en carte, a la sienne aussi (`_suites_apres_une_carte`).
+            if new_tool_calls and fin_outils and sensitive_pending and not annulation_observee():
+                posees = {nom for nom, resultat, _ in exec_records if _ATTENTE_CONFIRMATION in resultat}
+                suites_a_presenter = _suites_apres_une_carte(
+                    new_tool_calls, posees, {n for n in noms_offerts if n}, {"create_invoice"} if devis_lie is not None else set())
+                taches: list[ToolCall] = []
+                if not apres_une_carte and "create_task" in noms_offerts:
+                    taches, rattachee = _taches_du_second_tour(new_tool_calls, conversation_id)
+                    if rattachee and _PHRASE_TACHE_APRES_CONTACT not in phrases_moteur:
+                        phrases_moteur.append(_PHRASE_TACHE_APRES_CONTACT)
+                new_tool_calls = [*suites_a_presenter, *taches]
                 tache_a_presenter = bool(new_tool_calls)
-                if tache_a_presenter:
+                if suites_a_presenter:
+                    tools = [o for o in tools if _nom_d_outil(o) not in posees or (taches and _nom_d_outil(o) == "create_task")]
+                elif taches:
                     tools = [o for o in tools if _nom_d_outil(o) == "create_task"]
             if (
                 new_tool_calls
@@ -8716,7 +8791,6 @@ async def _executer_les_cartes_soeurs(
     des 25 étapes ; au-delà, les cartes couvertes attendent « 25 étapes de
     plus ». Rend les identifiants des cartes prises en charge.
     """
-    from app.services.tool_confirmations import cartes_soeurs
 
     couvertes: list[str] = []
     for ident, nom, arguments in cartes_soeurs(conversation_id, tour):

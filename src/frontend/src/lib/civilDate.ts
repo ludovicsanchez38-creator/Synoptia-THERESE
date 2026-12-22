@@ -86,16 +86,28 @@ export function isPastCalendarEvent(evenement: EvenementCivil, now: Date = new D
   return Boolean(evenement.end_datetime && new Date(evenement.end_datetime).getTime() < now.getTime());
 }
 
+/** 0.93 : un salon du 12 à 9 h au 14 à 18 h, un déplacement de trois jours : à partir de
+ * vingt-quatre heures, un rendez-vous horodaté occupe ses jours comme une journée entière.
+ * Il n'apparaissait que le premier, et les suivants passaient pour libres. */
+export function dureDesJours(evenement: EvenementCivil): boolean {
+  if (evenement.all_day || !evenement.start_datetime || !evenement.end_datetime) return false;
+  return new Date(evenement.end_datetime).getTime() - new Date(evenement.start_datetime).getTime() >= 24 * 3600 * 1000;
+}
+
 /** B-379 : toutes les clés de jour qu'un événement occupe. Une journée entière
  * couvre [start_date, end_date] (fin INCLUSIVE dans l'application, cf.
  * BUG-144) ; un rendez-vous horodaté garde sa clé de début (la grille le
- * positionne par sa durée, cf. B-058). */
+ * positionne par sa durée, cf. B-058), sauf s'il dure des jours. */
 export function clesDeJoursCouverts(evenement: EvenementCivil): string[] {
   const debut = evenement.start_date || jourDuPoste(evenement.start_datetime);
   if (!debut) return [];
-  if (!evenement.all_day || !evenement.end_date || evenement.end_date <= debut) return [debut];
+  // Une fin à minuit n'occupe pas le jour qui commence : une milliseconde avant.
+  const dernier = dureDesJours(evenement)
+    ? localDateKey(new Date(new Date(evenement.end_datetime!).getTime() - 1))
+    : evenement.all_day ? evenement.end_date : null;
+  if (!dernier || dernier <= debut) return [debut];
   const cles: string[] = [];
-  const fin = parseLocalDateKey(evenement.end_date);
+  const fin = parseLocalDateKey(dernier);
   for (let jour = parseLocalDateKey(debut); jour <= fin && cles.length < 366; jour.setDate(jour.getDate() + 1)) {
     cles.push(localDateKey(jour));
   }

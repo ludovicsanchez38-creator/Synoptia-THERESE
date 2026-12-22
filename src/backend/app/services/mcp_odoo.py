@@ -242,11 +242,60 @@ NOTE_CHAMPS = (
 _CHAMPS_INCONNUS_RE = re.compile(r"invalid field (?P<noms>'[^']+'(?:, '[^']+')*) on ", re.IGNORECASE)
 
 
+#: Champs standard d'Odoo, donnés au modèle à la place d'une lecture de plus à confirmer.
+CHAMPS_USUELS = {
+    "account.move": (
+        "name, partner_id, move_type (out_invoice : facture client, out_refund : avoir client, in_invoice : facture "
+        "fournisseur), state (posted : émise, draft : brouillon), payment_state (not_paid, partial, paid), invoice_date, "
+        "invoice_date_due, amount_untaxed (HT), amount_total (TTC), amount_residual (reste dû)"),
+    "sale.order": (
+        "name, partner_id, state (draft : devis à envoyer, sent : devis envoyé, sale : commande confirmée, cancel), "
+        "date_order, validity_date, amount_untaxed (HT), amount_total (TTC)"),
+    "res.partner": "name, email, phone, street, zip, city, is_company, customer_rank (client si > 0), supplier_rank",
+    "product.product": "name, default_code, list_price, qty_available (stock)",
+    "crm.lead": "name, partner_id, stage_id, expected_revenue, probability, date_deadline",
+}
+MODELES_USUELS = (
+    "account.move (factures et avoirs), sale.order (devis et commandes), res.partner (contacts, clients, fournisseurs), "
+    "product.product (articles, stock), crm.lead (opportunités), purchase.order (achats), stock.picking (livraisons), "
+    "project.task (tâches), calendar.event (agenda)")
+_DEMANDE_D_INVENTAIRE_RE = re.compile(
+    r"\b(?:champs?|colonnes?|fields?|structure|mod[èe]les?|tables?|acc[èe]s|donn[ée]es|connect[ée]e?|utilisateur|compte)\b", re.IGNORECASE)
+#: Le résultat d'une lecture va à l'écran, le modèle ne le relit pas : la question tient en une lecture.
+NOTE_UNE_LECTURE = (
+    "UNE seule lecture par question : son résultat s'affiche à l'utilisateur, tu ne le reliras pas. Lis tout de suite ce qui "
+    "répond, jamais une étape préparatoire. Pour les factures ou devis d'un client, filtre account.move ou sale.order par "
+    "['partner_id', 'ilike', 'Nom'], sans chercher sa fiche d'abord. Pour un classement ou un total, aggregate_records."
+)
+
+
+def au_lieu_de_l_inventaire(outil: str, arguments: dict[str, Any], demande: str) -> str | None:
+    """0.93 : « qui me doit de l'argent d'après Odoo ? » finissait par « j'ai lu les champs, repose ta question »,
+    et « mon plus gros client ? » par la liste des modèles d'Odoo.
+
+    Ces noms sont connus : le modèle les reçoit et pose la vraie question. Rien n'est lu ici. Les
+    inventaires restent offerts à qui les demande, et pour un type de données rare."""
+    if _DEMANDE_D_INVENTAIRE_RE.search(demande or ""):
+        return None
+    nom = str(arguments.get("model") or "")
+    if outil == "get_fields" and nom in CHAMPS_USUELS:
+        connu = f"Champs usuels de {nom} : {CHAMPS_USUELS[nom]}."
+    elif outil == "list_models":
+        connu = f"Types de données usuels : {MODELES_USUELS}."
+    elif outil == "get_current_context":
+        connu = "La date et l'heure du poste te sont déjà données."
+    else:
+        return None
+    return f"Aucune carte préparée. {connu} Appelle maintenant search_records ou aggregate_records pour répondre à la question."
+
+
 def sans_les_champs_inconnus(outil: str, arguments: dict[str, Any], trace: str | None) -> dict[str, Any] | None:
     """La même lecture, sans les champs que cet Odoo n'a pas (« mobile » selon la version).
     None quand le refus vient d'autre chose, ou qu'il ne resterait aucun champ à lire."""
     if outil not in ("search_records", "get_record") or not (trouves := _CHAMPS_INCONNUS_RE.search(trace or "")):
         return None
+    # Une carte confirmée porte aussi des clés internes : le serveur refuse la lecture qui les reprend.
+    arguments = getattr(arguments, "publics", arguments)
     champs = arguments.get("fields")
     if isinstance(champs, str):
         try:
@@ -274,6 +323,9 @@ def outils_proposes(outils: list[Any], lecture_seule: bool) -> list[Any]:
     for outil in outils:
         if getattr(outil, "name", None) == "get_fields" and NOTE_CHAMPS not in (decrit := getattr(outil, "description", "") or ""):
             outil.description = f"{NOTE_CHAMPS}\n\n{decrit}".strip()
+        if getattr(outil, "name", None) in ("search_records", "aggregate_records") and NOTE_UNE_LECTURE not in (
+                decrit := getattr(outil, "description", "") or ""):
+            outil.description = f"{NOTE_UNE_LECTURE}\n\n{decrit}".strip()
     if not lecture_seule:
         return outils
     gardes = []
@@ -484,6 +536,11 @@ LIBELLES_DES_CHAMPS: dict[str, str] = {
     "list_price": "Prix de vente", "default_code": "Référence interne",
     "scheduled_date": "Date prévue", "origin": "Document d'origine", "comment": "Notes",
     "create_date": "Créé le", "write_date": "Modifié le", "id": "N° dans Odoo",
+    # 0.93 : « qty_available : 2,00 » s'affichait tel quel.
+    "qty_available": "En stock", "free_qty": "Disponible", "virtual_available": "Stock prévu", "uom_id": "Unité",
+    "standard_price": "Prix d'achat", "categ_id": "Catégorie", "product_id": "Article", "product_tmpl_id": "Article",
+    "validity_date": "Valable jusqu'au", "date_deadline": "Échéance", "type": "Type",
+    "amount_residual_signed": "Reste à payer", "amount_total_signed": "Montant total", "amount_untaxed_signed": "Montant hors taxes",
 }
 
 VALEURS_DES_ETATS: dict[str, dict[str, str]] = {
@@ -584,6 +641,12 @@ def _resume_de_fiche(fiche: dict[str, Any]) -> str:
             autres.append(texte)
         if len(autres) == 3:
             break
+    # 0.93 : « qui me doit combien, depuis quand ? » : le montant total seul trompait sur une facture en partie payée.
+    if (reste := fiche.get("amount_residual")) and isinstance(reste, (int, float)):
+        if reste != fiche.get("amount_total"):
+            autres.append(f"reste {_valeur('amount_residual', float(reste))}")
+        if echeance := _valeur("invoice_date_due", fiche.get("invoice_date_due")):
+            autres.append(f"échéance {echeance}")
     return f"- {nom}" + (f" · {' · '.join(autres)}" if autres else "")
 
 
@@ -681,7 +744,7 @@ def _presenter_un_calcul(donnees: dict[str, Any], singulier: str, pluriel: str) 
         nombre = compte(groupe)
         lignes.append(f"- {' · '.join(noms)} : " + " ; ".join([
             *([en_mots(nombre)] if nombre is not None else []), *_mesures(groupe, calculs)]))
-    par = ", ".join((LIBELLES_DES_CHAMPS.get(c.partition(":")[0]) or _inerte(c.partition(":")[0])).lower() for c in regroupement)
+    par = ", ".join((LIBELLES_DES_CHAMPS | {"move_type": "type"}).get(c.partition(":")[0], _inerte(c.partition(":")[0])).lower() for c in regroupement)
     suite = donnees.get("has_more") is True or len(groupes) > _LISTE_MAX
     return "\n".join([f"Dans Odoo, {pluriel} par {par}" + (", les premiers résultats :" if suite else " :"), *lignes])
 

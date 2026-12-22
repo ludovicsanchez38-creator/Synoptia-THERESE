@@ -542,8 +542,22 @@ async def get_today_dashboard(session: AsyncSession = Depends(get_session)):
             "tasks_total": tasks_total,
             "follow_ups_total": follow_ups_total,
             "invoices_total": invoices_total,
+            # 0.93 : un rappel à 11 h n'est pas une journée dégagée.
+            "reminders_count": await _rappels_du_jour(session),
         },
     }
+
+
+async def _rappels_du_jour(session: AsyncSession) -> int:
+    from app.services.programmations import rappels_a_venir
+
+    maintenant = datetime.now()
+    demain = datetime.combine(maintenant.date() + timedelta(days=1), datetime.min.time())
+    try:
+        return len(await rappels_a_venir(session, maintenant, jusqu_a=demain))
+    except Exception as e:  # noqa: BLE001 - l'accueil s'affiche sans ce compte
+        logger.warning(f"Erreur lecture rappels du jour: {e}")
+        return 0
 
 
 # P-135 : les étapes d'un prospect en cours, c'est-à-dire avant la livraison.

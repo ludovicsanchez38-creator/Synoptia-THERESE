@@ -99,6 +99,24 @@ async def programmations_actives(session: AsyncSession) -> list[Programmation]:
     return list(resultat.scalars().all())
 
 
+#: Dit au modèle avec la liste : il ne peut ni déplacer ni annuler un rappel posé.
+OU_LES_CHANGER = "Un rappel s'annule et le point se règle sur l'accueil, carte « Ta journée », bouton « Régler »."
+
+
+async def rappels_a_venir(
+    session: AsyncSession, maintenant: datetime | None = None, *, depuis: date | None = None, jusqu_a: datetime | None = None,
+) -> list[dict[str, str]]:
+    """Les rappels posés, du plus proche au plus lointain. Sans eux, « quels rappels j'ai ? » répondait qu'il n'y en a pas."""
+    from app.services.origines_documentaires import noter_lecture
+
+    local = maintenant or datetime.now()
+    trouves = sorted(
+        ((e, p) for p in await programmations_actives(session) if p.genre == RAPPEL and (e := prochaine_echeance(p, local)) is not None
+         and (depuis is None or e.date() >= depuis) and (jusqu_a is None or e < jusqu_a)), key=lambda x: x[0])
+    noter_lecture('programmation', [p.id for _, p in trouves])
+    return [{'quand': quand_en_clair(e, local), 'quoi': p.texte or 'Rappel'} for e, p in trouves]
+
+
 async def regler_le_point(session: AsyncSession, heure: str, jours: str, maintenant: datetime | None = None) -> Programmation:
     """Un seul point : le redemander change son heure et ses jours. L'appelant commit."""
     local = maintenant or datetime.now()

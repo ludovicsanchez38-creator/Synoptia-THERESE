@@ -57,6 +57,10 @@ class ClassificationResult:
     signals: dict  # Détail des signaux détectés
 
 
+#: Une adresse qui n'attend pas de réponse. Ce n'est pas une lettre d'information pour autant.
+EXPEDITEURS_AUTOMATIQUES = ('noreply', 'no-reply', 'donotreply', 'ne-pas-repondre', 'nepasrepondre', 'ne_pas_repondre')
+
+
 class EmailClassifierV2:
     """
     Classifieur d'emails optimisé 2026.
@@ -164,7 +168,7 @@ class EmailClassifierV2:
     NEWSLETTER_SENDERS = [
         'beehiiv.com', 'substack.com', 'mailchimp.com', 'sendgrid.net',
         'sendinblue.com', 'brevo.com', 'mailjet.com',
-        'noreply', 'no-reply', 'donotreply',
+        *EXPEDITEURS_AUTOMATIQUES,
     ]
 
     # ============================================================
@@ -183,7 +187,8 @@ class EmailClassifierV2:
     ]
 
     TIME_SENSITIVE_PATTERNS = [
-        r'\d{1,2}[/-]\d{1,2}[/-]\d{2,4}',  # dates
+        # Une vraie date : « attestation n° 26-04-88123 » passait pour une échéance, donc pour une urgence.
+        r'(?<![\d/-])(?:0?[1-9]|[12]\d|3[01])[/-](?:0?[1-9]|1[0-2])[/-](?:\d{4}|\d{2})(?![\d/-])',
         r'(demain|tomorrow)',
         r'(aujourd\'hui|today)',
         r'(cette semaine|this week)',
@@ -277,7 +282,9 @@ class EmailClassifierV2:
         newsletter_found = [kw for kw in EmailClassifierV2.NEWSLETTER_KEYWORDS if kw in full_text]
         sender_newsletter = any(s in from_email_lower for s in EmailClassifierV2.NEWSLETTER_SENDERS)
 
-        if newsletter_found or sender_newsletter:
+        # 0.93 : « Avis d'échéance » de noreply@urssaf.fr se rangeait en bas, avec les lettres d'information.
+        automate = any(s in from_email_lower for s in EXPEDITEURS_AUTOMATIQUES)
+        if newsletter_found or (sender_newsletter and not (automate and category in ("administrative", "transactional"))):
             category = "newsletter"
             score -= 30
             signals['newsletter'] = newsletter_found[:2] if newsletter_found else ['sender']
@@ -340,7 +347,7 @@ class EmailClassifierV2:
                 signals['crm_prospect'] = contact_score
 
         # Email direct (pas de no-reply)
-        if 'noreply' not in from_email_lower and 'no-reply' not in from_email_lower:
+        if not automate:
             score += 5
             signals['direct'] = True
 

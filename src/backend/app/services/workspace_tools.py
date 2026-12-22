@@ -12,7 +12,7 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from contextvars import ContextVar
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +73,8 @@ READ_EMAILS_TOOL = {
                     "description": (
                         "Recherche dans les e-mails. Utilise 'subject:moulin' pour chercher "
                         "moulin seulement dans le sujet. Autres exemples : 'from:client@example.com', "
-                        "'is:unread', 'sujet formation'."
+                        "'is:unread', 'after:2026/12/22', 'sujet formation'. "
+                        "Les mails envoyes par l'utilisateur : 'in:sent after:2026/12/22'."
                     ),
                 },
                 "unread_only": {
@@ -133,7 +134,10 @@ SEND_EMAIL_TOOL = {
             "properties": {
                 "to": {
                     "type": "string",
-                    "description": "Adresse email du destinataire",
+                    "description": (
+                        "Adresse du destinataire. Plusieurs : separees par des virgules, et chacun voit les autres. "
+                        "A des clients qui ne se connaissent pas, un envoi par personne"
+                    ),
                 },
                 "subject": {
                     "type": "string",
@@ -499,7 +503,7 @@ async def execute_workspace_tool(
         return resultat_calcul
     _dossier = await _dossier_de_la_conversation(conversation_id, session)
     if tool_name in NOMS_OUTILS_METIER:
-        return str(await executer_outil_metier(tool_name, arguments, session, _dossier))
+        return str(await executer_outil_metier(tool_name, arguments, session, _dossier, conversation_id))
     if tool_name == "read_emails":
         return await _read_emails(arguments, session)
     elif tool_name == "summarize_emails":
@@ -1582,7 +1586,7 @@ async def get_calendar_confirmation_destination(
 def _heure_du_mail(instant: datetime | None) -> str:
     """À l'heure de la personne : un mail de 1 h 33, daté en temps universel, était annoncé « à 00 h 33 »."""
     locale = heure_locale(instant)
-    return locale.strftime("%d/%m %H:%M") if locale else ""
+    return f"{_date_et_jour(locale).partition(' ')[0]} {locale.strftime('%d/%m %H:%M')}" if locale else ""
 
 
 def _nom_et_adresse(message: Any) -> str:
@@ -1611,13 +1615,113 @@ async def _reponses_deja_faites(provider: Any, messages: list[Any]) -> dict[str,
         adresse = (getattr(recu, "from_email", None) or "").strip().casefold()
         if not adresse or not getattr(recu, "date", None):
             continue
+        # Une réponse rangée dans un autre fil, sur un autre sujet, ne répond pas à ce message :
+        # « d'accord pour la salle de bain, quand commencez-vous ? » passait pour traité après
+        # un mot à la même cliente sur sa panne.
         suites = [e for e in envoyes if e.date and (
-            identifiants & set(re.findall(r"<[^<>\s]{1,900}>", f"{e.in_reply_to or ''} {e.references or ''}"))
-            or (instant(e.date) >= instant(recu.date) and adresse in (a.strip().casefold() for a in e.to_emails)))]
+            identifiants & (parents := set(re.findall(r"<[^<>\s]{1,900}>", f"{e.in_reply_to or ''} {e.references or ''}")))
+            or (instant(e.date) >= instant(recu.date) and adresse in (a.strip().casefold() for a in e.to_emails)
+                and (not parents or _meme_echange(e.subject or "", recu.subject or "") > 0)))]
         if suites:
             derniere = max(suites, key=lambda e: instant(e.date))
             faites[recu.id] = f"déjà répondu par l'utilisateur le {_heure_du_mail(derniere.date)} : « {derniere.subject or 'sans objet'} »"
     return faites
+
+
+MAILS_LUS_EN_ENTIER, CARACTERES_PAR_MAIL = 3, 6000
+ENVOIS_D_UN_RESUME = 12
+
+
+async def _textes_des_mails(provider: Any, messages: list[Any], au_plus: int = MAILS_LUS_EN_ENTIER) -> dict[str, str]:
+    """0.93 : « transfère le mail du fournisseur », « que me demande-t-il exactement ? » restaient sans issue.
+
+    La liste ne donne que les objets et un début de phrase. Quand la recherche désigne
+    un, deux ou trois messages, leur texte entier suit : ce que la personne lirait en les ouvrant."""
+    from app.services.email.imap_smtp_provider import ImapSmtpProvider
+    from app.services.gmail_service import _texte_depuis_html
+
+    textes: dict[str, str] = {}
+    if not 0 < len(messages) <= au_plus:
+        return textes
+    try:
+        async with asyncio.timeout(20):
+            vides = [m.id for m in messages if not (m.body_plain or m.body_html)]
+            lus = await provider.lire_des_messages(vides) if vides and isinstance(provider, ImapSmtpProvider) else {}
+            for message in messages:
+                lu = lus.get(message.id, message)
+                if not (lu.body_plain or lu.body_html) and message.id not in lus:
+                    lu = await provider.get_message(message.id)
+                texte = (lu.body_plain or (_texte_depuis_html(lu.body_html) if lu.body_html else "") or "").strip()
+                if texte:
+                    textes[message.id] = texte if len(texte) <= CARACTERES_PAR_MAIL else (
+                        texte[:CARACTERES_PAR_MAIL].rstrip() + "\n(la suite n'a pas été lue : le message est plus long)")
+    except Exception as exc:  # noqa: BLE001 - sans le texte, la liste reste utile
+        logger.info("Texte des mails non lu (%s)", type(exc).__name__)
+    return textes
+
+
+def _suite_du_mail(message: Any, textes: dict[str, str]) -> list[str]:
+    """Sous l'objet : le texte entier s'il a été lu, sinon le début."""
+    if texte := textes.get(message.id):
+        return ["  Texte entier :", *(f"  | {ligne}" for ligne in texte.splitlines())]
+    if debut := (message.snippet or ""):
+        return [f"  _{debut[:120]}..._" if len(debut) > 120 else f"  _{debut}_"]
+    return []
+
+
+def _rappel_du_texte(messages: list[Any]) -> list[str]:
+    return [] if len(messages) <= MAILS_LUS_EN_ENTIER else [
+        f"\nSeuls les objets sont donnés ici. Pour le texte entier d'un message : même outil, max_results de 1 à {MAILS_LUS_EN_ENTIER}, "
+        "avec l'adresse de son auteur ou son objet."]
+
+
+_ENVOYES_RE = re.compile(
+    r'(?<!\S)(?:in|is|label|folder|dossier)\s*:\s*"?(?:sent|envoy[ée]s?)"?(?!\S)|\b(?:mes\s+)?(?:e-?mails?|mails?|messages?)\s+envoy[ée]s?\b', re.IGNORECASE)
+ENVOIS_LISTES = 40
+
+
+async def _mails_envoyes(provider: Any, query: str | None) -> str | None:
+    """0.93 : « combien de mails j'ai envoyés aujourd'hui ? » tournait vingt-cinq étapes sans répondre.
+
+    Aucune lecture ne rendait la boîte d'envoi : le modèle écrivait « in:sent », cherché dans la boîte de
+    réception. None quand la demande ne vise pas les envois."""
+    from app.services.email.imap_smtp_provider import _filtres_de_recherche
+
+    if not query or not _ENVOYES_RE.search(query):
+        return None
+    conditions, reste = _filtres_de_recherche(_ENVOYES_RE.sub(" ", query).strip())
+    premier = conditions.get("date_gte") or date.today() - timedelta(days=30)
+    fin = conditions.get("date_lt")
+    mots = [m for m in re.findall(r"[\w@.-]+", re.sub(r"\b(?:from|to|de|à|subject|sujet|objet)\s*:", " ", reste.casefold())) if len(m) > 2]
+    async with asyncio.timeout(20):
+        _, envoyes, incomplet = await provider.lire_en_tetes_suivi(100, datetime.combine(premier, time.min).astimezone())
+    trouves = []
+    for envoi in envoyes:
+        jour = locale.date() if (locale := heure_locale(envoi.date)) else None
+        texte = f"{envoi.subject or ''} {' '.join(envoi.to_emails)}".casefold()
+        if jour and jour >= premier and (fin is None or jour < fin) and all(m in texte for m in mots):
+            trouves.append(envoi)
+    periode = f"depuis le {_date_et_jour(premier)}" + (f", avant le {_date_et_jour(fin)}" if fin else "")
+    if not trouves:
+        return f"Aucun mail envoyé par l'utilisateur {periode}{' pour cette recherche' if mots else ''}."
+    textes = await _textes_des_mails(provider, trouves)
+    lignes = [f"**{len(trouves)}{' ou plus' if incomplet else ''} mail(s) envoyé(s) par l'utilisateur, {periode} :**\n"]
+    for envoi in trouves[:ENVOIS_LISTES]:
+        lignes.append(f"- {_heure_du_mail(envoi.date)}, à {', '.join(envoi.to_emails)} : « {envoi.subject or 'sans objet'} »")
+        lignes += _suite_du_mail(envoi, textes) if envoi.id in textes else []
+    if len(trouves) > ENVOIS_LISTES:
+        lignes.append(f"et {len(trouves) - ENVOIS_LISTES} autres, plus anciens")
+    from app.services.prompt_security import get_prompt_security
+
+    return str(get_prompt_security().sanitize_for_context("\n".join(lignes), source="email"))
+
+
+async def _envoyes_demandes(provider: Any, query: str | None) -> str | None:
+    try:
+        return await _mails_envoyes(provider, query)
+    except Exception as exc:  # noqa: BLE001 - la cause va au journal, la phrase au modèle
+        logger.info("Boîte d'envoi non lue (%s)", type(exc).__name__)
+        return "La boîte d'envoi n'a pas pu être lue. Dis-le, sans donner de nombre ; l'utilisateur la voit dans Mail, « Envoyés »."
 
 
 async def _read_emails(args: dict, session: AsyncSession) -> str:
@@ -1632,6 +1736,8 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
     max_results = min(args.get("max_results", 10), 30)
     query = args.get("query")
     unread_only = args.get("unread_only", False)
+    if (envoyes := await _envoyes_demandes(provider, query)) is not None:
+        return envoyes
 
     try:
         messages, _ = await provider.list_messages(
@@ -1644,6 +1750,7 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
             return "Aucun email trouve."
 
         faites = await _reponses_deja_faites(provider, messages)
+        textes = await _textes_des_mails(provider, messages)
         lines = [f"**{len(messages)} email(s) trouves :**\n"]
         for msg in messages:
             read_marker = "" if msg.is_read else "🔵 "
@@ -1653,10 +1760,10 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
                 f"- {read_marker}{star_marker}**{msg.subject or '(sans sujet)'}** "
                 f"— de {_nom_et_adresse(msg)} ({date_str})" + (f" [{faites[msg.id]}]" if msg.id in faites else "")
             )
-            if msg.snippet:
-                lines.append(f"  _{msg.snippet[:120]}..._" if len(msg.snippet or "") > 120 else f"  _{msg.snippet}_")
+            lines += _suite_du_mail(msg, textes)
             if noms := [p.filename for p in msg.attachments if p.filename]:
                 lines.append(f"  Pièces jointes : {', '.join(noms)}")
+        lines += _rappel_du_texte(messages)
 
         # Finding 1 (30/08) : le snippet mail arrivait nu. summarize_emails
         # enveloppe déjà mail par mail : on n'y touche pas. Les messages
@@ -1752,6 +1859,16 @@ async def _summarize_emails(args: dict, session: AsyncSession) -> str:
             parts.append(entry)
             total_len += len(entry)
             included += 1
+        # 0.93 : « résume mes échanges avec Karim » ne disait que ce qu'il avait écrit.
+        # Trois envois sur huit ne suffisaient pas : « tu n'as pas confirmé le délai », et la confirmation était dans le quatrième.
+        envoyes = await _envoyes_correspondants(provider, query, ENVOIS_D_UN_RESUME + 1) if query else []
+        lus, reste = envoyes[:ENVOIS_D_UN_RESUME], len(envoyes) > ENVOIS_D_UN_RESUME
+        partis = await _textes_des_mails(provider, lus, ENVOIS_D_UN_RESUME)
+        for envoye in (e for e in lus if e.id in partis):
+            safe = security.sanitize_for_context(f"{envoye.subject or '(sans sujet)'}\n{partis[envoye.id][:1500]}", source="email")
+            parts.append(f"[{_heure_du_mail(envoye.date)}, envoyé par l'utilisateur à {', '.join(envoye.to_emails)}]\n{safe}")
+        if reste:
+            parts.append(f"(L'utilisateur a d'autres envois, plus anciens que ces {ENVOIS_D_UN_RESUME} : ne conclus pas qu'il n'a rien dit ou promis.)")
         digest = "\n\n".join(parts)
 
         from app.services.llm import get_llm_service
@@ -1802,13 +1919,15 @@ async def reprendre_l_objet(arguments: dict[str, Any], demande: str, session: As
     """0.93 (Plateau, passe 3) : « Réponds à Yvan » sous un objet inventé partait hors de son fil.
 
     La carte montre « Re: » et l'objet du message reçu de cette personne ; l'envoi le
-    rattache alors à son fil. Un objet dicté, ou un mail qui n'est pas une réponse, ne change pas."""
+    rattache alors à son fil. Un objet dicté, ou un mail qui n'est pas une réponse, ne change pas.
+    Dit autrement (« relance-le », « confirme à Karim »), le mail suit l'échange dont il reprend
+    l'objet, reçu ou envoyé : « Relance, devis éclairage » ouvrait une conversation neuve."""
     objet, destinataire = str(arguments.get("subject") or ""), arguments.get("to")
     if isinstance(destinataire, list):
         destinataire = destinataire[0] if len(destinataire) == 1 else None
     trouve = _DEMANDE_DE_REPONSE_RE.search(demande or "")
-    if (trouve is None or not isinstance(destinataire, str) or _PREFIXE_DE_REPONSE_RE.match(objet)
-            or re.search(r"\b(?:objet|sujet)\b", demande, re.IGNORECASE)):
+    if (not isinstance(destinataire, str) or _PREFIXES_RE.match(objet) or not objet.strip()
+            or re.search(r"\b(?:objet|sujet)\b", demande or "", re.IGNORECASE)):
         return arguments
     adresse = (re.findall(r"[\w.+-]+@[\w.-]+", destinataire) or [destinataire])[0].strip().casefold()
     try:
@@ -1816,7 +1935,7 @@ async def reprendre_l_objet(arguments: dict[str, Any], demande: str, session: As
         if erreur:
             return arguments
         async with asyncio.timeout(8):
-            recus, _, _ = await provider.lire_en_tetes_suivi(100, datetime.now(UTC) - timedelta(days=90))
+            recus, envoyes, _ = await provider.lire_en_tetes_suivi(100, datetime.now(UTC) - timedelta(days=90))
     except Exception as exc:  # noqa: BLE001 - la carte se montre avec l'objet du modèle
         logger.info("Message d'origine non lu pour l'objet (%s)", type(exc).__name__)
         return arguments
@@ -1824,12 +1943,18 @@ async def reprendre_l_objet(arguments: dict[str, Any], demande: str, session: As
     def plat(texte: str) -> str:
         return "".join(c for c in unicodedata.normalize("NFKD", texte.casefold()) if not unicodedata.combining(c))
 
+    def proche(message: Any) -> tuple[int, float]:
+        return _meme_echange(objet, message.subject), message.date.timestamp() if message.date else 0
+
     siens = [m for m in recus if (m.from_email or "").strip().casefold() == adresse and m.message_id and (m.subject or "").strip()]
-    nommee = trouve["pronom"] or any(
-        mot in re.findall(r"\w+", plat(trouve["qui"])) for m in siens for mot in re.findall(r"\w{3,}", plat(f"{m.from_name or ''} {adresse}")))
-    if not siens or not nommee:
+    nommee = trouve is not None and (trouve["pronom"] or any(
+        mot in re.findall(r"\w+", plat(trouve["qui"])) for m in siens for mot in re.findall(r"\w{3,}", plat(f"{m.from_name or ''} {adresse}"))))
+    if not nommee or not siens:
+        partis = [m for m in envoyes if adresse in (a.strip().casefold() for a in m.to_emails) and m.message_id and (m.subject or "").strip()]
+        siens = [m for m in (*siens, *partis) if proche(m)[0]]
+    if not siens:
         return arguments
-    origine = max(siens, key=lambda m: (_meme_echange(objet, m.subject), m.date.timestamp() if m.date else 0))
+    origine = max(siens, key=proche)
     return {**arguments, "subject": f"Re: {_PREFIXE_DE_REPONSE_RE.sub('', origine.subject).strip()}"}
 
 
@@ -1905,7 +2030,11 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
 
     from app.services.email.base_provider import SendEmailRequest
 
-    to_addr = args.get("to", "").strip()
+    # 0.93 : « un mail à Mme Delorme et à Paolo Rossi » était refusé après l'accord, adresse « non valide ».
+    demandes = args.get("to") or ""
+    demandes = ", ".join(map(str, demandes)) if isinstance(demandes, list) else str(demandes).strip()
+    destinataires = [a.strip() for a in re.split(r"[,;]", demandes) if a.strip()]
+    to_addr = ", ".join(destinataires)
     subject = args.get("subject", "").strip()
     body = args.get("body", "")
     cc = [addr.strip() for addr in args.get("cc", "").split(",") if addr.strip()] if args.get("cc") else []
@@ -1922,8 +2051,8 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
 
     # Validation basique du format email
     email_pattern = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-    if not email_pattern.match(to_addr):
-        return echec(f"Erreur : l'adresse '{to_addr}' ne semble pas etre un email valide.")
+    if douteuse := next((a for a in destinataires if not email_pattern.match(a)), None):
+        return echec(f"Erreur : l'adresse '{douteuse}' ne semble pas etre un email valide. Rien n'a été envoyé.")
 
     # Recuperer le provider (verifie la config, le token, etc.)
     cible = _id_compte_demande(args=args)
@@ -1935,14 +2064,14 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
 
     try:
         request = SendEmailRequest(
-            to=[to_addr],
+            to=destinataires,
             subject=subject,
             body=body,
             cc=cc,
             is_html=is_html,
             ai_provenance=args.get('_ai_provenance'),
         )
-        if (origine := await _message_auquel_repondre(provider, to_addr, subject)) is not None:
+        if (origine := await _message_auquel_repondre(provider, destinataires[0], subject)) is not None:
             request.in_reply_to, request.references, request.reply_to_message_id = origine
         depuis = datetime.now(UTC)
         # BUG-085 : timeout de 30s pour l'envoi (evite les spinners infinis)
@@ -2000,7 +2129,7 @@ async def _constater_l_envoi(
 
     phrase = ""
     try:
-        cherche = suivi_reponses.EnvoiCherche((destinataire,), objet, depuis, str(recu))
+        cherche = suivi_reponses.EnvoiCherche(tuple(a.strip() for a in destinataire.split(",")), objet, depuis, str(recu))
         async with asyncio.timeout(20):
             constat = await suivi_reponses.retrouver_envoi(provider, cherche)
             for attente in ATTENTES_DE_LA_COPIE_S:
@@ -2030,7 +2159,7 @@ async def _constater_l_envoi(
     return phrase
 
 
-async def _envoyes_correspondants(provider: Any, query: str) -> list[Any]:
+async def _envoyes_correspondants(provider: Any, query: str, au_plus: int = 5) -> list[Any]:
     """0.93 (Plateau, passe 2) : « relance la mairie » cherchait seulement dans les messages reçus.
 
     Les derniers envois dont l'objet ou le destinataire porte tous les mots cherchés."""
@@ -2045,7 +2174,7 @@ async def _envoyes_correspondants(provider: Any, query: str) -> list[Any]:
             _, envoyes, _ = await provider.lire_en_tetes_suivi(60, datetime.now(UTC) - timedelta(days=90))
         trouves = [m for m in envoyes if m.date and all(
             mot in plat(f"{m.subject or ''} {' '.join(m.to_emails)}") for mot in mots)]
-        return sorted(trouves, key=lambda m: m.date.timestamp(), reverse=True)[:5]
+        return sorted(trouves, key=lambda m: m.date.timestamp(), reverse=True)[:au_plus]
     except Exception as exc:  # noqa: BLE001 - les messages reçus restent utiles sans les envoyés
         logger.info("Messages envoyés non lus pour la recherche (%s)", type(exc).__name__)
         return []
@@ -2065,6 +2194,8 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
 
     if not query:
         return "Erreur : une requete de recherche est necessaire."
+    if (demandes := await _envoyes_demandes(provider, query)) is not None:
+        return demandes
 
     try:
         messages, _ = await provider.list_messages(
@@ -2077,6 +2208,7 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
         if not messages and not envoyes:
             return f"Aucun email trouve pour la recherche '{query}'."
 
+        textes = await _textes_des_mails(provider, messages)
         lines = [f"**{len(messages)} resultat(s) pour '{query}' :**\n"] if messages else [f"Aucun email reçu pour '{query}'.\n"]
         for msg in messages:
             date_str = _heure_du_mail(msg.date)
@@ -2084,11 +2216,14 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
                 f"- **{msg.subject or '(sans sujet)'}** "
                 f"— de {_nom_et_adresse(msg)} ({date_str})" + (f" [{faites[msg.id]}]" if msg.id in faites else "")
             )
-            if msg.snippet:
-                lines.append(f"  _{msg.snippet[:120]}_")
+            lines += _suite_du_mail(msg, textes)
+        lines += _rappel_du_texte(messages)
         if envoyes:
-            lines.append("\n**Envoyés par l'utilisateur (objets seulement, contenu non lu) :**\n")
-            lines += [f"- **{m.subject or '(sans sujet)'}** — à {', '.join(m.to_emails)} ({_heure_du_mail(m.date)})" for m in envoyes]
+            partis = await _textes_des_mails(provider, envoyes)
+            lines.append("\n**Envoyés par l'utilisateur" + (" :**\n" if len(partis) == len(envoyes) else " (objets seulement, contenu non lu) :**\n"))
+            for m in envoyes:
+                lines.append(f"- **{m.subject or '(sans sujet)'}** — à {', '.join(m.to_emails)} ({_heure_du_mail(m.date)})")
+                lines += _suite_du_mail(m, partis) if m.id in partis else []
 
         # Jumeau de `_read_emails` : le même snippet de 120 caractères, le
         # même trou. Le laisser ouvert pendant qu'on ferme read_emails
@@ -2113,6 +2248,38 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
 
 async def _list_calendar_events(
     args: dict, session: AsyncSession, project_id: str | None = None
+) -> str:
+    """L'agenda, puis les rappels posés sur la même période : « j'ai quoi demain ? » les oubliait."""
+    lu = await _agenda_de_la_periode(args, session, project_id)
+    if not isinstance(session, AsyncSession):
+        return lu
+    from app.services import programmations
+
+    try:
+        days = max(1, min(int(args.get("days", 30)), 90))
+        debut = datetime.fromisoformat(args["time_min"]).astimezone() if args.get("time_min") else datetime.now().astimezone()
+        fin = datetime.fromisoformat(args["time_max"]).astimezone() if args.get("time_max") else debut + timedelta(days=days)
+        rappels = await programmations.rappels_a_venir(session, depuis=debut.date(), jusqu_a=fin.replace(tzinfo=None))
+    except Exception as exc:  # noqa: BLE001 - l'agenda lu reste utile
+        logger.info("Rappels non lus avec l'agenda (%s)", type(exc).__name__)
+        return lu
+    if not rappels:
+        return lu
+    lignes = "\n".join(f"- {r['quand']} : {r['quoi']}" for r in rappels)
+    suite = f"\n\nRappels posés dans THÉRÈSE sur cette période, à citer aussi (hors agenda) :\n{lignes}\n{programmations.OU_LES_CHANGER}"
+    # Une chaîne simple : la phrase toute faite « aucun événement » s'afficherait seule, sans les rappels.
+    return str(lu + suite)
+
+
+def _date_et_jour(quand: date) -> str:
+    """« jeudi 24/12/2026 » : sans le jour, un modèle l'a calculé, et annoncé « vendredi 24 décembre »."""
+    from app.services.civil_time import jour_en_clair
+
+    return f"{jour_en_clair(quand).partition(' ')[0]} {quand.strftime('%d/%m/%Y')}"
+
+
+async def _agenda_de_la_periode(
+    args: dict[str, Any], session: AsyncSession, project_id: str | None = None
 ) -> str:
     """List upcoming calendar events.
 
@@ -2233,14 +2400,19 @@ async def _list_calendar_events(
             f"**{len(events)} événement(s) dans {periode} :**\n", *avertissements,
         ])
         for event in events:
+            dernier = (event.end.date() if isinstance(event.end, datetime) else event.end) if event.end else None
             if event.all_day:
-                date_str = event.start.strftime("%d/%m/%Y") if event.start else ""
+                date_str = _date_et_jour(event.start) if event.start else ""
                 time_str = "(journée)"
+                # 0.93 : des congés du 26 au 3 se relisaient comme la seule journée du 26.
+                if event.start and dernier and dernier > (event.start.date() if isinstance(event.start, datetime) else event.start):
+                    date_str, time_str = f"du {date_str} au {_date_et_jour(dernier)} inclus", "(journées entières)"
             else:
-                date_str = event.start.strftime("%d/%m/%Y") if event.start else ""
+                date_str = _date_et_jour(event.start) if event.start else ""
                 time_str = event.start.strftime("%H:%M") if event.start else ""
                 if event.end:
-                    time_str += f"-{event.end.strftime('%H:%M')}"
+                    fin_ailleurs = event.start and dernier and dernier > (event.start.date() if isinstance(event.start, datetime) else event.start)
+                    time_str += f"-{event.end.strftime('%H:%M')}" if not fin_ailleurs else f" jusqu'au {_date_et_jour(event.end)} {event.end.strftime('%H:%M')}"
 
             location_str = f" (lieu : {event.location})" if event.location else ""
             attendees_str = f" ({len(event.attendees)} participants)" if event.attendees else ""
@@ -2310,6 +2482,25 @@ def normaliser_arguments_agenda(arguments: dict[str, Any]) -> dict[str, Any]:
     return normalises
 
 
+def _journees_entieres(debut: datetime, fin: datetime) -> tuple[date, date] | None:
+    """0.93 : « je suis en congés du 26 au 3 » posait un rendez-vous à minuit.
+
+    De minuit à minuit (ou 23 h 59), ce sont des journées : premier et dernier jour, compris."""
+    if debut.time() != time.min or fin < debut:
+        return None
+    if fin.time() == time.min:
+        return debut.date(), max(debut.date(), fin.date() - timedelta(days=1))
+    return (debut.date(), fin.date()) if (fin.hour, fin.minute) == (23, 59) else None
+
+
+def _jours_en_clair(premier: date, dernier: date) -> str:
+    from app.services.civil_time import jour_en_clair
+
+    if premier == dernier:
+        return f"le {jour_en_clair(premier)}, toute la journée"
+    return f"du {jour_en_clair(premier)} au {jour_en_clair(dernier)}, journées entières"
+
+
 async def _create_calendar_event(
     args: dict, session: AsyncSession, project_id: str | None = None
 ) -> str:
@@ -2344,7 +2535,8 @@ async def _create_calendar_event(
     except ValueError as e:
         return f"Erreur de format de date : {e}. Utilise le format ISO 8601 (ex: 2026-03-26T14:00:00)."
 
-    if end <= start:
+    journees = _journees_entieres(start, end)
+    if end <= start and journees is None:
         return "Erreur : la fin du rendez-vous doit être postérieure au début."
 
     attendees = [
@@ -2356,8 +2548,9 @@ async def _create_calendar_event(
             project_id=project_id,
             calendar_id=cal_id,
             summary=summary,
-            start=start,
-            end=end,
+            start=journees[0] if journees else start,
+            end=journees[1] if journees else end,
+            all_day=journees is not None,
             description=args.get("description"),
             location=args.get("location"),
             attendees=attendees or [],
@@ -2367,8 +2560,9 @@ async def _create_calendar_event(
         return (
             # B-1431 : accents rétablis (le message part tel quel à l'écran).
             f"Événement créé : **{event.summary}** "
-            f"le {event.start.strftime('%d/%m/%Y %H:%M') if event.start else ''}"
+            + (_jours_en_clair(*journees) if journees else f"le {event.start.strftime('%d/%m/%Y %H:%M') if event.start else ''}")
             + await _rendez_vous_du_meme_nom(provider, cal_id, event)
+            + await _deja_pris(provider, cal_id, event)
         )
     except Exception:
         logger.exception("Erreur creation evenement")
@@ -2397,6 +2591,34 @@ async def _rendez_vous_du_meme_nom(provider: Any, calendrier: str, cree: Any) ->
     quand = [f"{jour_en_clair(e.start.date())}{'' if getattr(e, 'all_day', False) else ', ' + heure_en_clair(e.start)}" for e in autres[:2]]
     return (f". Un rendez-vous du même nom est toujours dans ton agenda : {' et '.join(quand)}. "
             "S'il est remplacé, supprime-le dans Agenda")
+
+
+async def _deja_pris(provider: Any, calendrier: str, cree: Any) -> str:
+    """0.93 : une réunion posée au milieu des congés, sans un mot. Le reçu dit ce qui occupe déjà ce moment."""
+    from app.services.calendar.local_provider import LocalCalendarProvider
+
+    if not isinstance(provider, LocalCalendarProvider) or not cree.start or not cree.end:
+        return ""
+
+    def bornes(evenement: Any) -> tuple[datetime, datetime]:
+        def mural(quand: Any, *, fin: bool) -> datetime:
+            if isinstance(quand, datetime) and not evenement.all_day:
+                return quand.replace(tzinfo=None)
+            jour = quand.date() if isinstance(quand, datetime) else quand
+            return datetime.combine(jour, time.min) + timedelta(days=1 if fin else 0)
+        return mural(evenement.start, fin=False), mural(evenement.end or evenement.start, fin=True)
+
+    try:
+        debut, fin = bornes(cree)
+        prevus, _ = await provider.list_events(calendrier, time_min=debut, time_max=fin, max_results=50, expand_recurring=True)
+        genes = [e.summary or "Sans titre" for e in prevus if e.id != cree.id and e.start and bornes(e)[0] < fin and bornes(e)[1] > debut]
+    except Exception as exc:  # noqa: BLE001 - le rendez-vous est créé, ce constat est un plus
+        logger.info("Chevauchements non lus (%s)", type(exc).__name__)
+        return ""
+    if not genes:
+        return ""
+    noms = ", ".join(f"« {' '.join(nom.split())[:60]} »" for nom in dict.fromkeys(genes[:3]))
+    return f". À ce moment, ton agenda a déjà : {noms}{' et d’autres' if len(genes) > 3 else ''}"
 
 
 async def outils_workspace_disponibles(

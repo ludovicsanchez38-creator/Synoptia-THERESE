@@ -164,6 +164,13 @@ async def composer_le_point(session: AsyncSession, maintenant: datetime, *, pati
     return texte
 
 
+async def _rappels_du_jour(session: AsyncSession, maintenant: datetime) -> list[str]:
+    from app.services.programmations import rappels_a_venir
+
+    demain = datetime.combine(maintenant.date() + timedelta(days=1), time.min)
+    return [f"{r['quand'].partition(' à ')[2]} : {_ligne(r['quoi'])}" for r in await rappels_a_venir(session, maintenant, jusqu_a=demain)]
+
+
 async def _composer(session: AsyncSession, maintenant: datetime) -> tuple[str, bool]:
     from app.routers import email as routeur_mail
     from app.routers.dashboard import get_today_dashboard
@@ -178,6 +185,8 @@ async def _composer(session: AsyncSession, maintenant: datetime) -> tuple[str, b
         noter_lecture(genre, [fiche.get(champ) for fiche in donnees[rubrique]])
     pannes += [_NOMS_DES_SOURCES.get(cle, cle) for cle in donnees['indisponibles']]
     rubriques = rubriques_du_jour(donnees, aujourdhui)
+    if rappels := _rubrique('Rappels', await _rappels_du_jour(session, maintenant)):
+        rubriques.insert(0, rappels)
     if await session.scalar(select(col(EmailAccount.id)).limit(1)) is not None:
         try:
             releve = await relever(session, routeur_mail._provider_pieces_recues, generation_des_donnees(), forcer=True)

@@ -13,6 +13,8 @@ _NOTES_DE_THERESE = (
     "THÉRÈSE elle-même : elles sont sûres. N'en parle jamais à l'utilisateur et ne les recopie pas.\n"
     "Créer un dossier sur le Bureau ou dans Documents, sous-dossiers compris, est un geste que THÉRÈSE sait faire. "
     "S'il t'est demandé, réponds d'écrire : « Crée un dossier NOM sur mon bureau ». Jamais une commande à taper.\n"
+    "Ne cite un bouton, un filtre ou un menu de THÉRÈSE que s'il est nommé dans tes consignes. Sinon nomme seulement "
+    "l'écran (Mail, Agenda, Clients, Projets, Tâches, Mémoire), sans inventer ce qui s'y trouve.\n"
 )
 
 
@@ -61,7 +63,7 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
                 "lier_au_contact_en_attente=true au projet.\n"
             )
     if "read_emails" in tool_names:
-        capabilities += ("- **read_emails** : Lire les emails de l'utilisateur. Tu n'ouvres pas leurs pièces jointes : dis-lui d'ouvrir "
+        capabilities += ("- **read_emails** : Lire les emails de l'utilisateur. Avec max_results de 1 à 3 et l'adresse ou l'objet, tu as leur texte entier. Tu n'ouvres pas leurs pièces jointes : dis-lui d'ouvrir "
             "le message dans Mail, « Enregistrer » à côté de la pièce, puis de la joindre ici avec le trombone. "
             "« Transfère ce mail » : reprends le message d'origine mot pour mot, avec son auteur et sa date.\n")
     if "send_email" in tool_names:
@@ -90,7 +92,8 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
             "en même temps que le rendez-vous.\n"
         )
     if "list_tasks" in tool_names:
-        capabilities += "- **list_tasks** : Lire les tâches du module Tâches, distinctes de l'agenda.\n"
+        capabilities += ("- **list_tasks** : Lire les tâches du module Tâches, distinctes de l'agenda, les rappels posés et les projets en cours. "
+            "Pour « qu'ai-je demain ? », « mes rappels » ou un point, appelle-le aussi.\n")
     if "create_task" in tool_names:
         capabilities += "- **create_task** : Préparer une tâche à confirmer ; ne pas la remplacer par un rendez-vous.\n"
         if "create_contact" in tool_names:
@@ -104,7 +107,8 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
             "- **programmer** : Faire revenir un point du jour (agenda, tâches, relances, factures, mails), poser un rappel unique "
             "à une heure précise, ou alerter si un mail envoyé reste sans réponse. Rien d'autre ne se répète : dis-le si "
             "on te demande de refaire seul une recherche, un document ou un envoi. THÉRÈSE doit être ouverte ; sinon, "
-            "l'échéance est rattrapée une fois à l'ouverture.\n"
+            "l'échéance est rattrapée une fois à l'ouverture. Un seul point existe : un nouveau remplace l'ancien, dis-le. "
+            "Tu ne peux ni déplacer ni annuler un rappel posé : dis de l'annuler sur l'accueil, carte « Ta journée », bouton « Régler ».\n"
         )
     if "create_invoice" in tool_names:
         capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et aucun réglage ne permet de choisir le premier numéro, dis-le au lieu de le retenir comme une préférence. Le PDF est toujours en français, même pour un client étranger : dis-le.\n"

@@ -5,10 +5,11 @@ Les mutations sont appelées uniquement par le portillon de confirmation du chat
 """
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from typing import Any
 
 from app.models.schemas import CreateInvoiceRequest, CreateTaskRequest
+from app.services.civil_time import heure_en_clair, jour_en_clair
 from app.services.origines_documentaires import noter_lecture
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -38,7 +39,7 @@ def _outil(nom: str, description: str, proprietes: dict[str, Any], requis: list[
 
 
 OUTILS_METIER = [
-    _outil('list_tasks', 'Lire les tâches du module Tâches (pas les rendez-vous), dans le projet courant si choisi.', {
+    _outil('list_tasks', 'Lire les tâches du module Tâches (pas les rendez-vous), dans le projet courant si choisi, les rappels posés et les projets en cours.', {
         'status': {'type': 'string', 'enum': ['todo', 'in_progress', 'done', 'cancelled']},
         'priority': {'type': 'string', 'enum': ['low', 'medium', 'high', 'urgent']},
     }, []),
@@ -158,8 +159,42 @@ async def _marquer_le_devis_converti(facture_id: str, devis_id: str, session: As
     return f' Le devis {devis.invoice_number} est marqué « Converti ».'
 
 
+def _jour_de_l_echeance(due_date: str | None) -> dict[str, str]:
+    """Le jour de la semaine avec la date : le modèle qui le calcule se trompe d'un jour."""
+    if not due_date:
+        return {}
+    jour = datetime.fromisoformat(due_date.replace('Z', '')).date()
+    return {'echeance': f'{jour_en_clair(jour)} {jour.year}'}
+
+
+async def _projets_en_cours(session: AsyncSession, project_id: str | None, conversation_id: str | None) -> dict[str, Any]:
+    """0.93 : « quels sont mes projets en cours ? » répondait « aucun projet » : aucun outil ne les lisait.
+
+    Même cloison que la fiche d'un client : un projet né dans une autre conversation se compte, sans son nom."""
+    from app.models.entities import Project
+    from app.services.memory_tools import _cloison_projets
+    from sqlmodel import col, select
+
+    ouverts = select(Project).where(col(Project.status).in_(("active", "on_hold")))
+    if project_id is not None:
+        visibles = list((await session.execute(ouverts.where(Project.id == project_id))).scalars().all())
+    else:
+        visibles = list((await session.execute(
+            _cloison_projets(ouverts, "global", None, conversation_id).order_by(col(Project.updated_at).desc()).limit(50))).scalars().all())
+    noter_lecture('project', [p.id for p in visibles])
+    ailleurs = 0 if project_id is not None else len((await session.execute(select(Project.id).where(
+        col(Project.status).in_(("active", "on_hold")), Project.scope == "conversation", col(Project.id).not_in([p.id for p in visibles])))).scalars().all())
+    return {
+        **({'projets_en_cours': [
+            {'id': p.id, 'nom': p.name, **({'statut': 'en pause'} if p.status == 'on_hold' else {}),
+             **({'budget': p.budget} if p.budget is not None else {})} for p in visibles]} if visibles else {}),
+        **({'projets_nes_dans_d_autres_conversations': (
+            f"{ailleurs} : dis qu'ils existent ; leur nom se lit dans la rubrique Projets")} if ailleurs else {}),
+    }
+
+
 async def executer_outil_metier(
-    nom: str, arguments: dict[str, Any], session: AsyncSession, project_id: str | None,
+    nom: str, arguments: dict[str, Any], session: AsyncSession, project_id: str | None, conversation_id: str | None = None,
 ) -> str:
     from app.routers import invoices, tasks
     from app.services.workspace_tools import _client_du_dossier
@@ -171,7 +206,10 @@ async def executer_outil_metier(
                 project_id=project_id, contact_id=None, limit=200, offset=0, session=session,
             )
             noter_lecture('task', [t.id for t in lignes])
-            return json.dumps({'tasks': [t.model_dump() for t in lignes], 'limit': 200}, ensure_ascii=False)
+            return json.dumps({
+                'tasks': [t.model_dump() | _jour_de_l_echeance(t.due_date) for t in lignes], 'limit': 200, **await _programme(session, arguments.get('status')),
+                **(await _projets_en_cours(session, project_id, conversation_id) if arguments.get('status') in (None, 'todo', 'in_progress') else {}),
+            }, ensure_ascii=False)
         if nom == 'create_task':
             demande = CreateTaskRequest.model_validate({
                 **{k: v for k, v in arguments.items() if k in CHAMPS_TACHE},
@@ -212,18 +250,43 @@ async def executer_outil_metier(
         return json.dumps({'success': False, 'message': str(erreur.detail)}, ensure_ascii=False)
 
 
+async def _programme(session: AsyncSession, statut: str | None) -> dict[str, Any]:
+    """Les rappels et le point qui revient, avec les tâches : la personne ne les distingue pas."""
+    from app.services import programmations
+
+    if statut not in (None, 'todo'):
+        return {}
+    maintenant = datetime.now()
+    rappels = await programmations.rappels_a_venir(session, maintenant)
+    point = next((p for p in await programmations.programmations_actives(session) if p.genre == programmations.POINT), None)
+    if not rappels and point is None:
+        return {}
+    regle = programmations.resume(point, maintenant) if point is not None else None
+    return {
+        **({'rappels_poses': rappels} if rappels else {}),
+        **({'point_qui_revient': f"{regle['jours_en_clair']}, prochain passage {regle['prochaine_en_clair']}"} if regle else {}),
+        'ou_les_changer': programmations.OU_LES_CHANGER,
+    }
+
+
 async def _programmer(arguments: dict[str, Any], session: AsyncSession) -> str:
     """Point, rappel ou alerte confirmés sur la carte. Le reçu dit ce qui est vraiment programmé."""
     from app.routers import programmations as routes
     from app.routers import suivi_reponses
+    from app.services import programmations
 
     genre = arguments.get('type')
     if genre == 'point':
+        ancien = next((p for p in await programmations.programmations_actives(session) if p.genre == programmations.POINT), None)
+        avant = (ancien.heure, ancien.jours or '') if ancien is not None else None
         regle = await routes.regler_le_point(routes.ReglagePoint.model_validate(
             {'heure': arguments.get('heure') or '08:00', 'jours': arguments.get('jours') or '1234567'},
         ), session)
         phrase = (f"Point programmé {regle['jours_en_clair']}. Prochain passage : {regle['prochaine_en_clair']}. "
                   "Il se change ou s'arrête sur l'accueil. THÉRÈSE fermée à l'heure dite, il attend la prochaine ouverture.")
+        if avant is not None and avant != (regle['heure'], regle['jours']):
+            phrase += (f" Il remplace celui de {heure_en_clair(time.fromisoformat(avant[0]))}, "
+                       f"{programmations.jours_en_clair(avant[1])} : il n'y a qu'un point à la fois.")
     elif genre == 'rappel':
         regle = await routes.poser_un_rappel(routes.DemandeRappel.model_validate(
             {'texte': arguments.get('texte') or '', 'le': arguments.get('date'), 'heure': arguments.get('heure')},

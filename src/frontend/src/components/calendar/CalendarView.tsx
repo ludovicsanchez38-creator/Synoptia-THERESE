@@ -6,7 +6,7 @@
  */
 
 import { useMemo, useEffect, useRef } from 'react';
-import { clesDeJoursCouverts, localDateKey, parseLocalDateKey } from '../../lib/civilDate';
+import { clesDeJoursCouverts, dureDesJours, localDateKey, parseLocalDateKey } from '../../lib/civilDate';
 import { cn } from '../../lib/utils';
 import { useCalendarStore } from '../../stores/calendarStore';
 import type { CalendarEvent } from '../../services/api';
@@ -118,7 +118,7 @@ export function CalendarView({ echeances, onOuvrirOrigine }: {
   }, [events, currentCalendarId, showCancelled, searchQuery]);
 
   if (viewMode === 'list') {
-    return <ListView events={filteredEvents} onEventClick={setCurrentEvent} calque={calque} />;
+    return <ListView events={filteredEvents} premierJour={localDateKey(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1))} onEventClick={setCurrentEvent} calque={calque} />;
   }
 
   if (viewMode === 'month') {
@@ -146,10 +146,13 @@ export function CalendarView({ echeances, onOuvrirOrigine }: {
 
 function ListView({
   events,
+  premierJour,
   onEventClick,
   calque,
 }: {
   events: CalendarEvent[];
+  /** Premier jour du mois affiché : des congés commencés avant n'y ramènent pas le mois d'avant. */
+  premierJour: string;
   onEventClick: (eventId: string) => void;
   calque?: CalqueEcheances;
 }) {
@@ -158,7 +161,9 @@ function ListView({
 
     events.forEach((event) => {
       // B-379 : chaque jour couvert reçoit l'événement.
-      for (const dateKey of clesDeJoursCouverts(event).length ? clesDeJoursCouverts(event) : ['unknown']) {
+      const cles = clesDeJoursCouverts(event);
+      const duMois = cles.filter((cle) => cle >= premierJour);
+      for (const dateKey of duMois.length ? duMois : cles.length ? cles : ['unknown']) {
         if (!groups[dateKey]) {
           groups[dateKey] = [];
         }
@@ -167,7 +172,7 @@ function ListView({
     });
 
     return groups;
-  }, [events]);
+  }, [events, premierJour]);
   const jours = [...new Set([...Object.keys(groupedEvents), ...(calque?.parJour.keys() ?? [])])].sort();
 
   return (
@@ -205,7 +210,7 @@ function ListView({
                   )}
                 </span>
                 <span className="text-text-muted">
-                  {event.all_day ? 'Toute la journée' : formatTime(event.start_datetime!)}
+                  {event.all_day || (dureDesJours(event) && clesDeJoursCouverts(event)[0] !== date) ? 'Toute la journée' : formatTime(event.start_datetime!)}
                 </span>
               </button>
             ))}
@@ -412,7 +417,7 @@ function WeekView({
         continue;
       }
 
-      if (event.all_day) {
+      if (event.all_day || dureDesJours(event)) {
         if (!allDayByDate[dateKey]) allDayByDate[dateKey] = [];
         allDayByDate[dateKey].push(event);
       } else {
@@ -689,7 +694,7 @@ function DayView({
     events.forEach((event) => {
       if (!clesDeJoursCouverts(event).includes(dateStr)) return;
 
-      if (event.all_day) {
+      if (event.all_day || dureDesJours(event)) {
         allDayEvents.push(event);
       } else {
         timedEvents.push(event);

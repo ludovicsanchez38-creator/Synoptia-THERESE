@@ -242,7 +242,7 @@ Rédige une réponse appropriée en français."""
             )
 
             # Nettoyer la réponse (retirer signatures multiples, etc.)
-            response_text = (response or "").strip()
+            response_text = texte_de_courriel(response or "").strip()
             if not response_text:
                 # B-461 (05/09/2026) : un flux vide (coupure, filtre de
                 # contenu silencieux, modèle qui ne rend que du raisonnement)
@@ -306,6 +306,25 @@ def build_new_email_system_prompt(
         base
         + "\n- Première ligne : « Objet : » suivi d'un objet court. Puis une ligne vide, puis le corps du mail."
     )
+
+
+_GRAS_RE = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
+_ITALIQUE_RE = re.compile(r"(?<![\w*])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![\w*])")
+_LIEN_RE = re.compile(r"(?<!!)\[([^\]\n]+)\]\((https?://[^\s)]+|mailto:[^\s)]+)\)")
+
+
+def texte_de_courriel(texte: str) -> str:
+    """0.93 : « soit **148 000 €** » partait tel quel chez le destinataire.
+
+    Un mail part en texte simple : la mise en forme du modèle s'enlève, les mots, les
+    listes et les adresses restent. Une étoile qui multiplie ou un nom_de_fichier ne bouge pas."""
+    lignes = []
+    for ligne in (texte or "").splitlines():
+        ligne = re.sub(r"^\s{0,3}#{1,6}\s+(?=\S)", "", ligne)
+        lignes.append(re.sub(r"^(\s*)\*\s+(?=\S)", r"\1- ", ligne).rstrip())
+    propre = _GRAS_RE.sub(r"\2", "\n".join(lignes))
+    propre = _ITALIQUE_RE.sub(r"\1", propre)
+    return _LIEN_RE.sub(lambda m: m[1] if m[1] == m[2].removeprefix("mailto:") else f"{m[1]} ({m[2].removeprefix('mailto:')})", propre)
 
 
 _CLOTURE_DE_CODE = re.compile(r"^\s*```[\w-]*\s*$")
@@ -408,6 +427,7 @@ Rédige ce nouvel email en français."""
     try:
         response = await llm_service.generate_content(prompt=user_prompt, system_prompt=system_prompt)
         objet, corps = separer_objet_et_corps(response or "")
+        corps = texte_de_courriel(corps).strip()
         if not corps:
             raise GenerationImpossible(
                 "Le modèle n'a rendu aucun texte : réessaie, ou change de modèle dans les réglages."

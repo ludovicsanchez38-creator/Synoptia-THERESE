@@ -1107,6 +1107,23 @@ async def fiche_selon_le_contrat(
     }
 
 
+def _sans_civilite(requete: str) -> set[str]:
+    from app.services.civilite_contact import est_civilite
+
+    return {mot for mot in re.findall(r"\w+", requete) if not est_civilite(mot)}
+
+
+async def _regarder_les_mails(session: AsyncSession) -> str:
+    """0.93 : « tu as le numéro de Lucas Petit ? » répondait non, alors qu'il signait son mail avec."""
+    from app.models.entities import EmailAccount
+
+    if await session.scalar(select(EmailAccount.id).limit(1)) is None:
+        return ""
+    return (
+        "Regarde d'abord dans les mails avec search_emails (le nom de la personne, max_results 3) : une signature porte souvent "
+        "le téléphone et l'adresse. Si tu la trouves là, dis d'où elle vient. ")
+
+
 async def _realisations_ou_rien(
     contact: Contact, session: AsyncSession, scope: str | None, scope_id: str | None, conversation_id: str | None,
 ) -> dict[str, Any]:
@@ -1171,6 +1188,12 @@ async def execute_read_contact(
         or q in _fold(c.email or "")
     ]
 
+    if not matches and (mots_du_nom := _sans_civilite(q)):
+        # 0.93 : « Mme Delorme », « M. Rossi », « Delorme Martine » : « voulais-tu dire Martine Delorme ? »
+        # arrêtait la demande entière. Chaque mot du nom, sans la civilité, doit s'y trouver.
+        matches = [c for c in contacts if mots_du_nom <= set(re.findall(
+            r"\w+", _fold(f"{c.first_name or ''} {c.last_name or ''} {c.display_name or ''} {c.company or ''}")))]
+
     if not matches:
         # BUG-146 : zéro résultat exact -> proposer les orthographes PROCHES
         # (« Baudin » -> « Voulais-tu dire BODIN ? »). Sans cette main tendue,
@@ -1199,8 +1222,8 @@ async def execute_read_contact(
                 "found": False,
                 "suggestions": [],
                 "message": (
-                    f"Aucun contact trouvé pour « {query} ». "
-                    "Dis-le simplement à l'utilisateur, sans inventer de fiche."
+                    f"Aucun contact trouvé pour « {query} ». " + await _regarder_les_mails(session)
+                    + "Dis-le simplement à l'utilisateur, sans inventer de fiche."
                 ),
             },
             ensure_ascii=False,
@@ -1213,6 +1236,8 @@ async def execute_read_contact(
         for c in matches[:5]
     ]
     consigne = CONSIGNE_DE_LECTURE + CONSIGNE_DU_SUIVI
+    if any(not (c.phone and c.email) for c in matches[:5]) and (mails := await _regarder_les_mails(session)):
+        consigne += " Coordonnée demandée absente de la fiche : " + mails.strip()
     if len(contacts_out) > 1:
         consigne += (
             " Présente chaque fiche séparément. Si la demande vise une seule personne, "
