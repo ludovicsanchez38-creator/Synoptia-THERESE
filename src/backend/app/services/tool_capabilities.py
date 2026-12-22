@@ -61,7 +61,7 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
                 "lier_au_contact_en_attente=true au projet.\n"
             )
     if "read_emails" in tool_names:
-        capabilities += ("- **read_emails** : Lire les emails de l'utilisateur. Tu n'ouvres pas leurs pièces jointes : dis-lui d'ouvrir "
+        capabilities += ("- **read_emails** : Lire les emails de l'utilisateur. Avec max_results de 1 à 3 et l'adresse ou l'objet, tu as leur texte entier. Tu n'ouvres pas leurs pièces jointes : dis-lui d'ouvrir "
             "le message dans Mail, « Enregistrer » à côté de la pièce, puis de la joindre ici avec le trombone. "
             "« Transfère ce mail » : reprends le message d'origine mot pour mot, avec son auteur et sa date.\n")
     if "send_email" in tool_names:

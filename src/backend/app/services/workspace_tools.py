@@ -1593,6 +1593,49 @@ async def _reponses_deja_faites(provider: Any, messages: list[Any]) -> dict[str,
     return faites
 
 
+MAILS_LUS_EN_ENTIER, CARACTERES_PAR_MAIL = 3, 6000
+
+
+async def _textes_des_mails(provider: Any, messages: list[Any]) -> dict[str, str]:
+    """0.93 : « transfère le mail de Rexel », « que me demande-t-il exactement ? » restaient sans issue.
+
+    La liste ne donne que les objets et un début de phrase. Quand la recherche désigne
+    un, deux ou trois messages, leur texte entier suit : ce que la personne lirait en les ouvrant."""
+    from app.services.gmail_service import _texte_depuis_html
+
+    textes: dict[str, str] = {}
+    if not 0 < len(messages) <= MAILS_LUS_EN_ENTIER:
+        return textes
+    try:
+        async with asyncio.timeout(20):
+            for message in messages:
+                lu = message
+                if not (lu.body_plain or lu.body_html):
+                    lu = await provider.get_message(message.id)
+                texte = (lu.body_plain or (_texte_depuis_html(lu.body_html) if lu.body_html else "") or "").strip()
+                if texte:
+                    textes[message.id] = texte if len(texte) <= CARACTERES_PAR_MAIL else (
+                        texte[:CARACTERES_PAR_MAIL].rstrip() + "\n(la suite n'a pas été lue : le message est plus long)")
+    except Exception as exc:  # noqa: BLE001 - sans le texte, la liste reste utile
+        logger.info("Texte des mails non lu (%s)", type(exc).__name__)
+    return textes
+
+
+def _suite_du_mail(message: Any, textes: dict[str, str]) -> list[str]:
+    """Sous l'objet : le texte entier s'il a été lu, sinon le début."""
+    if texte := textes.get(message.id):
+        return ["  Texte entier :", *(f"  | {ligne}" for ligne in texte.splitlines())]
+    if debut := (message.snippet or ""):
+        return [f"  _{debut[:120]}..._" if len(debut) > 120 else f"  _{debut}_"]
+    return []
+
+
+def _rappel_du_texte(messages: list[Any]) -> list[str]:
+    return [] if len(messages) <= MAILS_LUS_EN_ENTIER else [
+        f"\nSeuls les objets sont donnés ici. Pour le texte entier d'un message : même outil, max_results de 1 à {MAILS_LUS_EN_ENTIER}, "
+        "avec l'adresse de son auteur ou son objet."]
+
+
 async def _read_emails(args: dict, session: AsyncSession) -> str:
     """Read recent emails."""
     cible = _id_compte_demande(args=args)
@@ -1617,6 +1660,7 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
             return "Aucun email trouve."
 
         faites = await _reponses_deja_faites(provider, messages)
+        textes = await _textes_des_mails(provider, messages)
         lines = [f"**{len(messages)} email(s) trouves :**\n"]
         for msg in messages:
             read_marker = "" if msg.is_read else "🔵 "
@@ -1626,10 +1670,10 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
                 f"- {read_marker}{star_marker}**{msg.subject or '(sans sujet)'}** "
                 f"— de {_nom_et_adresse(msg)} ({date_str})" + (f" [{faites[msg.id]}]" if msg.id in faites else "")
             )
-            if msg.snippet:
-                lines.append(f"  _{msg.snippet[:120]}..._" if len(msg.snippet or "") > 120 else f"  _{msg.snippet}_")
+            lines += _suite_du_mail(msg, textes)
             if noms := [p.filename for p in msg.attachments if p.filename]:
                 lines.append(f"  Pièces jointes : {', '.join(noms)}")
+        lines += _rappel_du_texte(messages)
 
         # Finding 1 (30/08) : le snippet mail arrivait nu. summarize_emails
         # enveloppe déjà mail par mail : on n'y touche pas. Les messages
@@ -2050,6 +2094,7 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
         if not messages and not envoyes:
             return f"Aucun email trouve pour la recherche '{query}'."
 
+        textes = await _textes_des_mails(provider, messages)
         lines = [f"**{len(messages)} resultat(s) pour '{query}' :**\n"] if messages else [f"Aucun email reçu pour '{query}'.\n"]
         for msg in messages:
             date_str = _heure_du_mail(msg.date)
@@ -2057,11 +2102,14 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
                 f"- **{msg.subject or '(sans sujet)'}** "
                 f"— de {_nom_et_adresse(msg)} ({date_str})" + (f" [{faites[msg.id]}]" if msg.id in faites else "")
             )
-            if msg.snippet:
-                lines.append(f"  _{msg.snippet[:120]}_")
+            lines += _suite_du_mail(msg, textes)
+        lines += _rappel_du_texte(messages)
         if envoyes:
-            lines.append("\n**Envoyés par l'utilisateur (objets seulement, contenu non lu) :**\n")
-            lines += [f"- **{m.subject or '(sans sujet)'}** — à {', '.join(m.to_emails)} ({_heure_du_mail(m.date)})" for m in envoyes]
+            partis = await _textes_des_mails(provider, envoyes)
+            lines.append("\n**Envoyés par l'utilisateur" + (" :**\n" if len(partis) == len(envoyes) else " (objets seulement, contenu non lu) :**\n"))
+            for m in envoyes:
+                lines.append(f"- **{m.subject or '(sans sujet)'}** — à {', '.join(m.to_emails)} ({_heure_du_mail(m.date)})")
+                lines += _suite_du_mail(m, partis) if m.id in partis else []
 
         # Jumeau de `_read_emails` : le même snippet de 120 caractères, le
         # même trou. Le laisser ouvert pendant qu'on ferme read_emails
