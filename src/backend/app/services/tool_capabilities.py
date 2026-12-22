@@ -54,8 +54,9 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
     if "calculer" in tool_names:
         capabilities += (
             "- **calculer** : refait un calcul exact. Pour relire un devis ou une facture, recalcule chaque ligne, "
-            "le total HT, la TVA par taux et le TTC avec le montant annoncé, avant de dire ce qui est juste. "
-            "Taux de marge = marge / coût ; taux de marque = marge / prix de vente.\n"
+            "le total HT, la TVA par taux et le TTC avec le montant annoncé, avant de dire ce qui est juste."
+            # L'analyse d'un dossier est déjà ajustée à la fenêtre d'un petit modèle : elle se passe de ce qui ne la sert pas.
+            + ("" if dossier else " Taux de marge = marge / coût ; taux de marque = marge / prix de vente.") + "\n"
         )
     if "browser_navigate" in tool_names:
         capabilities += "- **browser_navigate** : Navigue sur une page web, extrait le contenu, interagit (clic, formulaire, liens, screenshot). Utilise-le quand l'utilisateur demande d'aller sur un site précis.\n"
@@ -93,7 +94,7 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
         capabilities += (
             "- **list_calendar_events** : Consulter les événements du calendrier. "
             "Appelle cet outil quand l’utilisateur veut consulter ses rendez-vous. "
-            "Appelle-le aussi avant de lui demander une date qu'il a pu y noter : fermeture, congés, livraison. "
+            + ("" if dossier else "Appelle-le aussi avant de lui demander une date qu'il a pu y noter : fermeture, congés, livraison. ") +
             "S'il renvoie des événements, présente-les avec leurs dates et heures : "
             "ce sont les données lues dans l'agenda, aucune validation supplémentaire "
             "n'est requise pour les afficher. L'enveloppe [Source: agenda] indique "
@@ -147,12 +148,12 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
                 "  Client sans fiche : prépare create_contact et create_invoice dans le même tour, avec "
                 "lier_au_contact_en_attente=true et sans contact_id.\n"
             )
-        if "read_emails" in tool_names:
+        if "read_emails" in tool_names and not dossier:
             # 0.93 (Plateau, passe 6) : « Un devis pour les vœux de la mairie, 2,80 € par personne » demandait
             # combien de personnes ; son mail de l'avant-veille l'écrivait.
             capabilities += "  Il manque une quantité, une date ou une adresse ? Lis d'abord le dernier mail de ce client, puis demande ce qui n'y est pas.\n"
     if "search_invoices" in tool_names:
-        capabilities += "- **search_invoices** : Retrouver une facture, un devis ou un avoir LOCAL par sa reference (ex: FACT-2026-001) ou par client. Chiffre d'affaires, TVA, encaissements ou export d'une periode : sans query, avec du et au ; il donne HT, TVA par taux et totaux exacts. Utilise-le des qu'une facture ou un devis est mentionne, AU LIEU de dire que tu ne peux pas les chercher, et ne propose JAMAIS de recreer un document existant. Il ne couvre QUE la facturation : ne l'utilise pas pour des fichiers ou des documents indexes. L'envoi d'une facture par email est impossible dans l'application, y compris depuis la vue Facturation : n'utilise pas send_email pour ca et n'affirme jamais un envoi. Le parcours reel, dans Devis et factures : passer la facture a « Envoyee » (elle prend alors son numero), telecharger le PDF, l'envoyer soi-meme. « Untel m'a paye » : retrouve la facture et dis de l'ouvrir dans Devis et factures pour « Marquer comme payee » ; tant que ce n'est pas fait, elle reste due. Un paiement partiel ne s'enregistre pas. Une fiche memoire n'y change rien. « Ce qu'il me doit » dans un document : les factures non payées seulement, et le reste dû en total.\n"
+        capabilities += "- **search_invoices** : Retrouver une facture, un devis ou un avoir LOCAL par sa reference (ex: FACT-2026-001) ou par client. Chiffre d'affaires, TVA, encaissements ou export d'une periode : sans query, avec du et au ; il donne HT, TVA par taux et totaux exacts. Utilise-le des qu'une facture ou un devis est mentionne, AU LIEU de dire que tu ne peux pas les chercher, et ne propose JAMAIS de recreer un document existant. Il ne couvre QUE la facturation : ne l'utilise pas pour des fichiers ou des documents indexes. L'envoi d'une facture par email est impossible dans l'application, y compris depuis la vue Facturation : n'utilise pas send_email pour ca et n'affirme jamais un envoi. Le parcours reel, dans Devis et factures : passer la facture a « Envoyee » (elle prend alors son numero), telecharger le PDF, l'envoyer soi-meme. « Untel m'a paye » : retrouve la facture et dis de l'ouvrir dans Devis et factures pour « Marquer comme payee » ; tant que ce n'est pas fait, elle reste due. Un paiement partiel ne s'enregistre pas. Une fiche memoire n'y change rien." + ("" if dossier else " « Ce qu'il me doit » dans un document : les factures non payées seulement, et le reste dû en total.") + "\n"
     if "invoice_totals" in tool_names:
         capabilities += "- **invoice_totals** : Totalise ce qu'il RESTE A ENCAISSER (factures emises non payees, part en retard, avoirs deduits). Utilise-le pour toute question de tresorerie SANS nom ni reference : « combien il me reste a encaisser », « quelles factures ne sont pas payees », « combien on me doit ». N'utilise PAS search_invoices pour ca : il cherche UN document, il ne totalise rien. `encours_ttc` vaut null des qu'il y a plusieurs devises OU que le net devient negatif (zero est un chiffre valide, pas une absence) : il n'y a alors AUCUN total global, cite `encours_par_devise` montant par montant (le detail est dans `documents`, avoirs compris) sans en fabriquer un. Aucun champ nomme encours ou retard ne porte de negatif ; ce qui est du AU client est dans `du_au_client_par_devise` et ne se presente jamais comme une somme a encaisser.\n"
     if "search_files" in tool_names:
@@ -175,7 +176,7 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
             "En cas de refus, suis l'indication de l'outil et n'invente jamais son contenu.\n"
         )
     if "read_contact" in tool_names:
-        capabilities += "- **read_contact** : Lire une fiche de contact, ou tout le carnet avec query « tous » (« tous mes clients », « combien de clients ? ») : ne devine jamais cette liste. Une fiche rend des COORDONNEES (des faits), un `etat_courant` (ce que l'application a enregistre, souvent vide) et des `traces` (ce qui a ete ecrit, date, sans garantie d'actualite). N'affirme QUE `etat_courant`. S'il est vide, dis-le et cite les traces avec leur date. Deux traces qui se contredisent : dis-le, ne tranche pas. Utilise-le AU LIEU d'inventer le contexte client.\n"
+        capabilities += "- **read_contact** : Lire une fiche de contact, ou tout le carnet avec query « tous » (« tous mes clients ») : ne devine jamais cette liste. Une fiche rend des COORDONNEES (des faits), un `etat_courant` (ce que l'application a enregistre, souvent vide) et des `traces` (ce qui a ete ecrit, date, sans garantie d'actualite). N'affirme QUE `etat_courant`. S'il est vide, dis-le et cite les traces avec leur date. Deux traces qui se contredisent : dis-le, ne tranche pas. Utilise-le AU LIEU d'inventer le contexte client.\n"
     if "generate_document" in tool_names:
         capabilities += "- **generate_document** : Génère un VRAI fichier PDF (pdf), Word (docx), PowerPoint (pptx) ou Excel (xlsx) téléchargeable. Utilise-le pour un document dans ces formats : appelle l'outil avec tout le contenu, ne rédige PAS le document en clair dans le chat et ne fabrique jamais de lien. Pour un PDF, fournis du texte ou du Markdown structuré (titres, paragraphes, listes et tableaux simples), sans code Python. Pour les factures et devis, utilise create_invoice s'il est proposé ; ne les remplace pas par un document générique sans demande explicite." + ("" if dossier else _FICHIER_JOINT) + " Dans un Excel, un total s'écrit en formule (=SUMIF, =SUM), jamais additionné de tête.\n"
     mcp_tools = [n for n in tool_names if n not in ("web_search", "browser_navigate", "upsert_memory_card", *MEMORY_TOOL_NAMES, *WORKSPACE_TOOL_NAMES)]
