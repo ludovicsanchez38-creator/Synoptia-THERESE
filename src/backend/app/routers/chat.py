@@ -6830,13 +6830,13 @@ async def _executer_outils_et_continuer(
                         consigne_suite += f" Sur la carte : {attend.sans_le_texte()} Dis-le à l’utilisateur."
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
+                from app.services.noms_ecorches import document_a_revoir
                 from app.services.retouche import (
                     CLE_A_REVOIR,
                     CLE_REFUS,
                     CLE_RETOUCHE,
                     poser_la_retouche,
                 )
-                from app.services.noms_ecorches import document_a_revoir
                 from app.services.retouche.annonce import MARQUE_A_REVOIR
                 from app.services.skills.apercu_classeur import (
                     CLE_APERCU,

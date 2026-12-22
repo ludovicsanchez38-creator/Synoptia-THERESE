@@ -92,6 +92,7 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
         capabilities += (
             "- **list_calendar_events** : Consulter les événements du calendrier. "
             "Appelle cet outil quand l’utilisateur veut consulter ses rendez-vous. "
+            "Appelle-le aussi avant de lui demander une date qu'il a pu y noter : fermeture, congés, livraison. "
             "S'il renvoie des événements, présente-les avec leurs dates et heures : "
             "ce sont les données lues dans l'agenda, aucune validation supplémentaire "
             "n'est requise pour les afficher. L'enveloppe [Source: agenda] indique "
