@@ -166,3 +166,23 @@ async def test_des_jours_de_retard_ne_s_affichent_pas_en_date(tmp_path, formule,
         "## Paramètres\n| Nom | Valeur |\n|---|---|\n| Date de référence | 22/12/2026 |\n")))
     feuille = load_workbook(rendu.file_path).worksheets[0]
     assert [c.number_format for rangee in feuille.iter_rows() for c in rangee if c.data_type == "f"] == [attendu]
+
+
+async def test_rien_encaisse_se_dit_avec_ce_qui_attend(db_session):
+    """« Combien j'ai gagné cette année ? » : « je n'ai trouvé aucune facture », alors que deux brouillons attendaient."""
+    from app.routers.chat import _message_recherche_vide
+
+    faure = await _client(db_session, "Lucie", "Faure")
+    await _piece(db_session, faure, "PROV-1", datetime(2026, 12, 3), (437.5, 437.5, 0), statut="draft")
+    await _piece(db_session, faure, "PROV-2", datetime(2026, 12, 4), (500, 500, 0), statut="draft")
+    lu = await _chercher(db_session, du="2026-01-01", au="2026-12-31", date_de="paiement")
+    assert "0,00" in lu and "2 factures (brouillon), 937.50 EUR TTC" in lu
+    assert _message_recherche_vide("search_invoices", lu) is None, "la réponse reste au modèle, chiffres en main"
+    assert _message_recherche_vide("search_invoices", await _chercher(db_session, query="Dupont")), "un nom introuvable garde sa phrase"
+
+
+async def test_ce_qui_reste_a_encaisser_signale_les_factures_jamais_emises(db_session):
+    faure = await _client(db_session, "Lucie", "Faure")
+    await _piece(db_session, faure, "PROV-1", datetime(2026, 12, 3), (437.5, 437.5, 0), statut="draft")
+    encours = await execute_workspace_tool("invoice_totals", {}, db_session)
+    assert '"encours_ttc": 0' in encours and '"factures_en_brouillon": {"nombre": 1, "total_ttc_par_devise": {"EUR": 437.5}' in encours

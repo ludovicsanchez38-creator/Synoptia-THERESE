@@ -900,8 +900,21 @@ async def _invoice_totals(
         )
     )
     documents = list(lignes.scalars().all())
-    noter_lecture("invoice", [d.id for d in documents])
-    return json.dumps(_totaux_des_documents(documents, maintenant), ensure_ascii=False)
+    # 0.93 : « rien à encaisser » à qui vient de préparer quatre factures. Un brouillon n'est pas dû, mais il s'explique.
+    brouillons = (await session.execute(select(Invoice).where(
+        Invoice.document_type == "facture", Invoice.status == "draft", *([Invoice.contact_id == client_id] if cloisonne else []),
+    ))).scalars().all()
+    noter_lecture("invoice", [d.id for d in (*documents, *brouillons)])
+    totaux = _totaux_des_documents(documents, maintenant)
+    if brouillons:
+        par_devise: dict[str, float] = {}
+        for piece in brouillons:
+            par_devise[_devise(piece)] = round(par_devise.get(_devise(piece), 0.0) + (piece.total_ttc or 0), 2)
+        totaux["factures_en_brouillon"] = {
+            "nombre": len(brouillons), "total_ttc_par_devise": par_devise,
+            "a_dire": "Jamais émises, donc pas encore dues ni comptées plus haut : signale-les, elles s'émettent dans Devis et factures.",
+        }
+    return json.dumps(totaux, ensure_ascii=False)
 
 
 _GENRES_DITS = {"devis": "devis", "facture": "facture", "avoir": "avoir"}
@@ -984,6 +997,16 @@ async def _search_invoices(
     ]
     rows = toutes[:releve.LISTEES]
 
+    if not rows and not query:
+        # 0.93 : « combien j'ai gagné cette année ? » a une réponse, zéro, et ce qui attend l'explique. La phrase
+        # d'une recherche vide faisait répondre « je n'ai trouvé aucune facture » à qui en a deux en brouillon.
+        presentes = (await session.execute(select(Invoice).options(selectinload(Invoice.lines)).where(
+            *([Invoice.contact_id == client_id] if cloisonne else [])))).scalars().all()
+        noter_lecture("invoice", [piece.id for piece in presentes])
+        return ("0 document trouvé pour ce filtre : le montant demandé est de 0,00."
+                + (f" Ce que contient le module, à dire en deux phrases : {releve.par_statut(presentes)}. Un brouillon n’est ni facturé "
+                   "ni encaissé ; une facture envoyée se marque « Payée » dans Devis et factures quand l’argent arrive."
+                   if presentes else " Le module ne contient encore aucune pièce."))
     if not rows:
         cherche = f"« {query} »" if query else "cette demande"
         existants = select(Invoice.document_type, func.count()).group_by(Invoice.document_type)

@@ -64,7 +64,7 @@ OUTILS_METIER = [
         'currency': {'type': 'string', 'enum': ['EUR', 'CHF', 'USD', 'GBP', 'CAD']},
         'due_date': {'type': 'string', 'description': (
             'AAAA-MM-JJ : fin de validité d’un devis (« valable jusqu’au 31 janvier ») ou échéance d’une facture, si la personne '
-            'la donne. Jamais dans notes : le PDF l’imprime.'
+            'la donne (« à réception » : aujourd’hui ; « à 45 jours » : dans 45 jours). Jamais dans notes : le PDF l’imprime.'
         )},
         'client_address': {'type': 'string', 'description': (
             'Adresse postale du client, si la personne la donne. Absente, prépare quand même le brouillon : elle se complète avant le PDF.'

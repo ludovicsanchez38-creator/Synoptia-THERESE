@@ -187,18 +187,22 @@ def _par_groupe(titre: str, pieces: Sequence[Any], cle: Any, *, limite: int) -> 
     return f"\n{titre} :\n" + "\n".join(lignes) + (f"\n- et {reste} autre{_s(reste)}" if reste > 0 else "")
 
 
+def par_statut(pieces: Sequence[Any]) -> str:
+    """« 2 factures (brouillon), 937.50 EUR TTC (…) ; 1 devis (accepté), … »"""
+    groupes: dict[tuple[str, str, str], list[Any]] = {}
+    for piece in pieces:
+        libelle = libelle_statut_pdf(statut_reel(piece), piece.document_type).lower()
+        groupes.setdefault((_TYPES.get(piece.document_type, piece.document_type).lower(), libelle, piece.currency), []).append(piece)
+    # Chaque groupe est d'un seul type : son total se dit positif, avoir compris.
+    return " ; ".join(f"{len(lot)} {type_}{_s(len(lot)) if type_ != 'devis' else ''} ({libelle}), {_sommes(lot).replace('-', '')}"
+                      for (type_, libelle, _), lot in groupes.items())
+
+
 def totaux(pieces: Sequence[Any], noms: dict[str, str], *, sur_paiement: bool) -> str:
     """Tous les totaux utiles, sur toutes les pièces trouvées et non sur les dix listées."""
     if len(pieces) < 2:
         return ""
-    par_statut: dict[tuple[str, str, str], list[Any]] = {}
-    for piece in pieces:
-        libelle = libelle_statut_pdf(statut_reel(piece), piece.document_type).lower()
-        par_statut.setdefault((_TYPES.get(piece.document_type, piece.document_type).lower(), libelle, piece.currency), []).append(piece)
-    # Chaque groupe est d'un seul type : son total se dit positif, avoir compris.
-    texte = "\nTotal, toutes pièces trouvées : " + " ; ".join(
-        f"{len(lot)} {type_}{_s(len(lot)) if type_ != 'devis' else ''} ({libelle}), {_sommes(lot).replace('-', '')}"
-        for (type_, libelle, _), lot in par_statut.items()) + "."
+    texte = f"\nTotal, toutes pièces trouvées : {par_statut(pieces)}."
     emises = [p for p in pieces if p.document_type in ("facture", "avoir") and p.status in EMISES]
     for devise in dict.fromkeys(p.currency for p in emises):
         lot = [p for p in emises if p.currency == devise]

@@ -57,7 +57,7 @@ CREATE_CONTACT_TOOL = {
             "Cree un contact dans la memoire de THERESE (ou le reutilise s'il existe deja). "
             "Utilise cet outil UNE SEULE FOIS par personne mentionnee. "
             "Ne cree jamais de doublon : si le contact existe deja, il est reutilise automatiquement. "
-            "Le nom de famille est optionnel."
+            "Un prenom, un nom ou une entreprise suffit : ne demande jamais le prenom qui manque (« Mme Bruna » : last_name Bruna)."
         ),
         "parameters": {
             "type": "object",
@@ -94,7 +94,7 @@ CREATE_CONTACT_TOOL = {
                     "description": "Notes supplementaires sur le contact (optionnel)",
                 },
             },
-            "required": ["first_name"],
+            "required": [],
         },
     },
 }

@@ -89,3 +89,8 @@ def test_un_long_devis_garde_son_dessin(tmp_path):
                       "tva_applicable": True, "subtotal_ht": 2500, "total_tax": 500, "total_ttc": 3000, "notes": "", "lines": lignes},
         contact_data={"name": "Bob"}, user_profile=PROFIL)
     assert len(PdfReader(chemin).pages) == 2
+
+
+async def test_une_note_de_reglement_ne_cotoie_pas_30_jours_sur_une_facture(client, monkeypatch, tmp_path):
+    _, texte = await _pdf(client, monkeypatch, tmp_path, document_type="facture", notes="Payable à réception.", issue_date="2026-12-01", due_date="2026-12-31")
+    assert "Paiement à 30 jours" not in texte and "Paiement au plus tard le 31/12/2026." in texte

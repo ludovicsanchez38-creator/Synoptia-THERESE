@@ -129,3 +129,19 @@ def test_l_outil_dit_comment_ecrire_une_remise():
     outil = next(o for o in outils_metier.OUTILS_METIER if o["function"]["name"] == "create_invoice")
     lignes = outil["function"]["parameters"]["properties"]["lines"]
     assert "prix négatif" in lignes["description"] and "unit_price_ttc" in lignes["items"]["properties"]
+
+
+@pytest.mark.parametrize(("note", "jours"), [
+    ("Payable à réception.", 0), ("Paiement comptant", 0), ("Paiement à la réception de la facture", 0), ("Payable à 45 jours.", 45), ("Règlement sous 15 jours", 15),
+    ("Paiement 30 jours fin de mois", None), ("Travaux terminés en 12 jours", None), ("Réception des travaux le 12 janvier", None), (None, None),
+])
+def test_le_delai_ecrit_en_note_fixe_l_echeance(note, jours):
+    from datetime import date, timedelta
+
+    from app.services.civil_time import date_civile_paris
+
+    prets, refus = brouillon_facture.preparer({"document_type": "facture", "notes": note, "lines": [POSE]})
+    assert refus is None
+    assert prets.get("due_date") == (None if jours is None else (date_civile_paris() + timedelta(days=jours)).isoformat())
+    donnee, _ = brouillon_facture.preparer({"document_type": "facture", "notes": note, "lines": [POSE], "due_date": str(date(2027, 3, 1))})
+    assert donnee["due_date"] == "2027-03-01", "la date donnée l'emporte"

@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from datetime import timedelta
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from app.models.schemas import CreateInvoiceRequest, InvoiceLineRequest
+from app.services.civil_time import date_civile_paris
 from app.services.outils_metier import regime_du_profil
 from pydantic import ValidationError
 from sqlalchemy import func, select
@@ -28,6 +30,15 @@ _CHAMPS_DE_LIGNE = {"description", "quantity", "unit_price_ht", "unit_price_ttc"
 _MOTS_COURANTS = {"total", "totale", "sur", "tout", "toute", "ensemble", "commerciale", "commercial", "exceptionnelle", "fidelite", "client",
                   "lignes", "ligne", "devis", "facture", "taux", "montant", "global", "globale", "deduite", "deduction"}
 REFUS = "Aucune carte préparée pour ce brouillon : {motif} Corrige et rappelle create_invoice, ou pose la question à la personne."
+
+
+def delai_dit(notes: Any) -> int | None:
+    """Le délai de paiement que dit une note : 0 à réception ou comptant, 45 pour « payable à 45 jours »."""
+    plat = _plat(str(notes or ""))
+    if re.search(r"\b(?:paiement|payable|regl\w+|a regler)\b[^.\n]{0,30}?\b(?:a (?:la )?reception|comptant|immediat\w*)\b|\bcomptant\b", plat):
+        return 0
+    dit = re.search(r"\b(?:paiement|payable|regl\w+|a regler)\b[^.\n]{0,20}?\b(\d{1,3}) ?j(?:ours?)?\b(?! fin)", plat)
+    return int(dit[1]) if dit else None
 
 
 def _plat(texte: str) -> str:
@@ -106,7 +117,7 @@ def _lignes_visees(deduction: dict[str, Any], lignes: list[dict[str, Any]], mont
     return du_taux if sum(map(_total, du_taux)) >= montant else lignes
 
 
-def _deduire(deduction: dict[str, Any], lignes: list[dict[str, Any]], devise: str) -> str | None:
+def _deduire(deduction: dict[str, Any], lignes: list[dict[str, Any]], devise: str, hors_taxe: str) -> str | None:
     """Répartit une ligne négative au prorata, au centime près, et l'écrit sur chaque ligne touchée."""
     montant = -_total(deduction)
     visees = [ligne for ligne in _lignes_visees(deduction, lignes, montant) if _total(ligne) > 0]
@@ -125,7 +136,7 @@ def _deduire(deduction: dict[str, Any], lignes: list[dict[str, Any]], devise: st
     for ligne, part in zip(visees, parts, strict=True):
         avant = _total(ligne)
         ligne["unit_price_ht"] = (avant - part) / ligne["quantity"]
-        ligne["description"] += f" ({_euros(avant, devise)} HT, {libelle[:1].lower() + libelle[1:]} : -{_euros(part, devise)})"
+        ligne["description"] += f" ({_euros(avant, devise)}{hors_taxe}, {libelle[:1].lower() + libelle[1:]} : -{_euros(part, devise)})"
     return None
 
 
@@ -151,12 +162,17 @@ def preparer(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
         if not lignes:
             motif = "il ne porte que des montants négatifs. Un montant à rendre au client est un avoir : document_type avoir, avec facture_origine."
         for deduction in deductions:
-            motif = motif or _deduire(deduction, lignes, str(demande.get("currency") or "EUR"))
+            motif = motif or _deduire(deduction, lignes, str(demande.get("currency") or "EUR"),
+                                       "" if demande.get("tva_applicable") is False else " HT")
     if motif is not None:
         return demande, REFUS.format(motif=motif)
     pretes = [{"description": ligne["description"], **{cle: _simple(ligne[cle]) for cle in ("quantity", "unit_price_ht", "tva_rate")}}
               for ligne in lignes]
     prets = {**demande, "lines": pretes}
+    if demande.get("document_type") == "facture" and not str(demande.get("due_date") or "").strip() and (
+            (delai := delai_dit(demande.get("notes"))) is not None):
+        # « Payable à réception » restait une note au-dessus d'une échéance à 30 jours.
+        prets["due_date"] = (date_civile_paris() + timedelta(days=delai)).isoformat()
     try:
         CreateInvoiceRequest.model_validate({**{c: v for c, v in prets.items() if not c.startswith("_")},
                                              "contact_id": prets.get("contact_id") or "fiche-en-attente"})

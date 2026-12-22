@@ -1665,14 +1665,15 @@ def _reglement_convenu(invoice: Invoice) -> str | None:
     « Paiement à 30 jours » restait imprimé dessous. Sur un devis, une note qui parle
     déjà de paiement (acompte à la commande) remplace le texte par défaut.
     """
+    note_de_reglement = not invoice.payment_terms and bool(_NOTE_DE_REGLEMENT.search(invoice.notes or ""))
     if invoice.document_type == "devis":
-        return "" if not invoice.payment_terms and _NOTE_DE_REGLEMENT.search(invoice.notes or "") else None
+        return "" if note_de_reglement else None
     if invoice.document_type != "facture":
         return None
     termes = (invoice.payment_terms or "30 jours").strip()
     annonce = re.fullmatch(r"(\d+)\s*jours?", termes, re.IGNORECASE)
     jours = (invoice.due_date.date() - invoice.issue_date.date()).days
-    if annonce is None or int(annonce.group(1)) == jours:
+    if annonce is None or (int(annonce.group(1)) == jours and not note_de_reglement):
         return None
     moyen = f", par {invoice.payment_method.strip()}" if (invoice.payment_method or "").strip() else ""
     return f"Paiement à réception de la facture{moyen}." if jours == 0 else f"Paiement au plus tard le {invoice.due_date:%d/%m/%Y}{moyen}."
