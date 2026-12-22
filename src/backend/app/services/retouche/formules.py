@@ -6,7 +6,11 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from openpyxl.utils import column_index_from_string, get_column_letter
+from openpyxl.utils import (
+    column_index_from_string,
+    get_column_letter,
+    range_boundaries,
+)
 
 #: Une adresse, avec sa feuille s'il y en a une. Les textes entre guillemets sont sautés.
 _ADRESSE_RE = re.compile(
@@ -77,3 +81,61 @@ def transformer(formule: str, deplacer: Deplacer) -> str:
         return rendu
 
     return _ADRESSE_RE.sub(remplacer, formule)
+
+
+#: « A:A », « $1:$3 » : des colonnes ou des lignes entières, que `_ADRESSE_RE` ne lit pas.
+_ENTIERE_RE = re.compile(
+    r"(?P<texte>\"[^\"]*\")|(?P<feuille>(?:'(?:[^']|'')+'|[A-Za-zÀ-ÿ_][\wÀ-ÿ.]*)!)?"
+    r"(?<![\w.$:])(?:(?P<c1>\$?)(?P<ca>[A-Za-z]{1,3}):(?P<c2>\$?)(?P<cb>[A-Za-z]{1,3})|(?P<l1>\$?)(?P<la>\d{1,7}):(?P<l2>\$?)(?P<lb>\d{1,7}))(?![\w(.:])")
+
+
+@dataclass(frozen=True)
+class Decalage:
+    """Une ligne ou une colonne insérée (ou retirée) dans une feuille, et la place que prend alors chaque adresse."""
+
+    feuille: str
+    ligne: bool
+    place: int
+    sens: int = 1
+
+    def bouger(self, n: int, fin: bool = False) -> int:
+        if self.sens > 0:
+            # « =SUM(C4:C8) » prend aussi la ligne ajoutée juste sous C8.
+            return n + 1 if n >= self.place or (fin and n == self.place - 1) else n
+        return n - 1 if n > self.place or (fin and n == self.place) else n
+
+    def formule(self, texte: str, propre: bool) -> str:
+        """`propre` : la formule est écrite dans la feuille qui bouge ; une adresse sans nom de feuille la vise."""
+        def visee(nom: str | None) -> bool:
+            return propre if nom is None else nom.casefold() == self.feuille.casefold()
+
+        def adresse(nom: str | None, colonne: int, rang: int, fin: bool) -> tuple[int, int]:
+            if not visee(nom):
+                return colonne, rang
+            return (colonne, self.bouger(rang, fin)) if self.ligne else (self.bouger(colonne, fin and self.sens < 0), rang)
+
+        def entiere(trouve: re.Match[str]) -> str:
+            genre = trouve["la"] is not None
+            if trouve["texte"] or genre != self.ligne or not visee(nom_de_feuille(trouve["feuille"])):
+                return trouve[0]
+            if genre:
+                return f"{trouve['feuille'] or ''}{trouve['l1']}{self.bouger(int(trouve['la']))}:{trouve['l2']}{self.bouger(int(trouve['lb']), self.sens < 0)}"
+            a, b = (column_index_from_string(trouve[x].upper()) for x in ("ca", "cb"))
+            return (f"{trouve['feuille'] or ''}{trouve['c1']}{get_column_letter(self.bouger(a))}"
+                    f":{trouve['c2']}{get_column_letter(self.bouger(b, self.sens < 0))}")
+
+        return _ENTIERE_RE.sub(entiere, transformer(texte, adresse))
+
+    def bornes(self, c1: int, l1: int, c2: int, l2: int, etendre: bool = False) -> tuple[int, int, int, int]:
+        if self.ligne:
+            return c1, self.bouger(l1), c2, self.bouger(l2, etendre)
+        return self.bouger(c1), l1, self.bouger(c2, etendre), l2
+
+    def zone(self, texte: str, etendre: bool = True) -> str:
+        """« B4:B9 C4 », après le déplacement. Une seule case suit sans s'étendre."""
+        morceaux = []
+        for plage in str(texte).split():
+            c1, l1, c2, l2 = range_boundaries(plage.replace("$", ""))
+            a, b, c, d = self.bornes(c1, l1, c2, l2, etendre and (c1, l1) != (c2, l2))
+            morceaux.append(f"{get_column_letter(a)}{b}" + ("" if (a, b) == (c, d) else f":{get_column_letter(c)}{d}"))
+        return " ".join(morceaux)

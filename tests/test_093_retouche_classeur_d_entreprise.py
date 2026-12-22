@@ -1,0 +1,218 @@
+"""0.93, chasse « retouche » : le classeur d'une entreprise garde tout ce qu'Excel y a mis.
+
+Le fichier passait par openpyxl, qui perdait en silence les zones de texte, les listes déroulantes
+tirées d'une autre feuille, les barres de données, le texte à deux polices et les boutons. Les codes
+postaux perdaient leur zéro, « Client | M. Fictif » au-dessus du tableau ne changeait jamais, et un
+classeur à macros ne se lisait pas. Données inventées.
+"""
+import datetime as D
+import re
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+import openpyxl
+import pytest
+import xlsxwriter
+from app.services.file_parser import extract_text
+from app.services.retouche.calcul import Calcul, EnErreur
+from app.services.retouche.classeur import retoucher_classeur
+from app.services.retouche.commun import permis
+
+_LISTE_2010 = (
+    '<extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">'
+    '<x14:dataValidations count="1" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:dataValidation type="list">'
+    "<x14:formula1><xm:f>Tarif!$A$2:$A$4</xm:f></x14:formula1><xm:sqref>A6:A8</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst>")
+
+
+@pytest.fixture
+def classeur(tmp_path: Path) -> Path:
+    """Un devis à en-tête libre, un tarif et un stock en tableau nommé, écrits comme Excel les écrit."""
+    chemin = tmp_path / "devis.xlsm"
+    macro = tmp_path / "vba.bin"
+    macro.write_bytes(b"macro fictive" * 40)
+    w = xlsxwriter.Workbook(str(chemin))
+    w.add_vba_project(str(macro))
+    gras, euros, code, tel = (w.add_format(x) for x in ({"bold": True}, {"num_format": '#,##0.00 "€"'}, {"num_format": "00000"},
+                                                        {"num_format": '0#" "##" "##" "##" "##'}))
+    taux, heure, duree = (w.add_format({"num_format": x}) for x in ("0%", "hh:mm", "[h]:mm"))
+    f, t, s = w.add_worksheet("Devis"), w.add_worksheet("Tarif"), w.add_worksheet("Stock")
+    f.write_rich_string("A1", gras, "Devis type", w.add_format({"font_color": "red"}), " à relire")
+    f.write_row("A2", ["Client", "M. Fictif"])
+    f.write("A3", "Remise")
+    f.write("B3", 0.05, taux)
+    f.write_row("A5", ["Code", "Désignation", "Quantité", "Prix HT", "Total HT"], gras)
+    for r, (c, q, prix, nom) in enumerate((("PI", 4, 390, "Porte"), ("VB", 6, 412, "Volet")), 5):
+        f.write(r, 0, c)
+        f.write_formula(r, 1, f"=VLOOKUP(A{r + 1},Tarif!$A$2:$C$4,2,FALSE)", None, nom)
+        f.write(r, 2, q)
+        f.write_formula(r, 3, f"=VLOOKUP(A{r + 1},Tarif!$A$2:$C$4,3,FALSE)", euros, prix)
+        f.write_formula(r, 4, f"=C{r + 1}*D{r + 1}", euros, q * prix)
+    f.write("D8", "Total HT", gras)
+    f.write_formula("E8", "=SUM(E6:E7)", euros, 4032)
+    f.write("D9", "Net HT", gras)
+    f.write_formula("E9", "=E8*(1-B3)", euros, 3830.4)
+    f.insert_textbox("G2", "Ne pas modifier les prix")
+    f.insert_button("G8", {"macro": "Relancer", "caption": "Relancer"})
+    f.conditional_format("E6:E7", {"type": "data_bar", "data_bar_2010": True})
+    f.write_comment("C6", "À confirmer")
+    f.print_area("A1:E9")
+    f.protect("fictif")
+    t.write_row("A1", ["Code", "Désignation", "Prix HT", "Téléphone", "Code postal", "Pose", "Durée"], gras)
+    for r, (c, n, p, x) in enumerate((("PI", "Porte", 390, 4100), ("VB", "Volet", 412, 4300), ("FE", "Fenêtre", 470, 1000)), 1):
+        t.write_row(r, 0, [c, n])
+        t.write(r, 2, p, euros)
+        t.write(r, 3, 492001100 + r, tel)
+        t.write(r, 4, x, code)
+        t.write_datetime(r, 5, D.time(8, 30), heure)
+        t.write(r, 6, 80 / 24, duree)
+    lignes = [["Vis", 18, 20], ["Colle", 9, 6]]
+    s.add_table("A1:D4", {"name": "tblStock", "total_row": True, "data": lignes, "columns": [
+        {"header": "Article", "total_string": "Total"}, {"header": "Quantité", "total_function": "sum"}, {"header": "Seuil"},
+        {"header": "Manque", "formula": "=MAX(0,[@Seuil]-[@Quantité])"}]})
+    for r, manque in ((1, 2), (2, 0)):
+        s.write_formula(r, 3, "=MAX(0,tblStock[[#This Row],[Seuil]]-tblStock[[#This Row],[Quantité]])", None, manque)
+    s.write_formula("B4", "=SUBTOTAL(109,[Quantité])", None, 27)
+    c = w.add_chart({"type": "column"})
+    c.add_series({"values": "=Devis!$E$6:$E$7", "categories": "=Devis!$B$6:$B$7"})
+    s.insert_chart("F2", c)
+    w.close()
+    with ZipFile(chemin) as archive:
+        pieces = {n: archive.read(n) for n in archive.namelist()}
+    feuille = pieces["xl/worksheets/sheet1.xml"].decode()
+    assert "<extLst>" in feuille
+    pieces["xl/worksheets/sheet1.xml"] = feuille.replace("</extLst>", _LISTE_2010.removeprefix("<extLst>")).encode()
+    with ZipFile(chemin, "w", ZIP_DEFLATED) as archive:
+        for nom, contenu in pieces.items():
+            archive.writestr(nom, contenu)
+    return chemin
+
+
+def _markdown(chemin: Path) -> str:
+    """L'extrait lu par le modèle, en tableaux Markdown."""
+    sortie = []
+    for ligne in (extract_text(chemin) or "").split("\n"):
+        if " | " in ligne:
+            sortie.append(f"| {ligne} |")
+            if not sortie[-2].startswith("|"):
+                sortie.append("|" + " --- |" * (ligne.count(" | ") + 1))
+        else:
+            sortie.append(ligne)
+    return "\n".join(sortie)
+
+
+def _pieces(chemin: Path) -> dict[str, bytes]:
+    with ZipFile(chemin) as archive:
+        return {n: archive.read(n) for n in archive.namelist()}
+
+
+def _objets(chemin: Path) -> dict[str, int]:
+    pieces = _pieces(chemin)
+    feuille = pieces["xl/worksheets/sheet1.xml"]
+    dessin = b"".join(c for n, c in pieces.items() if n.startswith("xl/drawings/"))
+    return {
+        "zone de texte": dessin.count(b"Ne pas modifier les prix"), "bouton": dessin.count(b"Relancer"), "macro": len(pieces["xl/vbaProject.bin"]),
+        "liste d'une autre feuille": feuille.count(b"<x14:dataValidation "), "barres 2010": feuille.count(b"<x14:cfRule "),
+        "deux polices": pieces["xl/sharedStrings.xml"].count(b"<r>"), "protection": feuille.count(b"<sheetProtection "),
+        "graphique": dessin.count(b"graphicFrame>"), "commentaire": sum("comments" in n for n in pieces)}
+
+
+def _montre(chemin: Path) -> dict[str, object]:
+    return {f"{f.title}!{c.coordinate}": c.value for f in openpyxl.load_workbook(chemin, data_only=True) for r in f.iter_rows() for c in r
+            if c.value not in (None, "")}
+
+
+def _recalcule(chemin: Path) -> dict[str, object]:
+    w = openpyxl.load_workbook(chemin)
+    calcul = Calcul(w)
+    rendu = {}
+    for f in w.worksheets:
+        for c in (c for r in f.iter_rows() for c in r if isinstance(c.value, str) and c.value.startswith("=")):
+            try:
+                rendu[f"{f.title}!{c.coordinate}"] = calcul.valeur(f, c.row, c.column)
+            except EnErreur as erreur:
+                rendu[f"{f.title}!{c.coordinate}"] = str(erreur)
+    return rendu
+
+
+def test_un_classeur_a_macros_se_lit_comme_il_s_affiche(classeur):
+    lu = extract_text(classeur) or ""
+    assert "PI | Porte | 390,00 € | 04 92 00 11 01 | 04100 | 08:30 | 80:00" in lu
+
+
+def test_relu_tel_quel_rien_ne_bouge(classeur, tmp_path):
+    bilan = retoucher_classeur(classeur, _markdown(classeur), tmp_path / "s.xlsm")
+    assert not bilan.change() and not bilan.gardes and not bilan.ecarts and not bilan.avis, bilan
+    avant, apres = _pieces(classeur), _pieces(tmp_path / "s.xlsm")
+    assert {n for n in avant if avant[n] != apres.get(n)} == set()
+    assert _montre(tmp_path / "s.xlsm") == _montre(classeur) and _objets(tmp_path / "s.xlsm") == _objets(classeur)
+
+
+@pytest.mark.parametrize(("demande", "avant", "apres", "case", "valeur"), [
+    ("Le client est Mme Aubert", "| Client | M. Fictif", "| Client | Mme Aubert", "Devis!B2", "Mme Aubert"),
+    ("Passe la remise à 10 %", "| Remise | 5 %", "| Remise | 10 %", "Devis!B3", 0.1),
+    ("Mets huit volets", "| VB | Volet | 6 |", "| VB | Volet | 8 |", "Devis!C7", 8),
+    ("Le volet passe à 430 €", "| VB | Volet | 412,00 € |", "| VB | Volet | 430,00 € |", "Tarif!C3", 430),
+    ("Le code postal est 04210", "| 04300 |", "| 04210 |", "Tarif!E3", 4210),
+    ("Son numéro est le 04 92 55 66 77", "04 92 00 11 02", "04 92 55 66 77", "Tarif!D3", 492556677),
+    ("La pose commence à 9 h", "| 04100 | 08:30 |", "| 04100 | 9 h 00 |", "Tarif!F2", D.time(9)),
+    ("Il reste 15 vis", "| Vis | 18 |", "| Vis | 15 |", "Stock!B2", 15),
+])
+def test_une_case_change_ou_qu_elle_soit(classeur, tmp_path, demande, avant, apres, case, valeur):
+    texte = _markdown(classeur)
+    assert avant in texte
+    bilan = retoucher_classeur(classeur, texte.replace(avant, apres), tmp_path / "s.xlsm", permis=permis(demande))
+    lues, origine = _montre(tmp_path / "s.xlsm"), _montre(classeur)
+    assert lues[case] == valeur and len(bilan.modifies) == 1, bilan
+    recalcule = _recalcule(tmp_path / "s.xlsm")
+    # Les autres cases sont intactes, et chaque formule montre déjà son nouveau résultat.
+    assert {k: v for k, v in lues.items() if k not in recalcule and k != case} == {k: v for k, v in origine.items() if k not in recalcule and k != case}
+    assert {k: lues.get(k, "") for k in recalcule} == pytest.approx(recalcule)
+    assert _objets(tmp_path / "s.xlsm") == _objets(classeur)
+
+
+def test_une_ligne_de_plus_et_tout_la_suit(classeur, tmp_path):
+    texte = _markdown(classeur).replace("| VB | Volet | 6 | 412,00 € | 2\u202f472,00 € |", "| VB | Volet | 6 | 412,00 € | 2 472,00 € |\n| FE | Fenêtre | 2 | 470,00 € | 940,00 € |")
+    bilan = retoucher_classeur(classeur, texte, tmp_path / "s.xlsm", permis=permis("Ajoute deux fenêtres"))
+    assert len(bilan.ajoutes) == 1 and _objets(tmp_path / "s.xlsm") == _objets(classeur)
+    lues, pieces = _montre(tmp_path / "s.xlsm"), _pieces(tmp_path / "s.xlsm")
+    assert (lues["Devis!B8"], lues["Devis!E8"], lues["Devis!E9"], lues["Devis!E10"]) == ("Fenêtre", 940, 4972, pytest.approx(4723.4))
+    feuille, classeur_xml = pieces["xl/worksheets/sheet1.xml"].decode(), pieces["xl/workbook.xml"].decode()
+    assert "<xm:sqref>A6:A9</xm:sqref>" in feuille and "Devis!$A$1:$E$10" in classeur_xml  # liste et zone d'impression
+    graphique = next(c for n, c in pieces.items() if n.startswith("xl/charts/chart")).decode()
+    assert "Devis!$E$6:$E$8" in graphique
+
+
+def test_une_ligne_en_bas_du_tarif_est_trouvee_par_la_recherche(classeur, tmp_path):
+    """Le tarif ajouté sous la dernière ligne restait hors de la plage de RECHERCHEV."""
+    fin = next(x for x in _markdown(classeur).split("\n") if x.startswith("| FE |"))
+    texte = _markdown(classeur).replace(fin, f"{fin}\n| BV | Brise-vue | 120,00 € | 04 92 00 11 09 | 04000 | 08:30 | 80:00 |")
+    retoucher_classeur(classeur, texte, tmp_path / "s.xlsm", permis=permis("Ajoute le brise-vue au tarif"))
+    w = openpyxl.load_workbook(tmp_path / "s.xlsm")
+    assert w["Devis"]["D6"].value == "=VLOOKUP(A6,Tarif!$A$2:$C$5,3,FALSE)" and w["Tarif"]["E5"].value == 4000
+
+
+def test_une_colonne_et_un_titre_dans_un_tableau_nomme(classeur, tmp_path):
+    texte = _markdown(classeur).replace("| Article | Quantité | Seuil | Manque |", "| Article | Quantité | Seuil | Manque | Rayon |").replace(
+        "| Vis | 18 | 20 | 2 |", "| Vis | 18 | 20 | 2 | B4 |").replace("| Colle | 9 | 6 | 0 |", "| Colle | 9 | 6 | 0 | A1 |")
+    retoucher_classeur(classeur, texte, tmp_path / "s.xlsm", permis=permis("Ajoute une colonne rayon"))
+    retoucher_classeur(tmp_path / "s.xlsm", _markdown(tmp_path / "s.xlsm").replace("| Seuil |", "| Stock minimum |"), tmp_path / "t.xlsm",
+                       permis=permis("Renomme Seuil en Stock minimum"))
+    tableau = next(c for n, c in _pieces(tmp_path / "t.xlsm").items() if n.startswith("xl/tables/")).decode()
+    # Titre et nom de colonne vont ensemble : sinon Excel dit le fichier abîmé.
+    assert re.findall(r'<tableColumn [^>]*name="([^"]+)"', tableau) == ["Article", "Quantité", "Stock minimum", "Manque", "Rayon"]
+    assert 'ref="A1:E4"' in tableau and _montre(tmp_path / "t.xlsm")["Stock!D2"] == 2
+
+
+@pytest.mark.parametrize(("valeur", "format_", "attendu"), [
+    (4100, "00000", "04100"), (492003333, r"0#\ ##\ ##\ ##\ ##", "04 92 00 33 33"), (99100000000011, "000 000 000 00000", "991 000 000 00011"),
+    (1250, "#,##0", None), (12, '0" jours"', None), (3.5, "00000", None), (7, "0", None), (38, "0%", None)])
+def test_un_nombre_a_masque(valeur, format_, attendu):
+    from app.services.retouche.affichage import masque_de_chiffres
+
+    assert masque_de_chiffres(valeur, format_) == attendu
+
+
+def test_une_duree_de_plus_d_un_jour():
+    from app.services.retouche.affichage import heure_affichee
+
+    assert heure_affichee(D.timedelta(days=3, hours=8)) == "80:00" and heure_affichee(D.time(8, 5)) == "08:05"

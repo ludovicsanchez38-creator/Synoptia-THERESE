@@ -96,9 +96,18 @@ CODE_EXTENSIONS = {
     ".vim",
     ".el",
 }
-PRESENTATION_EXTENSIONS = {".pptx"}
+#: Un classeur à macros se lit comme un .xlsx : la macro n'est ni lue ni lancée.
+CLASSEUR_A_MACROS = ".xlsm"
+PRESENTATION_EXTENSIONS = {".pptx", CLASSEUR_A_MACROS}
 CSV_EXTENSIONS = {".csv", ".tsv"}
 
+
+
+#: Les formats d'Office d'avant 2007, d'OpenDocument et les fichiers à macros : le geste qui les rend lisibles.
+_FORMATS_ANCIENS = {
+    ".doc": ".docx", ".odt": ".docx", ".rtf": ".docx", ".docm": ".docx", ".xls": ".xlsx", ".ods": ".xlsx", ".xlsb": ".xlsx",
+    ".ppt": ".pptx", ".odp": ".pptx", ".pptm": ".pptx",
+}
 
 
 class ErreurTailleFichier(ValueError):
@@ -120,6 +129,11 @@ def avis_sans_texte(path: Path) -> AvisLectureFichier:
             "Il peut s'agir d'un PDF scanné. Utilise une version avec du texte "
             "sélectionnable (reconnaissance de texte), ou joins les pages en images "
             "JPEG ou PNG avec un modèle capable de lire les images."
+        )
+    if actuel := _FORMATS_ANCIENS.get(path.suffix.lower()):
+        return AvisLectureFichier(
+            f"Je ne sais pas lire « {path.name} » dans ce format. Ouvre-le dans ton logiciel habituel, "
+            f"choisis « Enregistrer sous » au format {actuel}, puis joins le nouveau fichier."
         )
     return AvisLectureFichier(
         f"Le document « {path.name} » est vide ou son texte ne peut pas être extrait. "
@@ -172,7 +186,7 @@ def extract_text(file_path: Path) -> str | None:
             return _extract_docx(file_path, inclure_entetes_et_pieds=True)
 
         # Excel spreadsheets
-        if ext == ".xlsx":
+        if ext in (".xlsx", CLASSEUR_A_MACROS):
             return _extract_xlsx(file_path)
 
         # Présentations
@@ -530,8 +544,12 @@ def _montant_xlsx(valeur: int | float, format_cellule: str) -> str | None:
 
 
 def _valeur_xlsx(valeur: object, format_cellule: str | None) -> str:
+    from app.services.retouche.affichage import heure_affichee, masque_de_chiffres
+
     if valeur is None:
         return ""
+    if (heure := heure_affichee(valeur) or masque_de_chiffres(valeur, format_cellule)) is not None:
+        return heure  # « 80:00 » pour une durée, « 04 92 00 33 33 » pour un téléphone.
     if isinstance(valeur, (int, float)) and not isinstance(valeur, bool):
         format_taux = _FORMAT_XLSX_POURCENTAGE.fullmatch(format_cellule or "")
         if format_taux:

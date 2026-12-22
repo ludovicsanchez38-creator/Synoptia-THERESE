@@ -28,6 +28,9 @@ CLE_RETOUCHE = "_retouche"
 #: La même chose pour l'écran, sans le chemin du fichier.
 CLE_ECRAN = "_retouche_ecran"
 FORMATS = frozenset({"docx", "xlsx", "pptx"})
+#: Un classeur à macros reste un classeur à macros : son bouton continue de marcher.
+_SUFFIXES = {"docx": (".docx",), "xlsx": (".xlsx", ".xlsm"), "pptx": (".pptx",)}
+_MIME_A_MACROS = "application/vnd.ms-excel.sheet.macroEnabled.12"
 #: Au-delà, le fichier se relit trop lentement pour préparer une carte.
 TAILLE_MAXIMALE = 25 * 1024 * 1024
 #: Sous cette part commune, la demande porte sur un autre document : rien à dire.
@@ -95,12 +98,12 @@ async def _fichiers_du_fil(session: AsyncSession, conversation_id: str, fmt: str
         for fichier in reversed(donnees.get("skill_files") or []):
             nom = str((fichier or {}).get("file_name") or "") if isinstance(fichier, dict) else ""
             chemin = Path(get_skills_registry().output_dir) / Path(nom).name
-            if nom and chemin.suffix.lower() == f".{fmt}" and str(chemin) not in vus and chemin.is_file():
+            if nom and chemin.suffix.lower() in _SUFFIXES[fmt] and str(chemin) not in vus and chemin.is_file():
                 vus.add(str(chemin))
                 sources.append(_Source(chemin, str(fichier.get("retouche_de") or nom), not fichier.get("retouche_de")))
         for piece in donnees.get("attachments") or []:
             brute = str((piece or {}).get("path") or "") if isinstance(piece, dict) else ""
-            if not brute.lower().endswith(f".{fmt}") or brute in vus:
+            if not brute.lower().endswith(_SUFFIXES[fmt]) or brute in vus:
                 continue
             vus.add(brute)
             try:
@@ -206,6 +209,9 @@ async def deposer_la_retouche(
     identifiant = skill.generate_file_id()
     nom = str(pose.get("nom") or "")
     sortie = skill.get_output_path(identifiant, Path(nom).stem or requete.title or "document")
+    a_macros = Path(nom).suffix.lower() == ".xlsm"
+    if a_macros:
+        sortie = sortie.with_suffix(".xlsm")
 
     def ecrire() -> Bilan:
         source = validate_file_path(str(pose.get("chemin") or ""))
@@ -223,7 +229,7 @@ async def deposer_la_retouche(
         return None
     resultat = SkillResult(
         file_id=identifiant, file_path=sortie, file_name=sortie.name, file_size=sortie.stat().st_size,
-        mime_type=skill.get_mime_type(), format=skill.output_format,
+        mime_type=_MIME_A_MACROS if a_macros else skill.get_mime_type(), format=skill.output_format,
         avertissement=recu(nom, bilan),
     )
     registre._file_cache[identifiant] = resultat

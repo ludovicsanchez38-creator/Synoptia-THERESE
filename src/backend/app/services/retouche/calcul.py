@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import re
+from datetime import date, time, timedelta
 from pathlib import Path
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 
+from app.services.retouche.affichage import en_jours
 from app.services.skills.formules_tableur import (
     _booleen,
     _comme_nombre,
@@ -15,16 +17,71 @@ from app.services.skills.formules_tableur import (
     _nombre,
     _NonEvaluable,
     _scalaire,
+    _texte_de,
 )
+from openpyxl.utils import get_column_letter, range_boundaries
 
 
 class EnErreur(Exception):
     """La formule donne une erreur dans le classeur (« #N/A », « circulaire »)."""
 
 
+#: « tblStock[Quantité] », « [@[Prix HT]] », « tblStock[[#This Row],[Quantité]] ».
+_STRUCTUREE_RE = re.compile(r"\"[^\"]*\"|(?P<table>[A-Za-zÀ-ÿ_][\wÀ-ÿ.]*)?\[(?P<corps>(?:[^\[\]]|\[[^\[\]]*\])*)\]")
+_SOUS_TOTAUX = {1: "AVERAGE", 2: "COUNT", 3: "COUNTA", 4: "MAX", 5: "MIN", 9: "SUM"}
+
+
 class Calcul(_Evaluateur):  # type: ignore[misc]
     """L'évaluateur des classeurs produits, plus ce que contiennent ceux des entreprises :
-    RECHERCHEV, RECHERCHEH et les noms définis."""
+    RECHERCHEV, RECHERCHEH, RECHERCHEX, sous-totaux, noms définis, tableaux nommés, heures."""
+
+    #: La ligne de la formule en cours : « [@Quantité] » y lit sa case.
+    ligne = 0
+
+    def cellule(self, feuille: Any, ligne: int, colonne: int) -> Any:
+        avant, self.ligne = self.ligne, ligne
+        try:
+            valeur = super().cellule(feuille, ligne, colonne)
+        finally:
+            self.ligne = avant
+        return en_jours(valeur) if isinstance(valeur, time | timedelta) else valeur
+
+    def formule(self, formule: str, feuille: Any) -> Any:
+        if "[" in formule:
+            formule = _STRUCTUREE_RE.sub(lambda m: self._plage_nommee(m, feuille), formule)
+        return super().formule(formule, feuille)
+
+    def _plage_nommee(self, trouve: re.Match[str], feuille: Any) -> str:
+        """L'adresse de cases que désigne le nom d'un tableau et de ses colonnes."""
+        if trouve[0].startswith('"'):
+            return trouve[0]
+        tableaux = [(f, t) for f in self.classeur.worksheets for t in f.tables.values()]
+        for f, tableau in tableaux:
+            c1, l1, c2, l2 = range_boundaries(tableau.ref)
+            if (tableau.name != trouve["table"]) if trouve["table"] else not (f is feuille and l1 <= self.ligne <= l2):
+                continue
+            corps = trouve["corps"]
+            zones = {x.casefold() for x in re.findall(r"#[\w ]+", corps)} | ({"#this row"} if corps.startswith("@") else set())
+            noms = [x for x in re.findall(r"\[([^\[\]]*)\]", corps) if not x.startswith("#")] or [
+                x for x in [corps.removeprefix("@").strip()] if x and not x.startswith("#")]
+            titres = [x.name.casefold() for x in tableau.tableColumns]
+            try:
+                rangs = [titres.index(re.sub(r"'(.)", r"\1", x).casefold()) for x in noms]
+            except ValueError:
+                raise _ErreurExcel("#REF!") from None
+            debut, fin = l1 + (tableau.headerRowCount if tableau.headerRowCount is not None else 1), l2 - (tableau.totalsRowCount or 0)
+            if "#this row" in zones:
+                debut = fin = self.ligne
+            elif "#all" in zones:
+                debut, fin = l1, l2
+            elif "#headers" in zones:
+                debut = fin = l1
+            elif "#totals" in zones:
+                debut = fin = l2
+            a, b = (c1 + min(rangs), c1 + max(rangs)) if rangs else (c1, c2)
+            plage = f"${get_column_letter(a)}${debut}" + ("" if (a, debut) == (b, fin) else f":${get_column_letter(b)}${fin}")
+            return f"'{f.title.replace(chr(39), chr(39) * 2)}'!{plage}"
+        raise _NonEvaluable("tableau inconnu")
 
     def valeur(self, feuille: Any, ligne: int, colonne: int) -> Any:
         """La valeur de la case ; None si elle est vide ou si le moteur ne sait pas la calculer."""
@@ -52,7 +109,63 @@ class Calcul(_Evaluateur):  # type: ignore[misc]
     def _fonction(self, nom: str, arguments: list[Any], feuille: Any) -> Any:
         if nom in ("VLOOKUP", "HLOOKUP") and len(arguments) in (3, 4):
             return self._recherche(nom == "HLOOKUP", arguments, feuille)
+        nom = nom.removeprefix("_XLFN.").removeprefix("_XLWS.")
+        if nom in ("TODAY", "NOW"):
+            return float((date.today() - date(1899, 12, 30)).days)
+        if nom == "SUBTOTAL" and len(arguments) >= 2:
+            return self._sous_total(arguments, feuille)
+        if nom == "XLOOKUP" and 3 <= len(arguments) <= 4:
+            return self._recherche_x(arguments, feuille)
+        if nom == "IFS" and len(arguments) >= 2:
+            for test, valeur in zip(arguments[::2], arguments[1::2], strict=False):
+                if _booleen(self.evaluer(test, feuille)):
+                    return self.evaluer(valeur, feuille)
+            raise _ErreurExcel("#N/A")
+        if nom in ("LEFT", "RIGHT") and arguments:
+            texte = _texte_de(_scalaire(self.evaluer(arguments[0], feuille)))
+            nombre = int(_nombre(self.evaluer(arguments[1], feuille))) if len(arguments) > 1 else 1
+            return texte[:nombre] if nom == "LEFT" else texte[max(0, len(texte) - nombre):]
+        if nom in ("YEAR", "MONTH", "DAY", "WEEKDAY") and arguments:
+            jour = date(1899, 12, 30) + timedelta(days=int(_nombre(self.evaluer(arguments[0], feuille))))
+            if nom != "WEEKDAY":
+                return float({"YEAR": jour.year, "MONTH": jour.month, "DAY": jour.day}[nom])
+            genre = int(_nombre(self.evaluer(arguments[1], feuille))) if len(arguments) > 1 else 1
+            if genre not in (1, 2, 3):
+                raise _NonEvaluable("WEEKDAY")
+            return float({1: jour.isoweekday() % 7 + 1, 2: jour.isoweekday(), 3: jour.weekday()}[genre])
         return super()._fonction(nom, arguments, feuille)
+
+    def _sous_total(self, arguments: list[Any], feuille: Any) -> Any:
+        """SOUS.TOTAL ne compte ni les autres sous-totaux ni, quand un filtre en cache, les lignes masquées."""
+        code = int(_nombre(self.evaluer(arguments[0], feuille)))
+        nom = _SOUS_TOTAUX.get(code % 100)
+        if nom is None:
+            raise _NonEvaluable("SUBTOTAL")
+        gardees: list[Any] = []
+        for argument in arguments[1:]:
+            if argument[0] != "ref":
+                raise _NonEvaluable("SUBTOTAL sur un calcul")
+            cible, col_min, lig_min, col_max, lig_max, _ = self.bornes(argument[1], feuille)
+            for ligne in range(lig_min, lig_max + 1):
+                if cible.row_dimensions[ligne].hidden:
+                    continue
+                for colonne in range(col_min, col_max + 1):
+                    if "SUBTOTAL(" not in str(cible.cell(ligne, colonne).value).upper():
+                        gardees.append(("val", self.cellule(cible, ligne, colonne)))
+        return super()._fonction(nom, [x for x in gardees if nom == "COUNTA" or isinstance(x[1], int | float)], feuille)
+
+    def _recherche_x(self, arguments: list[Any], feuille: Any) -> Any:
+        cherche = _scalaire(self.evaluer(arguments[0], feuille))
+        ou, quoi = self._plat_tolerant(arguments[1], feuille), self._plat_tolerant(arguments[2], feuille)
+        voulu = _comme_nombre(cherche)
+        for lu, rendu in zip(ou, quoi, strict=False):
+            if (_comme_nombre(lu) == voulu) if voulu is not None else isinstance(lu, str) and lu.casefold() == str(cherche).casefold():
+                if isinstance(rendu, _ErreurExcel):
+                    raise rendu
+                return rendu
+        if len(arguments) > 3:
+            return self.evaluer(arguments[3], feuille)
+        raise _ErreurExcel("#N/A")
 
     def _recherche(self, horizontale: bool, arguments: list[Any], feuille: Any) -> Any:
         cherche = _scalaire(self.evaluer(arguments[0], feuille))

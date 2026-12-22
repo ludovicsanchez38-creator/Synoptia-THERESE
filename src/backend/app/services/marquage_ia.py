@@ -79,7 +79,7 @@ def marquer_document(path: Path, champs: dict[str, str] | None) -> None:
         writer.write(out)
         path.write_bytes(out.getvalue())
         return
-    if path.suffix.lower() not in (".docx", ".xlsx", ".pptx"):
+    if path.suffix.lower() not in (".docx", ".xlsx", ".xlsm", ".pptx"):
         return
     from lxml import etree
 

@@ -273,7 +273,7 @@ INDEXABLE_EXTENSIONS = {
     ".java", ".c", ".cpp", ".h", ".hpp", ".rs", ".go", ".rb", ".php",
     ".swift", ".kt", ".scala", ".r", ".sql", ".sh", ".bash", ".zsh",
     # Documents
-    ".pdf", ".docx", ".xlsx", ".pptx",
+    ".pdf", ".docx", ".xlsx", ".xlsm", ".pptx",
     # Inventaire du 13/08/2026 : .xls, .ppt, .odt, .ods, .odp et .rtf étaient
     # acceptés alors qu'aucun chemin du parseur ne sait les ouvrir. Le fichier
     # était indexé à vide, sans le moindre signalement. Un refus net à l'entrée

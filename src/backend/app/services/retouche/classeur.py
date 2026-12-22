@@ -10,13 +10,20 @@ from __future__ import annotations
 
 import copy
 import re
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from zipfile import ZipFile
 
+from app.services.retouche.affichage import (
+    en_jours,
+    est_une_heure,
+    heure_affichee,
+    lire_une_heure,
+    masque_de_chiffres,
+)
 from app.services.retouche.calcul import valeurs_manquantes
 from app.services.retouche.commun import (
     Bilan,
@@ -28,14 +35,26 @@ from app.services.retouche.commun import (
     ressemblance,
     sans_marques,
 )
-from app.services.retouche.formules import AdresseInconnue, adresses, transformer
+from app.services.retouche.commun import mots as _mots
+from app.services.retouche.ecriture_classeur import Ecriture, dependances
+from app.services.retouche.formules import (
+    AdresseInconnue,
+    Decalage,
+    adresses,
+    transformer,
+)
 from app.services.retouche.recapitulatif import calculer_les_totaux
 from app.services.skills.formules_tableur import FORMAT_EUROS_CENTIMES
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
-from openpyxl.utils import get_column_letter, range_boundaries
+from openpyxl.utils import (
+    column_index_from_string,
+    get_column_letter,
+    range_boundaries,
+)
 from openpyxl.worksheet.cell_range import MultiCellRange
 from openpyxl.worksheet.formula import ArrayFormula
+from openpyxl.worksheet.table import TableColumn
 
 _FEUILLE_RE = re.compile(r"^(?:feuille|onglet)\s*(?:\d+\s*)?[:–-]\s*", re.IGNORECASE)
 _NOMBRE_RE = re.compile(r"^(?P<signe>[-–+]?)\s*(?P<n>\d[\d\s\u00a0\u202f.,]*)\s*(?P<unite>€|euros?|%|[A-Za-zÀ-ÿ²³/]{0,8})$")
@@ -43,9 +62,6 @@ _DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _DATE_ISO_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T]00:00(?::00)?)?$")
 _LIGNES_MAX, _COLONNES_MAX = 5000, 80
 _RECAPITULATIF_RE = re.compile(r"\b(?:sous-total|total|remise|rabais|escompte|tva|ttc|net|acompte|solde|reste|cumul)\b", re.IGNORECASE)
-#: Ce que la copie ne sait pas reprendre, et comment le dire.
-_PERTES = (("xl/ctrlProps/", "les boutons et cases à cocher"), ("xl/slicers/", "les segments"),
-           ("xl/diagrams/", "les schémas SmartArt"), ("xl/threadedComments/", "les fils de commentaires"))
 
 
 @dataclass(frozen=True)
@@ -126,6 +142,10 @@ def _affiche(valeur: Any, format_: str = "") -> str:
         return "VRAI" if valeur else "FAUX"
     if isinstance(valeur, datetime | date):
         return f"{valeur:%d/%m/%Y}"
+    if (heure := heure_affichee(valeur)) is not None:
+        return heure
+    if (masque := masque_de_chiffres(valeur, format_)) is not None and lire_un_nombre(masque) is None:
+        return masque
     if isinstance(valeur, int | float):
         nombre = valeur * 100 if "%" in format_ else valeur
         return f"{round(float(nombre), 4):g}" if abs(nombre) < 1e6 else f"{round(float(nombre), 2):.2f}".rstrip("0").rstrip(".")
@@ -139,8 +159,16 @@ def _montre(valeur: Any, format_: str = "") -> str:
         if "€" in format_:
             ecrit = f"{valeur:,.2f}" if float(valeur) != int(valeur) else f"{int(valeur):,}"
             return ecrit.replace(",", "\u202f").replace(".", ",") + " €"
+        if est_une_heure(format_):
+            return heure_affichee(timedelta(days=float(valeur))) or ""
         return _affiche(valeur, format_).replace(".", ",")
     return valeur.strip() if isinstance(valeur, str) else _affiche(valeur, format_)
+
+
+def _dit(valeur: Any, format_: str) -> str:
+    """La même, avec son signe : « 33,48 % » dans une phrase."""
+    montre = _montre(round(valeur, 4) if isinstance(valeur, float) and "%" in format_ else valeur, format_)
+    return montre.replace(".", ",") + " %" if "%" in format_ and isinstance(valeur, int | float) else montre
 
 
 def lire_un_nombre(texte: str) -> float | None:
@@ -174,10 +202,25 @@ def _note_d_entete(a: str, b: str) -> float:
 
 class _Copie:
     def __init__(self, chemin: Path, permis: Permis) -> None:
+        self.chemin = chemin
         self.classeur = load_workbook(chemin)
+        #: Ce que contenait chaque case, et son style : seules celles qui changent seront réécrites.
+        #: La case elle-même est gardée : une case effacée rendrait son numéro à une autre.
+        self.origine = {id(c): (c.value, tuple(c._style or ()), c) for f in self.classeur.worksheets for c in f._cells.values()}
+        self.titres = [f.title for f in self.classeur.worksheets]
+        self.calques: list[tuple[Any, list[list[str]]]] = []
+        self.decalages: list[Decalage] = []
+        #: Formules dont l'adresse a bougé ou rétréci, et cases dont la colonne ou la ligne change de taille.
+        self.a_recalculer: dict[int, Any] = {}
+        self.a_elargir: dict[int, Any] = {}
+        self.hauteurs: dict[int, tuple[Any, float]] = {}
+        self.regles = {id(r) for f in self.classeur.worksheets for x in f.conditional_formatting for r in x.rules}
         self.calcule = load_workbook(chemin, data_only=True)
         for (feuille, ligne, colonne), valeur in valeurs_manquantes(chemin).items():
             self.calcule[feuille].cell(ligne, colonne).value = valeur
+        #: Ce que montrait chaque formule à l'ouverture du fichier.
+        self.montrees = {i: _affiche(self.calcule[c.parent.title].cell(c.row, c.column).value, c.number_format or "")
+                         for i, (v, _, c) in self.origine.items() if _texte_de_formule(v)}
         self.permis = permis
         self.bilan = Bilan()
         #: Cases d'une ligne ajoutée qui suivent la formule du dessus, et ce que le modèle y écrivait.
@@ -188,13 +231,6 @@ class _Copie:
         self.erreurs = 0
         #: Formules qui lisaient une ligne ou une colonne retirée.
         self.orphelines: dict[int, Any] = {}
-        with ZipFile(chemin) as archive:
-            noms = archive.namelist()
-            perdus = [dit for debut, dit in _PERTES if any(n.startswith(debut) for n in noms)]
-            if any(n.startswith("xl/worksheets/sheet") and b"sparklineGroups" in archive.read(n) for n in noms):
-                perdus.append("les courbes dans les cellules")
-        if perdus:
-            self.bilan.avis.append(f"Non repris dans la copie : {', '.join(perdus)}.")
 
     # -- lire
 
@@ -213,10 +249,15 @@ class _Copie:
                 if len(pleines) < 2 and len(propose.grille[0]) > 1:
                     continue
                 for tete in tetes:
-                    couples = aligner([textes[c] for c in pleines], propose.grille[tete], _sans_unite, _note_d_entete)
+                    titres_ecrits = [_valeur_lue(t) if _DATE_ISO_RE.match(t.strip()) else t for t in propose.grille[tete]]
+                    couples = aligner([textes[c] for c in pleines], titres_ecrits, _sans_unite, _note_d_entete)
                     couples = [(a, b) for a, b in couples if propose.grille[tete][b].strip()]
                     note = 2 * len(couples) / (len(pleines) + sum(bool(t.strip()) for t in propose.grille[tete]))
                     note += 0.05 if cle(propose.nom).casefold() == feuille.title.casefold() else 0
+                    # « Semaine 1 | Semaine 2 » au-dessus des douze jours : l'en-tête est la ligne la plus remplie.
+                    note += 0.002 * min(len(couples), 20)
+                    # « Total | 264 | 2 714,90 € » se recopie mot pour mot, un en-tête à qui on ajoute une colonne, non.
+                    note -= 0.3 * sum(lire_un_nombre(textes[c]) is not None for c in pleines) / len(pleines)
                     if len(couples) >= max(1, len(pleines) / 2) and (meilleure is None or note > meilleure[0] + 1e-9):
                         meilleure = (note, feuille, ligne, {b: pleines[a] for a, b in couples}, tete)
         if meilleure is None or meilleure[0] < 0.5:
@@ -225,9 +266,15 @@ class _Copie:
         if len(ecarts := {c - b for b, c in colonnes_de.items()}) == 1:
             # « Taux de TVA | 20 % » dans la ligne d'en-tête : un nombre qui change garde sa colonne.
             place = ecarts.pop()
+            # Autant de titres des deux côtés : « Seuil », devenu « Stock minimum », est la même colonne.
+            autant = sum(bool(t.strip()) for t in propose.grille[propose.tete]) == sum(
+                bool(self._texte(feuille, entete, c)) for c in range(1, feuille.max_column + 1))
             for b, titre in enumerate(propose.grille[propose.tete]):
-                if titre.strip() and b not in colonnes_de and b + place > 0 and isinstance(feuille.cell(entete, b + place).value, int | float):
-                    colonnes_de[b] = b + place
+                if b in colonnes_de or not 0 < b + place <= feuille.max_column:
+                    continue
+                en_tete = feuille.cell(entete, b + place).value
+                if (autant or isinstance(en_tete, int | float)) and en_tete not in (None, "") if titre.strip() else en_tete in (None, ""):
+                    colonnes_de[b] = b + place  # Une colonne sans titre se recopie aussi.
         colonnes = [c for c in range(1, feuille.max_column + 1) if self._texte(feuille, entete, c)]
         lignes = []
         for ligne in range(entete + 1, feuille.max_row + 1):
@@ -237,6 +284,8 @@ class _Copie:
             if len(lignes) > _LIGNES_MAX:
                 raise NonRetouchable("tableau trop long")
         titres = [feuille.cell(entete, c).value for c in colonnes_de.values()]
+        if sum(isinstance(t, datetime) for t in titres) >= 3:  # « Équipe | lun. 04 | mar. 05… » : un planning.
+            titres = [str(t) for t in titres]
         return _Zone(
             feuille, propose, entete, lignes, colonnes,
             {r: entete - propose.tete + r for r in range(propose.debut, propose.tete + 1) if entete - propose.tete + r > 0},
@@ -292,7 +341,7 @@ class _Copie:
 
         def reconnue(textes: list[str]) -> str:
             """Dans une colonne calculée, le modèle écrit une formule ou son résultat : c'est la même ligne."""
-            return "\u0001".join("=" if b in calculees and (x.startswith("=") or lire_un_nombre(x) is not None) else x
+            return "\u0001".join("=" if b in calculees and _est_un_resultat(x) else x
                                  for b, x in zip(reperes, textes, strict=True)).casefold()
 
         def ancienne(ligne: int) -> list[str]:
@@ -354,6 +403,11 @@ class _Copie:
             self._retirer(zone, zones)
         for groupe in a_creer:
             self._feuille_neuve(groupe, zones)
+        for grille, feuille in dict((id(z.propose.grille), (z.propose.grille, z.feuille)) for z in zones).values():
+            self._calquer(feuille, grille, [z for z in zones if z.propose.grille is grille], zones)
+        for feuille, grille in self.calques:
+            self._calquer(feuille, grille, [], zones)
+        self._nommer_les_colonnes()
         self._accorder_les_calculs(zones)
         for zone in zones:
             for rang in zone.neuves:
@@ -361,6 +415,22 @@ class _Copie:
                     self._loger(zone.feuille.cell(zone.lignes_de[rang], colonne))
         self._mettre_en_valeur(contenu, zones)
         return self.bilan
+
+    def _nommer_les_colonnes(self) -> None:
+        """Le titre d'une colonne et son nom dans le tableau vont ensemble, sinon Excel dit le fichier abîmé."""
+        for feuille in self.classeur.worksheets:
+            for tableau in feuille.tables.values():
+                if tableau.headerRowCount == 0:
+                    continue
+                c1, l1, _, _ = range_boundaries(tableau.ref)
+                for rang, colonne in enumerate(tableau.tableColumns):
+                    titre = str(feuille.cell(l1, c1 + rang).value or colonne.name)
+                    if titre == colonne.name or colonne.name == titre.replace("\n", "_x000a_"):
+                        continue
+                    for case in [c for f in self.classeur.worksheets for c in f._cells.values() if "[" in _texte_de_formule(c.value)]:
+                        if isinstance(case.value, str):
+                            case.value = case.value.replace(f"[{colonne.name}]", f"[{titre}]").replace(f"[@{colonne.name}]", f"[@{titre}]")
+                    colonne.name = titre
 
     def _placer(self, proposes: list[_Propose]) -> tuple[list[_Zone], list[list[_Propose]]]:
         """Chaque tableau proposé dans le classeur, et les feuilles qui n'y sont pas encore."""
@@ -380,17 +450,133 @@ class _Copie:
                 a_creer.append(groupe)
                 continue
             if not trouvees:
-                raise NonRetouchable("tableau introuvable dans le classeur")
+                if (feuille := self._feuille_calquee(groupe[0].grille, zones)) is None:
+                    raise NonRetouchable("tableau introuvable dans le classeur")
+                self.calques.append((feuille, groupe[0].grille))
+                continue
             if deja:
                 raise NonRetouchable("deux tableaux pour un seul du classeur")
             zones += trouvees
-        if not zones and not self.permis.feuille:
+        if not zones and not self.permis.feuille and not self.calques:
             raise NonRetouchable("tableau introuvable dans le classeur")
         for zone in zones:
             retrouvees = self._rapprocher_les_lignes(zone, zones)
             if retrouvees < 0.5:
                 raise NonRetouchable("lignes trop différentes de l'original", retrouvees)
         return zones, a_creer
+
+    # -- hors des tableaux : « Client | M. Bérard », « Taux horaire | 24,50 € », une fiche sans en-tête
+
+    def _rangees(self, feuille: Any, sauf: set[int]) -> list[tuple[int, list[tuple[int, str]]]]:
+        """Les lignes écrites d'une feuille, chacune avec ses cases remplies."""
+        lues = []
+        for ligne in range(1, min(feuille.max_row, _LIGNES_MAX) + 1):
+            if ligne in sauf:
+                continue
+            cases = [(c, t) for c in range(1, min(feuille.max_column, _COLONNES_MAX) + 1) if (t := self._montree(feuille.cell(ligne, c)))]
+            if cases:
+                lues.append((ligne, cases))
+        return lues
+
+    def _montree(self, cellule: Any) -> str:
+        """Ce que la case montrait avant la retouche, même si elle a changé de place depuis."""
+        if isinstance(cellule, MergedCell) or cellule.value in (None, ""):
+            return ""
+        if _texte_de_formule(cellule.value):
+            return self.montrees.get(id(cellule), "")
+        return _affiche(cellule.value, cellule.number_format or "")
+
+    def _feuille_calquee(self, grille: list[list[str]], zones: list[_Zone]) -> Any:
+        """La feuille que ce texte recopie presque ligne à ligne, quand aucun tableau n'y est reconnu."""
+        proposees = {cle(" ".join(x for x in y if x.strip())).casefold() for y in grille if any(x.strip() for x in y)}
+        meilleure: tuple[float, Any] = (0.0, None)
+        for feuille in self.classeur.worksheets:
+            lues = {cle(" ".join(t for _, t in cases)).casefold() for _, cases in self._rangees(feuille, set())}
+            if lues and not any(z.feuille is feuille for z in zones) and (part := len(lues & proposees) / len(lues)) > meilleure[0]:
+                meilleure = (part, feuille)
+        return meilleure[1] if meilleure[0] >= 0.5 else None
+
+    def _calquer(self, feuille: Any, grille: list[list[str]], tableaux: list[_Zone], zones: list[_Zone]) -> None:
+        """Les cases d'une feuille recopiée qui ne sont dans aucun de ses tableaux."""
+        prises = {x for z in tableaux for x in [z.entete, *(y for r, y in z.lignes_de.items() if r > z.propose.tete)]}
+        connus = {r for z in tableaux for r in [z.propose.tete, *(r for r in z.lignes_de if r > z.propose.tete)]}
+        anciennes = self._rangees(feuille, prises)
+        nouvelles = [[(b, x.strip()) for b, x in enumerate(ligne) if x.strip()] for r, ligne in enumerate(grille) if r not in connus]
+        nouvelles = [x for x in nouvelles if x]
+
+        def ecrit(cases: list[tuple[int, str]], lues: bool) -> str:
+            return cle(" ".join(t if lues else _valeur_lue(t) for _, t in cases)).casefold()
+
+        def score(ancienne: tuple[int, list[tuple[int, str]]], nouvelle: list[tuple[int, str]]) -> float:
+            meme_nom = len(ancienne[1]) > 1 and len(nouvelle) > 1 and cle(ancienne[1][0][1]).casefold() == _valeur_lue(nouvelle[0][1]).casefold()
+            note: float = ressemblance(ecrit(ancienne[1], True), ecrit(nouvelle, False))
+            return max(note, 0.9 if meme_nom else 0.0)
+
+        paires = aligner(anciennes, nouvelles, lambda x: ecrit(x[1], True) if isinstance(x, tuple) else ecrit(x, False), score)
+        ecarts: Counter[int] = Counter()
+        for a, b in paires:
+            ligne, cases = anciennes[a]
+            couples = list(zip(cases, nouvelles[b], strict=True)) if len(cases) == len(nouvelles[b]) else [
+                (cases[i], nouvelles[b][j]) for i, j in aligner(
+                    [cle(t).casefold() for _, t in cases], [_valeur_lue(t).casefold() for _, t in nouvelles[b]], str, ressemblance)]
+            ecarts.update(colonne - place for (colonne, _), (place, _) in couples)
+            for rang, ((colonne, ancien), (_, propose)) in enumerate(couples):
+                cellule = feuille.cell(ligne, colonne)
+                if _texte_de_formule(cellule.value) or propose.startswith("=") or _valeur_lue(propose).casefold() == ancien.casefold():
+                    continue
+                if isinstance(cellule.value, str) and not self._voulu(ancien, propose, valeur=rang > 0):
+                    continue
+                self._ecrire_hors_tableau(cellule, propose, cases[0][1] if rang else "")
+        if not tableaux and ecarts:
+            self._lignes_sans_tableau(feuille, anciennes, nouvelles, dict(paires), ecarts.most_common(1)[0][0], zones)
+
+    def _lignes_sans_tableau(self, feuille: Any, anciennes: list[tuple[int, list[tuple[int, str]]]], nouvelles: list[list[tuple[int, str]]],
+                             paires: dict[int, int], ecart: int, zones: list[_Zone]) -> None:
+        """Les lignes ajoutées ou retirées d'une fiche sans en-tête."""
+        places = {b: anciennes[a][0] for a, b in paires.items()}
+        for b, neuve in enumerate(nouvelles):
+            if b in places:
+                continue
+            if not (avant := [places[k] for k in range(b - 1, -1, -1) if k in places]):
+                raise NonRetouchable("ligne à ajouter avant la première", 1.0)
+            place = avant[0] + 1
+            self._decaler(feuille, "ligne", place, zones)
+            places = {k: x + (x >= place) for k, x in places.items()} | {b: place}
+            anciennes = [(x + (x >= place), cases) for x, cases in anciennes]
+            for colonne in range(1, feuille.max_column + 1):
+                _copier_l_aspect(feuille.cell(place - 1, colonne), feuille.cell(place, colonne))
+            for rang, propose in neuve:
+                if rang + ecart > 0 and not propose.startswith("="):
+                    _poser(feuille.cell(place, rang + ecart), propose)
+            self.bilan.ajoutes.append("ligne « " + " | ".join(x for _, x in neuve)[:120] + " »")
+        for a, (ligne, cases) in reversed(list(enumerate(anciennes))):
+            if a in paires:
+                continue
+            texte = " | ".join(t for _, t in cases[:4])
+            if self.permis.retrait:
+                self._decaler(feuille, "ligne", ligne, zones, -1)
+                self.bilan.retires.append(f"ligne « {texte} »")
+            else:
+                self.bilan.gardes.append(f"ligne « {texte} »")
+
+    def _voulu(self, ancien: str, nouveau: str, *, valeur: bool) -> bool:
+        """Un intitulé ne change que si la demande en parle ; la valeur à côté, dès qu'elle est vraiment autre."""
+        neufs = _mots(nouveau) - _mots(ancien)
+        return bool(neufs & self.permis.mots) or (valeur and ressemblance(cle(ancien), cle(nouveau)) < 0.8)
+
+    def _ecrire_hors_tableau(self, cellule: Any, propose: str, nom: str) -> None:
+        format_, actuelle = cellule.number_format or "", cellule.value
+        nombre = lire_un_nombre(propose)
+        if isinstance(actuelle, int | float) and not isinstance(actuelle, bool) and nombre is not None:
+            nouvelle = nombre / 100 if "%" in format_ and ("%" in propose or abs(nombre) > 1 >= abs(actuelle)) else nombre
+            if _arrondi_de(float(actuelle), nouvelle, propose, "%" in format_):
+                return
+            cellule.value = int(nouvelle) if float(nouvelle).is_integer() else nouvelle
+        else:
+            _poser(cellule, propose)
+        avant = _montre(actuelle, format_) or "vide"
+        self.bilan.modifies.append((f"{nom} : {avant}" if nom else avant, _montre(cellule.value, format_) if "€" in format_ else propose))
+        self._loger(cellule)
 
     def _mettre_en_valeur(self, contenu: str, zones: list[_Zone]) -> None:
         from app.services.skills.habillage_classeur import retoucher_l_aspect
@@ -432,16 +618,15 @@ class _Copie:
                 any(x.strip() for x in grille[r]) for r in range(max((r for r in zone.lignes_de if r < rang), default=rang), rang))
             if avant_le_suivant and suivant is not None:
                 apres = zone.lignes_de[suivant] - 1  # « Remise » se range avec les totaux, sous la ligne vide.
-            if any(z.feuille is zone.feuille and z is not zone and z.entete > zone.entete for z in zones) or any(
-                    zone.feuille.cell(ligne, c).value not in (None, "")
-                    for ligne in range(apres + 1, zone.feuille.max_row + 1) for c in range(1, zone.feuille.max_column + 1)):
-                self._decaler(zone.feuille, "ligne", apres + 1, zones)
+            # Même en bas de feuille : les plages, les listes et la zone d'impression doivent prendre la ligne.
+            self._decaler(zone.feuille, "ligne", apres + 1, zones)
             place = apres + 1
             modele = apres + 2 if avant_le_suivant else apres if apres != zone.entete else (zone.lignes_de.get(rang + 1) or apres + 2)
             for colonne in range(1, zone.feuille.max_column + 1):
                 _copier_l_aspect(zone.feuille.cell(modele, colonne), zone.feuille.cell(place, colonne))
             if (hauteur := zone.feuille.row_dimensions[modele].height) and modele != zone.entete:
                 zone.feuille.row_dimensions[place].height = hauteur
+                self.hauteurs[id(zone.feuille.cell(place, 1))] = (zone.feuille.cell(place, 1), hauteur)
             zone.lignes_de[rang] = place
             zone.neuves.add(rang)
             self.bilan.ajoutes.append("ligne « " + " | ".join(x for x in zone.propose.grille[rang] if x and not x.startswith("="))[:120] + " »")
@@ -454,16 +639,13 @@ class _Copie:
             apres = max((zone.colonnes_de[c] for c in zone.colonnes_de if c < b), default=0)
             if apres == 0:
                 raise NonRetouchable("colonne à ajouter avant la première")
-            occupee = any(self._remplie(feuille, ligne, c) or not isinstance(feuille.cell(ligne, c), MergedCell) and
-                          feuille.cell(ligne, c).value not in (None, "")
-                          for ligne in range(1, feuille.max_row + 1) for c in range(apres + 1, feuille.max_column + 1))
-            if occupee:
-                self._decaler(feuille, "colonne", apres + 1, zones)
+            self._decaler(feuille, "colonne", apres + 1, zones)
             for ligne in range(1, feuille.max_row + 1):
                 if zone.entete <= ligne <= max([zone.entete, *zone.lignes]):
                     _copier_l_aspect(feuille.cell(ligne, apres), feuille.cell(ligne, apres + 1))
             largeur = feuille.column_dimensions[get_column_letter(apres)].width
             feuille.column_dimensions[get_column_letter(apres + 1)].width = max(largeur or 0, min(28, len(titre) + 3))
+            self.a_elargir[id(feuille.cell(zone.entete, apres + 1))] = feuille.cell(zone.entete, apres + 1)
             for plage in [m for m in feuille.merged_cells.ranges if m.max_col == apres and m.max_row < zone.entete and m.min_col < apres]:
                 feuille.unmerge_cells(str(plage))
                 feuille.merge_cells(start_row=plage.min_row, end_row=plage.max_row, start_column=plage.min_col, end_column=apres + 1)
@@ -530,7 +712,8 @@ class _Copie:
             return
         nombre = lire_un_nombre(propose)
         if isinstance(actuelle, int | float) and not isinstance(actuelle, bool) and nombre is not None:
-            nouvelle = nombre / 100 if "%" in format_ and "%" in propose else nombre
+            # « 8 » dans une case qui montre « 5 % » vaut 8 %, écrit avec ou sans son signe.
+            nouvelle = nombre / 100 if "%" in format_ and ("%" in propose or abs(nombre) > 1 >= abs(actuelle)) else nombre
             # Une valeur montrée arrondie (« 38,5 % ») n'est pas une correction.
             if _arrondi_de(float(actuelle), nouvelle, propose, "%" in format_):
                 return
@@ -538,13 +721,12 @@ class _Copie:
         elif isinstance(actuelle, datetime | date) and (jour := _DATE_RE.match(_jour(propose))):
             cellule.value = datetime(int(jour[3]), int(jour[2]), int(jour[1]))
         else:
-            cellule.value = _valeur_a_ecrire(propose)
+            _poser(cellule, propose)
         avant = _montre(actuelle, format_) or "vide"
         self.bilan.modifies.append((f"{nom} : {avant}" if nom else avant, _montre(cellule.value, format_) if "€" in format_ else propose))
         self._loger(cellule)
 
-    @staticmethod
-    def _loger(cellule: Any) -> None:
+    def _loger(self, cellule: Any) -> None:
         """« Total HT avant remise » dans une colonne étroite : elle s'élargit s'il n'y a pas de place à côté."""
         if not isinstance(cellule.value, str) or cellule.value.startswith("=") or cellule.alignment.wrap_text:
             return
@@ -557,12 +739,13 @@ class _Copie:
         voulue = min(34, 1.1 * max(map(len, cellule.value.split("\n"))) + 1)
         if not dimension.hidden and dimension.width and dimension.width < voulue:
             dimension.width = voulue
+            self.a_elargir[id(cellule)] = cellule
 
     def _ecrire_neuve(self, zone: _Zone, zones: list[_Zone], rang: int, b: int, cellule: Any, propose: str) -> None:
         if propose.startswith("="):
             self._ecrire_la_formule(zone, zones, cellule, propose)
         else:
-            cellule.value = _valeur_a_ecrire(propose)
+            _poser(cellule, propose)
         if b in zone.colonnes_neuves:
             voisines = [zone.propose.grille[r][b] for r in range(zone.propose.tete + 1, zone.propose.fin)]
             cellule.number_format = _format_de(zone.propose.grille[zone.propose.tete][b], voisines, zone)
@@ -617,6 +800,8 @@ class _Copie:
         # Les numéros d'origine ont suivi les ajouts : relire les lignes par ce qu'elles contiennent.
         for ligne in sorted((x for x in zone.lignes if x not in restantes), reverse=True):
             texte = " | ".join(t for c in zone.colonnes[:4] if (t := self.avant.get(id(zone.feuille.cell(ligne, c)), "")))
+            if not texte:
+                continue  # Une ligne prête à remplir, dont les formules ne montrent encore rien.
             if self.permis.retrait:
                 self._decaler(zone.feuille, "ligne", ligne, zones, -1)
                 self.bilan.retires.append(f"ligne « {texte} »")
@@ -667,7 +852,7 @@ class _Copie:
             except EnErreur:
                 valeur = ""
             if valeur is not None and not _meme_valeur(valeur, propose, nombre, cellule.number_format):
-                cellule.value = _valeur_a_ecrire(propose)
+                _poser(cellule, propose)
         nombres = {n for x in re.findall(r"\d[\d\s\u00a0\u202f]*(?:[.,]\d+)?", self.permis.message) if (n := lire_un_nombre(x.strip())) is not None}
         ecrites: set[int] = set()
         for zone in zones:
@@ -738,11 +923,11 @@ class _Copie:
             if _meme_valeur(valeur, propose, nombre, cellule.number_format):
                 return None
             if nombre is not None and nombre in nombres:
-                return _valeur_a_ecrire(propose)
+                return _valeur_a_ecrire(propose, cellule.number_format or "")
             avant = self.avant.get(id(cellule), "")
             if nombre is not None and isinstance(valeur, int | float) and _affiche(nombre).casefold() != avant.casefold():
                 self.bilan.ecarts.append((_nom_de_la_ligne(zone.propose.grille[_rang_de(zone, cellule.row)]),
-                                          propose, _montre(valeur, cellule.number_format or "")))
+                                          propose, _dit(valeur, cellule.number_format or "")))
             return None
         try:
             neuve = self._traduire(propose, zone, zones)
@@ -763,7 +948,7 @@ class _Copie:
         if dits & nombres or any(not a.plage and (a.ligne in neuves or a.colonne in ajoutees) for a in lues):
             return neuve  # « Total TTC » qui part désormais du total après remise.
         self.bilan.ecarts.append((_nom_de_la_ligne(zone.propose.grille[_rang_de(zone, cellule.row)]),
-                                  _montre(autre, cellule.number_format or ""), _montre(valeur, cellule.number_format or "")))
+                                  _dit(autre, cellule.number_format or ""), _dit(valeur, cellule.number_format or "")))
         return None
 
     def _en_erreur(self) -> int:
@@ -780,6 +965,60 @@ class _Copie:
                         except EnErreur:
                             erreurs += 1
         return erreurs
+
+    # -- enregistrer
+
+    def enregistrer(self, sortie: Path) -> None:
+        """Les cases changées, dans les pièces du fichier d'origine. Chaque résultat montré est recalculé."""
+        ecriture = Ecriture(self.chemin)
+        for decalage in self.decalages:
+            ecriture.decaler(decalage)
+        for feuille in self.classeur.worksheets:
+            if feuille.title not in self.titres:
+                ecriture.feuille_neuve(feuille)
+        resultats = self._resultats(ecriture)
+        for feuille in self.classeur.worksheets:
+            ecriture.feuille(feuille, self.origine, tout=bool(self.decalages), resultats=resultats)
+            ecriture.fusions(feuille)
+            ecriture.tableaux(feuille)
+            for plage in feuille.conditional_formatting:
+                for regle in plage.rules:
+                    if id(regle) not in self.regles:
+                        ecriture.regle(feuille, str(plage.sqref), regle)
+            if feuille.title not in self.titres:
+                for lettre, dimension in feuille.column_dimensions.items():
+                    if dimension.width:
+                        ecriture.largeur(feuille.title, column_index_from_string(lettre), dimension.width)
+        for case in self.a_elargir.values():
+            if case.parent.column_dimensions[get_column_letter(case.column)].width:
+                ecriture.largeur(case.parent.title, case.column, case.parent.column_dimensions[get_column_letter(case.column)].width)
+        for case, hauteur in self.hauteurs.values():
+            ecriture.hauteur(case.parent.title, case.row, hauteur)
+        ecriture.enregistrer(sortie)
+
+    def _resultats(self, ecriture: Ecriture) -> Callable[[Any], Any]:
+        """Ce que montrera chaque formule : sa nouvelle valeur, None quand le moteur ne sait pas la
+        calculer, Ellipsis quand rien de ce qu'elle lit n'a changé."""
+        from app.services.retouche.calcul import Calcul, EnErreur
+
+        cases = [c for f in self.classeur.worksheets for c in f._cells.values() if not isinstance(c, MergedCell)]
+        touchees = {(c.parent.title, c.row, c.column) for c in cases if ecriture._differe(c, self.origine) or id(c) in self.a_recalculer}
+        formules = {(c.parent.title, c.row, c.column): texte for c in cases if (texte := _texte_de_formule(c.value))}
+        atteintes = set(formules) if self.decalages else (
+            dependances(formules, touchees, list(self.classeur.defined_names)) | touchees if touchees else set())
+        calcul = Calcul(self.classeur)
+
+        def resultat(case: Any) -> Any:
+            if (case.parent.title, case.row, case.column) not in atteintes:
+                return Ellipsis
+            try:
+                if isinstance(case.value, ArrayFormula):
+                    return calcul.essayer(case.parent, _texte_de_formule(case.value))
+                return calcul.valeur(case.parent, case.row, case.column)
+            except EnErreur as erreur:
+                return str(erreur) if str(erreur).startswith("#") else None
+
+        return resultat
 
     # -- une feuille de plus
 
@@ -860,42 +1099,34 @@ class _Copie:
         else:
             (feuille.delete_rows if ligne else feuille.delete_cols)(place)
 
-        def bouger(n: int, fin: bool = False) -> int:
-            if sens > 0:
-                # « =SUM(C4:C8) » prend aussi la ligne ajoutée juste sous C8.
-                return n + 1 if n >= place or (fin and n == place - 1) else n
-            return n - 1 if n > place or (fin and n == place) else n
-
-        def deplacer(nom: str | None, propre: bool) -> Callable[[str | None, int, int, bool], tuple[int, int] | None]:
-            def f(cible: str | None, colonne: int, rang: int, fin: bool) -> tuple[int, int] | None:
-                if not (propre if cible is None else cible.casefold() == feuille.title.casefold()):
-                    return colonne, rang
-                return (colonne, bouger(rang, fin)) if ligne else (bouger(colonne, fin and sens < 0), rang)
-            return f
+        d = Decalage(feuille.title, ligne, place, sens)
+        self.decalages.append(d)
+        bouger, zone_de = d.bouger, d.zone
 
         for autre in self.classeur.worksheets:
-            f = deplacer(autre.title, autre is feuille)
             for rangee in autre.iter_rows():
                 for cellule in rangee:
-                    if isinstance(cellule.value, str) and cellule.value.startswith("="):
-                        cellule.value = transformer(cellule.value, f)
-            for graphique in getattr(autre, "_charts", []):
-                for noeud in _references_du_graphique(graphique):
-                    noeud.f = transformer(noeud.f, deplacer(None, False))
+                    if isinstance(cellule.value, ArrayFormula):
+                        cellule.value.text = d.formule(cellule.value.text or "", autre is feuille)
+                        cellule.value.ref = zone_de(cellule.value.ref) if autre is feuille else cellule.value.ref
+                    if not (isinstance(cellule.value, str) and cellule.value.startswith("=")):
+                        continue
+                    suivie = d.formule(cellule.value, autre is feuille)
+                    if suivie != cellule.value:
+                        self.a_recalculer[id(cellule)] = cellule
+                    if self.origine.get(id(cellule), (None,))[0] == cellule.value:
+                        # Elle n'a que suivi le déplacement : ce n'est pas une case changée.
+                        self.origine[id(cellule)] = (suivie, *self.origine[id(cellule)][1:])
+                    cellule.value = suivie
         for nom in self.classeur.defined_names.values():
-            nom.value = transformer(nom.value or "", deplacer(None, False))
-
-        def bornes(c1: int, l1: int, c2: int, l2: int, etendre: bool = False) -> tuple[int, int, int, int]:
-            if ligne:
-                return c1, bouger(l1), c2, bouger(l2, etendre)
-            return bouger(c1), l1, bouger(c2, etendre), l2
+            nom.value = d.formule(nom.value or "", False)
 
         for c1, l1, c2, l2 in fusions:
             if sens < 0 and ((l1 if ligne else c1) == (l2 if ligne else c2) == place):
                 continue
-            a, b, c, d = bornes(c1, l1, c2, l2, sens < 0)
-            if (a, b) != (c, d):
-                feuille.merge_cells(start_column=a, start_row=b, end_column=c, end_row=d)
+            a, b, e, h = d.bornes(c1, l1, c2, l2, sens < 0)
+            if (a, b) != (e, h):
+                feuille.merge_cells(start_column=a, start_row=b, end_column=e, end_row=h)
         for rang in mesures:
             cle_ = rang if ligne else get_column_letter(rang)
             setattr(tailles[cle_], "height" if ligne else "width", None if ligne else 13)
@@ -909,20 +1140,12 @@ class _Copie:
                 setattr(tailles[cle_], "height" if ligne else "width", taille)
             tailles[cle_].hidden = cachee
 
-        def zone_de(texte: str, etendre: bool = True) -> str:
-            morceaux = []
-            for plage in str(texte).split():
-                c1, l1, c2, l2 = range_boundaries(plage)
-                a, b, c, d = bornes(c1, l1, c2, l2, etendre)
-                morceaux.append(f"{get_column_letter(a)}{b}" + ("" if (a, b) == (c, d) else f":{get_column_letter(c)}{d}"))
-            return " ".join(morceaux)
-
         regles = feuille.conditional_formatting
         anciennes = [(str(x.sqref), list(x.rules)) for x in regles]
         feuille.conditional_formatting = type(regles)()
         for plage, liste in anciennes:
             for regle in liste:
-                regle.formula = [transformer(str(x), deplacer(None, True)) for x in regle.formula or []]
+                regle.formula = [d.formule(str(x), True) for x in regle.formula or []]
                 feuille.conditional_formatting.add(zone_de(plage), regle)
         for validation in feuille.data_validations.dataValidation:
             validation.sqref = MultiCellRange(zone_de(str(validation.sqref)))
@@ -932,7 +1155,7 @@ class _Copie:
             if tableau.autoFilter is not None:
                 tableau.autoFilter.ref = zone_de(tableau.autoFilter.ref or avant)
             if not ligne:
-                raise NonRetouchable("colonne à ajouter dans un tableau structuré")
+                _suivre_les_colonnes(tableau, avant, place, sens)
         if feuille.auto_filter.ref:
             feuille.auto_filter.ref = zone_de(feuille.auto_filter.ref)
         if feuille.print_area:
@@ -947,6 +1170,24 @@ class _Copie:
             else:
                 zone.colonnes = [bouger(x) for x in zone.colonnes if sens > 0 or x != place]
                 zone.colonnes_de = {r: bouger(x) for r, x in zone.colonnes_de.items()}
+
+
+def _suivre_les_colonnes(tableau: Any, avant: str, place: int, sens: int) -> None:
+    """Un tableau nommé décrit chacune de ses colonnes : une de plus, ou une de moins."""
+    debut, _, fin, _ = range_boundaries(avant)
+    rang = place - debut
+    if sens < 0 and 0 <= rang <= fin - debut:
+        del tableau.tableColumns[rang]
+    elif sens > 0 and 0 < rang <= fin - debut + 1:
+        neuve = TableColumn(id=1 + max(c.id for c in tableau.tableColumns), name=f"Colonne {place}")
+        tableau.tableColumns = [*tableau.tableColumns[:rang], neuve, *tableau.tableColumns[rang:]]
+
+
+def _texte_de_formule(valeur: Any) -> str:
+    if isinstance(valeur, ArrayFormula):
+        texte = valeur.text or ""
+        return texte if texte.startswith("=") else f"={texte}"
+    return valeur if isinstance(valeur, str) and valeur.startswith("=") else ""
 
 
 def _nom_de_la_ligne(textes: list[str]) -> str:
@@ -967,6 +1208,11 @@ def _rang_de(zone: _Zone, ligne: int) -> int:
 
 def _meme_valeur(valeur: Any, propose: str, nombre: float | None, format_: str | None) -> bool:
     """La valeur recalculée et celle du modèle, à l'arrondi de ce qu'il a écrit."""
+    if isinstance(valeur, int | float) and not isinstance(valeur, bool):
+        if (heure := lire_une_heure(propose)) is not None and est_une_heure(format_):
+            return abs(float(valeur) - en_jours(heure)) < 1 / 2000  # À la minute près.
+        if jour := _DATE_RE.match(_jour(propose.strip())):
+            return (datetime(int(jour[3]), int(jour[2]), int(jour[1])) - datetime(1899, 12, 30)).days == int(valeur)
     if nombre is None or not isinstance(valeur, int | float) or isinstance(valeur, bool):
         egales: bool = cle(str(valeur)).casefold() == cle(propose).casefold()
         return egales
@@ -994,17 +1240,6 @@ def _decalage(propose: _Propose) -> int:
     return lus[0] if lus and len(set(lus)) == 1 else 0
 
 
-def _references_du_graphique(graphique: Any) -> list[Any]:
-    trouvees = []
-    for serie in getattr(graphique, "series", None) or getattr(graphique, "ser", None) or []:
-        for source in (getattr(serie, "val", None), getattr(serie, "cat", None), getattr(serie, "tx", None),
-                       getattr(serie, "xVal", None), getattr(serie, "yVal", None)):
-            for sorte in ("numRef", "strRef"):
-                if (reference := getattr(source, sorte, None)) is not None and reference.f:
-                    trouvees.append(reference)
-    return trouvees
-
-
 def _copier_l_aspect(source: Any, cible: Any) -> None:
     if isinstance(cible, MergedCell) or not source.has_style:
         return
@@ -1017,24 +1252,53 @@ def _jour(texte: str) -> str:
     return f"{iso[3]}/{iso[2]}/{iso[1]}" if iso else texte
 
 
+def _est_un_resultat(texte: str) -> bool:
+    """Ce qu'une formule peut montrer : un nombre, un montant, une heure, une durée."""
+    return texte.startswith("=") or lire_un_nombre(texte) is not None or lire_une_heure(texte) is not None
+
+
 def _valeur_lue(texte: str) -> str:
     texte = _jour(sans_marques(texte).strip())
+    if (heure := lire_une_heure(texte)) is not None:
+        return heure_affichee(heure) or texte
     if (ecrite := _DATE_RE.match(texte)):
         return f"{int(ecrite[1]):02d}/{int(ecrite[2]):02d}/{ecrite[3]}"
     nombre = lire_un_nombre(texte)
     return cle(texte) if nombre is None else _affiche(nombre)
 
 
-def _valeur_a_ecrire(texte: str) -> Any:
+def _valeur_a_ecrire(texte: str, format_: str = "") -> Any:
+    """Le texte du modèle, dans le genre de sa case : « 04 92 00 33 33 » au format d'un téléphone est un
+    nombre, « 8 h 30 » au format d'une heure est une heure."""
     texte = _jour(sans_marques(texte).strip())
     if jour := _DATE_RE.match(texte):
         return datetime(int(jour[3]), int(jour[2]), int(jour[1]))
+    if est_une_heure(format_) and (heure := lire_une_heure(texte)) is not None:
+        return heure
+    if masque_de_chiffres(1, format_) is not None and re.fullmatch(r"[\d\s\u00a0\u202f/.-]+", texte):
+        return int(re.sub(r"\D", "", texte))
     nombre = lire_un_nombre(texte)
     if nombre is None or re.match(r"^0\d", texte):
         return texte
     if texte.endswith("%"):
         return nombre / 100
     return int(nombre) if nombre.is_integer() else nombre
+
+
+def _poser(cellule: Any, propose: str) -> None:
+    """Écrit la valeur ; une case sans format prend celui de ce qui s'y écrit (« 12 % », « 450 € », une date)."""
+    format_ = cellule.number_format or "General"
+    cellule.value = _valeur_a_ecrire(propose, format_)
+    if format_ != "General":
+        return
+    if isinstance(cellule.value, datetime):
+        cellule.number_format = "dd/mm/yyyy"
+    elif isinstance(cellule.value, int | float):
+        lu = sans_marques(propose).strip()
+        if lu.endswith("%"):
+            cellule.number_format = "0.0%" if re.search(r"[.,]\d", lu) else "0%"
+        elif "€" in lu:
+            cellule.number_format = FORMAT_EUROS_CENTIMES
 
 
 def _arrondi_de(exacte: float, lue: float, ecrite: str, pourcent: bool) -> bool:
@@ -1063,7 +1327,5 @@ def _format_de(entete: str, valeurs: list[str], zone: _Zone, voisines: Sequence[
 def retoucher_classeur(chemin: Path, contenu: str, sortie: Path, *, permis: Permis | None = None) -> Bilan:
     copie = _Copie(chemin, permis or Permis())
     bilan = copie.reporter(contenu)
-    # Sans valeur en cache, demander au tableur de tout recalculer.
-    copie.classeur.calculation.fullCalcOnLoad = True
-    copie.classeur.save(str(sortie))
+    copie.enregistrer(sortie)
     return bilan

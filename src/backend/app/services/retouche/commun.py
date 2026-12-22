@@ -329,11 +329,11 @@ class Permis:
 
     def renomme(self, ancien: str, nouveau: str) -> bool:
         """« Valeur du stock » devenu « Valeur du stock HT (€) » sans qu'on l'ait demandé n'est pas un changement."""
-        neufs = _mots(nouveau) - _mots(ancien)
+        neufs = mots(nouveau) - mots(ancien)
         return bool(neufs) and neufs <= self.mots
 
 
-def _mots(texte: str) -> frozenset[str]:
+def mots(texte: str) -> frozenset[str]:
     return frozenset(re.findall(r"\w+", cle(texte).casefold()))
 
 
@@ -341,4 +341,4 @@ def permis(message: str, passages: Sequence[dict[str, Any]] = ()) -> Permis:
     """« Enlève l'article 4 », « raccourcis-le », « réécris l'article 3 », « en anglais »."""
     lu = message or ""
     return Permis(bool(_RETRAIT_RE.search(lu)), bool(_REECRITURE_RE.search(lu)), bool(_TRADUCTION_RE.search(lu)),
-                  bool(_FEUILLE_DE_PLUS_RE.search(lu)), lu, _mots(lu), tuple(passages))
+                  bool(_FEUILLE_DE_PLUS_RE.search(lu)), lu, mots(lu), tuple(passages))

@@ -20,7 +20,7 @@
 /** Documents bureautiques et texte, ce que l'utilisateur reconnaît en premier. */
 const DOCUMENTS = [
   '.txt', '.md', '.markdown', '.rst', '.log',
-  '.pdf', '.docx', '.xlsx', '.pptx',
+  '.pdf', '.docx', '.xlsx', '.xlsm', '.pptx',
   '.csv', '.tsv',
 ] as const;
 
