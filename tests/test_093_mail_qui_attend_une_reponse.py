@@ -44,12 +44,11 @@ async def test_le_message_sans_reponse_revient_au_modele(monkeypatch):
 
 @pytest.mark.parametrize("recus,envoyes,arguments", [
     ([RECU], [_dto("e", "Re: Votre facture de novembre", MOI, ROCHE, 2, parent="<roche@exemple.test>")], RELANCE),
-    ([RECU], [], {**RELANCE, "subject": "Re: Votre facture de novembre"}),
     ([_dto("vieux", "Votre facture de mars", ROCHE, MOI, 24 * 40, "Merci")], [], RELANCE),
     ([RECU], [], {**RELANCE, "to": "autre@exemple.test"}),
     ([RECU], [], {**RELANCE, "to": f"{ROCHE}, autre@exemple.test"}),
     ([], [], RELANCE),
-], ids=["deja-repondu", "c-est-la-reponse", "trop-ancien", "autre-personne", "plusieurs", "rien-recu"])
+], ids=["deja-repondu", "trop-ancien", "autre-personne", "plusieurs", "rien-recu"])
 async def test_sinon_la_carte_se_pose_sans_rien_dire(monkeypatch, recus, envoyes, arguments):
     if "," in arguments["to"]:
         arguments = {**arguments, "to": arguments["to"].split(", ")}
@@ -71,15 +70,18 @@ async def test_une_boite_muette_ne_bloque_pas_la_carte(monkeypatch):
 
 
 REPONSE = {"to": ROCHE, "subject": "Re: Votre facture de novembre", "body": "Bonjour, votre demande de règlement en deux fois est bien notée."}
+RELANCE_DU_MEME_NOM = {**RELANCE, "subject": "Votre facture de novembre, relance"}
 AUTRE = {"to": "autre@exemple.test", "subject": "Rappel", "body": "Bonjour, votre facture arrive à échéance."}
 
 
 @pytest.mark.parametrize("tours,cartes_attendues,avis", [
     ([[RELANCE], [REPONSE]], [REPONSE["subject"]], [False]),
     ([[RELANCE], [RELANCE]], [RELANCE["subject"]], [True]),
+    # Vu avec Mistral Large : l'objet du client était repris tout seul, et sa question ignorée.
+    ([[RELANCE_DU_MEME_NOM], [REPONSE]], [REPONSE["subject"]], [False]),
     # Plusieurs mails d'un coup : chacun garde sa carte, celle du client qui attend le dit.
     ([[RELANCE, AUTRE]], [RELANCE["subject"], AUTRE["subject"]], [True, False]),
-], ids=["il-en-tient-compte", "il-insiste", "deux-mails"])
+], ids=["il-en-tient-compte", "il-insiste", "meme-objet-sans-lire", "deux-mails"])
 async def test_dans_la_conversation(client, monkeypatch, tours, cartes_attendues, avis):
     from app.models.database import get_session_context
     from app.models.entities import EmailAccount
@@ -99,3 +101,22 @@ async def test_dans_la_conversation(client, monkeypatch, tours, cartes_attendues
     assert ["a_savoir" in next(c for c in attente if c["subject"] == objet) for objet in cartes_attendues] == avis
     if len(tours) > 1:
         assert "deux fois" in json.dumps(appels[1], ensure_ascii=False, default=str), "le modèle a lu ce que le client demandait"
+
+
+async def test_un_message_deja_lu_ne_coute_pas_un_tour_de_plus(client, monkeypatch):
+    from app.models.database import get_session_context
+    from app.models.entities import EmailAccount
+    from app.services.providers.base import LLMProvider
+
+    from tests.test_092_relance_annoncee_sans_outil import _jouer, flux_texte
+    from tests.test_chat_contact_puis_tache import flux_outils
+
+    async with get_session_context() as session:
+        session.add(EmailAccount(id="atelier", email=MOI, provider="imap", imap_host="i.test", imap_password="fictif", smtp_host="s.test"))
+    fournisseur = _boite([RECU])
+    fournisseur.list_messages = AsyncMock(return_value=([RECU], None))
+    monkeypatch.setattr(wt, "_get_email_provider", AsyncMock(return_value=(fournisseur, None)))
+    appels, cartes, _ = await _jouer(client, monkeypatch, "Réponds à l'imprimerie que c'est d'accord", [
+        flux_outils(LLMProvider.SYNTHETIC, [("read_emails", {"query": ROCHE, "max_results": 1})]),
+        flux_outils(LLMProvider.SYNTHETIC, [("send_email", REPONSE)]), flux_texte("À valider.")])
+    assert set(cartes) == {"send_email"} and len(appels) == 3

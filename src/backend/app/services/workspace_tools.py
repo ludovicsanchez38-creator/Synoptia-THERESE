@@ -1959,7 +1959,8 @@ JOURS_D_ATTENTE = 30
 class MessageSansReponse:
     """Le dernier message de cette personne, auquel l'utilisateur n'a pas répondu.
 
-    `ecrit_depuis` : l'objet d'un mail parti ensuite sur un autre sujet. La personne n'attend peut-être plus."""
+    `ecrit_depuis` : l'objet d'un mail parti ensuite sur un autre sujet. La personne n'attend peut-être plus.
+    `meme_fil` : le mail préparé reprend déjà cet objet. Encore faut-il que son contenu ait été lu."""
 
     adresse: str
     nom: str
@@ -1967,6 +1968,10 @@ class MessageSansReponse:
     objet: str
     texte: str
     ecrit_depuis: str | None = None
+    meme_fil: bool = False
+
+    def lu_dans(self, lectures: list[str]) -> bool:
+        return any(self.adresse in lu.casefold() and self.objet in lu for lu in lectures)
 
     def sans_le_texte(self) -> str:
         return _donnee_de_mail(f"{self.nom} a écrit {self.quand}, « {self.objet} », et n’a pas encore eu de réponse.")
@@ -1995,7 +2000,7 @@ def _donnee_de_mail(texte: str) -> str:
 async def message_laisse_sans_reponse(arguments: dict[str, Any], courrier: _Courrier | None) -> MessageSansReponse | None:
     """0.93 (Plateau, passe 5) : « Prépare la relance de l'imprimerie » partait comme si le client n'avait rien
     dit, alors qu'il demandait la veille de payer en deux fois. « Dis à la syndic que c'est ok » ouvrait une
-    conversation neuve à côté de sa question. Un mail qui reprend déjà l'objet du message y répond : rien à dire."""
+    conversation neuve à côté de sa question."""
     if courrier is None:
         return None
     siens = [m for m in courrier.recus if (m.from_email or "").strip().casefold() == courrier.adresse and m.date]
@@ -2003,8 +2008,7 @@ async def message_laisse_sans_reponse(arguments: dict[str, Any], courrier: _Cour
         return None
     dernier = max(siens, key=lambda m: _instant(m.date))
     objet = dernier.subject or ""
-    if (_instant(dernier.date) < _instant(datetime.now(UTC) - timedelta(days=JOURS_D_ATTENTE))
-            or _meme_echange(str(arguments.get("subject") or ""), objet) == 2):
+    if _instant(dernier.date) < _instant(datetime.now(UTC) - timedelta(days=JOURS_D_ATTENTE)):
         return None
     suites = [e for e in courrier.envoyes if _reponses_parmi([e], [dernier])]
     if any(e.in_reply_to or e.references or _meme_echange(e.subject or "", objet) for e in suites):
@@ -2013,7 +2017,8 @@ async def message_laisse_sans_reponse(arguments: dict[str, Any], courrier: _Cour
     return MessageSansReponse(
         courrier.adresse, str(dernier.from_name or "").strip() or courrier.adresse, f"le {_heure_du_mail(dernier.date)}",
         objet.strip() or "sans objet", textes.get(dernier.id, "")[:2000],
-        (max(suites, key=lambda e: _instant(e.date)).subject or "sans objet") if suites else None)
+        (max(suites, key=lambda e: _instant(e.date)).subject or "sans objet") if suites else None,
+        _meme_echange(str(arguments.get("subject") or ""), objet) == 2)
 
 
 async def reprendre_l_objet(

@@ -6815,14 +6815,16 @@ async def _executer_outils_et_continuer(
                 if attend := await message_laisse_sans_reponse(pending_arguments, courrier):
                     # 0.93 (Plateau, passe 5) : la relance partait sans voir que le client venait d'écrire.
                     lus = [r.result for tour in prior_turns or [] for r in tour.tool_results if isinstance(r.result, str)]
+                    # Dit une fois, ou lu par le modèle avant d'écrire dans ce fil : la carte se pose. Relancer « Re: Facture
+                    # d'octobre » sans avoir lu « il manque un passage » ne répondait pas mieux.
                     deja_dit = any(lu.startswith(MAIL_A_REVOIR) and attend.adresse in lu for lu in lus) or (
-                        attend.ecrit_depuis is not None and any(attend.objet in lu for lu in lus))
+                        (attend.meme_fil or attend.ecrit_depuis is not None) and attend.lu_dans(lus))
                     seul_mail = sum(a.name == "send_email" for a in allowed_calls) == 1
                     if seul_mail and remaining_iterations > 1 and not deja_dit and "read_emails" in noms_offerts:
                         tool_results.append(ToolResult(tool_call_id=tc.id, result=attend.pour_le_modele(), is_error=True))
                         exec_records.append((tc.name, "mail à revoir", True))
                         continue
-                    if attend.ecrit_depuis is None:
+                    if attend.ecrit_depuis is None and not attend.meme_fil:
                         pending_arguments["a_savoir"] = attend.pour_la_carte()
                         consigne_suite += f" Sur la carte : {attend.sans_le_texte()} Dis-le à l’utilisateur."
             if tc.name == "generate_document":
