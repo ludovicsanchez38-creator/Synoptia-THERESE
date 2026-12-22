@@ -1564,6 +1564,35 @@ def _nom_et_adresse(message: Any) -> str:
     return f"{nom}, {adresse}" if nom and adresse and nom.casefold() != adresse.casefold() else nom or adresse or "?"
 
 
+async def _reponses_deja_faites(provider: Any, messages: list[Any]) -> dict[str, str]:
+    """0.93 (Plateau, passe 3) : « qui attend une réponse de ma part ? » citait des
+    personnes à qui la personne avait répondu le matin même. La boîte de réception
+    seule ne le dit pas : chaque message reçu porte ce qui est parti depuis."""
+    try:
+        async with asyncio.timeout(8):
+            _, envoyes, _ = await provider.lire_en_tetes_suivi(80, datetime.now(UTC) - timedelta(days=90))
+    except Exception as exc:  # noqa: BLE001 - sans les envoyés, la lecture reste utile
+        logger.info("Messages envoyés non lus (%s)", type(exc).__name__)
+        return {}
+
+    def instant(date: datetime | None) -> float:
+        return 0.0 if date is None else (date if date.tzinfo else date.replace(tzinfo=UTC)).timestamp()
+
+    faites: dict[str, str] = {}
+    for recu in messages:
+        identifiants = set(re.findall(r"<[^<>\s]{1,900}>", getattr(recu, "message_id", None) or ""))
+        adresse = (getattr(recu, "from_email", None) or "").strip().casefold()
+        if not adresse or not getattr(recu, "date", None):
+            continue
+        suites = [e for e in envoyes if e.date and (
+            identifiants & set(re.findall(r"<[^<>\s]{1,900}>", f"{e.in_reply_to or ''} {e.references or ''}"))
+            or (instant(e.date) >= instant(recu.date) and adresse in (a.strip().casefold() for a in e.to_emails)))]
+        if suites:
+            derniere = max(suites, key=lambda e: instant(e.date))
+            faites[recu.id] = f"déjà répondu par l'utilisateur le {_heure_du_mail(derniere.date)} : « {derniere.subject or 'sans objet'} »"
+    return faites
+
+
 async def _read_emails(args: dict, session: AsyncSession) -> str:
     """Read recent emails."""
     cible = _id_compte_demande(args=args)
@@ -1587,6 +1616,7 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
         if not messages:
             return "Aucun email trouve."
 
+        faites = await _reponses_deja_faites(provider, messages)
         lines = [f"**{len(messages)} email(s) trouves :**\n"]
         for msg in messages:
             read_marker = "" if msg.is_read else "🔵 "
@@ -1594,7 +1624,7 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
             date_str = _heure_du_mail(msg.date)
             lines.append(
                 f"- {read_marker}{star_marker}**{msg.subject or '(sans sujet)'}** "
-                f"— de {_nom_et_adresse(msg)} ({date_str})"
+                f"— de {_nom_et_adresse(msg)} ({date_str})" + (f" [{faites[msg.id]}]" if msg.id in faites else "")
             )
             if msg.snippet:
                 lines.append(f"  _{msg.snippet[:120]}..._" if len(msg.snippet or "") > 120 else f"  _{msg.snippet}_")
@@ -1675,8 +1705,9 @@ async def _summarize_emails(args: dict, session: AsyncSession) -> str:
         parts = []
         total_len = 0
         included = 0
+        faites = await _reponses_deja_faites(provider, messages)
         for msg in messages:
-            date_str = _heure_du_mail(msg.date)
+            date_str = _heure_du_mail(msg.date) + (f", {faites[msg.id]}" if msg.id in faites else "")
             sender = _nom_et_adresse(msg)
             body = (getattr(msg, "body_plain", None) or msg.snippet or "").strip()
             # Le contenu des emails est une donnee NON FIABLE : on l'encapsule
@@ -1731,6 +1762,46 @@ def _meme_echange(envoye: str, recu: str) -> int:
     mots_a, mots_b = ({m for m in re.findall(r"\w+", t) if len(m) > 3 or m.isdigit()} for t in (a, b))
     petit = min(mots_a, mots_b, key=len)
     return int(len(petit) >= 2 and petit <= (mots_a & mots_b))
+
+
+_DEMANDE_DE_REPONSE_RE = re.compile(
+    r"\br[ée]pon(?:ds|dre|dez|se)\b(?P<pronom>[-\s]+(?:lui|leur)\b)?(?P<qui>(?:(?!\bet\b|\bque\b|\bpour\b|\bqu['’])[^.,;:\n]){0,50})",
+    re.IGNORECASE)
+
+
+async def reprendre_l_objet(arguments: dict[str, Any], demande: str, session: AsyncSession) -> dict[str, Any]:
+    """0.93 (Plateau, passe 3) : « Réponds à Yvan » sous un objet inventé partait hors de son fil.
+
+    La carte montre « Re: » et l'objet du message reçu de cette personne ; l'envoi le
+    rattache alors à son fil. Un objet dicté, ou un mail qui n'est pas une réponse, ne change pas."""
+    objet, destinataire = str(arguments.get("subject") or ""), arguments.get("to")
+    if isinstance(destinataire, list):
+        destinataire = destinataire[0] if len(destinataire) == 1 else None
+    trouve = _DEMANDE_DE_REPONSE_RE.search(demande or "")
+    if (trouve is None or not isinstance(destinataire, str) or _PREFIXE_DE_REPONSE_RE.match(objet)
+            or re.search(r"\b(?:objet|sujet)\b", demande, re.IGNORECASE)):
+        return arguments
+    adresse = (re.findall(r"[\w.+-]+@[\w.-]+", destinataire) or [destinataire])[0].strip().casefold()
+    try:
+        provider, erreur = await _get_email_provider(session)
+        if erreur:
+            return arguments
+        async with asyncio.timeout(8):
+            recus, _, _ = await provider.lire_en_tetes_suivi(100, datetime.now(UTC) - timedelta(days=90))
+    except Exception as exc:  # noqa: BLE001 - la carte se montre avec l'objet du modèle
+        logger.info("Message d'origine non lu pour l'objet (%s)", type(exc).__name__)
+        return arguments
+
+    def plat(texte: str) -> str:
+        return "".join(c for c in unicodedata.normalize("NFKD", texte.casefold()) if not unicodedata.combining(c))
+
+    siens = [m for m in recus if (m.from_email or "").strip().casefold() == adresse and m.message_id and (m.subject or "").strip()]
+    nommee = trouve["pronom"] or any(
+        mot in re.findall(r"\w+", plat(trouve["qui"])) for m in siens for mot in re.findall(r"\w{3,}", plat(f"{m.from_name or ''} {adresse}")))
+    if not siens or not nommee:
+        return arguments
+    origine = max(siens, key=lambda m: (_meme_echange(objet, m.subject), m.date.timestamp() if m.date else 0))
+    return {**arguments, "subject": f"Re: {_PREFIXE_DE_REPONSE_RE.sub('', origine.subject).strip()}"}
 
 
 async def _message_auquel_repondre(provider: Any, destinataire: str, objet: str) -> tuple[str, str, str] | None:
@@ -1973,6 +2044,7 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
         )
 
         envoyes = await _envoyes_correspondants(provider, query)
+        faites = await _reponses_deja_faites(provider, messages) if messages else {}
         if not messages and not envoyes:
             return f"Aucun email trouve pour la recherche '{query}'."
 
@@ -1981,7 +2053,7 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
             date_str = _heure_du_mail(msg.date)
             lines.append(
                 f"- **{msg.subject or '(sans sujet)'}** "
-                f"— de {_nom_et_adresse(msg)} ({date_str})"
+                f"— de {_nom_et_adresse(msg)} ({date_str})" + (f" [{faites[msg.id]}]" if msg.id in faites else "")
             )
             if msg.snippet:
                 lines.append(f"  _{msg.snippet[:120]}_")

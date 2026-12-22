@@ -6630,6 +6630,11 @@ async def _executer_outils_et_continuer(
                     "Le texte peut en préciser le sujet. Le brouillon en attente n’a pas été validé. "
                     "Présente seulement la tâche à confirmer et le contact si sa fiche est indiquée."
                 )
+            if tc.name == "send_email" and session is not None:
+                from app.services.workspace_tools import reprendre_l_objet
+
+                pending_arguments.update(await reprendre_l_objet(
+                    pending_arguments, next((m.content for m in reversed(context.messages) if m.role == "user"), ""), session))
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
                 from app.services.retouche import CLE_RETOUCHE, poser_la_retouche
