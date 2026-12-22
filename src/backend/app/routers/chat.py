@@ -1102,7 +1102,8 @@ async def _get_memory_context(
             bloc: str | None = None
             issue_d_un_document = (memory_type, hit.get("entity_id")) in issues_de_documents
             if issue_d_un_document:
-                if not inclure_fichiers:
+                # Une cliente venue d'un tableau : sa fiche ne suit un ordre que s'il la concerne, comme le tableau lui-même.
+                if not inclure_fichiers or not extrait_concerne(user_message, str(text or ""), str(metadata.get("name") or ""), float(score or 0)):
                     continue
                 origines_documentaires.noter_lecture(memory_type, [hit["entity_id"]])
 
