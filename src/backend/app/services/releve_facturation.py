@@ -77,19 +77,30 @@ def prix_pratiques(pieces: Sequence[Any], noms: dict[str, str], demande: str) ->
     mots = [m for m in re.findall(r"[a-z0-9]+", _plat(demande).replace("œ", "oe")) if m not in _MOTS_DE_LIAISON and len(m) > 1]
     if not mots:
         return ""
-    groupes: dict[tuple[str, Decimal, str], list[tuple[Any, str]]] = {}
-    for piece in sorted(pieces, key=lambda p: p.issue_date.replace(tzinfo=None), reverse=True):
-        for ligne in piece.lines:
-            dite = " ".join(str(ligne.description or "").split())
-            plate = _plat(dite).replace("œ", "oe")
-            if all(re.search(rf"\b{re.escape(m)}", plate) for m in mots) and _dec(ligne.unit_price_ht) > 0:
-                groupes.setdefault((dite[:80], _dec(ligne.unit_price_ht), _taux(ligne.tva_rate)), []).append((piece, noms.get(piece.id, "")))
-    lignes = []
-    for (dite, prix, taux), vus in list(groupes.items())[:8]:
-        derniere, client = vus[0]
-        lignes.append(f"- « {dite} » : {prix} {derniere.currency} HT l'unité, TVA {taux} ; {len(vus)} pièce{_s(len(vus))}, "
-                      f"la dernière {numero(derniere)} du {_jour(derniere.issue_date)}{f' ({client})' if client else ''}")
-    return "\n".join(lignes)
+    rangees = sorted(pieces, key=lambda p: p.issue_date.replace(tzinfo=None), reverse=True)
+
+    def chercher(voulus: list[str]) -> str:
+        groupes: dict[tuple[str, Decimal, str], list[tuple[Any, str]]] = {}
+        for piece in rangees:
+            for ligne in piece.lines:
+                dite = " ".join(str(ligne.description or "").split())
+                plate = _plat(dite).replace("œ", "oe")
+                if all(re.search(rf"\b{re.escape(m)}", plate) for m in voulus) and _dec(ligne.unit_price_ht) > 0:
+                    groupes.setdefault((dite[:80], _dec(ligne.unit_price_ht), _taux(ligne.tva_rate)), []).append((piece, noms.get(piece.id, "")))
+        lignes = []
+        for (dite, prix, taux), vus in list(groupes.items())[:8]:
+            derniere, client = vus[0]
+            lignes.append(f"- « {dite} » : {prix} {derniere.currency} HT l'unité, TVA {taux} ; {len(vus)} pièce{_s(len(vus))}, "
+                          f"la dernière {numero(derniere)} du {_jour(derniere.issue_date)}{f' ({client})' if client else ''}")
+        return "\n".join(lignes)
+
+    if trouvees := chercher(mots):
+        return trouvees
+    # « La courroie de distribution » s'écrit « Kit distribution et pompe à eau » sur la facture : le mot le plus long qui s'y trouve.
+    for mot in sorted({m for m in mots if len(m) >= 6}, key=len, reverse=True):
+        if proches := chercher([mot]):
+            return f"(Libellés proches, avec « {mot} » seulement : dis lequel tu retiens.)\n{proches}"
+    return ""
 
 
 def lire_la_periode(arguments: dict[str, Any]) -> tuple[date | None, date | None] | str:

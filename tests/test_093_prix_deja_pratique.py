@@ -34,5 +34,18 @@ async def test_un_client_et_une_reference_restent_ce_qu_ils_sont(db_session):
     assert "Aucune facture" in await execute_workspace_tool("search_invoices", {"query": "vidange"}, db_session)
 
 
+def test_un_libelle_proche_se_propose_en_le_disant():
+    from app.services.releve_facturation import prix_pratiques
+
+    class _Ligne:
+        description, unit_price_ht, tva_rate = "Kit distribution et pompe à eau", 264, 20
+
+    class _Piece:
+        id, lines, currency, invoice_number, document_type, issue_date = "p", [_Ligne()], "EUR", "FACT-2026-009", "facture", datetime(2026, 5, 4)
+
+    proches = prix_pratiques([_Piece()], {"p": "Paul Aubin"}, "courroie de distribution")
+    assert "264.00 EUR HT" in proches and "Libellés proches" in proches and "04" in proches
+
+
 def test_un_prix_se_cherche_avant_de_se_demander():
     assert "un prix" in LLMService.QUESTIONS_BLOCK
