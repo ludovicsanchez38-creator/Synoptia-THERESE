@@ -1,5 +1,5 @@
 /** Confirmation humaine des mutations préparées par le chat. */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Calendar, Check, Folder, Mail, Send, Shield, X } from '../../lib/icones';
 import { desktopDir, dirname, documentDir } from '@tauri-apps/api/path';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -19,6 +19,7 @@ import { libelleDuCompte, useChatStore, type CompteEtapes } from '../../stores/c
 import { useVoletFichiersStore } from '../../stores/voletFichiersStore';
 import { nommerLesDocuments } from '../../lib/nommerLesDocuments';
 import { Button } from '../ui/Button';
+import { useLignesVues } from './lignesVues';
 import { PiedDeCarte } from './PiedDeCarte';
 import { CompactMarkdown } from '../ui/CompactMarkdown';
 import { Spinner } from '../ui/Spinner';
@@ -399,7 +400,7 @@ function GenericDetails({ confirmation }: { confirmation: PendingConfirmation })
 }
 
 /** 0.93 (décision du 17/12) : ce que dit la carte d'une écriture tirée d'un document. */
-export const CONSIGNE_DES_CHAMPS = 'Coche chaque ligne après l’avoir vérifiée. La fiche gardera cette origine.';
+export const CONSIGNE_DES_CHAMPS = 'Relis jusqu’à la dernière ligne : « Tout est vérifié » s’allume et accepte tout d’un seul geste. Tu peux aussi cocher ligne par ligne. La fiche gardera cette origine.';
 
 const LIBELLES_DU_RENDEZ_VOUS: Record<string, string> = {
   summary: 'Événement', start: 'Début', end: 'Fin', timezone: 'Fuseau', location: 'Lieu', attendees: 'Participants',
@@ -428,8 +429,9 @@ function champLisible(champ: string, args: Record<string, unknown>): [string, Re
   return [libelle, typeof brut === 'string' ? brut : JSON.stringify(brut)];
 }
 
-function ChampsAValider({ confirmation, champs, coches, cocher }: {
+function ChampsAValider({ confirmation, champs, coches, cocher, liste }: {
   confirmation: PendingConfirmation; champs: string[]; coches: string[]; cocher: (champ: string) => void;
+  liste: RefObject<HTMLDivElement | null>;
 }) {
   const reste = champs.filter((champ) => !coches.includes(champ)).length;
   const destination = confirmation.arguments._confirmation_destination as { will_create_calendar?: boolean } | undefined;
@@ -438,11 +440,11 @@ function ChampsAValider({ confirmation, champs, coches, cocher }: {
       <legend className="mb-2 p-0 text-text [overflow-wrap:anywhere]">
         Informations tirées de {nommerLesDocuments(confirmation.arguments._documents_d_origine)}. {CONSIGNE_DES_CHAMPS}
       </legend>
-      <div className="space-y-1.5">
+      <div ref={liste} className="space-y-1.5">
         {champs.map((champ) => {
           const [libelle, contenu] = champLisible(champ, confirmation.arguments);
           return (
-            <label key={champ} className="flex cursor-pointer items-start gap-2">
+            <label key={champ} data-ligne={champ} className="flex cursor-pointer items-start gap-2">
               <input type="checkbox" checked={coches.includes(champ)} onChange={() => cocher(champ)}
                 className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-accent)]" />
               <span className="min-w-0 [overflow-wrap:anywhere]">
@@ -744,8 +746,16 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   const ouvrirDossier = confirmation.tool_name === 'ouvrir_dossier_volet';
   const choixEnCours = choisirDossier && busy === 'approve';
   const champs = champsDemandes(confirmation);
-  const [coches, setCoches] = useState<string[]>([]);
+  // Ce que la personne accepte, ce sont ces lignes-là : une ligne qui change remet tout à relire.
+  const contenuDesChamps = champs ? JSON.stringify([champs, confirmation.arguments]) : '';
+  const [cochage, setCochage] = useState<{ contenu: string; champs: string[] }>({ contenu: '', champs: [] });
+  const coches = cochage.contenu === contenuDesChamps ? cochage.champs : [];
+  const cocherLesChamps = (choisis: string[]) => setCochage({ contenu: contenuDesChamps, champs: choisis });
   const champsIncomplets = champs !== null && champs.some((champ) => !coches.includes(champ));
+  const listeDesChamps = useRef<HTMLDivElement>(null);
+  const vue = useLignesVues(listeDesChamps, contenuDesChamps);
+  const lignesPasVues = champs?.filter((champ) => !vue(champ)).length ?? 0;
+  const [dUnSeulGeste, setDUnSeulGeste] = useState(false);
   const gesteLocal = choisirDossier || creerDossier || ouvrirDossier;
   const libelleDossier = value(confirmation.arguments, 'libelle');
   // 0.91 (lot dossier2) : chaque carte dit pour quel dossier elle demande l'accord.
@@ -776,9 +786,10 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   // 0.92 : seule une carte que le moteur marque peut ouvrir un accord de tâche.
   const tachePossible = confirmation.accord_tache_possible === true && OUTILS_QUI_OUVRENT.has(toolName);
   const poursuite = toolName === 'poursuivre_la_tache';
+  const idLignesARelire = `lignes-a-relire-${confirmation.confirmation_id}`;
   const idPortee = tachePossible ? `portee-tache-${confirmation.confirmation_id}` : undefined;
 
-  async function handle(approved: boolean, bouton: HTMLButtonElement, toutLaTache = false) {
+  async function handle(approved: boolean, bouton: HTMLButtonElement, toutLaTache = false, valides = coches) {
     const magasin = useToolConfirmationStore.getState();
     if (confirmation.retiree || busy !== null || magasin.enCours[confirmation.confirmation_id]) return;
     let composeur = bouton === document.activeElement ? document.getElementById('chat-input') : null;
@@ -808,7 +819,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         conversation_id: confirmation.conversationId,
         dossier_choisi: dossierChoisi,
         ...(approved && toutLaTache && tachePossible ? { accord_tache: true } : {}),
-        ...(approved && champs ? { champs_valides: coches } : {}),
+        ...(approved && champs ? { champs_valides: valides } : {}),
       });
       if (!approved && gesteLocal) {
         addMessage({
@@ -888,6 +899,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       }
       useToolConfirmationStore.getState().marquerEnCours(confirmation.confirmation_id, null);
       setBusy(null);
+      setDUnSeulGeste(false);
     }
   }
 
@@ -925,9 +937,25 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           Autoriser toute la tâche
         </Button>
       )}
+      {champs && (champsIncomplets || dUnSeulGeste) && (
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={(event) => {
+            setDUnSeulGeste(true);
+            cocherLesChamps(champs);
+            void handle(true, event.currentTarget, false, champs);
+          }}
+          disabled={busy !== null || lignesPasVues > 0}
+          aria-describedby={lignesPasVues > 0 ? idLignesARelire : undefined}
+        >
+          {dUnSeulGeste ? <Spinner taille="bouton" className="mr-1" /> : <Check className="mr-1 h-4 w-4" />}
+          Tout est vérifié
+        </Button>
+      )}
       {/* Le déclencheur du sélecteur garde le focus si l’utilisateur annule. */}
       <Button
-        variant="primary"
+        variant={champs && (champsIncomplets || dUnSeulGeste) ? 'secondary' : 'primary'}
         size="sm"
         onClick={(event) => void handle(true, event.currentTarget)}
         disabled={(busy !== null && !choixEnCours) || champsIncomplets}
@@ -935,13 +963,18 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         aria-describedby={idEcriture ?? idListe}
         className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
       >
-        {busy === 'approve' ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : <Check className="mr-1 h-4 w-4" />}
+        {busy === 'approve' && !dUnSeulGeste ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : champsIncomplets ? null /* à 800 px, tout le pied tient sur une ligne */ : <Check className="mr-1 h-4 w-4" />}
         {choisirDossier ? 'Choisir le dossier' : ouvrirDossier ? 'Ouvrir ce dossier' : isCalendar || creerDossier ? 'Créer' : isEmail ? 'Envoyer' : 'Confirmer'}
       </Button>
       <Button variant="ghost" size="sm" onClick={(event) => void handle(false, event.currentTarget)} disabled={busy !== null}>
         <X className="mr-1 h-4 w-4" />
         Annuler
       </Button>
+      {champs && champsIncomplets && lignesPasVues > 0 && (
+        <p id={idLignesARelire} className="sr-only">
+          « Tout est vérifié » s’allume quand toutes les lignes sont passées à l’écran : encore {lignesPasVues}.
+        </p>
+      )}
     </div>
   );
 
@@ -980,8 +1013,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       ) : poursuite ? (
         <p className="mb-2 text-sm text-text">{PORTEE_DE_LA_POURSUITE}</p>
       ) : champs ? (
-        <ChampsAValider confirmation={confirmation} champs={champs} coches={coches} cocher={(champ) => {
-          setCoches((avant) => (avant.includes(champ) ? avant.filter((c) => c !== champ) : [...avant, champ]));
+        <ChampsAValider confirmation={confirmation} champs={champs} coches={coches} liste={listeDesChamps} cocher={(champ) => {
+          cocherLesChamps(coches.includes(champ) ? coches.filter((c) => c !== champ) : [...coches, champ]);
         }} />
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
       {tachePossible && <p id={idPortee} className="mb-2 text-xs text-text-muted">{PORTEE_DE_L_ACCORD_DE_TACHE}</p>}
