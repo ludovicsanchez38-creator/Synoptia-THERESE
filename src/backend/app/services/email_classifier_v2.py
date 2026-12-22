@@ -158,7 +158,7 @@ class EmailClassifierV2:
         'newsletter', 'édition', 'edition', 'digest', 'résumé',
         'hebdo', 'weekly', 'mensuel', 'monthly',
         'bulletin', 'actualités', 'news',
-        'lire en ligne', 'view online', 'unsubscribe', 'se désabonner',
+        'lire en ligne', 'view online', 'unsubscribe', 'se désabonner', 'désinscri',
     ]
 
     NEWSLETTER_SENDERS = [
@@ -264,11 +264,13 @@ class EmailClassifierV2:
 
         # Promotional
         promo_found = [kw for kw in EmailClassifierV2.PROMOTIONAL_KEYWORDS if kw in full_text]
+        # 0.93 (Plateau, passe 4) : « -30 % sur les tondeuses », avec l'espace française, s'affichait « Important ».
+        promo_found += re.findall(r"(?<![\d,.])[-–−]\s?\d{1,2}\s?%", full_text)
         sender_promo = any(s in from_email_lower for s in EmailClassifierV2.PROMOTIONAL_SENDERS)
 
         if (promo_found or sender_promo) and category == "unknown":
             category = "promotional"
-            score -= 20
+            score -= 30
             signals['promotional'] = promo_found[:2] if promo_found else ['sender']
 
         # Newsletter (priorité basse)
