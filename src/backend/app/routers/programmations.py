@@ -1,6 +1,6 @@
 """Régler, lire et arrêter le point qui revient et les rappels à l'heure dite (0.93)."""
 
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from typing import Any
 
 from app.models.database import get_session
@@ -93,6 +93,27 @@ async def poser_un_rappel(demande: DemandeRappel, session: AsyncSession = Depend
     await session.refresh(prog)
     pose: dict[str, Any] = programmations.resume(prog, maintenant)
     return pose
+
+
+@router.put('/rappels/{programmation_id}')
+async def deplacer_un_rappel(
+    programmation_id: str, demande: DemandeRappel, session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Le même rappel, à un autre moment ou avec un autre texte : jamais deux rappels, ni zéro."""
+    _refuser_pendant_une_operation()
+    maintenant = datetime.now()
+    if datetime.combine(demande.le, time.fromisoformat(demande.heure)) <= maintenant:
+        raise HTTPException(422, 'Choisis une date et une heure à venir.')
+    prog = await session.get(Programmation, programmation_id)
+    if prog is None or not prog.actif or prog.genre != programmations.RAPPEL:
+        raise HTTPException(404, 'Ce rappel est déjà passé ou annulé.')
+    prog.texte, prog.heure, prog.le = demande.texte, demande.heure, demande.le.isoformat()
+    prog.derniere_echeance, prog.updated_at = maintenant.strftime('%Y-%m-%dT%H:%M'), datetime.now(UTC)
+    session.add(prog)
+    await session.commit()
+    await session.refresh(prog)
+    deplace: dict[str, Any] = programmations.resume(prog, maintenant)
+    return deplace
 
 
 @router.delete('/{programmation_id}')

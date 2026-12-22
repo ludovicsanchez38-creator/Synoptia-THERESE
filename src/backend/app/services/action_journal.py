@@ -57,7 +57,8 @@ async def commencer(execution_id: str, arguments: dict[str, Any], conversation_i
         titres = {'send_email': 'Envoi de mail', 'create_task': 'Création de tâche',
                   'create_contact': 'Création de contact', 'create_project': 'Création de projet',
                   'create_invoice': 'Création de brouillon de facturation',
-                  'generate_document': 'Création de document', 'create_calendar_event': 'Création de rendez-vous'}
+                  'generate_document': 'Création de document', 'create_calendar_event': 'Création de rendez-vous',
+                  'modifier_ou_annuler': 'Modification ou annulation'}
         titre = titres.get(tool_name.split('__')[-1], 'Action de Thérèse')
         trace = Activity(type='agent_action', title=titre,
             contact_id=contact.id if contact else None, project_id=projet_id,

@@ -37,6 +37,8 @@ CLASSIFICATION_DES_OUTILS: dict[str, str] = {
     "list_tasks": LECTURE_SEULE,
     "create_task": MUTATION_LOCALE,
     "programmer": MUTATION_LOCALE,
+    # 0.93 : la carte dit ce qui change ; un agenda connecté suit la même règle que la création.
+    "modifier_ou_annuler": MUTATION_LOCALE,
     "create_invoice": MUTATION_LOCALE,
     "read_emails": LECTURE_SEULE,
     "summarize_emails": LECTURE_SEULE,

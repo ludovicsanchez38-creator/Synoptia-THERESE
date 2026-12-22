@@ -9,6 +9,7 @@ from datetime import UTC, datetime, time
 from typing import Any
 
 from app.models.schemas import CreateInvoiceRequest, CreateTaskRequest
+from app.services import changements
 from app.services.civil_time import heure_en_clair, jour_en_clair
 from app.services.origines_documentaires import noter_lecture
 from fastapi import HTTPException
@@ -109,6 +110,7 @@ OUTILS_METIER = [
         'texte': {'type': 'string', 'description': 'Rappel : ce qu’il faut rappeler.'},
         'destinataire': {'type': 'string', 'description': 'Alerte : adresse ou nom de la personne à qui le mail a été envoyé.'},
     }, ['type']),
+    _outil(changements.OUTIL, changements.DESCRIPTION, changements.PROPRIETES, ['quoi', 'geste', 'cible']),
 ]
 NOMS_OUTILS_METIER = {o['function']['name'] for o in OUTILS_METIER}
 
@@ -219,6 +221,9 @@ async def executer_outil_metier(
             return json.dumps({'success': True, 'task_id': tache.id, 'message': f'Tâche créée : {tache.title}.'}, ensure_ascii=False)
         if nom == 'programmer':
             return await _programmer(arguments, session)
+        if nom == changements.OUTIL:
+            fait: str = await changements.executer(arguments, session)
+            return fait
         if arguments.get('document_type') not in ('facture', 'devis', 'avoir'):
             raise HTTPException(400, 'Choisis une facture, un devis ou un avoir en brouillon.')
         if arguments['document_type'] == 'avoir' and not arguments.get('converted_from_id'):

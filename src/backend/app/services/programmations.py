@@ -99,8 +99,9 @@ async def programmations_actives(session: AsyncSession) -> list[Programmation]:
     return list(resultat.scalars().all())
 
 
-#: Dit au modèle avec la liste : il ne peut ni déplacer ni annuler un rappel posé.
-OU_LES_CHANGER = "Un rappel s'annule et le point se règle sur l'accueil, carte « Ta journée », bouton « Régler »."
+#: Dit au modèle avec la liste.
+OU_LES_CHANGER = ("Un rappel se reporte ou s'annule, et le point s'arrête, avec modifier_ou_annuler s'il t'est proposé ; "
+                  "sinon sur l'accueil, carte « Ta journée », bouton « Régler ».")
 
 
 async def rappels_a_venir(

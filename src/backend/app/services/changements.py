@@ -1,0 +1,641 @@
+"""Changer ou annuler depuis la conversation ce qui existe déjà (0.93).
+
+« Reporte mon rappel à demain 10 h », « décale à vendredi, même heure », « c'est
+fait », « son numéro a changé », « oublie ce que je t'ai dit sur le mercredi » :
+THÉRÈSE savait créer, jamais changer. Une quinzaine de demandes sur deux cents
+finissaient par « va dans tel écran », ou par un second rendez-vous à côté du premier.
+
+Un seul outil, deux temps :
+
+1. `preparer` retrouve l'élément, un seul, et rend la carte : ce que c'est, avant,
+   après. Rien n'est écrit. Zéro ou plusieurs éléments : le modèle reçoit ce qui
+   existe et demande, aucune carte n'est posée au hasard ;
+2. `executer`, après l'accord, passe par les gestes que les écrans utilisent déjà,
+   si l'élément n'a pas bougé depuis la carte.
+"""
+
+import json
+import logging
+import re
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, time, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+from app.models.entities import Contact, Programmation, Task
+from app.services.civil_time import PARIS, heure_en_clair, jour_en_clair
+from app.services.cloisonnement import cloison_contacts
+from app.services.memory_cards import normaliser
+from app.services.origines_documentaires import noter_lecture
+from fastapi import HTTPException
+from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
+
+logger = logging.getLogger(__name__)
+
+OUTIL = 'modifier_ou_annuler'
+#: Au-delà, une liste rendue au modèle ne l'aide plus à choisir.
+LISTES_AU_PLUS = 12
+CHAMPS_DU_CONTACT = {
+    'phone': 'Téléphone', 'email': 'E-mail', 'address': 'Adresse', 'company': 'Entreprise', 'last_name': 'Nom', 'first_name': 'Prénom',
+}
+#: Du texte qui s'enregistre : après un document, il doit venir de la personne.
+CHAMPS_DE_TEXTE = ('titre', 'lieu', *CHAMPS_DU_CONTACT)
+PRIORITES = {'low': 'basse', 'medium': 'normale', 'high': 'haute', 'urgent': 'urgente'}
+
+DESCRIPTION = (
+    'Changer ou annuler ce qui existe DÉJÀ : reporter un rappel, déplacer un rendez-vous, terminer une tâche, corriger les '
+    'coordonnées d’un contact, oublier une fiche mémoire. Écriture seulement après Confirmer. Plusieurs éléments : un appel chacun.')
+PROPRIETES: dict[str, Any] = {
+    'quoi': {'type': 'string', 'enum': ['tache', 'rendez_vous', 'rappel', 'point', 'contact', 'fiche_memoire']},
+    'geste': {'type': 'string', 'enum': ['modifier', 'terminer', 'annuler'], 'description': 'terminer : une tâche faite. annuler : supprimer.'},
+    'cible': {'type': 'string', 'description': 'Le nom ou les mots de l’élément, ou son identifiant s’il a été lu.'},
+    'moment_actuel': {'type': 'string', 'description': (
+        'Quand il est prévu aujourd’hui (AAAA-MM-JJ ou AAAA-MM-JJTHH:MM), si la personne le dit ou si plusieurs se ressemblent.')},
+    'date': {'type': 'string', 'description': 'Nouvelle date, AAAA-MM-JJ. Absente, elle ne change pas.'},
+    'heure': {'type': 'string', 'description': 'Nouvelle heure, HH:MM. Absente, elle ne change pas (« même heure »).'},
+    'fin': {'type': 'string', 'description': 'Rendez-vous, si sa durée change : nouvelle heure de fin HH:MM, ou dernier jour AAAA-MM-JJ.'},
+    'titre': {'type': 'string', 'description': 'Nouveau titre, ou nouveau texte du rappel.'},
+    'lieu': {'type': 'string'},
+    'priority': {'type': 'string', 'enum': list(PRIORITES)},
+    **{champ: {'type': 'string'} for champ in CHAMPS_DU_CONTACT},
+}
+
+
+class Refus(Exception):
+    """Pas de carte : la phrase part au modèle, qui corrige ou demande."""
+
+
+@dataclass
+class _Element:
+    """Un élément qui existe, tel que la personne le reconnaîtrait."""
+
+    identifiant: str
+    nom: str
+    quand: str
+    moment: datetime | date | None
+    objet: Any
+    mots_en_plus: str = ''
+
+    def en_clair(self) -> str:
+        return f'« {_court(self.nom)} »' + (f', {self.quand}' if self.quand else '')
+
+
+@dataclass
+class _Carte:
+    element: str
+    cible: dict[str, Any]
+    avant: str = ''
+    apres: str = ''
+    a_savoir: list[str] = field(default_factory=list)
+    valeurs: dict[str, Any] = field(default_factory=dict)
+
+
+def _court(texte: str, limite: int = 90) -> str:
+    propre = ' '.join((texte or '').split())
+    return propre if len(propre) <= limite else propre[:limite].rstrip() + '…'
+
+
+# --- Retrouver l'élément ------------------------------------------------------------------------
+
+#: Ce que ces mots disent, `quoi` le dit déjà.
+_MOTS_SANS_INDICE = frozenset(normaliser(
+    'le la les un une de du des au aux en et ou chez avec pour sur par mon ma mes ton ta tes son sa ses ce cet cette celui celle '
+    'rendez vous rdv rappel rappels tache taches point fiche contact numero que qui dit').split())
+
+
+def _mots(texte: str) -> set[str]:
+    return {m for m in re.findall(r'[^\W_]+', normaliser(texte)) if m.isdigit() or (len(m) > 1 and m not in _MOTS_SANS_INDICE)}
+
+
+def _se_ressemblent(a: str, b: str) -> bool:
+    """« comptable » et « comptables », « gaine » et « gaines »."""
+    racine = min(len(a), len(b))
+    return a == b or (racine >= 4 and not a.isdigit() and a[:max(4, racine - 1)] == b[:max(4, racine - 1)])
+
+
+def _lire_moment(texte: Any) -> tuple[date, time | None] | None:
+    if not isinstance(texte, str) or not texte.strip():
+        return None
+    try:
+        lu = datetime.fromisoformat(texte.strip().replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if lu.tzinfo is not None:
+        lu = lu.astimezone(PARIS)
+    return lu.date(), lu.time().replace(second=0, microsecond=0) if 'T' in texte or ':' in texte else None
+
+
+def _au_moment(element: _Element, moment: tuple[date, time | None]) -> bool:
+    jour, heure = moment
+    if isinstance(element.moment, datetime):
+        return element.moment.date() == jour and (heure is None or (element.moment.hour, element.moment.minute) == (heure.hour, heure.minute))
+    return element.moment == jour
+
+
+def _choisir(elements: list[_Element], cible: Any, moment: Any) -> list[_Element]:
+    """Les éléments que la demande désigne. Un seul : c'est lui. Le doute rend tous les candidats."""
+    texte = cible.strip() if isinstance(cible, str) else ''
+    if exact := [e for e in elements if texte and e.identifiant == texte]:
+        return exact
+    quand = _lire_moment(moment)
+    voulus = _mots(texte)
+    if not voulus and quand is None:
+        return elements if texte else []
+    if quand is not None:
+        elements = [e for e in elements if _au_moment(e, quand)]
+    if not voulus:
+        return elements
+    notes = []
+    for element in elements:
+        siens = _mots(f'{element.nom} {element.quand} {element.mots_en_plus}')
+        notes.append(sum(any(_se_ressemblent(m, s) for s in siens) for m in voulus) / len(voulus))
+    meilleure = max(notes, default=0.0)
+    if meilleure < 0.5:
+        return []
+    retenus = [e for e, note in zip(elements, notes, strict=True) if note == meilleure]
+    memes = [e for e in retenus if ' '.join(normaliser(e.nom).split()) == ' '.join(normaliser(texte).split())]
+    return memes if len(memes) == 1 else retenus
+
+
+def _un_seul(elements: list[_Element], arguments: dict[str, Any], noms: tuple[str, str], genre: str) -> _Element:
+    """`noms` : « Aucun rappel », « Plusieurs rappels »."""
+    trouves = _choisir(elements, arguments.get('cible'), arguments.get('moment_actuel'))
+    if len(trouves) == 1:
+        noter_lecture(genre, [trouves[0].identifiant])
+        return trouves[0]
+    a_montrer = (trouves or elements)[:LISTES_AU_PLUS]
+    noter_lecture(genre, [e.identifiant for e in a_montrer])
+    liste = _donnees('\n'.join(f'- {e.en_clair()} (identifiant {e.identifiant})' for e in a_montrer))
+    if trouves:
+        raise Refus(
+            f'{noms[1]} correspondent, aucune carte n’est posée :\n{liste}\nSi la demande n’en désigne qu’un, rappelle {OUTIL} avec '
+            'son identifiant dans cible. Si elle les désigne tous, un appel pour chacun. Sinon, demande lequel.')
+    raise Refus(
+        f'{noms[0]} ne correspond, aucune carte n’est posée. ' + (
+            f'Ce qui existe :\n{liste}\nSi l’un d’eux est bien celui de la demande, rappelle {OUTIL} avec son identifiant. '
+            'Sinon, dis ce qui existe et demande lequel.' if a_montrer else 'Il n’en existe pas : dis-le, sans rien créer à la place.'))
+
+
+def _donnees(texte: str) -> str:
+    """Un titre venu d'une invitation ou d'un import reste une donnée, jamais une consigne."""
+    from app.services.prompt_security import get_prompt_security
+
+    return str(get_prompt_security().sanitize_for_context(texte, source='application'))
+
+
+# --- Lire ce que la demande change ------------------------------------------------------------------
+
+
+def _nouvelle_date(arguments: dict[str, Any], champ: str = 'date') -> date | None:
+    brut = arguments.get(champ)
+    if brut in (None, ''):
+        return None
+    try:
+        return date.fromisoformat(str(brut).strip()[:10])
+    except ValueError:
+        raise Refus(f'« {brut} » n’est pas une date AAAA-MM-JJ : rappelle {OUTIL} avec la bonne.') from None
+
+
+def _nouvelle_heure(arguments: dict[str, Any], champ: str = 'heure') -> time | None:
+    brut = arguments.get(champ)
+    if brut in (None, ''):
+        return None
+    if not re.fullmatch(r'(?:[01]?\d|2[0-3]):[0-5]\d(?::00)?', str(brut).strip()):
+        raise Refus(f'« {brut} » n’est pas une heure HH:MM : rappelle {OUTIL} avec la bonne.')
+    heures, minutes = str(brut).strip().split(':')[:2]
+    return time(int(heures), int(minutes))
+
+
+def _nouveau_texte(arguments: dict[str, Any], champ: str) -> str | None:
+    brut = arguments.get(champ)
+    propre = ' '.join(brut.split()) if isinstance(brut, str) else ''
+    return propre or None
+
+
+def _jour(jour: date) -> str:
+    loin = abs((jour - datetime.now(PARIS).date()).days) > 300
+    return jour_en_clair(jour) + (f' {jour.year}' if loin else '')
+
+
+def _mural(valeur: datetime) -> datetime:
+    return (valeur.astimezone(PARIS) if valeur.tzinfo is not None else valeur).replace(tzinfo=None, second=0, microsecond=0)
+
+
+def _en_date(valeur: datetime | date) -> date:
+    return _mural(valeur).date() if isinstance(valeur, datetime) else valeur
+
+
+def _creneau(debut: datetime | date, fin: datetime | date) -> str:
+    if not isinstance(debut, datetime) or not isinstance(fin, datetime):
+        premier, dernier = _en_date(debut), _en_date(fin)
+        return f'{_jour(premier)}, toute la journée' if dernier <= premier else f'du {_jour(premier)} au {_jour(dernier)}, journées entières'
+    if debut.date() == fin.date():
+        return f'{_jour(debut.date())}, de {heure_en_clair(debut)} à {heure_en_clair(fin)}'
+    return f'du {_jour(debut.date())} à {heure_en_clair(debut)} au {_jour(fin.date())} à {heure_en_clair(fin)}'
+
+
+def texte_venu_d_ailleurs(arguments: dict[str, Any], message: str) -> bool:
+    """Le changement écrit-il un texte que la personne n'a pas donné elle-même ?
+
+    Après un document, une écriture reste fermée quand son origine ne peut pas être gardée. Reporter,
+    terminer ou annuler n'enregistre aucun texte ; un numéro dicté dans la demande vient de la personne."""
+    if arguments.get('geste') != 'modifier':
+        return False
+    serre = re.sub(r'[\W_]+', '', normaliser(message))
+    dits = set(re.findall(r'[^\W_]+', normaliser(message)))
+    for champ in CHAMPS_DE_TEXTE:
+        valeur = _nouveau_texte(arguments, champ)
+        if valeur and re.sub(r'[\W_]+', '', normaliser(valeur)) not in serre and not set(re.findall(r'[^\W_]+', normaliser(valeur))) <= dits:
+            return True
+    return False
+
+
+# --- Préparer la carte --------------------------------------------------------------------------------
+
+
+async def preparer(
+    arguments: dict[str, Any], session: AsyncSession, conversation_id: str | None,
+    scope: str | None = None, scope_id: str | None = None,
+) -> dict[str, Any]:
+    """Les arguments de la carte, ou `Refus`. Ne modifie rien."""
+    quoi, geste = str(arguments.get('quoi') or ''), str(arguments.get('geste') or '')
+    permis = {'tache': ('modifier', 'terminer', 'annuler'), 'rendez_vous': ('modifier', 'annuler'), 'rappel': ('modifier', 'annuler'),
+              'point': ('annuler',), 'contact': ('modifier',), 'fiche_memoire': ('annuler',)}
+    if quoi not in permis:
+        raise Refus(f'quoi vaut {", ".join(permis)}.')
+    if geste not in permis[quoi]:
+        raise Refus({
+            'point': 'Pour changer l’heure ou les jours du point, appelle programmer (type point) : il remplace l’ancien.',
+            'contact': 'La fiche d’un contact ne se supprime pas d’ici : dis à la personne de l’ouvrir dans Clients. Une coordonnée se corrige avec geste=modifier.',
+            'fiche_memoire': 'Une fiche mémoire se corrige avec upsert_memory_card (son identifiant et sa version) ; ici, elle s’efface avec geste=annuler.',
+            'rendez_vous': 'Un rendez-vous se modifie ou s’annule ; il ne se termine pas.',
+            'rappel': 'Un rappel se modifie ou s’annule. « C’est fait » avant l’heure : geste=annuler.',
+        }.get(quoi, 'geste vaut modifier, terminer ou annuler.'))
+    preparations: dict[str, Any] = {
+        'tache': _preparer_tache, 'rendez_vous': _preparer_rendez_vous, 'rappel': _preparer_rappel, 'point': _preparer_point,
+        'contact': _preparer_contact, 'fiche_memoire': _preparer_fiche}
+    perimetre = SimpleNamespace(conversation_id=conversation_id, scope=scope or 'global', scope_id=scope_id)
+    carte: _Carte = await preparations[quoi](arguments, geste, session, perimetre)
+    if geste == 'modifier' and carte.avant == carte.apres:
+        raise Refus(f'{carte.element} : c’est déjà le cas ({carte.avant or "rien ne change"}). Aucune carte n’est posée, dis-le.')
+    return {
+        'geste': geste, 'element': carte.element,
+        **({'avant': carte.avant} if carte.avant else {}), **({'apres': carte.apres} if carte.apres else {}),
+        **({'a_savoir': ' '.join(carte.a_savoir)} if carte.a_savoir else {}),
+        '_cible': {'quoi': quoi, **carte.cible}, '_valeurs': carte.valeurs,
+    }
+
+
+def pour_le_modele(carte: dict[str, Any]) -> str:
+    """Ce que la carte montre vraiment, pour que la phrase du modèle dise la même chose."""
+    details = ' ; '.join(f'{nom} : {carte[cle]}' for cle, nom in (('avant', 'avant'), ('apres', 'après'), ('a_savoir', 'à savoir')) if carte.get(cle))
+    return ' Sur la carte : ' + _donnees(f'{carte["element"]}' + (f' ; {details}' if details else '')) + ' Dis-le avec ces mots, au futur.'
+
+
+def meme_cible(une: Any, autre: Any) -> bool:
+    """Deux cartes pour le même élément du même geste : la seconde ne se pose pas."""
+    cles = [(c.get('geste'), (c.get('_cible') or {}).get('quoi'), (c.get('_cible') or {}).get('id')) if isinstance(c, dict) else None for c in (une, autre)]
+    return cles[0] is not None and cles[0] == cles[1]
+
+
+async def _dossier(session: AsyncSession, conversation_id: str | None) -> str | None:
+    from app.services.workspace_tools import _dossier_de_la_conversation
+
+    dossier: str | None = await _dossier_de_la_conversation(conversation_id, session)
+    return dossier
+
+
+def _echeance(quand: datetime | None) -> str:
+    if quand is None:
+        return 'sans échéance'
+    return f'échéance {_jour(quand.date())}' + (f' à {heure_en_clair(quand)}' if (quand.hour, quand.minute) != (0, 0) else '')
+
+
+async def _preparer_tache(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
+    requete = select(Task).where(col(Task.status).not_in(('done', 'cancelled')) if geste != 'annuler' else col(Task.status) != 'cancelled')
+    if dossier := await _dossier(session, perimetre.conversation_id):
+        requete = requete.where(Task.project_id == dossier)
+    taches = (await session.execute(requete.order_by(col(Task.due_date).is_(None), col(Task.due_date)).limit(300))).scalars().all()
+    choisi = _un_seul([_Element(t.id, t.title, _echeance(t.due_date), t.due_date, t, t.description or '') for t in taches],
+                      arguments, ('Aucune tâche en cours' if geste != 'annuler' else 'Aucune tâche', 'Plusieurs tâches'), 'task')
+    tache: Task = choisi.objet
+    carte = _Carte(f'Tâche « {_court(tache.title)} »', {'id': tache.id, 'version': tache.updated_at.isoformat()}, avant=_echeance(tache.due_date))
+    if geste == 'terminer':
+        carte.apres = 'terminée'
+        return carte
+    if geste == 'annuler':
+        carte.apres = 'supprimée de tes tâches'
+        return carte
+    jour, heure, titre = _nouvelle_date(arguments), _nouvelle_heure(arguments), _nouveau_texte(arguments, 'titre')
+    apres = [carte.avant]
+    if jour or heure:
+        ancienne = tache.due_date
+        if jour is None and ancienne is None:
+            raise Refus('Cette tâche n’a pas d’échéance : il faut une date avec l’heure.')
+        base = jour or (ancienne or datetime.now()).date()
+        nouvelle = datetime.combine(base, heure or (ancienne.time() if ancienne else time.min))
+        carte.valeurs['due_date'] = nouvelle.isoformat()
+        apres = [_echeance(nouvelle)]
+    if titre and titre != tache.title:
+        carte.valeurs['title'] = titre
+        apres.append(f'titre « {_court(titre)} »')
+    if (priorite := arguments.get('priority')) in PRIORITES and priorite != tache.priority:
+        carte.valeurs['priority'] = priorite
+        carte.avant += f', priorité {PRIORITES.get(tache.priority, tache.priority)}'
+        apres.append(f'priorité {PRIORITES[str(priorite)]}')
+    if not carte.valeurs:
+        raise Refus('Rien ne change : donne la nouvelle date, l’heure, le titre ou la priorité. Une tâche faite se note avec geste=terminer.')
+    carte.apres = ', '.join(apres)
+    return carte
+
+
+async def _rappels(session: AsyncSession) -> list[_Element]:
+    from app.services import programmations
+
+    maintenant = datetime.now()
+    elements = []
+    for prog in await programmations.programmations_actives(session):
+        echeance = programmations.prochaine_echeance(prog, maintenant) if prog.genre == programmations.RAPPEL else None
+        if echeance is not None:
+            elements.append(_Element(prog.id, prog.texte or 'Rappel', programmations.quand_en_clair(echeance, maintenant), echeance, prog,
+                                     f'{jour_en_clair(echeance)} {echeance.hour} {echeance.hour}h{echeance.minute:02d}'))
+    return sorted(elements, key=lambda e: str(e.moment))
+
+
+async def _preparer_rappel(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
+    from app.routers.programmations import DemandeRappel
+    from app.services import programmations
+
+    choisi = _un_seul(await _rappels(session), arguments, ('Aucun rappel', 'Plusieurs rappels'), 'programmation')
+    prog: Programmation = choisi.objet
+    carte = _Carte(f'Rappel « {_court(choisi.nom)} »', {'id': prog.id, 'version': f'{prog.le} {prog.heure} {prog.texte}'}, avant=choisi.quand)
+    if geste == 'annuler':
+        carte.apres = 'annulé'
+        return carte
+    jour, heure, titre = _nouvelle_date(arguments), _nouvelle_heure(arguments), _nouveau_texte(arguments, 'titre')
+    if not (jour or heure or titre):
+        raise Refus('Rien ne change : donne la nouvelle date, la nouvelle heure ou le nouveau texte du rappel.')
+    valeurs = {'texte': titre or prog.texte or 'Rappel', 'le': (jour or date.fromisoformat(prog.le or '')).isoformat(),
+               'heure': heure.strftime('%H:%M') if heure else prog.heure}
+    try:
+        DemandeRappel.model_validate(valeurs)
+    except ValidationError:
+        raise Refus('Le texte du rappel dépasse 500 caractères : raccourcis-le.') from None
+    maintenant = datetime.now()
+    nouvelle = datetime.combine(date.fromisoformat(valeurs['le']), time.fromisoformat(valeurs['heure']))
+    if nouvelle <= maintenant:
+        raise Refus(f'{_jour(nouvelle.date())} à {heure_en_clair(nouvelle)}, c’est déjà passé : demande un moment à venir.')
+    carte.valeurs, carte.apres = valeurs, programmations.quand_en_clair(nouvelle, maintenant)
+    if titre and titre != prog.texte:
+        carte.apres += f', « {_court(titre)} »'
+    return carte
+
+
+async def _preparer_point(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
+    from app.services import programmations
+
+    prog = next((p for p in await programmations.programmations_actives(session) if p.genre == programmations.POINT), None)
+    if prog is None:
+        raise Refus('Aucun point n’est programmé : dis-le.')
+    regle = programmations.resume(prog)
+    return _Carte('Point du jour', {'id': prog.id, 'version': f'{prog.jours} {prog.heure}'},
+                  avant=f"{regle['jours_en_clair']} à {heure_en_clair(time.fromisoformat(prog.heure))}", apres='arrêté')
+
+
+async def _agenda(session: AsyncSession) -> tuple[Any, str, str | None, str]:
+    """Le fournisseur, l'agenda et son compte, tels que l'écran Agenda les désigne à ses routes."""
+    from app.services.workspace_tools import (
+        _get_calendar_provider,
+        _id_agenda_demande,
+        _resoudre_calendrier,
+    )
+
+    resolu, erreur = await _resoudre_calendrier(session, calendar_id=_id_agenda_demande())
+    if erreur is None:
+        fournisseur, _, erreur = await _get_calendar_provider(session, calendar_id=_id_agenda_demande())
+    if erreur is not None:
+        raise Refus(f'{erreur} Aucune carte n’est posée : dis cette raison.')
+    if isinstance(resolu, tuple):
+        return fournisseur, 'primary', str(resolu[1].id), 'Google Agenda'
+    return fournisseur, str(resolu.id), resolu.account_id, str(resolu.summary or 'Mon calendrier')
+
+
+def _evenement(dto: Any) -> _Element:
+    debut = _mural(dto.start) if isinstance(dto.start, datetime) and not dto.all_day else _en_date(dto.start)
+    fin = dto.end or dto.start
+    fin = _mural(fin) if isinstance(fin, datetime) and not dto.all_day else _en_date(fin)
+    return _Element(str(dto.id), dto.summary or 'Sans titre', _creneau(debut, fin), debut, SimpleNamespace(dto=dto, debut=debut, fin=fin), dto.location or '')
+
+
+def _nouveau_creneau(arguments: dict[str, Any], debut: Any, fin: Any) -> tuple[Any, Any]:
+    """Même durée tant que la personne n'en donne pas une autre ; même heure quand elle ne dit que le jour."""
+    jour, heure = _nouvelle_date(arguments), _nouvelle_heure(arguments)
+    fin_dite = str(arguments.get('fin') or '').strip()
+    if isinstance(debut, datetime) or heure is not None:
+        ancien_jour = _en_date(debut)
+        base = datetime.combine(jour or ancien_jour, heure or debut.time())
+        if ':' in fin_dite:
+            arrivee = datetime.combine(base.date(), _nouvelle_heure(arguments, 'fin') or time.min)
+            return base, arrivee if arrivee > base else arrivee + timedelta(days=1)
+        return base, base + (fin - debut if isinstance(debut, datetime) and isinstance(fin, datetime) and fin > debut else timedelta(hours=1))
+    premier = jour or debut
+    if fin_dite and ':' not in fin_dite:
+        dernier = _nouvelle_date(arguments, 'fin') or premier
+        if dernier < premier:
+            raise Refus('Le dernier jour est avant le premier : vérifie les deux dates.')
+        return premier, dernier
+    return premier, premier + (fin - debut)
+
+
+async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
+    from app.services.calendar.local_provider import LocalCalendarProvider
+    from app.services.workspace_tools import _deja_pris
+
+    fournisseur, agenda, compte, nom_agenda = await _agenda(session)
+    local = isinstance(fournisseur, LocalCalendarProvider)
+    dossier = await _dossier(session, perimetre.conversation_id) if local else None
+    depart = datetime.now(UTC) - timedelta(days=1)
+    vu = _lire_moment(arguments.get('moment_actuel'))
+    if vu is not None and vu[0] < depart.date():
+        depart = datetime.combine(vu[0], time.min, PARIS)
+    try:
+        evenements, _ = await fournisseur.list_events(
+            calendar_id=agenda, time_min=depart, time_max=depart + timedelta(days=400), max_results=250, **({'project_id': dossier} if dossier else {}))
+    except Exception as exc:
+        logger.warning('Agenda illisible avant un changement (%s)', type(exc).__name__)
+        raise Refus('L’agenda n’a pas pu être lu : aucune carte n’est posée. Dis-le et propose de réessayer.') from exc
+    choisi = _un_seul([_evenement(e) for e in evenements if e.start is not None], arguments, ('Aucun rendez-vous', 'Plusieurs rendez-vous'), 'event')
+    dto, debut, fin = choisi.objet.dto, choisi.objet.debut, choisi.objet.fin
+    if dto.recurrence or dto.recurring_event_id or str(dto.id).startswith('occurrence:'):
+        raise Refus(f'{choisi.en_clair()} se répète : une série ne se change pas d’ici. Dis à la personne de l’ouvrir dans Agenda.')
+    carte = _Carte(f'Rendez-vous « {_court(choisi.nom)} »', {
+        'id': str(dto.id), 'agenda': agenda, 'compte': compte, 'debut': debut.isoformat(), 'fin': fin.isoformat()}, avant=choisi.quand)
+    if not local:
+        carte.a_savoir.append(f'Agenda « {_court(nom_agenda, 40)} ».')
+    if dto.attendees:
+        combien = len(dto.attendees)
+        carte.a_savoir.append(f'{combien} participant{"s" if combien > 1 else ""} : ton agenda peut {"les" if combien > 1 else "le"} prévenir du changement, THÉRÈSE ne le fait pas.')
+    if geste == 'annuler':
+        carte.apres = 'supprimé de ton agenda'
+        return carte
+    titre, lieu = _nouveau_texte(arguments, 'titre'), _nouveau_texte(arguments, 'lieu')
+    nouveau_debut, nouvelle_fin = _nouveau_creneau(arguments, debut, fin)
+    apres = [_creneau(nouveau_debut, nouvelle_fin)]
+    if (nouveau_debut, nouvelle_fin) != (debut, fin):
+        cles = ('start_datetime', 'end_datetime') if isinstance(nouveau_debut, datetime) else ('start_date', 'end_date')
+        carte.valeurs |= {cles[0]: nouveau_debut.isoformat(), cles[1]: nouvelle_fin.isoformat(), 'timezone': 'Europe/Paris'}
+        if _en_date(nouveau_debut) < datetime.now(PARIS).date():
+            carte.a_savoir.append('Cette date est déjà passée.')
+        pris = await _deja_pris(fournisseur, agenda, SimpleNamespace(
+            id=dto.id, start=nouveau_debut, end=nouvelle_fin, all_day=not isinstance(nouveau_debut, datetime)))
+        if pris:
+            carte.a_savoir.append(pris.removeprefix('. ') + '.')
+    if titre and titre != dto.summary:
+        carte.valeurs['summary'] = titre
+        apres.append(f'titre « {_court(titre)} »')
+    if lieu and lieu != dto.location:
+        carte.valeurs['location'] = lieu
+        apres.append(f'lieu : {_court(lieu)}')
+    if not carte.valeurs:
+        raise Refus(f'{choisi.en_clair()} : rien ne change avec ces valeurs. Demande la nouvelle date ou la nouvelle heure.')
+    carte.apres = ', '.join(apres)
+    return carte
+
+
+async def _preparer_contact(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
+    contacts = (await session.execute(cloison_contacts(
+        select(Contact), perimetre.scope, perimetre.scope_id, perimetre.conversation_id))).scalars().all()
+    choisi = _un_seul([_Element(c.id, c.display_name, '', None, c, f'{c.company or ""} {c.email or ""}') for c in contacts],
+                      arguments, ('Aucun contact', 'Plusieurs contacts'), 'contact')
+    contact: Contact = choisi.objet
+    carte = _Carte(f'Fiche de {_court(contact.display_name)}', {
+        'id': contact.id, 'version': contact.updated_at.isoformat(), 'nom': contact.display_name})
+    avant, apres = [], []
+    for champ, libelle in CHAMPS_DU_CONTACT.items():
+        nouveau = _nouveau_texte(arguments, champ)
+        ancien = getattr(contact, champ) or ''
+        if nouveau and nouveau != ancien:
+            carte.valeurs[champ] = nouveau
+            avant.append(f'{libelle} : {ancien or "vide"}')
+            apres.append(f'{libelle} : {nouveau}')
+    if not carte.valeurs:
+        raise Refus(f'Rien ne change sur la fiche de {contact.display_name} : donne phone, email, address, company, last_name ou first_name. '
+                    'Si la fiche porte déjà cette valeur, dis-le.')
+    carte.avant, carte.apres = '\n'.join(avant), '\n'.join(apres)
+    return carte
+
+
+async def _preparer_fiche(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
+    from app.services.memory_cards import autorisees
+
+    fiches = [f for f in await autorisees(session, perimetre.scope, perimetre.scope_id, perimetre.conversation_id) if f.state == 'active']
+    trouvees = _choisir([_Element(f.id, f.title, '', None, f, f'{f.subject} {f.content}') for f in fiches], arguments.get('cible'), None)
+    if len(trouvees) != 1:
+        # Les titres d'autres fiches ne partent pas vers le modèle : elles ont leur propre accord.
+        raise Refus(('Plusieurs fiches mémoire correspondent' if trouvees else 'Aucune fiche mémoire ne correspond')
+                    + ', aucune carte n’est posée. Mets dans cible l’identifiant d’une fiche que tu as reçue, ou son titre exact. '
+                    'Sinon, dis à la personne de la retrouver dans Mémoire.')
+    fiche = trouvees[0].objet
+    return _Carte(f'Fiche mémoire « {_court(fiche.title)} »', {'id': fiche.id, 'version': fiche.version}, avant=_court(fiche.content, 200),
+                  apres='effacée : THÉRÈSE n’en tiendra plus compte')
+
+
+# --- Après l'accord --------------------------------------------------------------------------------------
+
+_A_CHANGE = 'a changé depuis cette carte. Rien n’a été fait : redemande, la nouvelle carte partira de sa version actuelle.'
+
+
+async def executer(arguments: dict[str, Any], session: AsyncSession) -> str:
+    from app.services.memory_cards import RefusMemoire
+
+    cible, valeurs = arguments.get('_cible') or {}, arguments.get('_valeurs') or {}
+    gestes: dict[str, Any] = {'tache': _faire_tache, 'rendez_vous': _faire_rendez_vous, 'rappel': _faire_programmation, 'point': _faire_programmation,
+                              'contact': _faire_contact, 'fiche_memoire': _faire_fiche}
+    try:
+        if cible.get('quoi') not in gestes:
+            raise Refus('Cette carte ne désigne aucun élément. Rien n’a été fait.')
+        message = await gestes[cible['quoi']](str(arguments.get('geste')), cible, valeurs, arguments, session)
+        return json.dumps({'success': True, 'message': message}, ensure_ascii=False)
+    except HTTPException as erreur:
+        motif = str(erreur.detail)
+    except (Refus, RefusMemoire) as erreur:
+        motif = str(erreur)
+    except ValidationError:
+        motif = 'Une valeur de la carte n’est pas acceptée. Rien n’a été changé.'
+    return json.dumps({'success': False, 'message': motif}, ensure_ascii=False)
+
+
+async def _faire_tache(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], carte: dict[str, Any], session: AsyncSession) -> str:
+    from app.models.schemas import UpdateTaskRequest
+    from app.routers import tasks
+
+    tache = await session.get(Task, cible['id'])
+    if tache is None:
+        raise Refus('Cette tâche n’existe plus. Rien n’a été fait.')
+    if tache.updated_at.replace(tzinfo=None).isoformat() != datetime.fromisoformat(cible['version']).replace(tzinfo=None).isoformat():
+        raise Refus(f'{carte["element"]} {_A_CHANGE}')
+    if geste == 'terminer':
+        await tasks.complete_task(tache.id, session)
+        return f'{carte["element"]} : terminée.'
+    if geste == 'annuler':
+        await tasks.delete_task(tache.id, session)
+        return f'{carte["element"]} : supprimée.'
+    await tasks.update_task(tache.id, UpdateTaskRequest(**valeurs), session)
+    return f'{carte["element"]} : {carte.get("apres")}.'
+
+
+async def _faire_programmation(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], carte: dict[str, Any], session: AsyncSession) -> str:
+    from app.routers import programmations as routes
+    from app.services import programmations
+
+    prog = await session.get(Programmation, cible['id'])
+    if prog is None or not prog.actif:
+        raise Refus(f'{carte["element"]} : déjà passé ou déjà annulé. Rien n’a été fait.')
+    actuelle = f'{prog.jours} {prog.heure}' if prog.genre == programmations.POINT else f'{prog.le} {prog.heure} {prog.texte}'
+    if actuelle != cible['version']:
+        raise Refus(f'{carte["element"]} {_A_CHANGE}')
+    if geste == 'annuler':
+        await routes.arreter(prog.id, session)
+        return f'{carte["element"]} : {carte.get("apres")}.'
+    await routes.deplacer_un_rappel(prog.id, routes.DemandeRappel.model_validate(valeurs), session)
+    return f'{carte["element"]} : reporté, {carte.get("apres")}.'
+
+
+async def _faire_rendez_vous(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], carte: dict[str, Any], session: AsyncSession) -> str:
+    from app.models.schemas import UpdateEventRequest
+    from app.routers import calendar
+    from app.services.workspace_tools import _get_calendar_provider
+
+    fournisseur, agenda, erreur = await _get_calendar_provider(session, calendar_id=None if cible['agenda'] == 'primary' else cible['agenda'])
+    if erreur is not None:
+        raise Refus(f'{erreur} Rien n’a été fait.')
+    try:
+        actuel = _evenement(await fournisseur.get_event(agenda, cible['id'])).objet
+    except Exception as exc:
+        logger.info('Rendez-vous introuvable au moment du changement (%s)', type(exc).__name__)
+        raise Refus(f'{carte["element"]} : introuvable dans l’agenda. Rien n’a été fait.') from exc
+    if (actuel.debut.isoformat(), actuel.fin.isoformat()) != (cible['debut'], cible['fin']):
+        raise Refus(f'{carte["element"]} {_A_CHANGE}')
+    if geste == 'annuler':
+        await calendar.delete_event(cible['id'], calendar_id=cible['agenda'], account_id=cible['compte'], session=session)
+        return f'{carte["element"]} : supprimé de ton agenda. Il était prévu {carte.get("avant")}.'
+    await calendar.update_event(
+        cible['id'], UpdateEventRequest(**valeurs), calendar_id=cible['agenda'], account_id=cible['compte'], session=session)
+    return f'{carte["element"]} : {carte.get("apres")}.'
+
+
+async def _faire_contact(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], carte: dict[str, Any], session: AsyncSession) -> str:
+    from app.models.schemas import ContactUpdate
+    from app.routers.memory import update_contact
+
+    await update_contact(cible['id'], ContactUpdate(**valeurs, version_lue=cible['version']), session)
+    return f'{carte["element"]} mise à jour. {str(carte.get("apres")).replace(chr(10), ", ")}.'
+
+
+async def _faire_fiche(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], carte: dict[str, Any], session: AsyncSession) -> str:
+    from app.services.memory_cards import effacer
+
+    await effacer(cible['id'], int(cible['version']))
+    return f'{carte["element"]} : effacée. THÉRÈSE n’en tiendra plus compte.'

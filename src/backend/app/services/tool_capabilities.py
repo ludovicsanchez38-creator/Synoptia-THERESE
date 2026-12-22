@@ -108,7 +108,17 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
             "à une heure précise, ou alerter si un mail envoyé reste sans réponse. Rien d'autre ne se répète : dis-le si "
             "on te demande de refaire seul une recherche, un document ou un envoi. THÉRÈSE doit être ouverte ; sinon, "
             "l'échéance est rattrapée une fois à l'ouverture. Un seul point existe : un nouveau remplace l'ancien, dis-le. "
-            "Tu ne peux ni déplacer ni annuler un rappel posé : dis de l'annuler sur l'accueil, carte « Ta journée », bouton « Régler ».\n"
+            + ("Un rappel déjà posé se reporte ou s'annule avec modifier_ou_annuler.\n" if "modifier_ou_annuler" in tool_names else
+               "Tu ne peux ni déplacer ni annuler un rappel posé : dis de l'annuler sur l'accueil, carte « Ta journée », bouton « Régler ».\n")
+        )
+    if "modifier_ou_annuler" in tool_names:
+        capabilities += (
+            "- **modifier_ou_annuler** : Changer ce qui existe déjà : reporter ou annuler un rappel, déplacer ou supprimer un rendez-vous, "
+            "noter une tâche faite, la reporter ou la supprimer, corriger le téléphone, l'e-mail ou l'adresse d'un contact, effacer une fiche "
+            "mémoire (« oublie ce que je t'ai dit sur… »), arrêter le point. Appelle-le au lieu de renvoyer la personne vers un écran, et au "
+            "lieu de créer un second élément à côté du premier. « Même heure » : donne seulement la date. Plusieurs éléments : un appel "
+            "chacun, dans la même réponse. « C'est fait » : cherche la tâche ouverte qui correspond. Un numéro ou une adresse qui change se "
+            "corrige sur la fiche du contact, pas dans une fiche mémoire. Une facture, un projet, un mail déjà envoyé ne se changent pas ici.\n"
         )
     if "create_invoice" in tool_names:
         capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et aucun réglage ne permet de choisir le premier numéro, dis-le au lieu de le retenir comme une préférence. Le PDF est toujours en français, même pour un client étranger : dis-le.\n"

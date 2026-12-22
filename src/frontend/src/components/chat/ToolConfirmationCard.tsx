@@ -181,6 +181,7 @@ const CHAMPS_EMAIL_AFFICHES = new Set(['to', 'cc', 'subject', 'body', 'is_html',
 const TITRES_DES_OUTILS: Record<string, string> = {
   create_task: 'Confirmer la création de la tâche',
   programmer: 'Confirmer la programmation',
+  modifier_ou_annuler: 'Confirmer le changement',
   create_invoice: 'Confirmer le brouillon de facture, de devis ou d’avoir',
   create_contact: 'Confirmer la création du contact',
   create_project: 'Confirmer la création du projet',
@@ -190,11 +191,22 @@ const TITRES_DES_OUTILS: Record<string, string> = {
   poursuivre_la_tache: 'Continuer la tâche : 25 étapes de plus',
 };
 
+/** 0.93 : changer ou annuler ce qui existe. Le titre dit le geste, la carte dit l'élément, avant et après. */
+const TITRES_DU_CHANGEMENT: Record<string, string> = {
+  modifier: 'Confirmer la modification',
+  terminer: 'Confirmer que c’est terminé',
+  annuler: 'Confirmer la suppression',
+};
+
 /** 0.92 (réglage 1 de Ludo du 16/12) : les cartes qui peuvent ouvrir un accord de tâche. */
 const OUTILS_QUI_OUVRENT = new Set(['web_search', 'browser_navigate', 'telecharger_donnees_web']);
 
 const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   title: 'Titre',
+  element: 'Concerne',
+  avant: 'Aujourd’hui',
+  apres: 'Après ton accord',
+  a_savoir: 'À savoir',
   due_date: 'Échéance',
   prevenir_sans_reponse_le: 'Me prévenir sans réponse le',
   type: 'Quoi',
@@ -291,7 +303,7 @@ function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>):
     const nom = typeof args._contact_ecran === 'string' && args._contact_ecran ? args._contact_ecran : 'un contact de ton carnet';
     return [libelle, nom];
   }
-  if (key.endsWith('_id')) return null;
+  if (key.endsWith('_id') || key === 'geste') return null;
   if (key === 'tva_applicable') {
     if (raw === false) return ['TVA', 'non applicable'];
     const taux = [...new Set(lignesDuBrouillon(args).map(tauxDeLigne))];
@@ -753,7 +765,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
               ?? titreConnecteur
               ?? (estOutilDeConnecteur(confirmation.tool_name)
                 ? `Confirmer l’outil « ${toolName} » d’un connecteur`
-                : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
+                : (toolName === 'modifier_ou_annuler' ? TITRES_DU_CHANGEMENT[value(confirmation.arguments, 'geste')] : undefined)
+                  ?? TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
 
   // 0.92 : seule une carte que le moteur marque peut ouvrir un accord de tâche.
   const tachePossible = confirmation.accord_tache_possible === true && OUTILS_QUI_OUVRENT.has(toolName);
@@ -826,7 +839,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         if (typeof response.dossier_cree === 'string' && response.dossier_cree) {
           useVoletFichiersStore.getState().signalerDossierCree();
         }
-        if (toolName === 'create_contact') {
+        if (toolName === 'create_contact' || toolName === 'modifier_ou_annuler') {
           void useContactsStore.getState().fetchContacts().catch(() => undefined);
         }
         const fichiers = response.skill_files ?? [];

@@ -40,6 +40,7 @@ from app.models.schemas import (
 from app.services import (
     accord_de_tache,
     brouillon_facture,
+    changements,
     devis_du_contact,
     dossier_projet,
     dossiers_du_chat,
@@ -5583,7 +5584,7 @@ def _taches_du_second_tour(appels: list[ToolCall], conversation_id: str) -> tupl
 
 #: 0.93 : écritures qui peuvent suivre une première carte, et lectures qui les préparent.
 _ACTIONS_QUI_S_ENCHAINENT = frozenset({
-    "create_calendar_event", "create_contact", "create_invoice", "create_project", "create_task", "programmer", "send_email"})
+    "create_calendar_event", "create_contact", "create_invoice", "create_project", "create_task", changements.OUTIL, "programmer", "send_email"})
 _LECTURES_D_UNE_SUITE = frozenset({
     "invoice_totals", "list_calendar_events", "list_tasks", "read_contact", "read_emails", "search_emails", "search_invoices"})
 
@@ -5600,7 +5601,8 @@ def _suites_apres_une_carte(
     # connecteur (« __ ») va à l'écran, jamais au modèle : l'attendre arrêtait la demande en chemin.
     if not posees or not {n for n in posees if "__" not in n} <= _ACTIONS_QUI_S_ENCHAINENT:
         return []
-    permis = (_ACTIONS_QUI_S_ENCHAINENT | _LECTURES_D_UNE_SUITE) & offerts - posees - sans - {"create_task"}
+    # « Annule tout ce que j'ai jeudi » : un appel par élément. Le même élément n'a jamais deux cartes (`changements.meme_cible`).
+    permis = (_ACTIONS_QUI_S_ENCHAINENT | _LECTURES_D_UNE_SUITE) & offerts - (posees - {changements.OUTIL}) - sans - {"create_task"}
     return [a for a in appels if a.name in permis and not getattr(a, "arguments_invalides", False)]
 
 
@@ -6402,7 +6404,9 @@ async def _executer_outils_et_continuer(
             ))
             continue
 
-        if (tc.name in ECRITURES_SANS_DOCUMENT and (origine_ecriture := origine_contexte(context)) != "sans_document"
+        if ((tc.name in ECRITURES_SANS_DOCUMENT or (tc.name == changements.OUTIL and changements.texte_venu_d_ailleurs(
+                tc.arguments, "\n".join(_messages_de_la_personne(context, 2)))))
+                and (origine_ecriture := origine_contexte(context)) != "sans_document"
                 and not (origine_ecriture == "documents" and await _origine_conservable(
                     tc.name, session, context.config_effective or llm_service.config)
                     and (documents_d_origine := await origines_documentaires.documents_du_fil(session, conversation_id)))):
@@ -6513,6 +6517,23 @@ async def _executer_outils_et_continuer(
 
         if requires_confirmation(tc.name):
             arguments_appel = tc.arguments
+            consigne_du_changement = ""
+            if tc.name == changements.OUTIL and session is not None:
+                # 0.93 : l'élément est retrouvé AVANT la carte ; le doute repart au modèle, sans carte.
+                perimetre, perimetre_id = await _perimetre_de_conversation(conversation_id, session)
+                try:
+                    if perimetre_id == _PERIMETRE_INDETERMINE:
+                        raise changements.Refus("Le dossier de cette conversation n’a pas pu être lu : aucune carte n’est posée.")
+                    arguments_appel = await changements.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
+                    if any(changements.meme_cible(arguments_appel, deja_posee) for _, outil, deja_posee in
+                           cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
+                        raise changements.Refus("Ce changement attend DÉJÀ la validation de l'utilisateur sur sa carte. Ne le redemande pas.")
+                except changements.Refus as refus_du_changement:
+                    logger.info("modifier_ou_annuler sans carte : %s", str(refus_du_changement)[:60])
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=str(refus_du_changement), is_error=False))
+                    exec_records.append((tc.name, "changement sans carte", False))
+                    continue
+                consigne_du_changement = changements.pour_le_modele(arguments_appel)
             if tc.name == "create_project" and session is not None and conversation_id:
                 fil = await session.get(Conversation, conversation_id)
                 projet = await session.get(Project, fil.project_id) if fil and fil.project_id else None
@@ -6549,6 +6570,10 @@ async def _executer_outils_et_continuer(
                     " Aucune carte n'est affichée et rien n'attend de validation : dis à "
                     "l'utilisateur que ce contact existe déjà, sans annoncer de carte ni de mise à jour."
                 )
+                if recu.get("champs_ignores") and changements.OUTIL in noms_offerts:
+                    recu["message"] += (
+                        f" S'il a demandé de corriger ou de compléter cette fiche, appelle maintenant {changements.OUTIL} avec quoi=contact, "
+                        f"geste=modifier, cible={recu.get('contact_id')} et les seuls champs à changer : lui pose une carte.")
                 deja = json.dumps(recu, ensure_ascii=False)
                 logger.info("create_contact : contact déjà présent, aucune carte proposée")
                 fiche_existante = deja
@@ -6606,7 +6631,7 @@ async def _executer_outils_et_continuer(
                     "chemin": chemin,
                     "afficher": bool(_OUVRIR_LA_PAGE.search(demande_page)),
                 }
-            consigne_suite = ""
+            consigne_suite = consigne_du_changement
             if tc.name == "create_contact":
                 fiche_en_carte = True
                 pending_arguments.pop("_tache_apres_contact", None)
@@ -7607,7 +7632,7 @@ async def _executer_outils_et_continuer(
                 new_tool_calls = [*suites_a_presenter, *taches]
                 tache_a_presenter = bool(new_tool_calls)
                 if suites_a_presenter:
-                    tools = [o for o in tools if _nom_d_outil(o) not in posees or (taches and _nom_d_outil(o) == "create_task")]
+                    tools = [o for o in tools if _nom_d_outil(o) not in posees - {changements.OUTIL} or (taches and _nom_d_outil(o) == "create_task")]
                 elif taches:
                     tools = [o for o in tools if _nom_d_outil(o) == "create_task"]
             if (
@@ -8759,6 +8784,7 @@ _LIBELLES_DES_CARTES = {
     "create_invoice": "le devis ou la facture", "create_calendar_event": "le rendez-vous",
     "send_email": "le mail", "generate_document": "le fichier", "web_search": "une recherche",
     "browser_navigate": "une page à lire", "telecharger_donnees_web": "un téléchargement",
+    changements.OUTIL: "un changement",
 }
 #: 0.92 (décision du 17/12) : la carte du fichier préparée avant les
 #: données reste affichée ; à la reprise, le modèle refait le fichier avec elles.
@@ -9248,6 +9274,11 @@ async def _executer_action_confirmee(
         recu = Message(conversation_id=conversation_id, role="assistant", content=payload["result"],
                        model=MODELE_RECU_CONFIRME)
         if await _ecrire_reponse(session, recu, {"sans_document": False, "documents": True}.get(origine_page)):
+            payload["message_id"] = recu.id
+    elif conversation_id is not None and tool_name == changements.OUTIL and arguments.get("_provenance_documents") == "documents":
+        # La fiche nommée peut venir d'un document : le reçu en garde l'origine, comme celui d'un fichier.
+        recu = Message(conversation_id=conversation_id, role="assistant", content=payload["result"], model=MODELE_RECU_CONFIRME)
+        if await _ecrire_reponse(session, recu, True):
             payload["message_id"] = recu.id
     elif conversation_id is not None and (extra := _recu_a_garder(tool_name, arguments, resultat_brut)) is not None:
         # 0.93 : sans reçu écrit ici, l'interface importait sa copie, d'origine

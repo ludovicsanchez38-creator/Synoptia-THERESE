@@ -5,6 +5,7 @@ from typing import Any
 
 GROUPES = {
  'programmation': {'programmer'},
+ 'changement': {'modifier_ou_annuler'},
  'agenda': {'list_calendar_events', 'create_calendar_event'},
  'courrier': {'read_emails', 'search_emails', 'summarize_emails', 'send_email'},
  'taches': {'list_tasks', 'create_task'},
@@ -15,6 +16,8 @@ GROUPES = {
 }
 MOTS = {
  'programmation': r'rappel|previen|alerte|programm|tous les|chaque|quotidien|sans reponse|pas de reponse',
+ 'changement': (r'annul|report|repouss|decal|deplac|avanc|termin|\bfini|c.est fait|supprim|efface|enleve|retire|oubli|corrig|modifi|chang|'
+                r'finalement|renomm'),
  'agenda': r'agenda|calendrier|rendez|rdv|reunion|demain|aujourd',
  'courrier': r'mail|courrier|message|envoy|boite',
  'taches': r'tache|todo|a faire',
