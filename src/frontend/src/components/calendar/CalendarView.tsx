@@ -37,7 +37,9 @@ const ANNEAU_RENTRANT =
    sans elle, seule la piste (le seul des trois à défiler) perdrait la largeur
    de la barre sur une plateforme à barres classiques, et ses sept traits ne
    tomberaient plus sous ceux de l'en-tête (§ 3.1). */
-const GABARIT_SEMAINE = 'grid grid-cols-[3.5rem_repeat(7,1fr)]';
+// 0.93 (Plateau, passe 5) : `*:min-w-0`, sinon un titre long élargit sa colonne dans une seule des trois bandes ;
+// dans l'agenda ouvert à côté du fil, des congés du samedi s'affichaient sous le vendredi.
+const GABARIT_SEMAINE = 'grid grid-cols-[3.5rem_repeat(7,1fr)] *:min-w-0';
 const GOUTTIERE_STABLE = '[scrollbar-gutter:stable]';
 
 /* Un rendez-vous est un objet du domaine « agenda » : teinte, encre et bord
@@ -551,6 +553,7 @@ function WeekView({
                     key={event.id}
                     type="button"
                     onClick={() => onEventClick(event.id)}
+                    title={event.summary}
                     className={`${CLASSE_JETON} mb-0.5`}
                   >
                     {event.summary}
