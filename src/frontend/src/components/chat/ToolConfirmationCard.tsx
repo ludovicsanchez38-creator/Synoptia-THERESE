@@ -561,7 +561,7 @@ function ApercuClasseur({ feuilles, tronque, constats = [] }: DonneesApercuClass
   );
 }
 
-interface Retouche { nom: string; bilan: string; changements: [string, string][]; ajouts: string[]; retires: string[]; aspects?: string[] }
+interface Retouche { nom: string; bilan: string; changements: [string, string][]; ajouts: string[]; retires: string[]; aspects?: string[]; avis?: string[] }
 
 /** 0.93 : la carte d'un fichier de la personne montre ce qui y change, pas tout son texte. */
 function RetoucheDetails({ retouche }: { retouche: Retouche }) {
@@ -579,6 +579,8 @@ function RetoucheDetails({ retouche }: { retouche: Retouche }) {
         {retouche.retires.map((retire, rang) => <li key={`retire-${rang}`}>Retiré : {retire}</li>)}
         {retouche.aspects?.map((aspect, rang) => <li key={`aspect-${rang}`}>Mis en valeur : {aspect}</li>)}
       </ul>
+      {/* Ce qui contredit la réponse au-dessus : le fichier fait foi, la personne le lit avant d'accepter. */}
+      {retouche.avis?.map((avis, rang) => <p key={`avis-${rang}`} className="text-warning [overflow-wrap:anywhere]">{avis}</p>)}
     </div>
   );
 }

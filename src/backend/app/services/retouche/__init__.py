@@ -13,9 +13,10 @@ deviné : le gabarit fait un document neuf, et le reçu le dit.
 
 from app.services.retouche.commun import Bilan, NonRetouchable
 from app.services.retouche.geste import (
+    CLE_A_REVOIR,
     CLE_RETOUCHE,
     poser_la_retouche,
     retoucher,
 )
 
-__all__ = ["CLE_RETOUCHE", "Bilan", "NonRetouchable", "poser_la_retouche", "retoucher"]
+__all__ = ["CLE_A_REVOIR", "CLE_RETOUCHE", "Bilan", "NonRetouchable", "poser_la_retouche", "retoucher"]

@@ -33,6 +33,8 @@ logger = logging.getLogger(__name__)
 CLE_RETOUCHE = "_retouche"
 #: La même chose pour l'écran, sans le chemin du fichier.
 CLE_ECRAN = "_retouche_ecran"
+#: La formule du modèle contredit sa réponse : le motif, à lui rendre une fois à la place de la carte.
+CLE_A_REVOIR = "_retouche_a_revoir"
 FORMATS = frozenset({"docx", "xlsx", "pptx"})
 #: Un classeur à macros reste un classeur à macros : son bouton continue de marcher.
 _SUFFIXES = {"docx": (".docx",), "xlsx": (".xlsx", ".xlsm", ".csv", ".tsv"), "pptx": (".pptx",)}
@@ -165,11 +167,16 @@ def _lignes_designees(arguments: dict[str, Any], message: str, contenu: str) -> 
     return [{"texte": n, "couleur": couleur} for n in sorted(noms) if re.search(rf"(?<!\w){re.escape(n)}(?!\w)", dit)]
 
 
-async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversation_id: str | None, message: str) -> str:
-    """Pose sur la carte le fichier à retoucher. Rend ce que le modèle peut en dire."""
+async def poser_la_retouche(
+    arguments: dict[str, Any], session: Any, conversation_id: str | None, message: str, annonce: str = "",
+) -> str:
+    """Pose sur la carte le fichier à retoucher. Rend ce que le modèle peut en dire.
+
+    `annonce` : ce que la réponse a déjà écrit à la personne ; ses montants se comparent à ceux du classeur."""
+    from app.services.retouche.annonce import a_revoir, avis_des_montants, montants_absents
     from app.services.skills.demande_de_document import ASPECT_INCHANGE
 
-    for cle in (CLE_RETOUCHE, CLE_ECRAN):
+    for cle in (CLE_RETOUCHE, CLE_ECRAN, CLE_A_REVOIR):
         arguments.pop(cle, None)
     fmt = str(arguments.get("format") or "").strip().lower()
     contenu = str(arguments.get("content") or "")
@@ -205,8 +212,13 @@ async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversatio
         if aspect:
             proche = source
             break
+        absents = montants_absents(annonce, message, bilan)
+        avis_annonce = avis_des_montants(absents, bilan)
+        if revoir := a_revoir(absents, bilan):
+            arguments[CLE_A_REVOIR] = revoir
         arguments[CLE_RETOUCHE] = {
             "chemin": str(source.chemin), "nom": source.nom, "message": message[:2000], "contenu": contenu, "passages": passages,
+            **({"avis": avis_annonce} if avis_annonce else {}),
         }
         if bilan.aspects:
             arguments.pop(ASPECT_INCHANGE, None)
@@ -215,6 +227,9 @@ async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversatio
             "ajouts": [x[:200] for x in bilan.ajoutes[:8]], "retires": [x[:200] for x in bilan.retires[:8]],
             "aspects": [x[:200] for x in bilan.aspects[:8]],
         }
+        # Ce qui contredit la réponse se lit sur la carte, pas seulement sous le fichier une fois créé.
+        if avis := [x for x in (avis_annonce, bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
+            arguments[CLE_ECRAN]["avis"] = avis
         if not bilan.change():
             return (f" Attention : ce contenu est identique à « {source.nom} », le fichier ne changera pas. "
                     f"{bilan.perdus_en_clair() + ' ' if bilan.perdus else ''}Si une "
@@ -228,6 +243,10 @@ async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversatio
             note += f" À dire à l'utilisateur : {bilan.ecarts_en_clair()}"
         if bilan.perdus:
             note += f" À dire à l'utilisateur : {bilan.perdus_en_clair()}"
+        if bilan.calcules:
+            note += " Résultats calculés par le fichier, les seuls à citer : " + " ; ".join(f"{nom}, {lu}" for nom, _, lu in bilan.calcules[:4]) + "."
+        if avis_annonce:
+            note += f" À dire à l'utilisateur : {avis_annonce}"
         return note
     if proche is None:
         return ""
@@ -260,6 +279,8 @@ async def deposer_la_retouche(
         source = validate_file_path(str(pose.get("chemin") or ""))
         bilan = retoucher(fmt, source, str(pose.get("contenu") or ""), sortie,
                           titre=requete.title, message=str(pose.get("message") or ""), passages=pose.get("passages") or ())
+        if isinstance(pose.get("avis"), str):
+            bilan.avis.append(pose["avis"].replace("À vérifier avant d'accepter : ", "À vérifier : "))
         marquer_document(sortie, requete.context.get("_ai_provenance"))
         return bilan
 

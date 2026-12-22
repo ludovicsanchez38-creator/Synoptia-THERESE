@@ -6764,7 +6764,12 @@ async def _executer_outils_et_continuer(
                     pending_arguments, next((m.content for m in reversed(context.messages) if m.role == "user"), ""), session))
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
-                from app.services.retouche import CLE_RETOUCHE, poser_la_retouche
+                from app.services.retouche import (
+                    CLE_A_REVOIR,
+                    CLE_RETOUCHE,
+                    poser_la_retouche,
+                )
+                from app.services.retouche.annonce import MARQUE_A_REVOIR
                 from app.services.skills.apercu_classeur import (
                     CLE_APERCU,
                     CLE_GRILLE,
@@ -6781,7 +6786,16 @@ async def _executer_outils_et_continuer(
                 poser_la_demande(pending_arguments, _messages_de_la_personne(context))
                 note_d_aspect = note_sur_l_aspect(pending_arguments, demande_document)
                 # 0.93 : un fichier joint se retouche, il ne se refait pas.
-                note_d_aspect += await poser_la_retouche(pending_arguments, session, conversation_id, demande_document)
+                deja_ecrit = "\n".join([*(tour.assistant_content or "" for tour in prior_turns or []), assistant_content or ""])
+                note_d_aspect += await poser_la_retouche(pending_arguments, session, conversation_id, demande_document, deja_ecrit)
+                formule_a_revoir = pending_arguments.pop(CLE_A_REVOIR, None)
+                if formule_a_revoir and remaining_iterations > 1 and not any(
+                        isinstance(r.result, str) and r.result.startswith(MARQUE_A_REVOIR) for tour in prior_turns or [] for r in tour.tool_results):
+                    # « TVA du repas : 6,42 € » annoncé, 0,06 € dans le fichier : le modèle corrige une fois, sinon la carte le dit.
+                    logger.info("Retouche rendue au modèle : un montant annoncé n'est pas dans le classeur")
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=formule_a_revoir, is_error=True))
+                    exec_records.append((tc.name, "chiffre annoncé à revoir", True))
+                    continue
                 pending_arguments.pop("_filtres_colonnes", None)
                 pending_arguments.pop("_echeance_30_jours", None)
                 if str(pending_arguments.get("format", "")).strip().lower() == "xlsx":

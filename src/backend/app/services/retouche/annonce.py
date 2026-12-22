@@ -1,0 +1,65 @@
+"""Un montant annoncé dans la réponse et absent du classeur retouché se voit avant l'accord (0.93).
+
+« La TVA du repas devient 6,42 € », et dans le fichier `=ROUND(E6*20%/120,2)`, soit 0,06 €. La formule est
+juste pour Excel, fausse pour la personne, et rien ne le disait. Ici, le moteur compare ce que la réponse
+annonce à ce que le classeur calcule vraiment."""
+
+import re
+from collections.abc import Iterable
+
+from app.services.retouche.commun import Bilan
+
+_MONTANT_RE = re.compile(
+    r"(?<![\w.,/:-])(?P<n>\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?![\d.,/:]*\d)(?:\*\*)?"
+    r"(?P<unite>[ \u00a0\u202f]*(?:€|euros?\b|EUR\b))?", re.IGNORECASE)
+
+
+def montants(texte: str) -> dict[str, float]:
+    """« 6,42 € », « 1 240 € », « 38,50 » : ce qui se lit comme un montant, tel qu'il est écrit. Ni date, ni taux, ni quantité."""
+    trouves: dict[str, float] = {}
+    for trouve in _MONTANT_RE.finditer(texte):
+        ecrit = re.sub(r"[\u00a0\u202f]", " ", trouve["n"])
+        suite = texte[trouve.end():trouve.end() + 3].lstrip(" \u00a0\u202f*")
+        if suite.startswith("%") or not (trouve["unite"] or re.search(r"[.,]\d{2}$", ecrit)):
+            continue
+        trouves.setdefault(f"{ecrit} €" if trouve["unite"] else ecrit, float(ecrit.replace(" ", "").replace(",", ".")))
+    return trouves
+
+
+def _present(montant: float, ecrit: str, valeurs: Iterable[float]) -> bool:
+    marge = 0.0051 if re.search(r"[.,]\d", ecrit) else 0.51
+    return any(abs(abs(v) - montant) < marge for v in valeurs)
+
+
+def montants_absents(annonce: str, message: str, bilan: Bilan) -> list[str]:
+    """Les montants que la réponse annonce, que la personne n'a pas donnés, et que le classeur ne contient pas."""
+    if not bilan.valeurs or not bilan.change():
+        return []
+    connus = [*bilan.valeurs, *bilan.valeurs_avant, *montants(message).values()]
+    # « Soit 120 € de plus » se lit sur la différence entre avant et après, pas dans une case.
+    for avant, apres in bilan.modifies:
+        connus += [abs(a - b) for a in montants(avant).values() for b in montants(apres).values()]
+    return [ecrit for ecrit, montant in montants(annonce).items() if not _present(montant, ecrit, connus)]
+
+
+def avis_des_montants(absents: list[str], bilan: Bilan) -> str:
+    """Ce que la personne lit sur la carte, avant de confirmer."""
+    if not absents:
+        return ""
+    dits = " et ".join([", ".join(absents[:3][:-1]), absents[:3][-1]]) if len(absents) > 1 else absents[0]
+    calcules = " ; ".join(f"{nom}, {resultat}" for nom, _, resultat in bilan.calcules[:3])
+    return (f"À vérifier avant d'accepter : la réponse annonce {dits}, que le fichier ne contient pas."
+            + (f" Il calcule : {calcules}." if calcules else " C'est le fichier qui fait foi."))
+
+
+def a_revoir(absents: list[str], bilan: Bilan) -> str:
+    """Rendu une fois au modèle, sans carte, quand c'est SA formule qui contredit sa réponse."""
+    if not absents or not bilan.calcules:
+        return ""
+    formules = " ; ".join(f"{nom} : {formule} donne {resultat}" for nom, formule, resultat in bilan.calcules[:4])
+    return (f"{MARQUE_A_REVOIR} : ta réponse annonce {', '.join(absents[:3])}, mais le classeur calcule autre chose. {formules}. Aucune carte n'est posée. "
+            "Vérifie le calcul (une TVA comprise dans un TTC à 20 % vaut TTC*20/120), corrige la formule ou le chiffre annoncé, puis "
+            "rappelle generate_document avec tout le contenu. Dis le bon chiffre en une phrase, sans parler de cette vérification.")
+
+
+MARQUE_A_REVOIR = "CHIFFRE À REVOIR"

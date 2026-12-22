@@ -42,6 +42,10 @@ class Bilan:
     #: Nom de la ligne, valeur écrite par le modèle, valeur que le classeur calcule et garde.
     ecarts: list[tuple[str, str, str]] = field(default_factory=list)
     avis: list[str] = field(default_factory=list)
+    #: Classeur : nom de la ligne, formule écrite par le modèle, ce qu'elle donne ; puis tous les nombres de la copie, et ceux d'avant.
+    calcules: list[tuple[str, str, str]] = field(default_factory=list)
+    valeurs: list[float] = field(default_factory=list)
+    valeurs_avant: list[float] = field(default_factory=list)
     #: Mots et nombres du texte proposé qui ne sont pas dans la copie (voir `controle`).
     perdus: list[str] = field(default_factory=list)
 

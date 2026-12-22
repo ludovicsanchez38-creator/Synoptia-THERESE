@@ -254,7 +254,7 @@ class _Copie:
         self.a_finir: list[tuple[_Zone, Any, str]] = []
         self.zones_neuves: list[_Zone] = []
         #: Un nombre devenu formule (« =B6*0.9 ») : son résultat se dira une fois calculé.
-        self.devenues: list[tuple[str, Any]] = []
+        self.devenues: list[tuple[str, str, Any]] = []
         #: Ce que chaque case montrait avant la retouche ; elle peut changer de place.
         self.avant: dict[int, str] = {}
         #: Combien de ses formules étaient déjà en erreur.
@@ -910,7 +910,7 @@ class _Copie:
         if propose.startswith("="):
             self._ecrire_la_formule(zone, zones, cellule, propose)
             avant = _montre(actuelle, format_) or "vide"
-            self.devenues.append((f"{nom} : {avant}" if nom else avant, cellule))
+            self.devenues.append((f"{nom} : {avant}" if nom else avant, _nom_de_la_ligne(ecrits) or nom or "une case", cellule))
             return
         if _valeur_lue(propose).casefold() == _affiche(actuelle, format_).casefold():
             return
@@ -1203,8 +1203,11 @@ class _Copie:
                         ancien = _montre(lu, cellule.number_format or "") if lu is not None else "calculé"
                         self.bilan.modifies.append((f"{nom} : {ancien}",
                                                     self._resultat(calcul, cellule)))
+                        self.bilan.calcules.append((nom or "une case", str(cellule.value), self.bilan.modifies[-1][1]))
         calcul = Calcul(self.classeur)
-        self.bilan.modifies += [(avant, self._resultat(calcul, cellule)) for avant, cellule in self.devenues]
+        for avant, nom, cellule in self.devenues:
+            self.bilan.modifies.append((avant, self._resultat(calcul, cellule)))
+            self.bilan.calcules.append((nom, str(cellule.value), self.bilan.modifies[-1][1]))
         if any(isinstance(c.value, str) and c.value.startswith("=") and i not in ecrites for i, c in self.orphelines.items()):
             raise NonRetouchable("une formule lisait la ligne retirée", 1.0)
         if self._en_erreur() > self.erreurs:
@@ -1274,18 +1277,22 @@ class _Copie:
         return None
 
     def _en_erreur(self) -> int:
-        """Combien de formules du classeur donnent une erreur."""
+        """Combien de formules du classeur donnent une erreur. Garde au passage tous les nombres qu'il contient (`annonce`)."""
         from app.services.retouche.calcul import Calcul, EnErreur
 
         calcul, erreurs = Calcul(self.classeur), 0
+        self.bilan.valeurs_avant, self.bilan.valeurs = self.bilan.valeurs, []
         for feuille in self.classeur.worksheets:
             for rangee in feuille.iter_rows(max_row=min(feuille.max_row, _LIGNES_MAX)):
                 for cellule in rangee:
-                    if isinstance(cellule.value, str) and cellule.value.startswith("="):
+                    lue = cellule.value
+                    if isinstance(lue, str) and lue.startswith("="):
                         try:
-                            calcul.valeur(feuille, cellule.row, cellule.column)
+                            lue = calcul.valeur(feuille, cellule.row, cellule.column)
                         except EnErreur:
                             erreurs += 1
+                    if isinstance(lue, int | float) and not isinstance(lue, bool):
+                        self.bilan.valeurs.append(float(lue))
         return erreurs
 
     # -- enregistrer
