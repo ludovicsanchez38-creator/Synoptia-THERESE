@@ -229,7 +229,10 @@ def _choisir(
         # tableau (le trimestre après toute la période) les porte aussi.
         cle = tuple(_norme(n) for n in noms)
         libres = [t for t in candidats if (t.feuille.title, t.entete, cle) not in (deja or set())]
-        return (libres or candidats)[0] if candidats else None
+        # 0.93 (Plateau, passe 7) : « Heures totales » commence comme « Heures ». Les heures par mécanicien se traçaient ligne à ligne,
+        # sur le relevé : le tableau qui porte ces titres mot pour mot passe d'abord.
+        libres = libres or candidats
+        return max(libres, key=lambda t: sum(n in {_norme(e) for e in t.entetes.values()} for n in cle), default=None)
     # Sans nom : les titres de colonnes cités dans le texte libre, sinon le plus long.
     texte = _norme(consigne.texte)
     for tableau in tableaux:
