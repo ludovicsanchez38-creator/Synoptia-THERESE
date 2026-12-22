@@ -114,7 +114,7 @@ def _get_llm_for_model(model_id: str):
         if service is None:
             raise ErreurPourEcran(
                 f"Le fournisseur {provider} du modèle « {model_id} » est indisponible. "
-                "Vérifie sa clé dans Paramètres, Modèles IA, puis réessaie."
+                "Vérifie sa clé dans Paramètres, Service d’IA, puis réessaie."
             )
         return service
 

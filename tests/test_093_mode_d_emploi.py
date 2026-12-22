@@ -1,0 +1,44 @@
+"""0.93 : « comment je branche mon agenda Google ? » partait en recherche sur le web, et « où je change mon
+logo et mon adresse ? » recevait des menus inventés (« Mon entreprise »)."""
+import re
+from pathlib import Path
+
+import pytest
+from app.services.mode_d_emploi import (
+    EMPLACEMENTS,
+    note_du_mode_d_emploi,
+    question_sur_l_application,
+)
+
+INTERFACE = Path(__file__).resolve().parents[1] / "src/frontend/src"
+
+
+@pytest.mark.parametrize("question", [
+    "Comment je branche mon agenda Google ?", "Où est-ce que je change mon logo et mon adresse pour les devis ?",
+    "Comment faire pour sauvegarder mes données ?", "Je ne trouve pas mes tâches", "Dans quel menu je mets ma clé Mistral ?",
+    "Est-ce que je peux connecter Odoo ?", "où se règle le point du matin ?", "Comment passer en thème sombre ?", "Je ne vois plus mes projets",
+])
+def test_une_question_sur_l_application_recoit_les_emplacements(question):
+    assert "Où se trouve quoi dans THÉRÈSE" in note_du_mode_d_emploi([question])
+
+
+@pytest.mark.parametrize("demande", [
+    "Où en est le chantier Les Cèdres ?", "Comment calculer une remise de 5 % ?", "Réponds à Karim que c'est d'accord", "Quels sont mes projets en cours ?",
+    "Combien Rexel me réclame et pour quand ?", "Fais un devis pour Mme Delorme", "Où habite Mme Delorme ?", "",
+])
+def test_une_demande_de_travail_ne_le_recoit_pas(demande):
+    assert not question_sur_l_application(demande) and note_du_mode_d_emploi([demande]) == ""
+
+
+def test_les_libelles_sont_ceux_de_l_interface():
+    """Un bouton renommé à l'écran fait rougir cet essai : la réponse enverrait nulle part."""
+    sources = " ".join(f.read_text(encoding="utf-8") for f in INTERFACE.rglob("*.ts*") if ".test." not in f.name).replace("'", "’").replace("&apos;", "’")
+    libelles = {n for _, ou in EMPLACEMENTS for n in re.findall(r"« ([^»]+) »", ou)}
+    assert len(libelles) > 20
+    assert sorted(n for n in libelles if n.replace("'", "’") not in sources) == []
+
+
+@pytest.mark.parametrize("fichier", ["services/llm.py", "services/agents/runtime.py", "routers/voice.py", "services/voice_local.py", "services/voice_parakeet.py"])
+def test_les_messages_du_moteur_nomment_les_rubriques_d_aujourd_hui(fichier):
+    texte = (Path(__file__).resolve().parents[1] / "src/backend/app" / fichier).read_text(encoding="utf-8")
+    assert "Paramètres, Modèles IA" not in texte and "Paramètres > Confidentialité" not in texte

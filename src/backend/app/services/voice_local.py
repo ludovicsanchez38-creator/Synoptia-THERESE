@@ -306,7 +306,7 @@ def _load_whisper(size: str, *, download: bool = False) -> WhisperModel:
 
     snapshot = whisper_snapshot(size)
     if snapshot is None and not download:
-        raise ErreurPourEcran("Modèle incomplet. Télécharge-le dans Paramètres > Confidentialité.")
+        raise ErreurPourEcran("Modèle incomplet. Télécharge-le dans Paramètres, Sécurité et confidentialité.")
     # Un seul modèle de dictée reste chargé, même après un changement de moteur.
     voice_parakeet.liberer()
     _whisper_cache.clear()

@@ -276,7 +276,7 @@ async def transcribe_audio_local(
         raise HTTPException(
             status_code=503,
             detail="Aucun modèle vocal téléchargé. Active la voix locale dans "
-            "Paramètres > Confidentialité.",
+            "Paramètres, Sécurité et confidentialité.",
         )
 
     audio_data = await audio.read()

@@ -65,7 +65,7 @@ def _charger(racine: Path) -> SegmentResultsAsrAdapter:
     from onnxruntime import SessionOptions
 
     if not telecharge(racine):
-        raise ErreurPourEcran("Parakeet est incomplet. Télécharge-le dans Paramètres > Confidentialité.")
+        raise ErreurPourEcran("Parakeet est incomplet. Télécharge-le dans Paramètres, Sécurité et confidentialité.")
     options = SessionOptions()
     options.intra_op_num_threads = min(4, os.cpu_count() or 1)
     options.inter_op_num_threads = 1
