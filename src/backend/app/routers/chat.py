@@ -6346,7 +6346,7 @@ async def _executer_outils_et_continuer(
             ))
             continue
 
-        if tc.name == "create_invoice" and (
+        if tc.name == "create_invoice" and "create_contact" in noms_offerts and (
                 not tc.arguments.get("contact_id") or tc.arguments.get("lier_au_contact_en_attente") is True):
             sans_client = devis_du_contact.brouillon(tc.arguments)
             attend_la_fiche = sans_client is not None and devis_lie is None and (
@@ -8769,6 +8769,25 @@ def _recu_de_creation(tool_name: str, resultat: Any, arguments: dict[str, Any], 
     return _RECUS_DE_CREATION[tool_name]
 
 
+def _recu_a_garder(tool_name: str, arguments: dict[str, Any], resultat: Any) -> dict[str, Any] | None:
+    """Le reçu d'une action du poste née sans document : ses marques, ou None s'il n'y en a pas à écrire.
+
+    Le résultat d'un connecteur peut porter n'importe quel texte : il garde son
+    propre chemin, comme les créations (`_recu_de_creation`). Un échec est marqué, pour n'être relu ni comme un succès ni
+    comme un refus de la personne."""
+    if ("__" in tool_name or tool_name in _RECUS_DE_CREATION or tool_name in ("web_search", "browser_navigate", "telecharger_donnees_web")
+            or arguments.get("_provenance_documents") != "sans_document"):
+        return None
+    issue = getattr(resultat, "issue", None)
+    if issue is None:
+        try:
+            issue = json.loads(resultat) if isinstance(resultat, str) else resultat
+        except (ValueError, TypeError):
+            issue = None
+    echec = isinstance(issue, dict) and (issue.get("success") is False or bool(issue.get("error")))
+    return {"echec_apres_accord": True} if echec else {}
+
+
 async def _ecrire_page_du_projet(
     service: MCPService, nom: str, arguments: dict[str, Any], conversation_id: str | None,
     session: AsyncSession,
@@ -9032,6 +9051,15 @@ async def _executer_action_confirmee(
         recu = Message(conversation_id=conversation_id, role="assistant", content=payload["result"],
                        model=MODELE_RECU_CONFIRME)
         if await _ecrire_reponse(session, recu, {"sans_document": False, "documents": True}.get(origine_page)):
+            payload["message_id"] = recu.id
+    elif conversation_id is not None and (extra := _recu_a_garder(tool_name, arguments, resultat_brut)) is not None:
+        # 0.93 : sans reçu écrit ici, l'interface importait sa copie, d'origine
+        # inconnue. Au message suivant, « je n'ai pas relu une partie de cette
+        # conversation : elle peut contenir des extraits de tes documents »,
+        # après un simple mail et sans aucun document.
+        recu = Message(conversation_id=conversation_id, role="assistant", content=payload["result"],
+                       model=MODELE_RECU_CONFIRME, extra_data=json.dumps(extra) if extra else None)
+        if await _ecrire_reponse(session, recu, False):
             payload["message_id"] = recu.id
     if tool_name == "create_contact" and (tache := arguments.get("_tache_apres_contact")):
         suite = _confirmation_tache_apres_contact(

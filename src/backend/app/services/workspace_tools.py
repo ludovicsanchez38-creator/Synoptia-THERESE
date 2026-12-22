@@ -12,7 +12,7 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from contextvars import ContextVar
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -331,9 +331,7 @@ SEARCH_INVOICES_TOOL = {
         "name": "search_invoices",
         "description": (
             "Recherche les factures, devis et avoirs LOCAUX par reference (meme partielle) "
-            "ou client ; utilise-le des qu'un document est mentionne ainsi. Pour compter ou additionner "
-            "(« combien de devis en attente ? »), donne document_type et statut sans query : le total porte "
-            "sur toutes les pieces. L'envoi par "
+            "ou client ; utilise-le des qu'un document est mentionne ainsi. L'envoi par "
             "email est impossible, meme dans Facturation : n'utilise pas send_email et "
             "n'affirme jamais un envoi. Telecharger le PDF, l'envoyer soi-meme, puis "
             "marquer le document « Envoyee » a la main."
@@ -343,7 +341,10 @@ SEARCH_INVOICES_TOOL = {
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Reference (meme partielle) ou nom/societe du client. Vide pour tout voir.",
+                    "description": (
+                        "Reference (meme partielle) ou nom/societe du client. Pour compter ou additionner (« combien de "
+                        "devis en attente ? »), laisse vide et donne document_type et statut : le total porte sur toutes les pieces."
+                    ),
                 },
                 "document_type": {"type": "string", "enum": ["devis", "facture", "avoir"]},
                 "statut": {
@@ -1698,6 +1699,61 @@ async def _summarize_emails(args: dict, session: AsyncSession) -> str:
         return f"Erreur lors du resume des emails : {e}"
 
 
+_PREFIXE_DE_REPONSE_RE = re.compile(r"^\s*(?:(?:re|rép|aw|sv)\s*(?:\[\d+\])?\s*:\s*)+", re.IGNORECASE)
+_PREFIXES_RE = re.compile(r"^\s*(?:(?:re|rép|aw|sv|tr|fwd?)\s*(?:\[\d+\])?\s*:\s*)+", re.IGNORECASE)
+
+
+async def _message_auquel_repondre(provider: Any, destinataire: str, objet: str) -> tuple[str, str, str] | None:
+    """0.93 : « réponds à Mme Rolland » part dans son fil.
+
+    Sans les en-têtes du message reçu, elle voyait une conversation neuve et
+    « En attente » croyait toujours devoir lui répondre. Le message d'origine
+    se lit dans la boîte : même personne, même objet, le plus récent. Rien de
+    trouvé ou boîte lente : le mail que la personne vient d'accepter part quand même.
+    """
+    if not _PREFIXE_DE_REPONSE_RE.match(objet):
+        return None
+
+    def sujet(texte: str | None) -> str:
+        return " ".join(_PREFIXES_RE.sub("", texte or "").casefold().split())
+
+    try:
+        async with asyncio.timeout(12):
+            recus, _, _ = await provider.lire_en_tetes_suivi(100, datetime.now(UTC) - timedelta(days=90))
+        candidats = [m for m in recus if (m.from_email or "").strip().casefold() == destinataire.casefold()
+                     and sujet(m.subject) == sujet(objet) and m.message_id]
+        if not candidats:
+            return None
+        origine = max(candidats, key=lambda m: m.date.timestamp() if m.date else 0)
+        identifiants = re.findall(r"<[^<>\s]{1,900}>", origine.message_id or "")
+        if not identifiants:
+            return None
+        chaine = [*re.findall(r"<[^<>\s]{1,900}>", origine.references or ""), identifiants[0]]
+        return identifiants[0], " ".join(dict.fromkeys(chaine[-20:])), origine.id
+    except Exception as exc:  # noqa: BLE001 - l'envoi accepté ne dépend pas de cette lecture
+        logger.info("Fil d'origine illisible, réponse envoyée hors fil (%s)", type(exc).__name__)
+        return None
+
+
+def _refus_du_serveur_d_envoi(erreur: BaseException) -> str | None:
+    """Le serveur a répondu non : le mail n'est pas parti, et on dit pourquoi."""
+    import aiosmtplib
+
+    cause: BaseException | None = erreur
+    while cause is not None and not isinstance(cause, aiosmtplib.SMTPException):
+        cause = cause.__cause__
+    if isinstance(cause, aiosmtplib.SMTPRecipientsRefused):
+        adresses = ", ".join(str(r.recipient) for r in cause.recipients)
+        return (f"Le mail n'est pas parti : le serveur d'envoi refuse l'adresse {adresses}. "
+                "Vérifie-la avec la personne. Rien n'a été envoyé.")
+    if not isinstance(cause, aiosmtplib.SMTPResponseException):
+        return None
+    motif = " ".join(str(cause.message).split())[:160]
+    suite = ("Le serveur demande de réessayer plus tard." if 400 <= cause.code < 500
+             else "Son contenu ou ton compte d'envoi est refusé : réessaie, ou vois avec ton fournisseur de messagerie.")
+    return f"Le mail n'est pas parti : le serveur d'envoi l'a refusé ({cause.code} {motif}). {suite} Rien n'a été envoyé."
+
+
 async def _send_email(args: dict, session: AsyncSession) -> str:
     """Send an email.
 
@@ -1751,6 +1807,8 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
             is_html=is_html,
             ai_provenance=args.get('_ai_provenance'),
         )
+        if (origine := await _message_auquel_repondre(provider, to_addr, subject)) is not None:
+            request.in_reply_to, request.references, request.reply_to_message_id = origine
         depuis = datetime.now(UTC)
         # BUG-085 : timeout de 30s pour l'envoi (evite les spinners infinis)
         recu = await asyncio.wait_for(provider.send_message(request), timeout=30.0)
@@ -1781,7 +1839,11 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
                 f"Impossible de se connecter au serveur d'envoi pour {to_addr}. "
                 "Vérifie ta connexion internet et la configuration SMTP."
             )
-        return echec("Erreur lors de l'envoi de l'email. Le détail est au journal.", indetermine=True)
+        if (refus := _refus_du_serveur_d_envoi(e)) is not None:
+            return echec(refus)
+        return echec(
+            "L'envoi a échoué sans réponse claire du serveur. Regarde dans tes messages envoyés avant de réessayer : "
+            "le mail est peut-être parti.", indetermine=True)
 
 
 ATTENTES_DE_LA_COPIE_S = (2, 4)
