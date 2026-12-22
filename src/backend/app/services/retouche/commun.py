@@ -250,12 +250,31 @@ def _tableau_recopie(lignes: list[str], rang: int) -> tuple[list[list[str]], int
     return [[*x, *[""] * (largeur - len(x))] for x in grille], fin
 
 
+def _cases_coupees(lignes: list[str]) -> list[str]:
+    """« | Pour l'entreprise ⏎ Ada Fictive | Pour le client ⏎ Bob Inventé | » : un retour à la ligne
+    tapé dans une case coupe la ligne du tableau en trois. Elle se recolle."""
+    rendues: list[str] = []
+    rang = 0
+    while rang < len(lignes):
+        ligne = lignes[rang].rstrip()
+        rang += 1
+        if ligne.lstrip().startswith("|") and not ligne.endswith("|"):
+            fin = next((r for r in range(rang, min(rang + 8, len(lignes))) if not lignes[r].strip() or lignes[r].lstrip().startswith("|")
+                        or lignes[r].rstrip().endswith("|")), None)
+            if fin is not None and lignes[fin].rstrip().endswith("|") and not lignes[fin].lstrip().startswith("|"):
+                ligne = "<br>".join([ligne, *(x.strip() for x in lignes[rang:fin + 1])])
+                rang = fin + 1
+        rendues.append(ligne)
+    return rendues
+
+
 def blocs(contenu: str) -> list[Bloc]:
     """Une ligne du texte, un bloc ; un tableau Markdown, un seul bloc."""
     lus: list[Bloc] = []
     # Une ligne à tabulations garde ses « <br> » : ce sont peut-être les cases d'un tableau.
     lignes = [y for x in contenu.replace("\r\n", "\n").replace("\v", "\n").split("\n")
               for y in ([x] if "\t" in x.strip() else sans_balises_de_retour(x).split("\n"))]
+    lignes = _cases_coupees(lignes)
     rang = 0
     while rang < len(lignes):
         ligne = lignes[rang].rstrip().removesuffix("\\")

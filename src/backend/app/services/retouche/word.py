@@ -251,9 +251,40 @@ def _lignes_a_tabulations(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
         fidele = [max(ressemblance(a, cle(x)) for a in alignees) for x in lues]
         en_tableau = [max((ressemblance(t, _ligne_lue(x)) for t in tableaux), default=0.0) for x in bloc.lignes if any(y.strip() for y in x)]
         if 2 * sum(f >= 0.7 and f >= t for f, t in zip(fidele, en_tableau, strict=True)) >= len(lues) > 0:
-            rendus += [Bloc("texte", x) for x in lues]
+            # « Article | Titre | Page » : un en-tête que le modèle ajoute au sommaire, et que le fichier n'a pas.
+            de_trop = len(lues) > 2 and fidele[0] < 0.5 and min(fidele[1:3]) >= 0.7
+            rendus += [Bloc("texte", x) for x in lues[de_trop:]]
         else:
             rendus.append(bloc)
+    return rendus
+
+
+def _tableaux_dits_en_lignes(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
+    """« Date | 18/12/2026 » dans un petit tableau à deux colonnes : le modèle l'écrit « Date : 18/12/2026 »,
+    et l'adresse du client sur les lignes d'après. Les lignes retrouvent leur tableau."""
+    rendus = list(nouveaux)
+    paragraphes = [cle(a.texte) for a in anciens if a.genre == "paragraphe"]
+    for ancien in anciens:
+        rangs = [x for x in ancien.grille if len(x) == 2 and x[0].strip() and x[1].strip() and "\n" not in x[0]]
+        if ancien.genre != "tableau" or len(rangs) < 2 or len(rangs) < len(ancien.grille):
+            continue
+        for debut in range(len(rendus)):
+            place, trouves = debut, []
+            for intitule, valeur in rangs:
+                hauteur = valeur.count("\n") + 1
+                suite = rendus[place:place + hauteur]
+                if any(b.genre == "tableau" for b in suite) or not suite:
+                    break
+                dite = "\n".join(sans_marques(b.texte) for b in suite)
+                debut_dit = re.match(rf"\s*{re.escape(cle(intitule))}\s*:?\s*", cle(suite[0].texte), re.IGNORECASE)
+                lue = cle(dite.split("\n")[0])
+                if debut_dit is None or max((ressemblance(p, lue) for p in paragraphes), default=0.0) >= 0.95:
+                    break
+                trouves.append([intitule, "\n".join([lue[debut_dit.end():], *dite.split("\n")[1:]]).strip()])
+                place += hauteur
+            if len(trouves) == len(rangs):
+                rendus[debut:place] = [Bloc("tableau", lignes=trouves)]
+                break
     return rendus
 
 
@@ -382,7 +413,11 @@ class _Copie:
         if not anciens:
             raise NonRetouchable("document sans texte")
         nouveaux = [b for b in blocs(contenu) if b.genre != "regle" and b.lecture().strip()]
-        nouveaux = _separer_les_tableaux(_lignes_a_tabulations(nouveaux, anciens), anciens)
+        for bloc in nouveaux:
+            while len(bloc.lignes) > 1 and not any(x.strip() for x in bloc.lignes[0]):
+                bloc.lignes = bloc.lignes[1:]  # « | | | » : un tableau sans en-tête, comme le Markdown l'exige.
+        nouveaux = _tableaux_dits_en_lignes(_lignes_a_tabulations(nouveaux, anciens), anciens)
+        nouveaux = _separer_les_tableaux(nouveaux, anciens)
         nouveaux = _recoller_les_tableaux(nouveaux, anciens)
         nouveaux = self._hors_du_corps(nouveaux, anciens)
         if self.permis.traduction:
@@ -447,6 +482,28 @@ class _Copie:
             if cle(avant) != cle(" ".join(cases)) and poser_le_texte(_noeuds(cible), ("" if avant == avant.lstrip() else " ") + "\t".join(cases)):
                 self.bilan.modifies.append((avant.strip(), _texte(cible).strip()))
 
+        #: « Paraphes : __ ⇥ Page 2 » ou deux cases côte à côte : le modèle en fait deux lignes.
+        morceaux = [(x, r, y) for s, x in restants if s == "bandeau" for r, y in enumerate(
+            x.textes if isinstance(x, _Rang) else _texte(x).split("\t")) if y.strip()]
+
+        def reporter_un_morceau(texte: str, ecrit: str) -> bool:
+            notes = [(ressemblance(cle(y), texte), -r) for r, (_, _, y) in enumerate(morceaux)]
+            note, rang = max(notes, default=(0.0, 0))
+            if note < 0.8 or max((ressemblance(cle(a.texte), texte) for a in anciens if a.genre == "paragraphe"), default=0.0) >= note:
+                return False
+            cible, r, avant = morceaux.pop(-rang)
+            restants[:] = [(s, x) for s, x in restants if x is not cible]
+            if cle(avant) == texte:
+                return True
+            if isinstance(cible, _Rang):
+                self._cases(cible, {r: ecrit})
+            else:
+                parts = _texte(cible).split("\t")
+                parts[r] = sans_marques(ecrit)
+                if poser_le_texte(_noeuds(cible), "\t".join(parts)):
+                    self.bilan.modifies.append((avant.strip(), ecrit))
+            return True
+
         for bloc in nouveaux:
             texte = cle(bloc.texte)
             if texte.casefold().startswith(_PROVENANCE) or (texte.startswith("[") and texte.endswith("]") and (
@@ -479,7 +536,7 @@ class _Copie:
             elif (rang := place(texte, "bandeau", 0.75)) is not None:
                 reporter(rang, [x for x in re.split(r"\t|\s\|\s", bloc.texte) if x.strip()])
                 continue
-            elif any(texte == _lu_hors_corps(x) for _, x in restants) or texte in self.hors_du_corps:
+            elif any(texte == _lu_hors_corps(x) for _, x in restants) or texte in self.hors_du_corps or reporter_un_morceau(texte, bloc.texte):
                 continue
             gardes.append(bloc)
         return gardes
@@ -622,7 +679,7 @@ class _Copie:
     def _cases(self, rang: _Rang, valeurs: dict[int, str]) -> None:
         for r, texte in self._par_case(rang, valeurs):
             avant = _contenu_de_cellule(rang.cases[r])
-            if cle(avant) == cle(texte):
+            if _d_un_trait(avant) == _d_un_trait(texte):
                 continue
             if not texte.strip():
                 if not self.permis.retrait:
@@ -773,6 +830,12 @@ class _Copie:
                 self.bilan.retires.append(ancien.lecture())
             else:
                 self.bilan.gardes.append(ancien.lecture())
+
+
+def _d_un_trait(texte: str) -> str:
+    """Deux lignes d'une case, que le modèle réunit d'un tiret ou d'une barre, disent la même chose."""
+    lu: str = cle(re.sub(r"\s*\n\s*|\s+[—–/-]\s+", " ", texte))
+    return lu
 
 
 def _lu(element: Any) -> str:

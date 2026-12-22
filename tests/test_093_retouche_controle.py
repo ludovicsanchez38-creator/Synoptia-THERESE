@@ -43,7 +43,7 @@ def test_un_pied_repris_sur_une_diapositive_de_plus_n_est_pas_un_double(lettre):
 
 def test_ce_qui_n_a_pas_trouve_sa_place_se_dit(lettre):
     bilan = Bilan(modifies=[("a", "b")])
-    verifier("docx", "Le prix est de 1 200 € HT.", "Le prix est de 1 350,00 € HT, remise de Pâques déduite.", lettre, bilan, permis("le prix passe à 1 350 €"))
+    verifier("docx", "Le prix est de 1 200 € HT.", "Le prix est de 1 350,00 € HT, remise de Pâques déduite.", lettre, bilan, permis("le prix passe à 1 350 €, remise de Pâques déduite"))
     assert bilan.perdus[:1] == ["1350"] and "pâques" in bilan.perdus
     assert "À vérifier : je n'ai pas trouvé où écrire « 1350 »" in recu("lettre.docx", bilan)
 

@@ -13,9 +13,9 @@ from pathlib import Path
 
 from app.services.retouche.commun import Bilan, NonRetouchable, Permis, cle
 
-_JETON_RE = re.compile(r"\d[\d\u00a0\u202f ]*(?:[.,]\d+)?|[^\W\d_]{3,}")
+_JETON_RE = re.compile(r"(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\d)|\d+)(?:[.,]\d+)?|[^\W\d_]{3,}")
 #: Ce que le texte porte pour le modèle, pas pour la personne.
-_REPERES_RE = re.compile(r"^\s*(?:#+\s*feuille\b|graphique\s*:|-{3,}|\[(?:en-tête|pied de page|cette feuille|colonnes masquées)).*$", re.IGNORECASE | re.MULTILINE)
+_REPERES_RE = re.compile(r"^\s*(?:#+\s*feuille\b|graphique\s*:|-{3,}|\[(?:en-tête|pied de page|cette feuille|colonnes masquées|saut de page|note de)).*$", re.IGNORECASE | re.MULTILINE)
 
 
 def _jetons(texte: str) -> list[str]:
@@ -46,11 +46,12 @@ def verifier(fmt: str, avant: str, contenu: str, sortie: Path, bilan: Bilan, per
     if doubles:
         raise NonRetouchable(f"passage en double ({len(doubles)})", 1.0)
     connus, rendus = set(_jetons(avant)), set(_jetons(apres))
+    dictes = set(_jetons(permis.message))
     if fmt == "xlsx":  # Une formule du modèle et un total recalculé ne sont pas des pertes ; ce que la personne a dicté, si.
         contenu = " ".join(x for ligne in contenu.split("\n") for x in ligne.split("|") if not x.strip().startswith("="))
-        dictes = set(_jetons(permis.message))
         perdus = [x for x in dict.fromkeys(_jetons(contenu)) if x in dictes and x not in connus and x not in rendus]
     else:
-        perdus = [x for x in dict.fromkeys(_jetons(contenu)) if x not in connus and x not in rendus and (len(x) >= 4 or x[0].isdigit())]
+        perdus = [x for x in dict.fromkeys(_jetons(contenu)) if x not in connus and x not in rendus and (
+            x in dictes or (x[0].isdigit() and len(x) >= 3))]
     if perdus and not permis.traduction:
         bilan.perdus = perdus[:4]
