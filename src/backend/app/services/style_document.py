@@ -402,6 +402,16 @@ def _couleurs_lues(texte: str) -> list[str]:
 
 # --- Lecture de la demande ------------------------------------------------------
 
+#: « En bleu plus foncé », « un vert très clair », « en bleu, plus foncé » : la nuance suit la couleur, à un mot près.
+_NUANCE_A_UN_MOT_RE = re.compile(
+    r"\b(?P<c>[^\W\d_]+)\s*,?\s+(?:(?:un\s+(?:peu|poil)|bien|tr[eè]s|assez|plut[oô]t|vraiment|beaucoup|encore|nettement)\s+)*(?:plus\s+)?"
+    r"(?P<n>fonc[ée]e?s?|sombres?|claire?s?|p[âa]les?|doux|douces?|profonde?s?|pastel)\b", re.IGNORECASE)
+
+
+def nuances_accolees(message: str) -> str:
+    """« Mets-le en bleu plus foncé » -> « Mets-le en bleu foncé »."""
+    return _NUANCE_A_UN_MOT_RE.sub(lambda m: f"{m['c']} {m['n']}" if _couleur_lue(_plat(m["c"])) else m[0], message)
+
 
 def _trouver(motif: re.Pattern[str], texte: str) -> str | None:
     """Premier passage du motif qui n'est pas nié (« pas de fond noir »)."""
@@ -469,6 +479,7 @@ def style_dans(message: str) -> dict[str, Any] | None:
     gauche), mots (passages colorés, en gras, en italique ou soulignés)."""
     if not message:
         return None
+    message = nuances_accolees(message)
     texte = _plat(message)
     lu: dict[str, Any] = {}
     if mots := _passages_colores(message):

@@ -161,3 +161,10 @@ def test_la_nuance_se_voit_dans_le_fichier_et_reste_lisible(ordre, tmp_path, mes
     avant, apres = rendu.couples[0]
     assert avant == VERT and (luminance(apres) - luminance(VERT)) * sens > 0.02
     assert contraste(apres, "FFFFFF") >= 3.0, "un titre clair sur du blanc doit encore se lire"
+
+
+@pytest.mark.parametrize("message", ["mets-le en bleu plus foncé", "mets-le en bleu, plus foncé, et ajoute un forfait à 89 €", "mets tout en bleu très foncé", "mets tout en bleu foncé"])
+def test_la_nuance_dite_avec_la_couleur(message):
+    from app.services.style_document import _couleur_lue
+
+    assert demande_de_couleur(message, None, ["forfaits.pptx"]).cibles == (_couleur_lue("bleu fonce"),)

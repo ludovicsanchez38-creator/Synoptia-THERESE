@@ -28,6 +28,7 @@ from app.services.style_document import (
     _plat,
     luminance,
     nuance_relative,
+    nuances_accolees,
     style_dans,
 )
 
@@ -132,7 +133,7 @@ def _dites(message: str, plates: str) -> str:
 
 def demande_de_couleur(message: str, style: dict[str, Any] | None = None, fichiers: Sequence[str] = ()) -> DemandeDeCouleur | None:
     """La couleur demandée pour tout le fichier, ou None : des lignes, un fond ou une police suivent leur propre chemin."""
-    message = _sans_les_constats(_JOINTS_RE.sub("", message))
+    message = nuances_accolees(_sans_les_constats(_JOINTS_RE.sub("", message)))
     siens = style_dans(message) or {}
     if (tableaux := _LES_TABLEAUX_RE.search(_plat(message))) and not any(siens.get(x) for x in ("fond", "theme", "police", "grand", "centre", "titres")):
         siens = {"accents": [c for m in _UNE_COULEUR_RE.finditer(tableaux["c"]) if (c := _couleur_lue(m[0]))]}
