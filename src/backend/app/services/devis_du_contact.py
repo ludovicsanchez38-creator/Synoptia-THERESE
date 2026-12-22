@@ -74,7 +74,8 @@ def brouillon(arguments: dict[str, Any]) -> dict[str, Any] | None:
 
 def joindre(conversation_id: str | None, arguments: dict[str, Any]) -> bool:
     """Le brouillon rejoint la seule fiche encore en attente dans ce fil."""
-    return joindre_a_la_fiche_en_attente(conversation_id, CLE, arguments)
+    jointe: bool = joindre_a_la_fiche_en_attente(conversation_id, CLE, arguments)
+    return jointe
 
 
 def carte_apres_la_fiche(

@@ -5468,7 +5468,9 @@ _PHRASE_TACHE_NON_PREPAREE = (
 
 def _demande_de_devis(context: ContextWindow) -> bool:
     """Vrai si le dernier message de la personne demande un devis ou une facture."""
-    return devis_du_contact.est_demande(next((m.content for m in reversed(context.messages) if m.role == "user"), ""))
+    demande: bool = devis_du_contact.est_demande(
+        next((m.content for m in reversed(context.messages) if m.role == "user"), ""))
+    return demande
 
 
 def _demande_de_rappel(context: ContextWindow) -> bool:

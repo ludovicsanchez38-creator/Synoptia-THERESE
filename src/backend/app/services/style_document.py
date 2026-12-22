@@ -471,7 +471,8 @@ def _lettre_a_lettre(texte: str) -> str:
 def passages_presents(demande: dict[str, Any] | None, contenu: str) -> tuple[list[str], list[str]]:
     """Les passages à colorer qui sont dans le document, et les absents."""
     plat = _lettre_a_lettre(contenu)
-    presents, absents = [], []
+    presents: list[str] = []
+    absents: list[str] = []
     for mot in (demande or {}).get("mots") or []:
         (presents if _lettre_a_lettre(mot["texte"]) in plat else absents).append(mot["texte"])
     return presents, absents
@@ -480,7 +481,8 @@ def passages_presents(demande: dict[str, Any] | None, contenu: str) -> tuple[lis
 def portions_colorees(texte: str, demande: dict[str, Any] | None) -> list[tuple[int, int, str]]:
     """(début, fin, couleur) de chaque passage à colorer dans ce texte, sans
     recouvrement, dans l'ordre."""
-    plat, prises = _lettre_a_lettre(texte), []
+    plat = _lettre_a_lettre(texte)
+    prises: list[tuple[int, int, str]] = []
     for mot in (demande or {}).get("mots") or []:
         for trouve in re.finditer(rf"(?<!\w){re.escape(_lettre_a_lettre(mot['texte']))}(?!\w)", plat):
             if all(trouve.end() <= a or trouve.start() >= b for a, b, _ in prises):

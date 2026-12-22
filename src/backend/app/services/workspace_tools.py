@@ -898,7 +898,7 @@ _MOTS_VIDES = {"mes", "mon", "ma", "les", "le", "la", "l", "des", "de", "du", "d
                "total", "montant", "nombre", "combien", "non", "pas", "encore", "a", "et"}
 
 
-def _filtres_de_facturation(args: dict) -> tuple[str, str | None, str | None]:
+def _filtres_de_facturation(args: dict[str, Any]) -> tuple[str, str | None, str | None]:
     """Le client ou la référence, le type et le statut. « devis en attente »
     écrit dans `query` est un filtre, pas le nom d'un client."""
     query = str(args.get("query") or "").strip()

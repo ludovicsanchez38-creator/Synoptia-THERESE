@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import copy
 import datetime
-import itertools
 import logging
 import math
 import re
@@ -315,8 +314,11 @@ def retoucher_l_aspect(wb: Any, poses: list[Any], demande: dict[str, Any] | None
                     libelle = re.sub(r"\s*\([^)]*\)\s*$", "", cellule.value).strip()
                     entier = fin - debut >= len(libelle)
                     if (ws.title, cellule.row) in entetes:
-                        suite = itertools.takewhile(lambda r, titre=ws.title: (titre, r) in donnees, range(cellule.row + 1, ws.max_row + 1))
-                        cases = {(r, cellule.column) for r in suite} if entier else set()
+                        cases = set()
+                        rang = cellule.row + 1
+                        while entier and (ws.title, rang) in donnees:
+                            cases.add((rang, cellule.column))
+                            rang += 1
                     elif entier and cellule.column == 1 and (ws.title, cellule.row) in donnees:
                         cases = {(cellule.row, c) for c in range(1, ws.max_column + 1)}
                     for case in cases:
