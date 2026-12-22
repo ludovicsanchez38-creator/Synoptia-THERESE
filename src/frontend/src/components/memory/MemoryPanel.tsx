@@ -271,11 +271,22 @@ export function MemoryPanel({ isOpen, onClose, onNewContact, onEditContact, stan
   }, [effectiveOpen]);
 
   // P5 : recherche sémantique débouncée quand la requête change.
+  // 0.93 (Plateau, passe 7) : tant que la réponse n'est pas là, « Aucun contact ne
+  // correspond » était faux, plusieurs secondes durant sur un carnet de trois cents fiches.
+  const [rechercheTerminee, setRechercheTerminee] = useState('');
   useEffect(() => {
+    let courante = true;
     const t = setTimeout(() => {
-      searchContacts(searchQuery).catch(() => undefined);
+      searchContacts(searchQuery)
+        .catch(() => undefined)
+        .finally(() => {
+          if (courante) setRechercheTerminee(searchQuery);
+        });
     }, 250);
-    return () => clearTimeout(t);
+    return () => {
+      courante = false;
+      clearTimeout(t);
+    };
   }, [searchQuery, searchContacts]);
 
   // Correctif KO Syn 1.1/1.2 : quand un modal destructif (suppression / RGPD) est
@@ -399,6 +410,8 @@ export function MemoryPanel({ isOpen, onClose, onNewContact, onEditContact, stan
   // P5 : pendant une recherche on affiche les résultats sémantiques (searchResults),
   // sinon la liste complète du store. Le scope est filtré côté client.
   const isSearching = searchQuery.trim().length > 0;
+  // Un carnet chargé en entier répond tout de suite ; au-delà de deux cents fiches, seul le moteur sait.
+  const rechercheEnCours = contactsTronques && isSearching && !searchResults?.length && rechercheTerminee !== searchQuery;
   const baseContacts = isSearching ? (searchResults ?? []) : (contactsDuPerimetre ?? contacts);
   const scopedContacts = scopeFilter === 'all'
     ? baseContacts
@@ -555,7 +568,7 @@ export function MemoryPanel({ isOpen, onClose, onNewContact, onEditContact, stan
                   {contactsError}
                 </Alerte>
               )}
-              {loading ? (
+              {loading || rechercheEnCours ? (
                 <Squelette lignes={4} className="px-4 py-4" />
               ) : (
                 <ContactsList

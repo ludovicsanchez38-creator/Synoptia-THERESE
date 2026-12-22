@@ -650,8 +650,15 @@ async def search_memory(
         contacts_ilike = list(contact_results.scalars().all())
         if len(contacts_ilike) >= PLAFOND_ILIKE_MEMOIRE:
             ilike_tronque = True
+        cherchee = replier_texte_pour_recherche(request.query).strip()
         for contact in contacts_ilike:
+            # 0.93 (Plateau, passe 7) : « Véronique Turrel » tapée en entier sortait derrière cinquante Véronique et autres Turrel, puis
+            # du résultat. Avec trois cents fiches, l'écran disait « Aucun contact ne correspond » à une cliente qui est au carnet.
+            litteral = bool(cherchee) and any(cherchee in replier_texte_pour_recherche(x) for x in (
+                f"{contact.first_name or ''} {contact.last_name or ''}", contact.company or "", contact.email or ""))
             if contact.id in results_map:
+                if litteral:
+                    results_map[contact.id].score = 1.0
                 continue  # Already found via semantic
 
             searchable = " ".join(
@@ -673,7 +680,7 @@ async def search_memory(
                 entity_type="contact",
                 title=contact.display_name,
                 content=contact.notes or "",
-                score=min(score * 0.8, 0.8),  # Cap keyword results below semantic
+                score=1.0 if litteral else min(score * 0.8, 0.8),  # Cap keyword results below semantic
                 metadata={"company": contact.company, "email": contact.email},
             )
 
