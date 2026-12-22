@@ -492,7 +492,7 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
     dto, debut, fin = choisi.objet.dto, choisi.objet.debut, choisi.objet.fin
     if dto.recurrence or dto.recurring_event_id or str(dto.id).startswith('occurrence:'):
         raise Refus(f'{choisi.en_clair()} se répète : une série ne se change pas d’ici. Dis à la personne de l’ouvrir dans Agenda.')
-    carte = _Carte(_nomme('Rendez-vous', choisi.nom), {
+    carte = _Carte(_nomme('Rendez-vous' if isinstance(debut, datetime) else 'Dans ton agenda,', choisi.nom), {
         'id': str(dto.id), 'agenda': agenda, 'compte': compte, 'debut': debut.isoformat(), 'fin': fin.isoformat()}, avant=choisi.quand)
     if not local:
         carte.a_savoir.append(f'Agenda « {_court(nom_agenda, 40)} ».')

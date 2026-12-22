@@ -126,7 +126,7 @@ async def test_des_conges_poses_de_minuit_a_minuit_se_prolongent(agenda):
                                                 end_datetime=datetime.combine(JEUDI + timedelta(days=5), time.min)))
     fin = JEUDI + timedelta(days=6)
     carte = await preparer(quoi="rendez_vous", geste="modifier", cible="congés", fin=fin.isoformat())
-    assert "journées entières" in carte["avant"] and "lundi" in carte["avant"]
+    assert carte["element"] == "Dans ton agenda, « Congés »" and "journées entières" in carte["avant"] and "lundi" in carte["avant"]
     assert (await confirmer(carte))["success"]
     evenement = await relire(CalendarEvent, identifiant)
     assert (evenement.start_date, evenement.end_date, evenement.all_day) == (JEUDI.isoformat(), fin.isoformat(), True)
