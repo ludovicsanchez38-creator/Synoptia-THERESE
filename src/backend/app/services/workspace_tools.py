@@ -134,7 +134,10 @@ SEND_EMAIL_TOOL = {
             "properties": {
                 "to": {
                     "type": "string",
-                    "description": "Adresse email du destinataire",
+                    "description": (
+                        "Adresse du destinataire. Plusieurs : separees par des virgules, et chacun voit les autres. "
+                        "A des clients qui ne se connaissent pas, un envoi par personne"
+                    ),
                 },
                 "subject": {
                     "type": "string",
@@ -1942,7 +1945,11 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
 
     from app.services.email.base_provider import SendEmailRequest
 
-    to_addr = args.get("to", "").strip()
+    # 0.93 : « un mail à Mme Delorme et à Paolo Rossi » était refusé après l'accord, adresse « non valide ».
+    demandes = args.get("to") or ""
+    demandes = ", ".join(map(str, demandes)) if isinstance(demandes, list) else str(demandes).strip()
+    destinataires = [a.strip() for a in re.split(r"[,;]", demandes) if a.strip()]
+    to_addr = ", ".join(destinataires)
     subject = args.get("subject", "").strip()
     body = args.get("body", "")
     cc = [addr.strip() for addr in args.get("cc", "").split(",") if addr.strip()] if args.get("cc") else []
@@ -1959,8 +1966,8 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
 
     # Validation basique du format email
     email_pattern = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-    if not email_pattern.match(to_addr):
-        return echec(f"Erreur : l'adresse '{to_addr}' ne semble pas etre un email valide.")
+    if douteuse := next((a for a in destinataires if not email_pattern.match(a)), None):
+        return echec(f"Erreur : l'adresse '{douteuse}' ne semble pas etre un email valide. Rien n'a été envoyé.")
 
     # Recuperer le provider (verifie la config, le token, etc.)
     cible = _id_compte_demande(args=args)
@@ -1972,14 +1979,14 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
 
     try:
         request = SendEmailRequest(
-            to=[to_addr],
+            to=destinataires,
             subject=subject,
             body=body,
             cc=cc,
             is_html=is_html,
             ai_provenance=args.get('_ai_provenance'),
         )
-        if (origine := await _message_auquel_repondre(provider, to_addr, subject)) is not None:
+        if (origine := await _message_auquel_repondre(provider, destinataires[0], subject)) is not None:
             request.in_reply_to, request.references, request.reply_to_message_id = origine
         depuis = datetime.now(UTC)
         # BUG-085 : timeout de 30s pour l'envoi (evite les spinners infinis)
@@ -2037,7 +2044,7 @@ async def _constater_l_envoi(
 
     phrase = ""
     try:
-        cherche = suivi_reponses.EnvoiCherche((destinataire,), objet, depuis, str(recu))
+        cherche = suivi_reponses.EnvoiCherche(tuple(a.strip() for a in destinataire.split(",")), objet, depuis, str(recu))
         async with asyncio.timeout(20):
             constat = await suivi_reponses.retrouver_envoi(provider, cherche)
             for attente in ATTENTES_DE_LA_COPIE_S:
