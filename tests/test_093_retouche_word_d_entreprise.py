@@ -240,3 +240,22 @@ def test_une_carte_a_points_de_conduite_et_deux_signatures(tmp_path):
     s = Document(str(tmp_path / "s.docx"))
     assert [p.text for p in s.paragraphs] == ["Gnocchis à la sauge\t18 €", "Tarte aux noix\t8 €", "Le client\t\t\tLe restaurant"]
     assert len(s.paragraphs[0]._p.findall(".//" + qn("w:tab"))) == 1 and len(bilan.modifies) == 1 and not bilan.ajoutes
+
+
+def test_les_couleurs_d_un_planning_word(tmp_path):
+    """Une personne ajoutée prenait le bleu « CFA » de sa voisine ; un « Repos » devenu une matinée restait jaune."""
+    d = Document()
+    t = _tableau(d, [("", "Mardi", "Mercredi"), ("Ada", "9 h - 17 h", "9 h - 17 h"), ("Bob", "Repos", "9 h - 13 h"), ("Lola", "9 h - 17 h", "CFA")])
+    for r, c, teinte in ((2, 1, "FFE699"), (3, 2, "BDD7EE")):
+        t.cell(r, c)._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:color="auto" w:fill="{teinte}"/>'))
+    d.save(tmp_path / "planning.docx")
+    texte = ("| | Mardi | Mercredi |\n| --- | --- | --- |\n| Ada | 9 h - 17 h | 9 h - 17 h |\n| Bob | 14 h - 18 h | 9 h - 13 h |\n| Lola | 9 h - 17 h | CFA |\n"
+             "| Zoé | CFA | |")
+    retoucher_word(tmp_path / "planning.docx", texte, tmp_path / "s.docx", permis=permis("Bob vient mardi après-midi, ajoute Zoé, au CFA mardi"))
+    t = Document(str(tmp_path / "s.docx")).tables[0]
+
+    def teinte(r: int, c: int) -> str:
+        fond = t.cell(r, c)._tc.find(f"{qn('w:tcPr')}/{qn('w:shd')}")
+        return fond.get(qn("w:fill")) if fond is not None else ""
+
+    assert [teinte(2, 1), teinte(3, 2), teinte(4, 1), teinte(4, 2)] == ["", "BDD7EE", "BDD7EE", ""]

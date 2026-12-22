@@ -33,7 +33,7 @@ from docx import Document
 from docx.opc.constants import RELATIONSHIP_TYPE
 from docx.opc.oxml import serialize_part_xml
 from docx.oxml import parse_xml
-from docx.oxml.ns import qn
+from docx.oxml.ns import nsdecls, qn
 from docx.shared import RGBColor
 from docx.text.paragraph import Paragraph
 
@@ -697,11 +697,15 @@ class _Copie:
         connues = {b: a for a, b in paires}
         simples = [r for r in range(1, len(rangs)) if None not in rangs[r].places] or [len(rangs) - 1]
         dernier: Any = None
+        teintes = [[(cle(t), _teinte(rang.cases[p])) for t, p in zip(rang.textes, rang.places, strict=True) if p is not None] for rang in rangs[1:]]
         for b, ligne in enumerate(neuve):
             valeurs = {colonnes[c]: ligne[c] if c < len(ligne) else "" for c in sorted(colonnes)}
             if b in connues:
                 dernier = rangs[connues[b]].element
+                avant = [(cle(_contenu_de_cellule(c)), _teinte(c)) for c in rangs[connues[b]].cases]
                 self._cases(rangs[connues[b]], valeurs)
+                if connues[b]:
+                    _teindre(rangs[connues[b]].cases, avant, teintes)
                 continue
             # Une ligne nouvelle imite sa voisine du dessus, jamais une ligne à cases fusionnées si une autre existe.
             avant = max((connues[k] for k in connues if k < b), default=0)
@@ -712,6 +716,7 @@ class _Copie:
             voulues = dict(self._par_case(posees, valeurs))
             for r, case in enumerate(posees.cases):
                 _ecrire_case(case, voulues.get(r, ""))
+            _teindre(posees.cases, [(None, "") for _ in posees.cases], teintes)
             dernier = copie
             self.bilan.ajoutes.append(" | ".join(ligne))
         if self.permis.retrait:
@@ -908,6 +913,37 @@ def _d_un_trait(texte: str) -> str:
     """Deux lignes d'une case, que le modèle réunit d'un tiret ou d'une barre, disent la même chose."""
     lu: str = cle(re.sub(r"\s*\n\s*|\s+[—–/-]\s+", " ", texte))
     return lu
+
+
+def _teinte(case: Any) -> str:
+    fond = case.find(f"{qn('w:tcPr')}/{qn('w:shd')}")
+    return (fond.get(qn("w:fill")) or "") if fond is not None else ""
+
+
+def _teindre(cases: list[Any], avant: Sequence[tuple[str | None, str]], teintes: list[list[tuple[str, str]]]) -> None:
+    """« Repos » en jaune, « CFA » en bleu : dans un planning, la couleur suit le mot. Une ligne
+    ajoutée ne garde pas celles de sa voisine, une case changée ne garde pas celle de l'ancien mot."""
+    couleurs: dict[str, set[str]] = {}
+    for texte, teinte in (x for rang in teintes for x in rang):
+        couleurs.setdefault(texte, set()).add(teinte)
+    # Des couleurs portées par les mots : chacun a la sienne, et une ligne en mêle plusieurs.
+    if not any(len({t for _, t in rang}) > 1 for rang in teintes) or any(len(x) > 1 for t, x in couleurs.items() if t):
+        return
+    for r, (case, (texte, teinte)) in enumerate(zip(cases, avant, strict=True)):
+        nouveau = cle(_contenu_de_cellule(case))
+        if nouveau == texte or (texte and not teinte and nouveau not in couleurs):
+            continue
+        colonne = [rang[r][1] for rang in teintes if r < len(rang)]
+        voulue = next(iter(couleurs[nouveau])) if nouveau in couleurs else "" if "" in colonne or not colonne else max(colonne, key=colonne.count)
+        fond = case.find(f"{qn('w:tcPr')}/{qn('w:shd')}")
+        if voulue == _teinte(case):
+            continue
+        if fond is not None and not voulue:
+            fond.getparent().remove(fond)
+        elif fond is not None:
+            fond.set(qn("w:fill"), voulue)
+        else:
+            case.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:color="auto" w:fill="{voulue}"/>'))
 
 
 def _lu(element: Any) -> str:

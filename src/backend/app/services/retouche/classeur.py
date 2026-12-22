@@ -50,6 +50,7 @@ from app.services.retouche.recapitulatif import calculer_les_totaux
 from app.services.skills.formules_tableur import FORMAT_EUROS_CENTIMES
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
+from openpyxl.styles import PatternFill
 from openpyxl.utils import (
     column_index_from_string,
     get_column_letter,
@@ -219,6 +220,7 @@ class _Copie:
         self.couvertes = {f.title: cases_repetees([str(x) for x in f.merged_cells.ranges], partial(_contenu, f))
                           for f in self.classeur.worksheets}
         self.defusionnees: list[list[Any]] = []
+        self.mots_ecrits: list[Any] = []
         self.porteuses = {id(self.classeur[titre].cell(*porteuse)) for titre, lues in self.couvertes.items() for porteuse in lues.values()}
         self.decalages: list[Decalage] = []
         #: Formules dont l'adresse a bougé ou rétréci, et cases dont la colonne ou la ligne change de taille.
@@ -237,7 +239,9 @@ class _Copie:
         self.dictes = {n for x in re.findall(r"\d[\d\s\u00a0\u202f]*(?:[.,]\d+)?", permis.message) if (n := lire_un_nombre(x.strip())) is not None}
         self.bilan = Bilan()
         #: Cases d'une ligne ajoutée qui suivent la formule du dessus, et ce que le modèle y écrivait.
-        self.imitees: dict[int, tuple[Any, str]] = {}
+        self.imitees: dict[int, tuple[Any, str, str]] = {}
+        #: Un nombre devenu formule (« =B6*0.9 ») : son résultat se dira une fois calculé.
+        self.devenues: list[tuple[str, Any]] = []
         #: Ce que chaque case montrait avant la retouche ; elle peut changer de place.
         self.avant: dict[int, str] = {}
         #: Combien de ses formules étaient déjà en erreur.
@@ -422,6 +426,15 @@ class _Copie:
             self._calquer(feuille, grille, [z for z in zones if z.propose.grille is grille], zones)
         for feuille, grille in self.calques:
             self._calquer(feuille, grille, [], zones)
+        for case in self.mots_ecrits:
+            self._couleur_de_la_valeur(case)
+        for zone in zones:
+            for rang in zone.neuves:
+                suite = [zone.feuille.cell(zone.lignes_de[rang], c) for c in list(zone.colonnes_de.values())[1:]]
+                if len({_fond(c) for c in suite}) > 1:  # Des couleurs par case, reprises de la ligne du dessus : une case vide n'en a pas.
+                    for case in suite:
+                        if case.value in (None, "") and not isinstance(case, MergedCell) and _fond(case):
+                            case.fill = PatternFill()
         self._refusionner()
         self._nommer_les_colonnes()
         self._accorder_les_calculs(zones)
@@ -548,7 +561,9 @@ class _Copie:
                     continue
                 if isinstance(cellule.value, str) and not self._voulu(ancien, propose, valeur=rang > 0):
                     continue
-                self._ecrire_hors_tableau(cellule, propose, cases[0][1] if rang else "")
+                # « Entrée le | 21/12 | Kilométrage | 87 450 » : l'étiquette d'une valeur est à sa gauche.
+                nom = cases[rang - 1][1] if rang and lire_un_nombre(cases[rang - 1][1]) is None else cases[0][1] if rang else ""
+                self._ecrire_hors_tableau(cellule, propose, nom)
         if not tableaux and ecarts:
             self._lignes_sans_tableau(feuille, anciennes, nouvelles, dict(paires), ecarts.most_common(1)[0][0], zones)
 
@@ -584,6 +599,19 @@ class _Copie:
                 self.bilan.retires.append(f"ligne « {texte} »")
             else:
                 self.bilan.gardes.append(f"ligne « {texte} »")
+
+    def _couleur_de_la_valeur(self, cellule: Any) -> None:
+        """« Atelier » en blanc, « Congés » en bleu : dans un planning, la couleur suit le mot, pas la ligne du dessus."""
+        texte = cellule.value
+        if not isinstance(texte, str) or len(texte) > 30 or texte.startswith("=") or cellule.parent.title not in self.titres:
+            return
+        semblables = [c for _, _, c in self.origine.values() if c.parent is cellule.parent and c is not cellule and c.value == texte]
+        if not semblables or len({_fond(c) for c in semblables}) != 1 or _fond(semblables[0]) == _fond(cellule):
+            return
+        voisines = [c for _, _, c in self.origine.values() if c.parent is cellule.parent and c.row == semblables[0].row and c.value not in (None, "")]
+        portees = {c.value for _, _, c in self.origine.values() if c.parent is cellule.parent and c.value not in (None, "") and _fond(c) == _fond(cellule)}
+        if len({_fond(c) for c in voisines[1:]}) > 1 or len(portees - {texte}) == 1:  # Une ligne tout entière d'une couleur : la couleur est à la ligne.
+            cellule.fill = copy.copy(semblables[0].fill)
 
     def _memes_fusions(self, feuille: Any, modele: int, place: int) -> None:
         """La désignation occupe cinq colonnes sur chaque ligne : la nouvelle ligne aussi. « Congés »,
@@ -708,6 +736,10 @@ class _Copie:
                             self.bilan.modifies.append((_affiche(cellule.value), sans_marques(propose)))
                         cellule.value = sans_marques(propose)
                     continue
+                if not propose and rang in zone.neuves and b not in zone.colonnes_neuves and (suite := self._comme_au_dessus(zone, cellule, seule=True)):
+                    self.imitees[id(cellule)] = (cellule, "", "")  # « À commander », laissée vide : elle se calcule aussi ici.
+                    cellule.value = suite
+                    continue
                 if not propose or (not neuve and cellule.value in (None, "") and self._ecrit_a_cote(zone, ligne, propose)):
                     continue
                 if neuve:
@@ -767,10 +799,13 @@ class _Copie:
         if rang <= zone.propose.tete:  # « Taux de TVA | 20 % » : c'est la case d'à côté qui nomme.
             b = next(b for b, c in zone.colonnes_de.items() if c == cellule.column)
             nom = next((x for x in reversed(ecrits[:b]) if x.strip()), nom)
+        propose = self._sans_adresse(zone.feuille, propose)
+        format_ = cellule.number_format or ""
         if propose.startswith("="):
             self._ecrire_la_formule(zone, zones, cellule, propose)
+            avant = _montre(actuelle, format_) or "vide"
+            self.devenues.append((f"{nom} : {avant}" if nom else avant, cellule))
             return
-        format_ = cellule.number_format or ""
         if _valeur_lue(propose).casefold() == _affiche(actuelle, format_).casefold():
             return
         nombre = lire_un_nombre(propose)
@@ -785,6 +820,7 @@ class _Copie:
             cellule.value = datetime(int(jour[3]), int(jour[2]), int(jour[1]))
         else:
             _poser(cellule, propose)
+            self.mots_ecrits.append(cellule)
         avant = _montre(actuelle, format_) or "vide"
         self.bilan.modifies.append((f"{nom} : {avant}" if nom else avant, _montre(cellule.value, format_) if "€" in format_ else propose))
         self._loger(cellule)
@@ -814,20 +850,51 @@ class _Copie:
             dimension.width = voulue
             self.a_elargir[id(cellule)] = cellule
 
+    def _comme_au_dessus(self, zone: _Zone, cellule: Any, *, seule: bool = False) -> str:
+        """La formule de la ligne du dessus, tirée vers le bas. `seule` : à condition qu'elle ne lise que sa ligne."""
+        dessus, rang = zone.feuille.cell(cellule.row - 1, cellule.column).value, cellule.row - 1
+        if not isinstance(dessus, str) or not dessus.startswith("=") or rang not in zone.lignes_de.values() or rang == zone.entete:
+            return ""
+        lues = [a for a in adresses(dessus) if a.feuille is None and not a.fixe]
+        if seule and (any(not a.ligne == a.ligne_fin == rang for a in lues) or not (lues or "[#This Row]" in dessus)):
+            return ""
+
+        def suivre(feuille: str | None, colonne: int, ligne: int, _: int) -> tuple[int, int]:
+            # Un cumul lit la case au-dessus de la sienne : il la suit aussi.
+            return colonne, ligne + (feuille is None and (ligne == rang or (ligne == rang - 1 and colonne == cellule.column)))
+
+        suite: str = transformer(dessus, suivre)
+        return suite
+
+    def _sans_adresse(self, feuille: Any, propose: str) -> str:
+        """« =19000*0.9 », que le modèle écrit pour baisser une vente de 10 %, s'écrit 17100."""
+        if not propose.startswith("=") or adresses(propose) or re.search(r"[A-Za-z_\[]", propose):
+            return propose
+        valeur = self._calculee(feuille, propose)
+        return f"{round(valeur, 6):.12g}" if isinstance(valeur, int | float) else propose
+
     def _ecrire_neuve(self, zone: _Zone, zones: list[_Zone], rang: int, b: int, cellule: Any, propose: str) -> None:
+        propose = self._sans_adresse(zone.feuille, propose)
+        if rang in zone.neuves and b not in zone.colonnes_neuves and (suite := self._comme_au_dessus(zone, cellule)):
+            # Une ligne nouvelle suit les formules de sa colonne : « valeur du stock » se calcule aussi ici.
+            sienne = ""
+            if propose.startswith("="):
+                try:
+                    self._ecrire_la_formule(zone, zones, cellule, propose)
+                    sienne = cellule.value
+                except NonRetouchable:
+                    pass  # Celle du dessus dit la même chose, et lit les bonnes cases.
+            self.imitees[id(cellule)] = (cellule, propose, sienne)
+            cellule.value = suite
+            return
         if propose.startswith("="):
             self._ecrire_la_formule(zone, zones, cellule, propose)
         else:
             _poser(cellule, propose)
+            self.mots_ecrits.append(cellule)
         if b in zone.colonnes_neuves:
             voisines = [zone.propose.grille[r][b] for r in range(zone.propose.tete + 1, zone.propose.fin)]
             cellule.number_format = _format_de(zone.propose.grille[zone.propose.tete][b], voisines, zone)
-        elif not propose.startswith("=") and rang in zone.neuves:
-            # Une ligne nouvelle suit les formules de sa colonne : « valeur du stock » se calcule aussi ici.
-            dessus = zone.feuille.cell(cellule.row - 1, cellule.column).value
-            if isinstance(dessus, str) and dessus.startswith("=") and cellule.row - 1 in zone.lignes_de.values() and cellule.row - 1 != zone.entete:
-                self.imitees[id(cellule)] = (cellule, propose)
-                cellule.value = transformer(dessus, lambda f, c, ligne, _: (c, ligne + 1 if f is None and ligne == cellule.row - 1 else ligne))
 
     def _traduire(self, formule: str, zone: _Zone, zones: list[_Zone]) -> str:
         """« =C2*D2 » du tableau proposé -> « =C4*D4 » du classeur."""
@@ -917,13 +984,22 @@ class _Copie:
         from app.services.retouche.calcul import Calcul, EnErreur
 
         calcul = Calcul(self.classeur)
-        for cellule, propose in self.imitees.values():
+        for cellule, propose, sienne in self.imitees.values():
             # La nouvelle ligne suit la formule du dessus si elle dit la même chose que le modèle.
             nombre = lire_un_nombre(propose)
             try:
                 valeur = calcul.valeur(cellule.parent, cellule.row, cellule.column)
             except EnErreur:
                 valeur = ""
+            if not propose:
+                if valeur == "" and self._calculee(cellule.parent, cellule.value) is None:
+                    cellule.value = None  # Elle serait en erreur : la case reste vide, comme le modèle l'a laissée.
+                continue
+            if propose.startswith("="):
+                autre = self._calculee(cellule.parent, sienne) if sienne else None
+                if autre is not None and not (isinstance(autre, int | float) and isinstance(valeur, int | float) and abs(autre - valeur) < 0.006) and autre != valeur:
+                    cellule.value = sienne
+                continue
             if valeur is not None and not _meme_valeur(valeur, propose, nombre, cellule.number_format):
                 _poser(cellule, propose)
         nombres = self.dictes
@@ -956,6 +1032,8 @@ class _Copie:
                         ancien = _montre(lu, cellule.number_format or "") if lu is not None else "calculé"
                         self.bilan.modifies.append((f"{nom} : {ancien}",
                                                     self._resultat(calcul, cellule)))
+        calcul = Calcul(self.classeur)
+        self.bilan.modifies += [(avant, self._resultat(calcul, cellule)) for avant, cellule in self.devenues]
         if any(isinstance(c.value, str) and c.value.startswith("=") and i not in ecrites for i, c in self.orphelines.items()):
             raise NonRetouchable("une formule lisait la ligne retirée", 1.0)
         if self._en_erreur() > self.erreurs:
@@ -1245,6 +1323,11 @@ class _Copie:
                 zone.colonnes_de = {r: bouger(x) for r, x in zone.colonnes_de.items()}
 
 
+def _fond(cellule: Any) -> str:
+    fond = cellule.fill
+    return f"{fond.fgColor.rgb}/{fond.fgColor.theme}" if fond is not None and fond.fill_type else ""
+
+
 def _contenu(feuille: Any, ligne: int, colonne: int) -> Any:
     return feuille.cell(ligne, colonne).value
 
@@ -1306,11 +1389,12 @@ def _decalage(propose: _Propose) -> int:
     ecarts: list[int] = []
     sommes: list[int] = []
     for rang in range(propose.tete + 1, propose.fin):
-        for texte in propose.grille[rang]:
+        for b, texte in enumerate(propose.grille[rang], 1):
             if not texte.strip().startswith("="):
                 continue
             lues = [a for a in adresses(texte) if a.feuille is None and not a.fixe]
-            simples = {a.ligne for a in lues if not a.plage}
+            # « =C2*0.8 », écrite en C3, lit bien la ligne du dessus : ce n'est pas un écart de compte.
+            simples = {a.ligne for a in lues if not a.plage and a.colonne != b}
             if len(simples) == 1:
                 ecarts.append(rang + 1 - simples.pop())
             sommes += [propose.tete + 2 - a.ligne for a in lues if a.plage and a.ligne_fin - a.ligne + 1 == rang - propose.tete - 1]

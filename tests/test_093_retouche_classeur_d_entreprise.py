@@ -247,7 +247,7 @@ def test_un_seul_jour_change_et_la_case_se_coupe_la(planning, tmp_path):
     bilan = retoucher_classeur(planning, texte, tmp_path / "s.xlsx", permis=permis("Ada est à l'atelier vendredi"))
     f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
     assert {str(x) for x in f.merged_cells.ranges} == {"A1:F1", "B3:E3"} and (f["B3"].value, f["F3"].value) == ("Congés", "Atelier")
-    assert f["F3"].fill.fgColor.rgb == "FFBDD7EE" and _montre(tmp_path / "s.xlsx")["Planning!B6"] == 4 and len(bilan.modifies) == 1
+    assert _montre(tmp_path / "s.xlsx")["Planning!B6"] == 4 and len(bilan.modifies) == 1
 
 
 def test_une_personne_de_plus_au_planning(planning, tmp_path):
@@ -355,3 +355,39 @@ def test_des_annees_en_en_tete_sous_un_titre_de_groupe(tmp_path):
     lues = _montre(tmp_path / "s.xlsx")
     assert (lues["Sheet!D5"], lues["Sheet!A7"], lues["Sheet!D7"], lues["Sheet!D8"]) == (4900, "Tombola", 450, 6550)
     assert len(bilan.modifies) == 1 and len(bilan.ajoutes) == 1 and not bilan.ecarts
+
+
+def test_une_formule_de_nombres_s_ecrit_en_nombre_et_se_dit(tmp_path):
+    """« Les ventes baissent de 10 % » : le modèle écrit « =19000*0.9 », et le reçu disait « aucun changement »."""
+    w = openpyxl.Workbook()
+    for x in (["Mois", "Ventes", "Pose", "Total"], ["Juin", 26000, 9000, "=B2+C2"], ["Juillet", 19000, 6400, "=B3+C3"]):
+        w.active.append(x)
+    w.save(tmp_path / "t.xlsx")
+    texte = "| Mois | Ventes | Pose | Total |\n| --- | --- | --- | --- |\n| Juin | 26000 | 9000 | 35000 |\n| Juillet | =19000*0.9 | =C2*0.8 | 24300 |"
+    bilan = retoucher_classeur(tmp_path / "t.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Baisse de 10 % en juillet, et la pose à 80 % de juin"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert (f["B3"].value, f["C3"].value) == (17100, "=C2*0.8")
+    assert bilan.modifies == [("Juillet : 19000", "17100"), ("Juillet : 6400", "7200")]
+
+
+@pytest.mark.parametrize("valeur", ["189,60", "=24*7.9", "=C5*7.9", ""])
+def test_une_ligne_neuve_calcule_comme_ses_voisines(tmp_path, valeur):
+    """La nouvelle référence gardait « =C5*7,9 » en dur, et « À commander » restait vide pour toujours."""
+    w = openpyxl.Workbook()
+    for x in (["Réf.", "Article", "Quantité", "Seuil", "Prix", "Valeur", "À commander"],
+              ["V1", "Vis", 18, 20, 9.8, "=C2*E2", '=IF(C2<D2,"Oui","")'], ["C1", "Clous", 40, 20, 5, "=C3*E3", '=IF(C3<D3,"Oui","")'],
+              ["T", "Tasseau", 62, 30, 11.5, "=C4*E4", '=IF(C4<D4,"Oui","")']):
+        w.active.append(x)
+    w.save(tmp_path / "stock.xlsx")
+    texte = _markdown(tmp_path / "stock.xlsx") + f"\n| COL | Colle | 24 | 10 | 7,90 | {valeur} |  |"
+    bilan = retoucher_classeur(tmp_path / "stock.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Ajoute la colle, 24 à 7,90"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert (f["F5"].value, f["G5"].value) == ("=C5*E5", '=IF(C5<D5,"Oui","")') and len(bilan.ajoutes) == 1
+
+
+def test_la_couleur_d_un_planning_suit_le_mot(planning, tmp_path):
+    texte = _markdown(planning).replace("Congés | Congés | Congés | Congés | Congés |", "Congés | Congés | Congés | Congés | Atelier |").replace(
+        "| Bob |", "| Zoé | Congés | Atelier |  |  |  |\n| Bob |")
+    retoucher_classeur(planning, texte, tmp_path / "s.xlsx", permis=permis("Ada est à l'atelier vendredi, Zoé en congés lundi puis à l'atelier"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert [f[x].fill.fgColor.rgb if f[x].fill.fill_type else "" for x in ("B3", "F3", "B4", "C4", "D4")] == ["FFBDD7EE", "", "FFBDD7EE", "", ""]
