@@ -12,8 +12,8 @@ async def test_l_agenda_et_les_taches_disent_le_jour(client):
     async with get_session_context() as session:
         session.add(Calendar(id="agenda", summary="Mon calendrier", provider="local", primary=True))
         session.add_all([
-            CalendarEvent(calendar_id="agenda", summary="Visite", start_datetime=datetime(2026, 12, 24, 17), end_datetime=datetime(2026, 12, 24, 18)),
-            CalendarEvent(calendar_id="agenda", summary="Congés", all_day=True, start_date="2026-12-26", end_date="2027-01-03"),
+            CalendarEvent(id="v", calendar_id="agenda", summary="Visite", start_datetime=datetime(2026, 12, 24, 17), end_datetime=datetime(2026, 12, 24, 18)),
+            CalendarEvent(id="c", calendar_id="agenda", summary="Congés", all_day=True, start_date="2026-12-26", end_date="2027-01-03"),
             Task(title="Commander", due_date=datetime(2026, 12, 24)), Task(title="Ranger")])
     async with get_session_context() as session:
         agenda = await execute_workspace_tool("list_calendar_events", {"time_min": "2026-12-20", "time_max": "2027-01-10"}, session)
