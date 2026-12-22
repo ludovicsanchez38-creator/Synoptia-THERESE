@@ -52,6 +52,7 @@ from app.services.retouche.recapitulatif import calculer_les_totaux
 from app.services.retouche.tableau_rassemble import remettre_en_feuilles
 from app.services.skills.formules_tableur import (
     FORMAT_EUROS_CENTIMES,
+    en_fraction,
     formule_refusee,
     traduire_formule,
 )
@@ -1169,7 +1170,7 @@ class _Copie:
             if not a.plage and not a.fixe and a.ligne in lignes and a.ligne not in (cellule.row, cellule.row - 1) and not (
                     recapitulatif and a.ligne < cellule.row):
                 raise NonRetouchable("formule qui lit une autre ligne", 1.0)
-        cellule.value = formule
+        cellule.value = en_fraction(formule) if "%" in (cellule.number_format or "") else formule
 
     def _s_efface(self, zone: _Zone, rang: int, cellule: Any) -> bool:
         """« Vide les quantités », « efface le téléphone de Mme Blanc » : la case laissée vide par le modèle se vide."""

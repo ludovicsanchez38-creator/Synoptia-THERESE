@@ -2543,3 +2543,21 @@ def colonne(lettre: str) -> int:
 
 def lettre(colonne_index: int) -> str:
     return str(get_column_letter(colonne_index))
+
+
+_FOIS_CENT_RE = re.compile(r"=(?P<rond>ROUND\()?(?P<expr>.+?)\s*\*\s*100\s*(?:,\s*(?P<n>\d)\s*\))?", re.IGNORECASE)
+
+
+def en_fraction(formule: str) -> str:
+    """Dans une case au format « 0,0 % », `=ROUND(E2/D2*100,1)` s'affiche « 5 920,0 % » : Excel multiplie déjà par cent (0.93, Plateau, passe 8).
+    Rendue sans ce « * 100 » quand il porte sur toute la formule ; telle quelle dans le doute."""
+    trouve = _FOIS_CENT_RE.fullmatch(formule.strip())
+    if trouve is None or bool(trouve["rond"]) != bool(trouve["n"]):
+        return formule
+    expression = trouve["expr"].strip()
+    a_plat = expression
+    while (reduit := re.sub(r"\([^()]*\)", "x", a_plat)) != a_plat:
+        a_plat = reduit
+    if "(" in a_plat or ")" in a_plat or re.search(r"[+\-&=<>,;]", a_plat):
+        return formule  # « =A1+B1*100 » : le cent ne porte pas sur tout.
+    return f"=ROUND({expression},{int(trouve['n']) + 2})" if trouve["rond"] else f"={expression}"
