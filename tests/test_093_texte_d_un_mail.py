@@ -115,3 +115,18 @@ async def test_sur_imap_les_textes_se_lisent_en_une_connexion_sans_recherche(mon
     textes = await wt._textes_des_mails(fournisseur, entetes)
     assert textes == {ids[0]: "Texte 7", ids[1]: "Texte 9"}
     assert demandes == ["INBOX", (["7", "9"], "(BODY.PEEK[] UID FLAGS RFC822.SIZE)")]
+
+
+async def test_un_resume_ne_nie_pas_une_promesse_plus_ancienne(monkeypatch):
+    """« Tu n'as pas confirmé le délai » : la confirmation était dans le quatrième envoi, non lu."""
+    envois = [_dto(f"Sent::{n}", "Re: Planning", MOI, a="karim@exemple.test", heures=n, corps=f"Envoi {n}") for n in range(1, 16)]
+    _boite(monkeypatch, [_dto("m1", "Planning", "karim@exemple.test", corps="Tu confirmes ?")], [], envois)
+    demandes = []
+
+    async def generer(prompt, system_prompt):
+        demandes.append(prompt)
+        return "Résumé."
+    monkeypatch.setattr("app.services.llm.get_llm_service", lambda: MagicMock(generate_content=generer))
+    await wt._summarize_emails({"query": "karim"}, None)
+    assert "Envoi 12" in demandes[0] and "Envoi 13" not in demandes[0]
+    assert "ne conclus pas qu'il n'a rien dit ou promis" in demandes[0]

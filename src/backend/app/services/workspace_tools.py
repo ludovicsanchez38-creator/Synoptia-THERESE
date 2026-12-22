@@ -1601,9 +1601,10 @@ async def _reponses_deja_faites(provider: Any, messages: list[Any]) -> dict[str,
 
 
 MAILS_LUS_EN_ENTIER, CARACTERES_PAR_MAIL = 3, 6000
+ENVOIS_D_UN_RESUME = 12
 
 
-async def _textes_des_mails(provider: Any, messages: list[Any]) -> dict[str, str]:
+async def _textes_des_mails(provider: Any, messages: list[Any], au_plus: int = MAILS_LUS_EN_ENTIER) -> dict[str, str]:
     """0.93 : « transfère le mail de Rexel », « que me demande-t-il exactement ? » restaient sans issue.
 
     La liste ne donne que les objets et un début de phrase. Quand la recherche désigne
@@ -1612,7 +1613,7 @@ async def _textes_des_mails(provider: Any, messages: list[Any]) -> dict[str, str
     from app.services.gmail_service import _texte_depuis_html
 
     textes: dict[str, str] = {}
-    if not 0 < len(messages) <= MAILS_LUS_EN_ENTIER:
+    if not 0 < len(messages) <= au_plus:
         return textes
     try:
         async with asyncio.timeout(20):
@@ -1780,10 +1781,15 @@ async def _summarize_emails(args: dict, session: AsyncSession) -> str:
             total_len += len(entry)
             included += 1
         # 0.93 : « résume mes échanges avec Karim » ne disait que ce qu'il avait écrit.
-        envoyes = (await _envoyes_correspondants(provider, query))[:MAILS_LUS_EN_ENTIER] if query else []
-        for envoye, texte in ((e, t) for e, t in [(e, (await _textes_des_mails(provider, [e])).get(e.id)) for e in envoyes] if t):
-            safe = security.sanitize_for_context(f"{envoye.subject or '(sans sujet)'}\n{texte[:1500]}", source="email")
+        # Trois envois sur huit ne suffisaient pas : « tu n'as pas confirmé le délai », et la confirmation était dans le quatrième.
+        envoyes = await _envoyes_correspondants(provider, query, ENVOIS_D_UN_RESUME + 1) if query else []
+        lus, reste = envoyes[:ENVOIS_D_UN_RESUME], len(envoyes) > ENVOIS_D_UN_RESUME
+        partis = await _textes_des_mails(provider, lus, ENVOIS_D_UN_RESUME)
+        for envoye in (e for e in lus if e.id in partis):
+            safe = security.sanitize_for_context(f"{envoye.subject or '(sans sujet)'}\n{partis[envoye.id][:1500]}", source="email")
             parts.append(f"[{_heure_du_mail(envoye.date)}, envoyé par l'utilisateur à {', '.join(envoye.to_emails)}]\n{safe}")
+        if reste:
+            parts.append(f"(L'utilisateur a d'autres envois, plus anciens que ces {ENVOIS_D_UN_RESUME} : ne conclus pas qu'il n'a rien dit ou promis.)")
         digest = "\n\n".join(parts)
 
         from app.services.llm import get_llm_service
@@ -2074,7 +2080,7 @@ async def _constater_l_envoi(
     return phrase
 
 
-async def _envoyes_correspondants(provider: Any, query: str) -> list[Any]:
+async def _envoyes_correspondants(provider: Any, query: str, au_plus: int = 5) -> list[Any]:
     """0.93 (Plateau, passe 2) : « relance la mairie » cherchait seulement dans les messages reçus.
 
     Les derniers envois dont l'objet ou le destinataire porte tous les mots cherchés."""
@@ -2089,7 +2095,7 @@ async def _envoyes_correspondants(provider: Any, query: str) -> list[Any]:
             _, envoyes, _ = await provider.lire_en_tetes_suivi(60, datetime.now(UTC) - timedelta(days=90))
         trouves = [m for m in envoyes if m.date and all(
             mot in plat(f"{m.subject or ''} {' '.join(m.to_emails)}") for mot in mots)]
-        return sorted(trouves, key=lambda m: m.date.timestamp(), reverse=True)[:5]
+        return sorted(trouves, key=lambda m: m.date.timestamp(), reverse=True)[:au_plus]
     except Exception as exc:  # noqa: BLE001 - les messages reçus restent utiles sans les envoyés
         logger.info("Messages envoyés non lus pour la recherche (%s)", type(exc).__name__)
         return []
