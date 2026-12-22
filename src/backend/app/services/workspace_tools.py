@@ -1584,9 +1584,13 @@ async def _reponses_deja_faites(provider: Any, messages: list[Any]) -> dict[str,
         adresse = (getattr(recu, "from_email", None) or "").strip().casefold()
         if not adresse or not getattr(recu, "date", None):
             continue
+        # Une réponse rangée dans un autre fil, sur un autre sujet, ne répond pas à ce message :
+        # « d'accord pour la salle de bain, quand commencez-vous ? » passait pour traité après
+        # un mot à la même cliente sur sa panne.
         suites = [e for e in envoyes if e.date and (
-            identifiants & set(re.findall(r"<[^<>\s]{1,900}>", f"{e.in_reply_to or ''} {e.references or ''}"))
-            or (instant(e.date) >= instant(recu.date) and adresse in (a.strip().casefold() for a in e.to_emails)))]
+            identifiants & (parents := set(re.findall(r"<[^<>\s]{1,900}>", f"{e.in_reply_to or ''} {e.references or ''}")))
+            or (instant(e.date) >= instant(recu.date) and adresse in (a.strip().casefold() for a in e.to_emails)
+                and (not parents or _meme_echange(e.subject or "", recu.subject or "") > 0)))]
         if suites:
             derniere = max(suites, key=lambda e: instant(e.date))
             faites[recu.id] = f"déjà répondu par l'utilisateur le {_heure_du_mail(derniere.date)} : « {derniere.subject or 'sans objet'} »"
@@ -1769,6 +1773,11 @@ async def _summarize_emails(args: dict, session: AsyncSession) -> str:
             parts.append(entry)
             total_len += len(entry)
             included += 1
+        # 0.93 : « résume mes échanges avec Karim » ne disait que ce qu'il avait écrit.
+        envoyes = (await _envoyes_correspondants(provider, query))[:MAILS_LUS_EN_ENTIER] if query else []
+        for envoye, texte in ((e, t) for e, t in [(e, (await _textes_des_mails(provider, [e])).get(e.id)) for e in envoyes] if t):
+            safe = security.sanitize_for_context(f"{envoye.subject or '(sans sujet)'}\n{texte[:1500]}", source="email")
+            parts.append(f"[{_heure_du_mail(envoye.date)}, envoyé par l'utilisateur à {', '.join(envoye.to_emails)}]\n{safe}")
         digest = "\n\n".join(parts)
 
         from app.services.llm import get_llm_service

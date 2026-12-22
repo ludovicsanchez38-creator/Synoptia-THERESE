@@ -62,3 +62,28 @@ async def test_un_texte_illisible_laisse_la_liste(monkeypatch):
     fournisseur = _boite(monkeypatch, [_dto("m1", "Relance", "compta@exemple.test")], [])
     fournisseur.get_message.side_effect = OSError("coupure")
     assert "Relance" in await wt._read_emails({}, None)
+
+
+async def test_un_resume_des_echanges_lit_aussi_les_envois(monkeypatch):
+    recu = _dto("m1", "Planning", "karim@exemple.test", corps="Les gaines avant le 8 janvier, tu confirmes ?")
+    envoi = _dto("Sent::1", "Re: Planning", MOI, a="karim@exemple.test", heures=1)
+    _boite(monkeypatch, [recu], [_dto("Sent::1", "Re: Planning", MOI, a="karim@exemple.test", corps="Je confirme le 8 janvier.")], [envoi])
+    demandes = []
+
+    async def generer(prompt, system_prompt):
+        demandes.append(prompt)
+        return "Résumé."
+    monkeypatch.setattr("app.services.llm.get_llm_service", lambda: MagicMock(generate_content=generer))
+    assert await wt._summarize_emails({"query": "karim"}, None) == "Résumé."
+    assert "Je confirme le 8 janvier." in demandes[0] and "envoyé par l'utilisateur à karim@exemple.test" in demandes[0]
+
+
+async def test_une_reponse_a_un_autre_message_ne_vaut_pas_pour_celui_ci(monkeypatch):
+    """La cliente accepte un devis et attend une date ; on ne lui a répondu que sur sa panne."""
+    martine = "martine@exemple.test"
+    accord, panne = _dto("accord", "Re: Devis salle de bain", martine, heures=190), _dto("panne", "Panne du tableau", martine, heures=3)
+    sur_la_panne = _dto("Sent::1", "Re: Panne du tableau", MOI, a=martine, heures=1)
+    sur_la_panne.in_reply_to = "<panne@exemple.test>"
+    fournisseur = _boite(monkeypatch, [panne, accord], [], [sur_la_panne])
+    faites = await wt._reponses_deja_faites(fournisseur, [panne, accord])
+    assert set(faites) == {"panne"}
