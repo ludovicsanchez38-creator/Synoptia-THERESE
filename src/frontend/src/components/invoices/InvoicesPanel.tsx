@@ -553,6 +553,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                       <span className="text-text-muted">{numeroAffiche(invoice.invoice_number)}</span>
                     )}
                   </button>
+                  {invoice.contact_company ? <p className="text-xs text-text-muted">{invoice.contact_company}</p> : null}
                 </td>
                 <td className="px-4 py-2.5 border-b border-border align-middle">
                   <Etiquette ton={envoi.ton}>

@@ -24,6 +24,8 @@ export interface Invoice {
   // B4 : « je retiens Moreau, pas DEV-2026-001 ». Rempli par le join côté
   // API ; absent si le contact a disparu.
   contact_name?: string | null;
+  /** L'entreprise facturée, quand ce n'est pas déjà le nom. */
+  contact_company?: string | null;
   document_type: 'devis' | 'facture' | 'avoir';
   tva_applicable: boolean;
   currency: string;

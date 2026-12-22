@@ -812,11 +812,13 @@ def _invoice_to_response(invoice: Invoice) -> InvoiceResponse:
             or getattr(contact, "company", None)
         )
 
+    societe = invoice.client_company or getattr(contact, "company", None)
     return InvoiceResponse(
         id=invoice.id,
         invoice_number=invoice.invoice_number,
         contact_id=invoice.contact_id,
         contact_name=nom_du_client,
+        contact_company=societe if societe and societe != nom_du_client else None,
         client_address=invoice.client_address,
         client_billing_address=invoice.client_billing_address,
         service_date=invoice.service_date.isoformat() if invoice.service_date else None,

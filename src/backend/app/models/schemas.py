@@ -1318,6 +1318,8 @@ class InvoiceResponse(BaseModel):
     # Moreau. » Un join, pas une dénormalisation : Invoice.contact
     # existe déjà.
     contact_name: str | None = None
+    #: L'entreprise facturée, quand ce n'est pas déjà le nom (0.93, passe 8).
+    contact_company: str | None = None
     document_type: str = "facture"  # devis, facture, avoir
     tva_applicable: bool = True
     currency: Literal["EUR", "CHF", "USD", "GBP", "CAD"] = "EUR"
