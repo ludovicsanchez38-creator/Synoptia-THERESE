@@ -340,6 +340,15 @@ jobs:
       # bornées dans docs/SECURITE-DEPENDANCES-CYCLE15.md. Le runtime natif n'est
       # pas assimilé à la CI offline. TrustTrue accepte déjà le code Nomic ;
       # aucun autre modèle ENV/cache ni future révision n'est qualifié ici.
+      # Acceptés le 22/12/2026 (décision de Ludo), à retirer au premier correctif :
+      # - pillow 13.0.0 : CVE-2026-137940 - une division ou un modulo de
+      #   PIL.ImageMath par -1 arrête le processus. Aucune version corrigée.
+      #   THÉRÈSE et les bibliothèques du paquet n'appellent jamais ImageMath.
+      # - transformers 4.57.6 : CVE-2026-145808 - la commande « transformers
+      #   serve » charge un autre modèle que celui imposé. Fix = 5.25.0, même saut
+      #   de majeure que ci-dessus. Ni THÉRÈSE ni le paquet ne lancent ce serveur.
+      # tests/test_dependances_avis_22_12.py rougit si l'un des deux est employé,
+      # ou si la version acceptée change.
       - name: Audit Python (prod) - BLOQUANT avec exceptions justifiées
         shell: bash
         run: |
@@ -347,7 +356,7 @@ jobs:
           import pathlib
           import tomllib
           versions = {p["name"]: p["version"] for p in tomllib.loads(pathlib.Path("uv.lock").read_text())["package"]}
-          expected = {"sentence-transformers": "5.2.0", "transformers": "4.57.6"}
+          expected = {"sentence-transformers": "5.2.0", "transformers": "4.57.6", "pillow": "13.0.0"}
           for name, version in expected.items():
               if versions.get(name) != version:
                   raise SystemExit(f"Exception {name} à réexaminer : attendu {version}, trouvé {versions.get(name)}")
@@ -365,7 +374,9 @@ jobs:
             --ignore-vuln PYSEC-2026-2290 \
             --ignore-vuln CVE-2026-9856 \
             --ignore-vuln CVE-2026-68770 \
-            --ignore-vuln CVE-2026-80047
+            --ignore-vuln CVE-2026-80047 \
+            --ignore-vuln CVE-2026-137940 \
+            --ignore-vuln CVE-2026-145808
 
   mypy:
     name: Typage (mypy, baseline)
