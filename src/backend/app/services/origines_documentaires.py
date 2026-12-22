@@ -41,7 +41,6 @@ from app.models.entities import (
     Task,
 )
 from sqlalchemy import event, insert
-from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 from sqlmodel import col, select
@@ -277,9 +276,10 @@ def _oublier_l_origine(_mapper: Any, connexion: Any, cible: Any) -> None:
     table = OrigineDocumentaire.__table__
     try:
         connexion.execute(table.delete().where(table.c.entity_type == TYPES[type(cible)], table.c.entity_id == cible.id))
-    except OperationalError as exc:
+    except Exception as exc:
         # Une base sans cette table n'a aucune origine à oublier : la fiche se supprime quand même.
-        if "no such table" not in str(exc.orig):
+        # Lu dans le texte : l'erreur d'une base chiffrée n'a pas la même classe (`_aligner_erreurs_du_pilote`).
+        if "no such table" not in str(exc):
             raise
 
 

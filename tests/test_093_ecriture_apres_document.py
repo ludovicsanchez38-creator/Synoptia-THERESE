@@ -313,3 +313,21 @@ async def test_l_export_dit_l_origine(client, fiches):
     donnees = (await client.get("/api/data/export")).json()
     assert {(o["entity_type"], o["entity_id"]) for o in donnees["origines_documentaires"]} == {
         ("contact", "notes"), ("task", "tache"), ("invoice", "piece")}
+
+
+class _SansTable:
+    """Une connexion à une base chiffrée sans la table : le pilote lève sa propre erreur, non traduite."""
+
+    def __init__(self, texte: str) -> None:
+        self.texte = texte
+
+    def execute(self, _requete):
+        import sqlcipher3
+
+        raise sqlcipher3.dbapi2.OperationalError(self.texte)
+
+
+def test_supprimer_une_fiche_ne_depend_pas_de_la_table_des_origines():
+    od._oublier_l_origine(None, _SansTable("no such table: origines_documentaires"), Contact(id="c"))
+    with pytest.raises(Exception, match="disk I/O error"):
+        od._oublier_l_origine(None, _SansTable("disk I/O error"), Contact(id="c"))
