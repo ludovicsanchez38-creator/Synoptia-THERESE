@@ -34,6 +34,7 @@ async def test_la_taille_dite_par_la_personne_l_emporte(tmp_path):
 @pytest.mark.parametrize(("messages", "attendu"), [
     (["Fais-moi une affiche pour le marché"], True), (["change la date", "une belle affichette pour l'entrée"], True),
     (["affiche le total en rouge"], False), (["Écris une lettre au propriétaire", "Fais une affiche"], False),
+    (["Fais une lettre pour dire que l'affiche est prête"], False), (["Fais une affiche avec le menu du jour"], True),
 ])
 def test_l_affiche_est_un_nom_pas_un_ordre(messages, attendu):
     assert affiche_demandee(messages) is attendu

@@ -57,7 +57,8 @@ def test_un_document_de_therese_suit_aussi():
 
 @pytest.mark.parametrize(("message", "retour"), [
     ("remets les couleurs d'avant", "avant"), ("Reviens aux couleurs d'origine stp", "origine"), ("je préférais les couleurs d'avant", "avant"),
-    ("remets le prix d'avant", None), ("mets les couleurs de Noël", None),
+    ("finalement garde les couleurs d'origine", "origine"), ("ajoute une ligne et garde les couleurs d'origine", None),
+    ("traduis-le en anglais avec les couleurs d'origine", None), ("remets le prix d'avant", None), ("mets les couleurs de Noël", None),
 ])
 def test_revenir_aux_couleurs(message, retour):
     assert retour_aux_couleurs(message) == retour
@@ -139,11 +140,31 @@ async def test_les_couleurs_d_avant_reviennent_avec_le_texte_d_aujourd_hui(db_se
     assert palette("docx", rendu) == palette("docx", ordre) != palette("docx", corrigee) and "155,00" in extract_text(rendu)
 
 
+async def test_un_texte_qui_ne_se_reporte_pas_est_dit(db_session, ordre):
+    """La version d'avant est rendue sans la correction faite depuis : la personne doit le savoir avant d'accepter."""
+    verte, fait = _copie(ordre, "ordre_vert_b.docx")
+    corrigee = verte.with_name("ordre_vert_b_corrige.docx")
+    retoucher("docx", verte, extract_text(verte).replace("142,00", "155,00"), corrigee, message="Passe le kit à 155 €")
+    await _fil(db_session, ordre, ("assistant", "Voilà", fait), ("user", "Passe le kit à 155 €", {}),
+               ("assistant", "C'est fait", {"skill_files": [{"file_name": corrigee.name, "retouche_de": ordre.name}]}), ("user", "remets les couleurs d'avant", {}))
+    arguments = {"format": "docx", "content": "Tout autre chose, sans rapport avec cet ordre de réparation."}
+    note = await poser_la_retouche(arguments, db_session, "fil", "remets les couleurs d'avant")
+    assert "à refaire" in arguments["_retouche_ecran"]["avis"][0] and "à refaire" in note and "à refaire" in arguments[CLE_RETOUCHE]["avis"]
+    assert "à refaire" in recu("ordre.docx", Bilan(avis=[arguments[CLE_RETOUCHE]["avis"]]), "ses couleurs d'avant")
+
+
 async def test_sans_autre_version_la_question_se_pose_au_lieu_d_une_copie(db_session, ordre):
     await _fil(db_session, ordre, ("user", "remets les couleurs d'avant", {}))
     arguments = {"format": "docx", "content": extract_text(ordre)}
     assert await poser_la_retouche(arguments, db_session, "fil", "remets les couleurs d'avant") == ""
     assert "pas d'autre version" in arguments[CLE_REFUS] and CLE_RETOUCHE not in arguments
+
+
+async def test_sans_autre_version_le_reste_de_la_demande_se_fait(db_session, ordre):
+    await _fil(db_session, ordre, ("user", "remets les couleurs d'origine et passe la batterie à 125 €", {}))
+    arguments = {"format": "docx", "content": extract_text(ordre).replace("118,00", "125,00")}
+    await poser_la_retouche(arguments, db_session, "fil", "remets les couleurs d'origine et passe la batterie à 125 €")
+    assert CLE_REFUS not in arguments and "125,00" in str(arguments["_retouche_ecran"]["changements"])
 
 
 def test_le_recu_dit_les_couleurs_rendues():
@@ -161,6 +182,12 @@ def test_la_nuance_se_voit_dans_le_fichier_et_reste_lisible(ordre, tmp_path, mes
     avant, apres = rendu.couples[0]
     assert avant == VERT and (luminance(apres) - luminance(VERT)) * sens > 0.02
     assert contraste(apres, "FFFFFF") >= 3.0, "un titre clair sur du blanc doit encore se lire"
+
+
+def test_une_virgule_ne_colle_pas_deux_idees():
+    from app.services.style_document import nuances_accolees
+
+    assert nuances_accolees("en vert, clair et net") == "en vert, clair et net" and nuances_accolees("en bleu, plus foncé") == "en bleu foncé"
 
 
 @pytest.mark.parametrize("message", ["mets-le en bleu plus foncé", "mets-le en bleu, plus foncé, et ajoute un forfait à 89 €", "mets tout en bleu très foncé", "mets tout en bleu foncé"])

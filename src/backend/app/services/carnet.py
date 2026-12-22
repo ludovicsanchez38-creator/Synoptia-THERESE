@@ -40,7 +40,7 @@ def _courriel(contact: Any) -> str:
 
 
 def _mots_du_nom(contact: Any) -> frozenset[str]:
-    """Le nom sans sa civilité, dans n'importe quel ordre : « LANTELME Hugues », « Mme Faucher »."""
+    """Le nom sans sa civilité, dans n'importe quel ordre : « DUPONT Paul », « Mme Martin »."""
     from app.services.civilite_contact import est_civilite
 
     return frozenset(m for m in _plat(f"{contact.first_name or ''} {contact.last_name or ''}").split() if not est_civilite(m))

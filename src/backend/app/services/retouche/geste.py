@@ -208,7 +208,13 @@ async def _couleurs_d_avant(
     siennes = await asyncio.to_thread(palette, fmt, meme[0].chemin)
     autres = [s for s in meme[1:] if await asyncio.to_thread(palette, fmt, s.chemin) != siennes]
     source = next((s for s in reversed(meme) if not s.produit), None) if retour == "origine" else next(iter(autres), None)
+    titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
     if source is None or source is meme[0]:
+        try:
+            if (await asyncio.to_thread(_essayer, fmt, meme[0], contenu, titre, message, [])).change():
+                return None  # « … et passe la batterie à 125 € » : les couleurs sont déjà les siennes, le reste se fait.
+        except Exception:  # noqa: BLE001 - rien à reporter : la question se pose
+            logger.info("Couleurs d'avant : aucune autre version, et rien d'autre à changer")
         arguments[CLE_REFUS] = (f"DOCUMENT NON CRÉÉ : je n'ai pas d'autre version de « {meme[0].nom} » dans cette conversation, avec d'autres couleurs. "
                                 "Dis-le en une phrase, et demande quelle couleur mettre. Ne prépare aucun autre document à la place.")
         return ""
@@ -217,23 +223,32 @@ async def _couleurs_d_avant(
         select(Message.content).where(Message.conversation_id == conversation_id, Message.role == "user").order_by(col(Message.created_at), col(Message.id))
     )).scalars().all()
     depuis = "\n".join([*(d or "" for d in dits[-12:]), message])[-4000:]
-    titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
     bilan: Bilan | None = None
     try:
         bilan = await asyncio.to_thread(_essayer, fmt, source, contenu, titre, depuis, [])
     except Exception:  # noqa: BLE001 - le texte d'aujourd'hui ne s'y reporte pas : la version d'avant, telle quelle, et c'est dit
         logger.info("Couleurs d'avant : la version est rendue sans report de texte")
+    perdu = bilan is None and not await asyncio.to_thread(_meme_texte, source.chemin, meme[0].chemin)
+    avis = "Attention : ce qui a changé dans le texte depuis n'a pas pu y être reporté, il est à refaire." if perdu else ""
     dites = "ses couleurs d'origine" if retour == "origine" or not source.produit else "ses couleurs d'avant"
     change = bilan is not None and bilan.change()
     arguments[CLE_RETOUCHE] = {"chemin": str(source.chemin), "nom": source.nom, "message": depuis, "contenu": contenu if change else "",
-                               "passages": [], CLE_D_AVANT: dites}
+                               "passages": [], CLE_D_AVANT: dites, **({"avis": avis} if avis else {})}
     arguments[CLE_ECRAN] = {
         "nom": source.nom, "bilan": f"{dites}{' et ' + bilan.en_clair() if bilan is not None and change else ''}",
         "changements": [[a[:200], b[:200]] for a, b in bilan.modifies[:8]] if bilan else [],
         "ajouts": [x[:200] for x in bilan.ajoutes[:8]] if bilan else [], "retires": [x[:200] for x in bilan.retires[:8]] if bilan else [],
+        **({"avis": [avis]} if avis else {}),
     }
     arguments.pop(ASPECT_INCHANGE, None)
-    return (f" Le fichier « {source.nom} » de l'utilisateur est rendu avec {arguments[CLE_ECRAN]['bilan']}. Sa mise en page est gardée. N'annonce que cela.")
+    return (f" Le fichier « {source.nom} » de l'utilisateur est rendu avec {arguments[CLE_ECRAN]['bilan']}. Sa mise en page est gardée. N'annonce que cela."
+            + (f" À dire à l'utilisateur : {avis}" if avis else ""))
+
+
+def _meme_texte(a: Path, b: Path) -> bool:
+    from app.services.file_parser import extract_text
+
+    return " ".join((extract_text(a) or "").split()) == " ".join((extract_text(b) or "").split())
 
 
 def _meme_document(source: Path, contenu: str) -> bool:
@@ -460,7 +475,7 @@ async def deposer_la_retouche(
         if CLE_D_AVANT in pose and not pose.get("contenu"):
             shutil.copyfile(source, sortie)
             marquer_document(sortie, requete.context.get("_ai_provenance"))
-            return Bilan()
+            return Bilan(avis=[str(pose["avis"])] if pose.get("avis") else [])
         bilan = retoucher(fmt, source, str(pose.get("contenu") or ""), sortie,
                           titre=requete.title, message=str(pose.get("message") or ""), passages=pose.get("passages") or ())
         if isinstance(pose.get("avis"), str):
@@ -527,7 +542,7 @@ async def _deposer_les_couleurs(
 def recu(nom: str, bilan: Bilan, couleurs: str = "") -> str:
     """Ce que la personne lit sous son fichier. `couleurs` : « ses couleurs d'avant », quand c'est la demande."""
     if couleurs and not bilan.change():
-        return f"c'est ton fichier « {nom} », avec {couleurs}. Le reste n'a pas bougé et l'original est intact."
+        return " ".join([f"c'est ton fichier « {nom} », avec {couleurs}. Le reste n'a pas bougé et l'original est intact.", *bilan.avis])
     if not bilan.change():
         return " ".join([f"c'est une copie de « {nom} », sans aucun changement.", *([bilan.perdus_en_clair()] if bilan.perdus else [])])
     phrase = f"c'est ton fichier « {nom} », avec {couleurs + ' et ' if couleurs else ''}{bilan.en_clair()}. Le reste n'a pas bougé et l'original est intact."

@@ -81,10 +81,10 @@ _AUTRE_DOCUMENT_RE = re.compile(r"\b(?:lettre|courrier|contrat|devis|facture|con
 def affiche_demandee(messages: Sequence[str]) -> bool:
     """Le dernier document nommé dans la conversation est une affiche."""
     for message in messages:
-        if _AFFICHE_RE.search(message or ""):
-            return True
-        if _AUTRE_DOCUMENT_RE.search(message or ""):
-            return False
+        affiche, autre = _AFFICHE_RE.search(message or ""), _AUTRE_DOCUMENT_RE.search(message or "")
+        if affiche or autre:
+            # « Une lettre pour dire que l'affiche est prête » : le premier nommé est celui qu'on demande.
+            return affiche is not None and (autre is None or affiche.start() < autre.start())
     return False
 
 

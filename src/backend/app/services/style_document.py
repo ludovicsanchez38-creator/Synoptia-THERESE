@@ -384,14 +384,19 @@ def nuance_relative(message: str) -> Nuance | None:
     return Nuance(clarte, vivacite, mots, _couleur_lue(nom) if nom else None, nom)
 
 
+_COULEURS_D_AVANT = (r"\b(?:couleurs?|teintes?)\s+(?:(?P<avant>d'avant|precedentes?|comme avant)|d'origine|de depart|du depart|du debut|initiales?|originales?|de base|"
+                     r"qu'il y avait|normales?)\b")
 _RETOUR_AUX_COULEURS_RE = re.compile(
-    r"\b(?:remet\w*|revien\w*|reveni\w*|retour\w*|rend\w*|redonne\w*|retrouve\w*|repren\w*|repasse\w*|garde\w*|laisse\w*|prefer\w*|veux|voudrais|avec)\b[^.;!?\n]{0,40}"
-    r"\b(?:couleurs?|teintes?)\s+(?:(?P<avant>d'avant|precedentes?|comme avant)|d'origine|de depart|du depart|du debut|initiales?|originales?|de base|qu'il y avait|normales?)\b")
+    r"\b(?:remet\w*|revien\w*|reveni\w*|retour\w*|rend\w*|redonne\w*|retrouve\w*|repren\w*|repasse\w*|prefer\w*|veux|voudrais)\b[^.;!?\n]{0,40}" + _COULEURS_D_AVANT)
+#: « Finalement garde les couleurs d'origine », seul. « Ajoute une ligne et garde les couleurs d'origine » demande une ligne, rien d'autre.
+_GARDE_LES_COULEURS_RE = re.compile(
+    r"^\W*(?:(?:finalement|en fait|non|bon|ok|euh|mais|plutot)\W+)*(?:garde|laisse)\w*[-\s]+(?:moi\s+)?(?:(?:les|ses|mes|nos)\s+)?" + _COULEURS_D_AVANT + r"\W*(?:stp|svp|merci)?\W*$")
 
 
 def retour_aux_couleurs(message: str) -> str | None:
     """« avant » (la version d'avant le dernier changement), « origine » (le fichier de la personne), ou None."""
-    trouve = _RETOUR_AUX_COULEURS_RE.search(_plat(message or ""))
+    plat = _plat(message or "")
+    trouve = _RETOUR_AUX_COULEURS_RE.search(plat) or _GARDE_LES_COULEURS_RE.search(plat)
     return ("avant" if trouve["avant"] else "origine") if trouve else None
 
 
@@ -404,7 +409,7 @@ def _couleurs_lues(texte: str) -> list[str]:
 
 #: « En bleu plus foncé », « un vert très clair », « en bleu, plus foncé » : la nuance suit la couleur, à un mot près.
 _NUANCE_A_UN_MOT_RE = re.compile(
-    r"\b(?P<c>[^\W\d_]+)\s*,?\s+(?:(?:un\s+(?:peu|poil)|bien|tr[eè]s|assez|plut[oô]t|vraiment|beaucoup|encore|nettement)\s+)*(?:plus\s+)?"
+    r"\b(?P<c>[^\W\d_]+)(?:\s*,\s*(?=(?:\w+\s+){0,2}plus\b)|\s+)(?:(?:un\s+(?:peu|poil)|bien|tr[eè]s|assez|plut[oô]t|vraiment|beaucoup|encore|nettement)\s+)*(?:plus\s+)?"
     r"(?P<n>fonc[ée]e?s?|sombres?|claire?s?|p[âa]les?|doux|douces?|profonde?s?|pastel)\b", re.IGNORECASE)
 
 
