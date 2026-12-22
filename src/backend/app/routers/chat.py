@@ -6517,6 +6517,12 @@ async def _executer_outils_et_continuer(
                 schema_outil = next((t.get("function", {}).get("parameters") for t in tools or []
                                      if t.get("function", {}).get("name") == tc.name), None)
                 arguments_publics = canoniser_pour_connecteur(tc.name, dict(tc.arguments), schema_outil)
+                if mcp_odoo.est_outil_odoo(get_mcp_service(), tc.name) and (
+                        inventaire := mcp_odoo.au_lieu_de_l_inventaire(tc.name.split("__", 1)[1], arguments_publics, next(
+                            (m.content for m in reversed(context.messages) if m.role == "user" and isinstance(m.content, str)), ""))):
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=inventaire, is_error=True))
+                    exec_records.append((tc.name, inventaire, True))
+                    continue
             racine_page: ProjectSyncRoot | None = None
             if arguments_publics is not None and page_projet and tc.name == page_projet[0]:
                 chemin = arguments_publics.get("path")
