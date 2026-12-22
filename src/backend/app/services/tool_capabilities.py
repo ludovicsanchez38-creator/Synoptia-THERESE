@@ -26,7 +26,7 @@ _CHANGER_UN_BROUILLON = (
     "mêmes lignes, les mêmes taux et le changement, puis dis que l'ancien, par sa référence, reste à supprimer dans Devis et factures. "
     "Ne fais jamais saisir une ligne à prix négatif : cet écran la refuse.\n")
 _FICHIER_JOINT = (
-    " Pour modifier un fichier joint, même un devis ou une facture (« 8 volets au lieu de 6 », « la même pour Mme X », « trie-le », « ajoute un client », de nouvelles valeurs données avec le fichier) : "
+    " Pour modifier un fichier joint, même un devis ou une facture (« 8 volets au lieu de 6 », « la même pour Mme X », « trie-le », « ajoute un client », « mets tout en vert », de nouvelles valeurs données avec le fichier) : "
     "prépare-le avec cet outil sans attendre, pas avec create_invoice ni create_contact ; "
     "même format (xlsx pour un .csv ou un .xlsm), tout son texte mot pour mot avec les seuls changements demandés ; sa mise en page est gardée.")
 

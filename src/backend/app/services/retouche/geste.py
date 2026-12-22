@@ -20,6 +20,21 @@ from app.services.retouche.commun import (
     permis,
     sans_marques,
 )
+from app.services.retouche.recoloriage import (
+    CLE_COULEURS,
+    CLE_REFUS,
+    DemandeDeCouleur,
+    a_poser,
+    choisir,
+    demande_de_couleur,
+    en_clair,
+    pour_l_ecran,
+    recu_des_couleurs,
+    refus,
+    relire,
+    reserves,
+)
+from app.services.retouche.recoloriage import ecrire as ecrire_les_couleurs
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -167,6 +182,46 @@ def _lignes_designees(arguments: dict[str, Any], message: str, contenu: str) -> 
     return [{"texte": n, "couleur": couleur} for n in sorted(noms) if re.search(rf"(?<!\w){re.escape(n)}(?!\w)", dit)]
 
 
+async def _poser_les_couleurs(
+    arguments: dict[str, Any], session: AsyncSession, conversation_id: str, message: str, fmt: str, contenu: str, demande: DemandeDeCouleur,
+) -> str | None:
+    """« Mets tout en vert » sur un fichier joint : une copie où seules les couleurs changent, ou la raison qui l'empêche.
+    None : la demande ne vise pas un fichier de la personne, elle suit le chemin ordinaire."""
+    from app.services.skills.demande_de_document import ASPECT_INCHANGE
+
+    sources = [s for s in await _fichiers_du_fil(session, conversation_id, fmt) if s.chemin.suffix.lower() not in (".csv", ".tsv")]
+    source = await asyncio.to_thread(choisir, sources, contenu, _meme_document, seule=demande.seule)
+    if source is None or source.du_gabarit:
+        return None  # Un document de THÉRÈSE se refait au gabarit, avec ses nouvelles couleurs.
+    titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
+
+    def essayer() -> tuple[Any, Bilan | None, bool]:
+        texte = False
+        if not demande.seule:
+            texte = _essayer(fmt, source, contenu, titre, message, []).change()
+        with TemporaryDirectory(prefix="therese-retouche-") as dossier:
+            rendu, bilan = ecrire_les_couleurs(fmt, source.chemin, Path(dossier) / f"essai{source.chemin.suffix.lower()}", demande, retoucher,
+                                               contenu=contenu if texte else "", titre=titre, message=message)
+        return rendu, bilan, texte
+
+    try:
+        rendu, bilan, texte = await asyncio.to_thread(essayer)
+    except NonRetouchable as motif:
+        logger.info("Couleurs inchangées pour ce fichier : %s", motif)
+        arguments[CLE_REFUS] = refus(source.nom, demande, str(motif))
+        return ""
+    except Exception as exc:  # noqa: BLE001 - un fichier illisible ne se refait pas à la place de la personne
+        logger.warning("Couleurs non changées (%s)", type(exc).__name__)
+        arguments[CLE_REFUS] = refus(source.nom, demande, "je n'arrive pas à relire ce fichier")
+        return ""
+    arguments[CLE_RETOUCHE] = {"chemin": str(source.chemin), "nom": source.nom, "message": message[:2000], "contenu": contenu if texte else "",
+                               "passages": [], CLE_COULEURS: a_poser(demande, texte=texte)}
+    arguments[CLE_ECRAN] = pour_l_ecran(source.nom, demande, rendu, bilan, fmt)
+    arguments.pop(ASPECT_INCHANGE, None)
+    return (f" Le fichier « {source.nom} » de l'utilisateur est repris tel quel, avec : {en_clair(demande, rendu, bilan)}. "
+            f"Texte, chiffres{', formules, graphiques' if fmt == 'xlsx' else ''} et mise en page sont gardés, l'original n'est pas touché. {' '.join(reserves(rendu, fmt))} N'annonce que cela.")
+
+
 async def poser_la_retouche(
     arguments: dict[str, Any], session: Any, conversation_id: str | None, message: str, annonce: str = "",
 ) -> str:
@@ -176,12 +231,15 @@ async def poser_la_retouche(
     from app.services.retouche.annonce import a_revoir, avis_des_montants, montants_absents
     from app.services.skills.demande_de_document import ASPECT_INCHANGE
 
-    for cle in (CLE_RETOUCHE, CLE_ECRAN, CLE_A_REVOIR):
+    for cle in (CLE_RETOUCHE, CLE_ECRAN, CLE_A_REVOIR, CLE_REFUS):
         arguments.pop(cle, None)
     fmt = str(arguments.get("format") or "").strip().lower()
     contenu = str(arguments.get("content") or "")
     if fmt not in FORMATS or not conversation_id or not contenu.strip() or not isinstance(session, AsyncSession):
         return ""
+    demande = demande_de_couleur(message, arguments.get("_style_demande"))
+    if demande is not None and (note := await _poser_les_couleurs(arguments, session, conversation_id, message, fmt, contenu, demande)) is not None:
+        return note
     if _AUTRE_PRESENTATION_RE.search(message) and not _GARDER_RE.search(message):
         return ""
     style = arguments.get("_style_demande") or {}
@@ -275,6 +333,9 @@ async def deposer_la_retouche(
     if suffixe in _MIMES:
         sortie = sortie.with_suffix(suffixe)
 
+    if isinstance(couleurs := pose.get(CLE_COULEURS), dict):
+        return await _deposer_les_couleurs(registre, skill, pose, couleurs, identifiant, nom, sortie, requete)
+
     def ecrire() -> Bilan:
         source = validate_file_path(str(pose.get("chemin") or ""))
         bilan = retoucher(fmt, source, str(pose.get("contenu") or ""), sortie,
@@ -300,6 +361,42 @@ async def deposer_la_retouche(
     return SkillExecuteResponse(
         success=True, file_id=identifiant, file_name=sortie.name, file_size=resultat.file_size,
         download_url=f"/api/skills/download/{identifiant}", preview=None, avertissement=resultat.avertissement, retouche=True,
+    )
+
+
+async def _deposer_les_couleurs(
+    registre: SkillsRegistry, skill: Any, pose: dict[str, Any], couleurs: dict[str, Any], identifiant: str, nom: str, sortie: Path,
+    requete: SkillExecuteRequest,
+) -> SkillExecuteResponse:
+    """La copie recolorée. Un échec se dit : le fichier de la personne ne se refait pas au gabarit."""
+    from app.services.marquage_ia import marquer_document
+    from app.services.path_security import validate_file_path
+    from app.services.skills.base import SkillExecuteResponse, SkillResult
+
+    demande, fmt = relire(couleurs), str(skill.output_format.value)
+
+    def ecrire() -> str:
+        source = validate_file_path(str(pose.get("chemin") or ""))
+        rendu, bilan = ecrire_les_couleurs(fmt, source, sortie, demande, retoucher, contenu=str(pose.get("contenu") or "") if couleurs.get("texte") else "",
+                                           titre=requete.title, message=str(pose.get("message") or ""))
+        marquer_document(sortie, requete.context.get("_ai_provenance"))
+        return recu_des_couleurs(nom, demande, rendu, bilan, fmt)
+
+    try:
+        dit = await asyncio.to_thread(ecrire)
+    except Exception as exc:  # noqa: BLE001 - l'original a pu être déplacé entre la carte et l'accord
+        logger.warning("Copie recolorée non écrite (%s)", type(exc).__name__)
+        sortie.unlink(missing_ok=True)
+        motif = str(exc) if isinstance(exc, NonRetouchable) else "ce fichier n'est plus à sa place ou ne se lit plus"
+        return SkillExecuteResponse(success=False, download_url="", error=f"« {nom} » garde ses couleurs : {motif}. Rien n'a été créé")
+    resultat = SkillResult(
+        file_id=identifiant, file_path=sortie, file_name=sortie.name, file_size=sortie.stat().st_size,
+        mime_type=_MIMES.get(sortie.suffix.lower()) or skill.get_mime_type(), format=skill.output_format, avertissement=dit,
+    )
+    registre._file_cache[identifiant] = resultat
+    return SkillExecuteResponse(
+        success=True, file_id=identifiant, file_name=sortie.name, file_size=resultat.file_size,
+        download_url=f"/api/skills/download/{identifiant}", preview=None, avertissement=dit, retouche=True,
     )
 
 

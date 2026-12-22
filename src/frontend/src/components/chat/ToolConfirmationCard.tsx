@@ -566,7 +566,15 @@ function ApercuClasseur({ feuilles, tronque, constats = [] }: DonneesApercuClass
   );
 }
 
-interface Retouche { nom: string; bilan: string; changements: [string, string][]; ajouts: string[]; retires: string[]; aspects?: string[]; avis?: string[] }
+interface Retouche {
+  nom: string; bilan: string; changements: [string, string][]; ajouts: string[]; retires: string[]; aspects?: string[]; avis?: string[];
+  /** « Mets tout en vert » : les couleurs du fichier, avant et après, puis ce qui garde la sienne. */
+  couleurs?: [string, string][]; gardees?: string[];
+}
+
+function Pastille({ couleur }: { couleur: string }) {
+  return <span className="inline-block h-4 w-4 rounded-sm border border-border align-middle" style={{ backgroundColor: `#${couleur}` }} />;
+}
 
 /** 0.93 : la carte d'un fichier de la personne montre ce qui y change, pas tout son texte. */
 function RetoucheDetails({ retouche }: { retouche: Retouche }) {
@@ -584,6 +592,17 @@ function RetoucheDetails({ retouche }: { retouche: Retouche }) {
         {retouche.retires.map((retire, rang) => <li key={`retire-${rang}`}>Retiré : {retire}</li>)}
         {retouche.aspects?.map((aspect, rang) => <li key={`aspect-${rang}`}>Mis en valeur : {aspect}</li>)}
       </ul>
+      {(retouche.couleurs?.length ?? 0) > 0 && (
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span className="sr-only">Les couleurs du fichier, avant et après.</span>
+          {retouche.couleurs?.filter(([a, b]) => /^[0-9A-F]{6}$/i.test(a) && /^[0-9A-F]{6}$/i.test(b)).map(([avant, apres]) => (
+            <span key={avant} aria-hidden="true" className="inline-flex items-center gap-1" data-testid="couleur-changee">
+              <Pastille couleur={avant} /> devient <Pastille couleur={apres} />
+            </span>
+          ))}
+        </p>
+      )}
+      {(retouche.gardees?.length ?? 0) > 0 && <p className="[overflow-wrap:anywhere]">{retouche.gardees?.join(' ')}</p>}
       {/* Ce qui contredit la réponse au-dessus : le fichier fait foi, la personne le lit avant d'accepter. */}
       {retouche.avis?.map((avis, rang) => <p key={`avis-${rang}`} className="text-warning [overflow-wrap:anywhere]">{avis}</p>)}
     </div>

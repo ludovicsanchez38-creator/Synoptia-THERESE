@@ -375,10 +375,11 @@ async def test_un_contenu_identique_est_signale_au_modele(db_session, contrat):
 
 
 async def test_un_autre_aspect_passe_par_le_gabarit_et_le_dit(db_session, contrat):
-    """« Tout en vert » : la copie ne sait pas le faire, le reçu dit que l'original n'est pas repris."""
+    """« Écris plus gros » : la copie ne sait pas le faire, le reçu dit que l'original n'est pas repris.
+    « Tout en vert » garde le fichier depuis la décision de Ludo du 22/12 : `test_093_couleurs_d_un_fichier_joint`."""
     await _fil(db_session, ("user", {"attachments": [{"path": str(contrat), "name": "contrat.docx"}]}))
-    arguments = {"format": "docx", "content": TEXTE, "_style_demande": {"accents": ["2E7D4F"]}}
-    note = await poser_la_retouche(arguments, db_session, "fil-retouche", "Mets-le en vert")
+    arguments = {"format": "docx", "content": TEXTE, "_style_demande": {"grand": True}}
+    note = await poser_la_retouche(arguments, db_session, "fil-retouche", "Écris plus gros")
     assert CLE_RETOUCHE not in arguments and "est refait avec la mise en page de THÉRÈSE" in note
     assert "« contrat.docx » est refait" in arguments["_aspect_inchange"]
 

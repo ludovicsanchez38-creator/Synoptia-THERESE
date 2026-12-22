@@ -6832,6 +6832,7 @@ async def _executer_outils_et_continuer(
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
                 from app.services.retouche import (
                     CLE_A_REVOIR,
+                    CLE_REFUS,
                     CLE_RETOUCHE,
                     poser_la_retouche,
                 )
@@ -6854,6 +6855,11 @@ async def _executer_outils_et_continuer(
                 # 0.93 : un fichier joint se retouche, il ne se refait pas.
                 deja_ecrit = "\n".join([*(tour.assistant_content or "" for tour in prior_turns or []), assistant_content or ""])
                 note_d_aspect += await poser_la_retouche(pending_arguments, session, conversation_id, demande_document, deja_ecrit)
+                if couleurs_refusees := pending_arguments.pop(CLE_REFUS, None):
+                    # 0.93 : « mets tout en vert » sur un fichier qu'on ne sait pas recolorer. Rien ne se refait à sa place.
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=couleurs_refusees, is_error=True))
+                    exec_records.append((tc.name, "couleurs inchangées", True))
+                    continue
                 formule_a_revoir = pending_arguments.pop(CLE_A_REVOIR, None)
                 deja_rendus = [r.result for tour in prior_turns or [] for r in tour.tool_results
                                if isinstance(r.result, str) and r.result.startswith(MARQUE_A_REVOIR)]
