@@ -178,6 +178,7 @@ const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   priority: 'Priorité',
   contact_id: 'Client',
   contact_name: 'Contact',
+  project_name: 'Projet',
   document_type: 'Type de document',
   currency: 'Devise',
   tva_applicable: 'TVA',

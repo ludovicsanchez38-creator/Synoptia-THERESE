@@ -47,6 +47,7 @@ from app.services import (
     project_sync_service,
     projet_du_contact,
     resultats_fichiers,
+    taches_du_projet,
 )
 from app.services.accord_de_tache import (
     LIMITE_APPELS,
@@ -6541,6 +6542,14 @@ async def _executer_outils_et_continuer(
                     if a.name == "create_contact" and not getattr(a, "arguments_invalides", False)])
                 consigne_suite = projet_du_contact.preparer_la_carte(
                     pending_arguments, fiche, await _contact_deja_present(session, fiche, conversation_id) if fiche else None)
+            if tc.name == "create_task":
+                # 0.93 : « un projet avec trois tâches » : les tâches rejoignent le projet.
+                pending_arguments.pop(taches_du_projet.PROJET, None)
+                if nom_du_projet := await taches_du_projet.projet_de_la_tache(
+                        session, [a.arguments for a in allowed_calls if a.name == "create_project" and not getattr(a, "arguments_invalides", False)],
+                        next((m.content for m in reversed(context.messages) if m.role == "user" and isinstance(m.content, str)), ""),
+                        conversation_id):
+                    pending_arguments[taches_du_projet.PROJET] = nom_du_projet
             # Les arguments générés peuvent eux-mêmes citer le contexte.
             # La confirmation d'un outil n'accorde aucune finalité IA.
             # Tour 7 : trois niveaux. « inconnue » (ancien message, ancienne
@@ -9085,6 +9094,9 @@ async def _executer_action_confirmee(
         payload["result"] += await projet_du_contact.apres_la_fiche(session, arguments, result, conversation_id)
     elif tool_name == "create_project":
         payload["result"] += projet_du_contact.apres_le_projet(arguments, result, conversation_id)
+        payload["result"] += await taches_du_projet.apres_le_projet(session, arguments, result)
+    elif tool_name == "create_task":
+        payload["result"] += await taches_du_projet.apres_la_tache(session, arguments, result, conversation_id)
     if fichiers:
         payload["skill_files"] = fichiers
     if cartes_suivantes:
