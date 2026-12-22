@@ -18,10 +18,10 @@ _JETON_RE = re.compile(r"(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\d)|\d+)(?:[.,]\d
 _REPERES_RE = re.compile(r"^\s*(?:#+\s*feuille\b|graphique\s*:|-{3,}|\[(?:en-tête|pied de page|cette feuille|colonnes masquées|saut de page|note de)).*$", re.IGNORECASE | re.MULTILINE)
 
 
-def _jetons(texte: str) -> list[str]:
+def _jetons(texte: str, *, reperes: bool = True) -> list[str]:
     """Les mots et les nombres ; « 1 240,50 » et « 1240.5 » sont le même."""
     lus = []
-    for brut in _JETON_RE.findall(_REPERES_RE.sub("", texte)):
+    for brut in _JETON_RE.findall(_REPERES_RE.sub("", texte) if reperes else texte):
         if not brut[0].isdigit():
             lus.append(brut.casefold())
             continue
@@ -45,7 +45,8 @@ def verifier(fmt: str, avant: str, contenu: str, sortie: Path, bilan: Bilan, per
     doubles = [x for x, n in rendues.items() if lues[x] and n >= 2 * max(lues[x], proposees[x])]
     if doubles:
         raise NonRetouchable(f"passage en double ({len(doubles)})", 1.0)
-    connus, rendus = set(_jetons(avant)), set(_jetons(apres))
+    # Une note de bas de page, que le modèle recopie sans son repère, est bien dans le fichier.
+    connus, rendus = set(_jetons(avant, reperes=False)), set(_jetons(apres, reperes=False))
     dictes = set(_jetons(permis.message))
     if fmt == "xlsx":  # Une formule du modèle et un total recalculé ne sont pas des pertes ; ce que la personne a dicté, si.
         contenu = " ".join(x for ligne in contenu.split("\n") for x in ligne.split("|") if not x.strip().startswith("="))

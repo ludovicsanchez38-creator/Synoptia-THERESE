@@ -65,3 +65,14 @@ def test_un_classeur_ne_signale_que_ce_que_la_personne_a_dicte(tmp_path):
     bilan = Bilan()
     verifier("xlsx", "Article | Prix", texte + "\n| Clous | 4 |", tmp_path / "s.xlsx", bilan, permis("Ajoute les clous, 4 €"))
     assert bilan.perdus == ["clous", "4"]
+
+
+def test_une_note_recopiee_sans_son_repere_n_est_pas_un_mot_perdu(tmp_path):
+    """« *Hors pose, estimée à 1 100 € HT.* » : la note est dans le fichier, le reçu disait ne pas savoir où l'écrire."""
+    d = Document()
+    d.add_paragraph("Le devis porte sur douze portes.")
+    d.save(tmp_path / "s.docx")
+    bilan = Bilan()
+    avant = "Le devis porte sur douze portes.\n[Note de bas de page]  Hors pose, estimée à 1 100 € HT."
+    verifier("docx", avant, "Le devis porte sur douze portes.\n\n*Hors pose, estimée à 1 100 € HT.*", tmp_path / "s.docx", bilan, permis("Raccourcis"))
+    assert not bilan.perdus
