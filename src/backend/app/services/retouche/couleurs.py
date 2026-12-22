@@ -169,6 +169,8 @@ def _motifs(fmt: str, nom: str) -> tuple[re.Pattern[str], ...]:
     if fmt == "docx" and nom.startswith("word/"):
         return (*_WORD, *_DESSIN)
     if fmt == "xlsx" and nom.startswith("xl/"):
+        if nom.endswith(".vml"):
+            return ()  # Le jaune pâle des commentaires est celui d'Excel, pas celui du classeur.
         return _DESSIN if nom.startswith(("xl/drawings/", "xl/charts/", "xl/theme/", "xl/diagrams/")) else _EXCEL
     if fmt == "pptx" and nom.startswith("ppt/"):
         return _DESSIN
