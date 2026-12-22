@@ -303,6 +303,15 @@ async def test_couleurs_et_texte_dans_la_meme_phrase(db_session, tmp_path):
     assert arguments["_retouche_ecran"]["bilan"] == "ses couleurs passées en vert et 1 passage modifié"
 
 
+async def test_un_autre_document_en_vert_n_est_ni_une_copie_ni_un_refus(db_session, tmp_path):
+    """« Résume-le en trois points, en vert » : le texte n'est plus celui du fichier, le gabarit l'écrit."""
+    await _fil(db_session, _word(tmp_path))
+    arguments = {"format": "docx", "content": "# Contrat d'entretien\n\n- Vitres, 240 €\n- Préavis de deux mois\n- Atelier Fictif",
+                 "_style_demande": {"accents": [VERT]}}
+    await poser_la_retouche(arguments, db_session, "fil", "Résume ce document en 3 points et mets-le en vert")
+    assert CLE_RETOUCHE not in arguments and CLE_REFUS not in arguments
+
+
 async def test_un_refus_ne_refait_pas_le_fichier(db_session, tmp_path):
     chemin = tmp_path / "zones.xlsx"
     w = openpyxl.Workbook()

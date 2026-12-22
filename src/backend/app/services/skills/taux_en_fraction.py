@@ -290,4 +290,5 @@ def format_du_taux(valeur: Any, decimales_de_colonne: int) -> str:
     if _est_nombre(valeur):
         centiemes = round(valeur * 100, 6)
         decimales = 0 if centiemes == round(centiemes) else (1 if round(centiemes, 1) == centiemes else 2)
-    return format_pourcentage(decimales)
+    rendu: str = format_pourcentage(decimales)
+    return rendu

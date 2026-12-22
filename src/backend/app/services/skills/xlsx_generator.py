@@ -2739,7 +2739,7 @@ def _format_centiemes(cellules: list[Any]) -> str:
 def _format_pourcentage(cellules: list[Any]) -> str:
     """Conserver deux décimales pour les parts dont le diviseur est une somme."""
     if any(_part_sur_somme(cell) for cell in cellules):
-        return format_pourcentage(2)
+        return str(format_pourcentage(2))
     decimales = 1 if any(c.data_type == "f" for c in cellules) else 0
     for cell in cellules:
         if _est_nombre(cell.value):
@@ -2748,7 +2748,7 @@ def _format_pourcentage(cellules: list[Any]) -> str:
                 decimales = max(decimales, 1 if round(centiemes, 1) == centiemes else 2)
     # L'espace de « 5 % » vaut aussi pour « 22,5 % » (avec « 0.0% », LibreOffice
     # écrit « 22,5% »). Affichage seul, valeur inchangée.
-    return format_pourcentage(decimales)
+    return str(format_pourcentage(decimales))
 
 
 def _entete_monetaire(entete: Any) -> bool:

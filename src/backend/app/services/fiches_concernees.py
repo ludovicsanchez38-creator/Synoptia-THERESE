@@ -66,7 +66,8 @@ _REPRISE_RE = re.compile(r"\b(?:lui|elle|il|son|sa|ses|eux|elles|ils|leur|leurs)
 
 
 def noms_de(contact: Contact) -> set[str]:
-    return mots(" ".join(p for p in (contact.first_name, contact.last_name, contact.company) if p))
+    noms: set[str] = mots(" ".join(p for p in (contact.first_name, contact.last_name, contact.company) if p))
+    return noms
 
 
 @dataclass
@@ -93,12 +94,14 @@ class Demande:
 def _noms_possibles(texte: str) -> set[str]:
     """« M. Petit » nomme quelqu'un, « un petit devis » non : un mot de tous les jours demande sa majuscule."""
     majuscules = {normaliser(m) for m in re.findall(r"[^\W\d_]+", texte) if m[0].isupper()}
-    return {m for m in mots(texte) if m not in _FAIBLES or m in majuscules} - MOTS_VIDES
+    noms: set[str] = {m for m in mots(texte) if m not in _FAIBLES or m in majuscules} - MOTS_VIDES
+    return noms
 
 
 def _forts(termes: Iterable[str]) -> set[str]:
     # Un nombre seul ne rapproche rien : « 2 mars » et « deux copies, 2 pages ».
-    return {m for m in termes if not m.isdigit()} - _FAIBLES
+    forts: set[str] = {m for m in termes if not m.isdigit()} - _FAIBLES
+    return forts
 
 
 def _texte(f: MemoryCard) -> str:
@@ -112,7 +115,7 @@ def _personne(f: MemoryCard, contacts: dict[str, Contact]) -> set[str] | None:
         contact = contacts.get(f.contact_id)
         return noms_de(contact) if contact else mots(f.subject)
     sujet = normaliser(f.subject)
-    dits = mots(_CIVILITE_RE.sub(" ", sujet))
+    dits: set[str] = mots(_CIVILITE_RE.sub(" ", sujet))
     if dits and _CIVILITE_RE.search(sujet):
         return dits
     for contact in contacts.values():

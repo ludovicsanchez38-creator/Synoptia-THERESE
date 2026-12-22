@@ -39,7 +39,7 @@ _HEXA_RE = re.compile(r"#([0-9A-Fa-f]{6})\b")
 _ANCIENNE_RE = re.compile(rf"\b(?:remplace\w*|change\w*|enleve\w*|retire\w*)\s+(?:le|la|les|l'|tout le)\s+(?P<c>{_SUITE_DE_COULEURS})|\ba la place (?:du|de la|des)\s+(?P<c2>{_SUITE_DE_COULEURS})|\bau lieu (?:du|de la|des)\s+(?P<c3>{_SUITE_DE_COULEURS})")
 #: Ce qui demande autre chose que des couleurs, et que le texte proposé porte.
 _AUTRE_CHANGEMENT_RE = re.compile(
-    r"\d|\b(?:ajout|rajout|supprim|enlev|retir|corrig|modifi|tradui|renomm|raccourc|resum|reecri|reformul|complet|calcul|trie|"
+    r"\d|\b(?:ajout|rajout|supprim|enlev|retir|corrig|modifi|tradui|renomm|raccourc|resum|simplifi|synthetis|developp|detaill|reecri|reformul|complet|calcul|trie|"
     r"mets?\s+a\s+jour|date|prix|montant|adresse|nom\b)\w*")
 
 #: Clé posée quand le fichier ne peut pas être recoloré : la raison, rendue au modèle à la place de la carte.

@@ -99,8 +99,8 @@ def _meme_nom(couleur: str, nommee: str) -> bool:
 
 def _force(couleur: str) -> float:
     """L'écart des composantes : 0 pour un gris, 1 pour un rouge pur. Un bleu très pâle en a peu."""
-    r, v, b = _rvb(couleur)
-    return max(r, v, b) - min(r, v, b)
+    composantes = _rvb(couleur)
+    return float(max(composantes) - min(composantes))
 
 
 def _meme_clarte(teinte: float, saturation: float, force: float, vise: float) -> str:
@@ -109,7 +109,7 @@ def _meme_clarte(teinte: float, saturation: float, force: float, vise: float) ->
 
     def a_la_clarte(clarte: float) -> str:
         retenue = min(saturation, force / max(1e-6, 1 - abs(2 * clarte - 1)))
-        return _hexa(*colorsys.hls_to_rgb(teinte / 360, clarte, retenue))
+        return str(_hexa(*colorsys.hls_to_rgb(teinte / 360, clarte, retenue)))
 
     bas, haut = 0.0, 1.0
     for _ in range(24):

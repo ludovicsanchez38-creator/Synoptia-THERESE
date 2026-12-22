@@ -195,17 +195,21 @@ async def _poser_les_couleurs(
         return None  # Un document de THÉRÈSE se refait au gabarit, avec ses nouvelles couleurs.
     titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
 
-    def essayer() -> tuple[Any, Bilan | None, bool]:
-        texte = False
-        if not demande.seule:
-            texte = _essayer(fmt, source, contenu, titre, message, []).change()
+    texte = False
+    if not demande.seule:
+        try:
+            texte = (await asyncio.to_thread(_essayer, fmt, source, contenu, titre, message, [])).change()
+        except Exception:  # noqa: BLE001 - « résume-le en cinq pages, en vert » : un autre document, pas une copie recolorée
+            return None
+
+    def essayer() -> tuple[Any, Bilan | None]:
         with TemporaryDirectory(prefix="therese-retouche-") as dossier:
             rendu, bilan = ecrire_les_couleurs(fmt, source.chemin, Path(dossier) / f"essai{source.chemin.suffix.lower()}", demande, retoucher,
                                                contenu=contenu if texte else "", titre=titre, message=message)
-        return rendu, bilan, texte
+        return rendu, bilan
 
     try:
-        rendu, bilan, texte = await asyncio.to_thread(essayer)
+        rendu, bilan = await asyncio.to_thread(essayer)
     except NonRetouchable as motif:
         logger.info("Couleurs inchangées pour ce fichier : %s", motif)
         arguments[CLE_REFUS] = refus(source.nom, demande, str(motif))

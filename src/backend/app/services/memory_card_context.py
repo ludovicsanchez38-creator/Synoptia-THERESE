@@ -280,7 +280,7 @@ def attacher_relecture(context: ContextWindow, messages: list[Any], documents: s
 def _accord_des_fiches(config: Any, purpose: str) -> bool:
     destination = destination_cloud(config)
     from app.services.consentements import accord_valide
-    return destination is None or accord_valide(purpose, destination, (CATEGORIE,))
+    return destination is None or bool(accord_valide(purpose, destination, (CATEGORIE,)))
 
 
 async def actualiser_fiches(context: ContextWindow, config: Any, tools: list[dict[str, Any]] | None,
