@@ -1769,7 +1769,7 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
         )
 
         if not messages:
-            return "Aucun email trouve."
+            return (await _derniers_recus_faute_de_mieux(provider, query) if query and not unread_only else "") or "Aucun email trouve."
 
         faites = await _reponses_deja_faites(provider, messages)
         textes = await _textes_des_mails(provider, messages)
@@ -2300,6 +2300,27 @@ async def _envoyes_correspondants(provider: Any, query: str, au_plus: int = 5) -
         return []
 
 
+async def _derniers_recus_faute_de_mieux(provider: Any, query: str) -> str:
+    """0.93 (Plateau, passe 8) : « la facture du verrier » ne trouvait rien, le message venait de « Verreries du Sud ». Le serveur cherche des
+    lettres, pas un sens : les derniers reçus partent avec la réponse, le modèle reconnaît le bon. Vide si la boîte est vide ou illisible."""
+    if ":" in query or "@" in query:
+        return ""  # Une adresse ou un champ exact : rien à deviner.
+    try:
+        recents, _ = await provider.list_messages(max_results=20)
+        lignes = [f"- {m.subject or '(sans sujet)'} — de {_nom_et_adresse(m)} ({_heure_du_mail(m.date)})" for m in recents]
+        if not lignes:
+            return ""
+        from app.services.prompt_security import get_prompt_security
+
+        liste = str(get_prompt_security().sanitize_for_context("\n".join(lignes), source="email"))
+    except Exception as exc:  # noqa: BLE001 - sans cette liste, la réponse reste celle d'avant
+        logger.info("Derniers messages non lus après une recherche vide (%s)", type(exc).__name__)
+        return ""
+    return (f"Aucun email reçu ne contient les mots '{query}'. Les {len(lignes)} derniers reçus, objets et expéditeurs seulement :\n{liste}\n"
+            "Si l'un d'eux est celui que la personne désigne avec d'autres mots (un métier, un surnom, le nom de l'entreprise), relis-le avec "
+            "l'adresse de son expéditeur et continue la demande. Sinon, dis que tu ne trouves pas, sans parler des autres messages.")
+
+
 async def _search_emails(args: dict, session: AsyncSession) -> str:
     """Search emails."""
     cible = _id_compte_demande(args=args)
@@ -2326,7 +2347,7 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
         envoyes = await _envoyes_correspondants(provider, query)
         faites = await _reponses_deja_faites(provider, messages) if messages else {}
         if not messages and not envoyes:
-            return f"Aucun email trouve pour la recherche '{query}'."
+            return await _derniers_recus_faute_de_mieux(provider, query) or f"Aucun email trouve pour la recherche '{query}'."
 
         textes = await _textes_des_mails(provider, messages)
         lines = [f"**{len(messages)} resultat(s) pour '{query}' :**\n"] if messages else [f"Aucun email reçu pour '{query}'.\n"]
