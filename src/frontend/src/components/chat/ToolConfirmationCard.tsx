@@ -684,6 +684,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   const libelleDossier = value(confirmation.arguments, 'libelle');
   // 0.91 (lot dossier2) : chaque carte dit pour quel dossier elle demande l'accord.
   const nomACreer = value(confirmation.arguments, 'nom');
+  const sousDossiers = Array.isArray(confirmation.arguments.sous_dossiers) ? confirmation.arguments.sous_dossiers.map(String) : [];
   const titreDossier = choisirDossier
     ? 'Autoriser ce dossier'
     : ouvrirDossier ? 'Ouvrir ce dossier à THÉRÈSE ?' : 'Confirmer la création du dossier';
@@ -897,6 +898,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       {gesteLocal ? (
         <dl id={idChemin} className="mb-3 text-sm [overflow-wrap:anywhere]">
           {nomACreer && <Detail label="Dossier à créer">{nomACreer}</Detail>}
+          {sousDossiers.length > 0 && <Detail label="Sous-dossiers">{sousDossiers.join(', ')}</Detail>}
           <Detail label={creerDossier ? 'Chemin' : choisirDossier ? 'Lieu' : 'Dossier'}>
             {choisirDossier ? libelleDossier : value(confirmation.arguments, 'chemin')}
           </Detail>

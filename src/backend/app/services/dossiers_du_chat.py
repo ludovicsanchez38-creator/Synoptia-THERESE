@@ -336,6 +336,51 @@ def _ici_en_fin(texte: str) -> str:
     return f"{place['debut']} {nom} {place['ici']}{place['fin']}"
 
 
+# 0.93 (Plateau, passe 4) : « un dossier Chantiers avec deux sous-dossiers Volx et
+# Tilleuls » créait un dossier nommé « Chantiers avec deux sous-dossiers Volx et Tilleuls ».
+# Jumeau côté écran : SOUS_DOSSIERS dans premiersGestes.ts.
+_LIEU_EN_FIN = (r"sur\s+(?:mon|le)\s+bureau|dans\s+(?:(?:mes|les)\s+)?documents|ici|dans\s+ce\s+(?:r[ée]pertoire|dossier)")
+_SOUS_DOSSIERS = re.compile(
+    r"[\s,;.]*(?:[,;.]\s*|\s)(?:(?:et\s+)?(?:avec|contenant|qui\s+contient|dedans|mets[- ]y|à\s+l['’]int[ée]rieur)[\s,:]+){0,2}"
+    r"(?:(?:un|une|deux|trois|quatre|cinq|six|sept|huit|des|les|\d{1,2})\s+)?sous[- ]?dossiers?\b[\s,:]*(?P<noms>.+?)"
+    rf"(?P<fin>[\s,]+(?:{_LIEU_EN_FIN}))?[\s.,;:?!…]*$", re.IGNORECASE)
+_ENTRE_DEUX_NOMS = re.compile(r"\s*(?:[,;]|\bet\b|\bpuis\b)\s*(?:(?:une?\s+)?(?:autre\s+)?sous[- ]?dossiers?\s+)?", re.IGNORECASE)
+_PAR_QUOI = re.compile(r"^(?:par|pour\s+chaque|dans\s+chaque|vides?|dedans)\b", re.IGNORECASE)
+_NOMBRE_DE_SOUS_DOSSIERS = 12
+
+
+def separer_les_sous_dossiers(message: str) -> tuple[str, list[str]]:
+    """La demande sans ses sous-dossiers, et leurs noms. « Un par client » ne donne aucun
+    nom : le dossier se crée, et la réponse demande lesquels."""
+    trouves = _SOUS_DOSSIERS.search(message)
+    if trouves is None:
+        return message, []
+    entre_guillemets = re.findall(r"[«“\"]\s*([^»”\"]+?)\s*[»”\"]", trouves["noms"])
+    noms = entre_guillemets or _ENTRE_DEUX_NOMS.split(trouves["noms"])
+    propres: list[str] = []
+    for nom in noms:
+        lu = nom_propose(nom)
+        if not lu or _PAR_QUOI.match(nom.strip()):
+            continue
+        try:
+            lu = nom_de_dossier(lu)
+        except ValueError:
+            continue
+        if lu.casefold() not in {x.casefold() for x in propres}:
+            propres.append(lu)
+    return message[:trouves.start()] + (trouves["fin"] or ""), propres[:_NOMBRE_DE_SOUS_DOSSIERS]
+
+
+def avec_ses_sous_dossiers(sous_dossiers: list[str]) -> str:
+    dits = [f"« {x} »" for x in sous_dossiers]
+    if not dits:
+        return ""
+    return f" avec le sous-dossier {dits[0]}" if len(dits) == 1 else f" avec les sous-dossiers {', '.join(dits[:-1])} et {dits[-1]}"
+
+
+LESQUELS = " Pour les sous-dossiers, donne-moi leurs noms : « Crée un dossier {nom} avec les sous-dossiers A et B {lieu} »."
+
+
 def demande_de_dossier(
     message: str, lieu_en_attente: str | None,
 ) -> tuple[str, str | None] | None:
@@ -449,15 +494,20 @@ def _lister_fichiers_du_volet(racine: Path, ouvert: Path, *, court: bool = False
     )
 
 
-def _carte_ecriture(racine: Path, nom: str, fil: str, *, lieu: str) -> dict[str, Any]:
+def _avec_sous(arguments: dict[str, Any], sous_dossiers: list[str]) -> dict[str, Any]:
+    return {**arguments, "sous_dossiers": sous_dossiers} if sous_dossiers else arguments
+
+
+def _carte_ecriture(racine: Path, nom: str, fil: str, *, lieu: str, sous_dossiers: list[str] | None = None) -> dict[str, Any]:
     chemin = str(racine / nom)
-    confirmation_id = register_pending(CREER_DOSSIER, {
+    sous = list(sous_dossiers or [])
+    confirmation_id = register_pending(CREER_DOSSIER, _avec_sous({
         "racine": str(racine), "nom": nom, "identite": identite_du_dossier(racine), "lieu": lieu,
-    }, fil)
+    }, sous), fil)
     return {
         "confirmation_id": confirmation_id, "tool_name": CREER_DOSSIER,
         # 0.91 (lot dossier2) : la carte nomme le dossier, pas seulement le chemin.
-        "arguments": {"chemin": chemin, "nom": nom},
+        "arguments": _avec_sous({"chemin": chemin, "nom": nom}, sous),
     }
 
 
@@ -472,7 +522,7 @@ def _racine_verifiee(lieu: str, choix: str | None) -> Path | None:
 
 
 async def preparer(
-    session: AsyncSession, lieu: str, texte_du_nom: str | None, fil: str,
+    session: AsyncSession, lieu: str, texte_du_nom: str | None, fil: str, sous_dossiers: list[str] | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     libelle = LIEUX[lieu][0]
     pref = await _dossier_de_travail(session)
@@ -483,15 +533,16 @@ async def preparer(
     try:
         nom = nom_de_dossier(texte_du_nom)
         if racine:
-            return f"Confirme la création du dossier « {nom} ».", _carte_ecriture(racine, nom, fil, lieu=lieu)
+            return (f"Confirme la création du dossier « {nom} »{avec_ses_sous_dossiers(sous_dossiers or [])}.",
+                    _carte_ecriture(racine, nom, fil, lieu=lieu, sous_dossiers=sous_dossiers))
     except ValueError as exc:
         return f"{exc} {DEMANDE_NOM}", None
     except OSError:
         return "Le dossier a changé. Redemande sa création pour vérifier l’accès.", None
     carte = {
-        "confirmation_id": register_pending(AUTORISER_DOSSIER, {"lieu": lieu, "nom": nom}, fil),
+        "confirmation_id": register_pending(AUTORISER_DOSSIER, _avec_sous({"lieu": lieu, "nom": nom}, sous_dossiers or []), fil),
         "tool_name": AUTORISER_DOSSIER,
-        "arguments": {"libelle": libelle, "nom": nom},
+        "arguments": _avec_sous({"libelle": libelle, "nom": nom}, sous_dossiers or []),
     }
     return f"{libelle} doit être autorisé. Choisis ce dossier dans la fenêtre qui s’ouvrira.", carte
 
@@ -541,6 +592,7 @@ def _dossier_ouvrable(chemin: str) -> Path:
 
 async def preparer_ici(
     session: AsyncSession, texte_du_nom: str | None, fil: str, repertoire_ouvert: str | None,
+    sous_dossiers: list[str] | None = None,
 ) -> tuple[str, dict[str, Any] | None] | None:
     """0.91 (point 17 quinquies) : « ici » ou « dans ce répertoire » désigne le
     dossier du volet Fichiers. Déjà autorisé : carte de création. Hors du
@@ -577,13 +629,14 @@ async def preparer_ici(
         if autorise is not None:
             if nom is None:
                 return f"J’ai vérifié l’accès au dossier ouvert, {autorise}. {DEMANDE_NOM}", None
-            return f"Confirme la création du dossier « {nom} ».", _carte_ecriture(autorise, nom, fil, lieu="ici")
+            return (f"Confirme la création du dossier « {nom} »{avec_ses_sous_dossiers(sous_dossiers or [])}.",
+                    _carte_ecriture(autorise, nom, fil, lieu="ici", sous_dossiers=sous_dossiers))
         identite = identite_du_dossier(ouvert)
     except OSError:
         return "Le dossier a changé. Redemande sa création pour vérifier l’accès.", None
     arguments: dict[str, Any] = {"chemin": str(ouvert)}
     if nom:
-        arguments["nom"] = nom
+        arguments = _avec_sous({**arguments, "nom": nom}, sous_dossiers or [])
     carte = {
         "confirmation_id": register_pending(OUVRIR_DOSSIER, {**arguments, "identite": identite}, fil),
         "tool_name": OUVRIR_DOSSIER,
@@ -616,7 +669,7 @@ async def executer(
                 "Ce dossier n’a pas pu être autorisé. Choisis le dossier demandé et vérifie les autorisations du système."
             )
         try:
-            carte = _carte_ecriture(racine, arguments["nom"], fil, lieu=lieu)
+            carte = _carte_ecriture(racine, arguments["nom"], fil, lieu=lieu, sous_dossiers=arguments.get("sous_dossiers"))
         except OSError:
             return refus("Le dossier a changé. Redemande l’accès.")
         if pref:
@@ -645,10 +698,29 @@ async def executer(
         return refus("La création a été refusée. Vérifie que le dossier est toujours accessible en écriture.")
     except (OSError, RuntimeError, ValueError):
         return refus("La présence du dossier n’a pas pu être vérifiée. Regarde sur le disque avant de réessayer.")
-    return {
-        "status": "executed", "tool_name": outil,
-        "result": f"Dossier « {cible.name} » créé et vérifié sur le disque.", "dossier_cree": str(cible),
-    }
+    return {"status": "executed", "tool_name": outil, "result": await _creation_dite(cible, arguments), "dossier_cree": str(cible)}
+
+
+async def _creation_dite(cible: Path, arguments: dict[str, Any]) -> str:
+    """Les sous-dossiers demandés, puis ce qui est vraiment sur le disque."""
+    voulus = [str(x) for x in arguments.get("sous_dossiers") or []]
+    faits = await run_in_threadpool(_creer_les_sous_dossiers, cible, voulus)
+    dit = f"Dossier « {cible.name} » créé et vérifié sur le disque{',' if faits else ''}{avec_ses_sous_dossiers(faits)}."
+    if manquants := [x for x in voulus if x not in faits]:
+        dit += f" Non créé : {', '.join(manquants)}."
+    return dit
+
+
+def _creer_les_sous_dossiers(cible: Path, noms: list[str]) -> list[str]:
+    """Chacun dans le dossier qui vient d'être créé, avec la même vérification que lui."""
+    faits = []
+    for nom in noms:
+        try:
+            creer_dossier(cible, nom, identite_du_dossier(cible))
+        except (OSError, RuntimeError, ValueError):
+            continue
+        faits.append(nom)
+    return faits
 
 
 async def _ouvrir_le_dossier_du_volet(
@@ -691,7 +763,7 @@ async def _ouvrir_le_dossier_du_volet(
         return refus(f"{ouverture} La présence du dossier n’a pas pu être vérifiée. Regarde sur le disque.")
     return {
         "status": "executed", "tool_name": OUVRIR_DOSSIER,
-        "result": f"{ouverture} Dossier « {cible.name} » créé et vérifié sur le disque.",
+        "result": f"{ouverture} {await _creation_dite(cible, arguments)}",
         "dossier_cree": str(cible),
     }
 

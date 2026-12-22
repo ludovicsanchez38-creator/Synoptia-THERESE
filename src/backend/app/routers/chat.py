@@ -2356,7 +2356,8 @@ async def send_message(
                 return await _reponse_premier_geste(
                     session, user_message, f"Aucun fichier créé. {aide}", request.stream,
                 )
-        demande = dossiers_du_chat.demande_de_dossier(request.message, _dossier_a_nommer(history_messages))
+        demande_seule, sous_dossiers = dossiers_du_chat.separer_les_sous_dossiers(request.message)
+        demande = dossiers_du_chat.demande_de_dossier(demande_seule, _dossier_a_nommer(history_messages))
         # 0.90.2 : « Bureau » ou « Documents » en réponse à « Où veux-tu créer
         # ce dossier ? » reprend la demande, avec le nom déjà donné.
         a_placer = _attente_du_dossier(history_messages, "dossier_a_placer")
@@ -2366,11 +2367,13 @@ async def send_message(
             lieu, nom = demande
             # 0.91 : « ici » n'est local que si le volet montre le dossier autorisé.
             prepare = (
-                await dossiers_du_chat.preparer_ici(session, nom, conversation.id, request.repertoire_ouvert)
-                if lieu == "ici" else await dossiers_du_chat.preparer(session, lieu, nom, conversation.id)
+                await dossiers_du_chat.preparer_ici(session, nom, conversation.id, request.repertoire_ouvert, sous_dossiers)
+                if lieu == "ici" else await dossiers_du_chat.preparer(session, lieu, nom, conversation.id, sous_dossiers)
             )
             if prepare is not None:
                 contenu, carte = prepare
+                if carte is not None and nom and demande_seule != request.message and not sous_dossiers:
+                    contenu += dossiers_du_chat.LESQUELS.format(nom=nom, lieu=dossiers_du_chat._LIEU_DANS_LA_PHRASE[lieu])
                 return await _reponse_premier_geste(
                     session, user_message, contenu, request.stream,
                     carte=carte, lieu_en_attente=lieu if contenu.endswith(dossiers_du_chat.DEMANDE_NOM) else None,

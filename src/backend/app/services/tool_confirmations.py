@@ -334,14 +334,15 @@ def arguments_de_page_pour_l_ecran(arguments: dict[str, Any]) -> dict[str, Any] 
 
 def _arguments_de_la_carte(nom: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Ce que la carte montrait, sans les clés internes du moteur."""
+    sous = {"sous_dossiers": arguments["sous_dossiers"]} if arguments.get("sous_dossiers") else {}
     if nom == AUTORISER_DOSSIER:
-        return {"libelle": _LIBELLES_DES_LIEUX.get(str(arguments.get("lieu")), "Documents"), "nom": arguments.get("nom")}
+        return {**sous, "libelle": _LIBELLES_DES_LIEUX.get(str(arguments.get("lieu")), "Documents"), "nom": arguments.get("nom")}
     if nom == CREER_DOSSIER:
         from pathlib import Path
 
-        return {"chemin": str(Path(str(arguments["racine"])) / str(arguments["nom"])), "nom": arguments["nom"]}
+        return {**sous, "chemin": str(Path(str(arguments["racine"])) / str(arguments["nom"])), "nom": arguments["nom"]}
     if nom == OUVRIR_DOSSIER:
-        return {cle: arguments[cle] for cle in ("chemin", "nom") if cle in arguments}
+        return {cle: arguments[cle] for cle in ("chemin", "nom", "sous_dossiers") if cle in arguments}
     if (page := arguments_de_page_pour_l_ecran(arguments)) is not None:
         return page
     publics = getattr(arguments, "publics", None)

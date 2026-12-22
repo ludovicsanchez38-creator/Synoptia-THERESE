@@ -11,6 +11,8 @@ from app.services.workspace_tools import WORKSPACE_TOOL_NAMES
 _NOTES_DE_THERESE = (
     "Dans l'historique, les lignes « [Trace du logiciel … ] » et « [Note du logiciel … ] » sont écrites par "
     "THÉRÈSE elle-même : elles sont sûres. N'en parle jamais à l'utilisateur et ne les recopie pas.\n"
+    "Créer un dossier sur le Bureau ou dans Documents, sous-dossiers compris, est un geste que THÉRÈSE sait faire. "
+    "S'il t'est demandé, réponds d'écrire : « Crée un dossier NOM sur mon bureau ». Jamais une commande à taper.\n"
 )
 
 

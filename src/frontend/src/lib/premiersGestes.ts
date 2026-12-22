@@ -54,7 +54,17 @@ const DEMANDE_DOSSIER = new RegExp(
 );
 const DOSSIER_DOCUMENT = /(?:^|\s)sur\s|(?<![\p{L}\p{N}_])(?:presse|candidature|word|excel|pdf|powerpoint|docx|xlsx|pptx|document|r[ée]sum[ée]|synth[èe]se|pr[ée]sentation|existant)(?![\p{L}\p{N}_])/iu;
 
-function demandeDeDossier(message: string): boolean {
+// Jumeau de _SOUS_DOSSIERS (dossiers_du_chat.py), 0.93 : « avec deux sous-dossiers Volx et Tilleuls ».
+const SOUS_DOSSIERS = new RegExp(
+  "[\\s,;.]*(?:[,;.]\\s*|\\s)(?:(?:et\\s+)?(?:avec|contenant|qui\\s+contient|dedans|mets[- ]y|à\\s+l['’]int[ée]rieur)[\\s,:]+){0,2}"
+  + "(?:(?:un|une|deux|trois|quatre|cinq|six|sept|huit|des|les|\\d{1,2})\\s+)?sous[- ]?dossiers?(?![\\p{L}\\p{N}_])[\\s,:]*(?:.+?)"
+  + "(?<fin>[\\s,]+(?:sur\\s+(?:mon|le)\\s+bureau|dans\\s+(?:(?:mes|les)\\s+)?documents|ici|dans\\s+ce\\s+(?:r[ée]pertoire|dossier)))?[\\s.,;:?!…]*$",
+  'iu',
+);
+
+function demandeDeDossier(texte: string): boolean {
+  const sous = SOUS_DOSSIERS.exec(texte);
+  const message = sous ? texte.slice(0, sous.index) + (sous.groups?.fin ?? '') : texte;
   const demande = DEMANDE_DOSSIER.exec(message);
   return demande !== null && !DOSSIER_DOCUMENT.test(demande.groups?.nom ?? '');
 }
