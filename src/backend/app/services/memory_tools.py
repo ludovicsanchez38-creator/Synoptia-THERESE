@@ -1098,6 +1098,17 @@ async def fiche_selon_le_contrat(
     }
 
 
+async def _regarder_les_mails(session: AsyncSession) -> str:
+    """0.93 : « tu as le numéro de Lucas Petit ? » répondait non, alors qu'il signait son mail avec."""
+    from app.models.entities import EmailAccount
+
+    if await session.scalar(select(EmailAccount.id).limit(1)) is None:
+        return ""
+    return (
+        "Regarde d'abord dans les mails avec search_emails (le nom de la personne, max_results 3) : une signature porte souvent "
+        "le téléphone et l'adresse. Si tu la trouves là, dis d'où elle vient. ")
+
+
 async def _realisations_ou_rien(
     contact: Contact, session: AsyncSession, scope: str | None, scope_id: str | None, conversation_id: str | None,
 ) -> dict[str, Any]:
@@ -1190,8 +1201,8 @@ async def execute_read_contact(
                 "found": False,
                 "suggestions": [],
                 "message": (
-                    f"Aucun contact trouvé pour « {query} ». "
-                    "Dis-le simplement à l'utilisateur, sans inventer de fiche."
+                    f"Aucun contact trouvé pour « {query} ». " + await _regarder_les_mails(session)
+                    + "Dis-le simplement à l'utilisateur, sans inventer de fiche."
                 ),
             },
             ensure_ascii=False,
@@ -1204,6 +1215,8 @@ async def execute_read_contact(
         for c in matches[:5]
     ]
     consigne = CONSIGNE_DE_LECTURE + CONSIGNE_DU_SUIVI
+    if any(not (c.phone and c.email) for c in matches[:5]) and (mails := await _regarder_les_mails(session)):
+        consigne += " Coordonnée demandée absente de la fiche : " + mails.strip()
     if len(contacts_out) > 1:
         consigne += (
             " Présente chaque fiche séparément. Si la demande vise une seule personne, "
