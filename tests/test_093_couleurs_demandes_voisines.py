@@ -22,7 +22,9 @@ from docx.shared import RGBColor
 from openpyxl.styles import PatternFill
 from openpyxl.styles.colors import Color
 from pptx import Presentation
+from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor as CouleurPptx
+from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches
 
 VERT, BLEU, MARINE, DORE = "2E7D4F", "1F5FBF", "14284B", "C9A24A"
@@ -108,6 +110,13 @@ def _presentation(tmp_path: Path) -> Path:
         bloc.fill.fore_color.rgb = CouleurPptx.from_string(couleur)
         r = bloc.text_frame.paragraphs[0].add_run()
         r.text, r.font.color.rgb = "Café", CouleurPptx.from_string(BRUN)
+    donnees = CategoryChartData()
+    donnees.categories = ["2025", "2026"]
+    donnees.add_series("Tasses", (135, 162))
+    serie = d.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(5), Inches(3), Inches(4), Inches(3), donnees).chart.plots[0].series[0]
+    serie.format.fill.solid()
+    serie.format.fill.fore_color.rgb = CouleurPptx.from_string(BRUN)
+    d.shapes.add_connector(1, Inches(1), Inches(4), Inches(3), Inches(4))  # Un trait nu, au bleu du thème.
     p.save(str(tmp_path / "offre.pptx"))
     return tmp_path / "offre.pptx"
 

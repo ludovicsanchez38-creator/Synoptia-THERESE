@@ -308,8 +308,10 @@ def _emploi(fmt: str, parties: dict[str, str], themes: dict[str, list[str]], ind
             directes.update(indexees[int(m[2])] for m in _INDEXEE_RE.finditer(vu) if int(m[2]) in indexees)
         rangs = [int(m) - 4 for m in _RANG_EXCEL_RE.findall(vu)] if fmt == "xlsx" else []
         rangs += [_NOM_DU_THEME[m] for m in re.findall(r'(?:\bw:theme(?:Color|Fill)|<(?:\w+:)?schemeClr\b[^>]*?\bval)="(accent[1-6])"', vu)]
-        if re.search(r"/charts/chart\d*\.xml$|/tables/table", nom):
-            rangs.append(0)  # Séries et tableaux sans couleur écrite prennent le premier accent.
+        # Séries et tableaux sans couleur écrite prennent le premier accent ; une série déjà colorée ne le montre pas.
+        serie_nue = any("srgbClr" not in s for s in re.findall(r"<c:ser>.*?</c:ser>", vu, re.DOTALL))
+        if "/tables/table" in nom or (serie_nue and re.search(r"/charts/chart\d*\.xml$", nom)):
+            rangs.append(0)
         du_theme.update(accents[r] for r in rangs if r < len(accents))
     return (Counter({c: n for c, n in directes.items() if _vive(c)}), Counter({c: n for c, n in du_theme.items() if _vive(c)}))
 
@@ -375,7 +377,7 @@ def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], ancie
     if not emploi:
         return None
     dominante = _dominante(emploi)
-    donner = _remplacante(cibles, dominante, _accent(emploi, dominante))
+    donner = _remplacante(cibles, dominante, _accent(directes or emploi, dominante))
     famille = _tsl(dominante)[0]
 
     def de_la_dominante(couleur: str) -> bool:
