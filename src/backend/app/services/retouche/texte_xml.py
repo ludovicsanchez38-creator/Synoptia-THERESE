@@ -10,6 +10,19 @@ from app.services.retouche.commun import PUCE_RE, NonRetouchable, mots_changes, 
 XML_ESPACE = "{http://www.w3.org/XML/1998/namespace}space"
 
 
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_REPLI = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
+
+
+def zones_de_texte(paragraphe: Any) -> list[Any]:
+    """Les zones de texte ancrées dans un paragraphe Word. Word les écrit deux fois, la
+    seconde pour ses anciennes versions : elle ne se lit pas."""
+    if paragraphe.find(f".//{_W}txbxContent") is None:
+        return []
+    return [zone for zone in paragraphe.iter(f"{_W}txbxContent")
+            if next((a for a in zone.iterancestors() if a is paragraphe or a.tag in (_REPLI, f"{_W}txbxContent")), None) is paragraphe]
+
+
 def poser_le_texte(noeuds: Sequence[tuple[Any, str]], nouveau: str) -> bool:
     """`noeuds` : les morceaux du paragraphe, dans l'ordre. Un nœud de texte
     (`w:t`, `a:t`) se réécrit ; une tabulation ou un retour (nœud None) reste.

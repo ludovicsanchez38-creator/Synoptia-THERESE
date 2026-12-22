@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import copy
 import re
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -24,9 +26,12 @@ from app.services.retouche.commun import (
     sans_marques,
     une_case,
 )
-from app.services.retouche.texte_xml import XML_ESPACE, poser_le_texte
+from app.services.retouche.texte_xml import XML_ESPACE, poser_le_texte, zones_de_texte
 from app.services.style_document import colorer_les_passages
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE
+from docx.opc.oxml import serialize_part_xml
+from docx.oxml import parse_xml
 from docx.oxml.ns import qn
 from docx.shared import RGBColor
 from docx.text.paragraph import Paragraph
@@ -38,6 +43,12 @@ _A_NE_PAS_COPIER = (
     "w:bookmarkStart", "w:bookmarkEnd", "w:drawing", "w:pict", "w:object", "w:commentRangeStart", "w:commentRangeEnd",
     "w:commentReference", "w:footnoteReference", "w:endnoteReference", "w:lastRenderedPageBreak", "w:ins", "w:del", "w:br",
 )
+_COMPATIBLE = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+_ENVELOPPES = tuple(qn(x) for x in (
+    "w:hyperlink", "w:ins", "w:moveTo", "w:fldSimple", "w:smartTag", "w:customXml", "w:sdtContent", "w:sdt"))
+#: « [Note de bas de page] Relevé fait en décembre » : ainsi le modèle a lu la note.
+_NOTE_RE = re.compile(r"^\s*(?:\[Notes? de (?:bas de page|fin)\]|\[\^\d+\]\s*:)\s*", re.IGNORECASE)
+_APPEL_RE = re.compile(r"(?<=\S)\[\^?\d{1,3}\]")
 
 
 def _noeuds(paragraphe: Any) -> list[tuple[Any, str]]:
@@ -56,7 +67,7 @@ def _noeuds(paragraphe: Any) -> list[tuple[Any, str]]:
                         morceaux.append((None, "\n"))
                     elif piece.tag == qn("w:noBreakHyphen"):
                         morceaux.append((None, "-"))
-            elif enfant.tag in (qn("w:hyperlink"), qn("w:ins"), qn("w:smartTag"), qn("w:sdtContent"), qn("w:sdt")):
+            elif enfant.tag in _ENVELOPPES:
                 lire(enfant)
 
     lire(paragraphe)
@@ -187,21 +198,127 @@ def _tableaux_d_une_ligne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
 
 
 def _contenu_de_cellule(cellule: Any) -> str:
-    return "\n".join(t for p in cellule.iter(qn("w:p")) if (t := _texte(p)).strip())
+    return "\n".join(u.lecture() for u in _unites(cellule) if u.lecture().strip())
 
 
 def _unites(element: Any) -> Iterator[_Unite]:
+    """Ce que le modèle a lu, dans le même ordre : `file_parser._extract_docx` suit les mêmes règles."""
     for enfant in element.iterchildren():
         if enfant.tag == qn("w:p"):
+            for zone in zones_de_texte(enfant):
+                yield from _unites(zone)
             lignes = _texte(enfant).split("\n")
             for rang, ligne in enumerate(lignes):
                 if ligne.strip():
                     yield _Unite(enfant, "paragraphe", ligne, rang, len(lignes))
         elif enfant.tag == qn("w:tbl"):
-            rangs = [_lire_un_rang(tr) for tr in enfant.iterchildren(qn("w:tr"))]
-            yield _Unite(enfant, "tableau", grille=[r.textes for r in rangs], rangs=rangs)
+            rangs: list[_Rang] = []
+            for tr in enfant.iterchildren(qn("w:tr")):
+                if next(tr.iter(qn("w:tbl")), None) is None:
+                    rangs.append(_lire_un_rang(tr))
+                    continue
+                if rangs:
+                    yield _Unite(enfant, "tableau", grille=[r.textes for r in rangs], rangs=rangs)
+                    rangs = []
+                for tc in tr.iterchildren(qn("w:tc")):  # Une ligne de mise en page : des tableaux côte à côte.
+                    yield from _unites(tc)
+            if rangs:
+                yield _Unite(enfant, "tableau", grille=[r.textes for r in rangs], rangs=rangs)
         elif enfant.tag in (qn("w:sdt"), qn("w:sdtContent")):
             yield from _unites(enfant)
+
+
+# --- Rendre au texte du modèle la forme du fichier ---------------------------------
+
+
+def _rang_ecrit(ligne: Sequence[str]) -> str:
+    return "\t".join(ligne).rstrip("\t")
+
+
+def _lignes_a_tabulations(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
+    """Un sommaire, « Réf. : ⇥ F-097 ⇥ Échéance : ⇥ 30/11 » : des paragraphes à tabulations, que le
+    modèle recopie en tableau. Ils redeviennent des lignes de texte."""
+    alignees = [cle(a.texte) for a in anciens if a.genre == "paragraphe" and "\t" in a.texte.strip()]
+    if not alignees:
+        return nouveaux
+    tableaux = [_ligne_lue(x) for a in anciens if a.genre == "tableau" for x in a.grille]
+    rendus: list[Bloc] = []
+    for bloc in nouveaux:
+        if bloc.genre != "tableau":
+            rendus.append(bloc)
+            continue
+        lues = [_rang_ecrit(x) for x in bloc.lignes if any(y.strip() for y in x)]
+        fidele = [max(ressemblance(a, cle(x)) for a in alignees) for x in lues]
+        en_tableau = [max((ressemblance(t, _ligne_lue(x)) for t in tableaux), default=0.0) for x in bloc.lignes if any(y.strip() for y in x)]
+        if 2 * sum(f >= 0.7 and f >= t for f, t in zip(fidele, en_tableau, strict=True)) >= len(lues) > 0:
+            rendus += [Bloc("texte", x) for x in lues]
+        else:
+            rendus.append(bloc)
+    return rendus
+
+
+def _separer_les_tableaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
+    """Deux tableaux qui se suivent dans le fichier se lisent d'un trait, et se recopient en un seul."""
+    connus = [[_ligne_lue(x) for x in a.grille] for a in anciens if a.genre == "tableau"]
+    rendus: list[Bloc] = []
+    for bloc in nouveaux:
+        if bloc.genre != "tableau" or len(connus) < 2:
+            rendus.append(bloc)
+            continue
+        actuel, debut = -1, 0
+        for r, ligne in enumerate(bloc.lignes):
+            lue = _ligne_lue(ligne)
+            note, voisin = max(((max((ressemblance(x, lue) for x in connu), default=0.0), -k) for k, connu in enumerate(connus)), default=(0.0, 0))
+            if note < 0.75 or -voisin == actuel or (actuel >= 0 and max(ressemblance(x, lue) for x in connus[actuel]) >= note):
+                continue
+            if -voisin > actuel >= 0:
+                rendus.append(_sans_colonnes_vides(bloc.lignes[debut:r]))
+                debut = r
+            actuel = max(actuel, -voisin)
+        rendus.append(_sans_colonnes_vides(bloc.lignes[debut:]) if debut else bloc)
+    return rendus
+
+
+def _sans_colonnes_vides(lignes: list[list[str]]) -> Bloc:
+    """La fin des lignes les plus courtes, complétée pour suivre celles de l'autre tableau."""
+    largeur = max((1 + r for x in lignes for r, texte in enumerate(x) if texte.strip()), default=1)
+    return Bloc("tableau", lignes=[x[:largeur] for x in lignes])
+
+
+def _en_ligne(bloc: Bloc, largeur: int, *, connues: list[str], seules: list[str], paragraphes: list[str]) -> list[list[str]]:
+    """Les lignes de tableau que porte ce bloc ; aucune s'il n'est pas de ce tableau."""
+    if bloc.genre == "tableau":
+        proches = sum(max(ressemblance(c, _ligne_lue(x)) for c in connues) >= 0.75 for x in bloc.lignes)
+        return bloc.lignes if 2 * proches >= len(bloc.lignes) else []
+    texte = cle(bloc.texte)
+    note = max(ressemblance(c, texte) for c in seules)
+    if note < 0.75 or max((ressemblance(p, texte) for p in paragraphes), default=0.0) >= note:
+        return []
+    return [[sans_marques(bloc.texte), *[""] * (largeur - 1)]]
+
+
+def _recoller_les_tableaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
+    """« Prix valables jusqu'en juin », seule sur la largeur du tableau : le modèle l'écrit au-dessus
+    ou au-dessous, comme un texte. Elle redevient une ligne de ce tableau."""
+    rendus = list(nouveaux)
+    paragraphes = [cle(a.texte) for a in anciens if a.genre == "paragraphe"]
+    for ancien in anciens:
+        seules = [_ligne_lue(x) for x in ancien.grille if len({y for y in x if y.strip()}) == 1]
+        if ancien.genre != "tableau" or not seules:
+            continue
+        en_ligne = partial(_en_ligne, connues=[_ligne_lue(x) for x in ancien.grille], seules=seules, paragraphes=paragraphes)
+        rang = next((r for r, b in enumerate(rendus) if b.genre == "tableau" and en_ligne(b, 1)), None)
+        if rang is None:
+            continue
+        largeur = max(len(x) for x in rendus[rang].lignes)
+        debut, fin, lignes = rang, rang + 1, list(rendus[rang].lignes)
+        while debut and (dessus := en_ligne(rendus[debut - 1], largeur)):
+            debut, lignes = debut - 1, [*dessus, *lignes]
+        while fin < len(rendus) and (dessous := en_ligne(rendus[fin], largeur)):
+            fin, lignes = fin + 1, [*lignes, *dessous]
+        if fin - debut > 1:
+            rendus[debut:fin] = [Bloc("tableau", lignes=lignes)]
+    return rendus
 
 
 def _score(ancien: _Unite, nouveau: Bloc) -> float:
@@ -241,12 +358,32 @@ class _Copie:
         self.permis = permis
         self.bilan = Bilan()
         self.bandeaux: list[Any] = []
+        #: En-têtes, pieds et notes déjà retrouvés : le modèle les répète parfois.
+        self.hors_du_corps: set[str] = set()
+        self.notes = [(partie, parse_xml(partie.blob)) for relation in self.document.part.rels.values()
+                      if relation.reltype in (RELATIONSHIP_TYPE.FOOTNOTES, RELATIONSHIP_TYPE.ENDNOTES) and not relation.is_external
+                      for partie in [relation.target_part]]
+        #: Les zones de texte sont écrites deux fois ; la seconde suivra la première.
+        self.doubles = [(a, b) for x in self.document.element.iter(f"{_COMPATIBLE}AlternateContent")
+                        for a, b in [(list(x[0].iter(qn("w:txbxContent"))), list(x[-1].iter(qn("w:txbxContent"))))]
+                        if len(x) > 1 and len(a) == len(b) and [_lu(z) for z in a] == [_lu(z) for z in b]]
+
+    def enregistrer(self, sortie: Path) -> None:
+        for originaux, doubles in self.doubles:
+            for original, double in zip(originaux, doubles, strict=True):
+                if _lu(original) != _lu(double):
+                    double[:] = [copy.deepcopy(x) for x in original]
+        for partie, racine in self.notes:
+            partie._blob = serialize_part_xml(racine)
+        self.document.save(str(sortie))
 
     def reporter(self, contenu: str, titre: str | None) -> Bilan:
         anciens = list(_unites(self.corps))
         if not anciens:
             raise NonRetouchable("document sans texte")
         nouveaux = [b for b in blocs(contenu) if b.genre != "regle" and b.lecture().strip()]
+        nouveaux = _separer_les_tableaux(_lignes_a_tabulations(nouveaux, anciens), anciens)
+        nouveaux = _recoller_les_tableaux(nouveaux, anciens)
         nouveaux = self._hors_du_corps(nouveaux, anciens)
         if self.permis.traduction:
             nouveaux = self._bandeaux_traduits(nouveaux, anciens)
@@ -274,28 +411,76 @@ class _Copie:
     # -- rapprocher
 
     def _hors_du_corps(self, nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
-        """L'en-tête et le pied de page, que le modèle recopie dans le texte."""
-        bandeaux = [p for section in self.document.sections
-                    for zone in (section.header, section.footer, section.first_page_header, section.first_page_footer)
-                    if not zone.is_linked_to_previous for p in zone._element.iter(qn("w:p")) if _texte(p).strip()]
-        du_corps = {cle(a.lecture()) for a in anciens}
-        gardes, restants = [], list(bandeaux)
-        self.bandeaux = restants
+        """L'en-tête, le pied de page et les notes, que le modèle recopie dans le texte : ce qui
+        y change se reporte chez eux, le reste n'a pas à entrer dans le corps."""
+        restants: list[tuple[str, Any]] = []
+        for section in self.document.sections:
+            for zone in (section.header, section.footer, section.first_page_header, section.first_page_footer,
+                         section.even_page_header, section.even_page_footer):
+                if zone.is_linked_to_previous:
+                    continue
+                for unite in _unites(zone._element):
+                    restants += [("bandeau", x) for x in (unite.rangs if unite.genre == "tableau" else [unite.element]) if not any(x is y for _, y in restants)]
+        self.bandeaux = [x for _, x in restants if not isinstance(x, _Rang)]
+        restants += [("note", p) for _, racine in self.notes for note in racine if note.get(qn("w:type")) in (None, "normal")
+                     for p in note.iter(qn("w:p")) if _texte(p).strip()]
+        du_corps = Counter(cle(a.lecture()) for a in anciens)
+        lignes_du_corps = [_ligne_lue(x) for a in anciens for x in a.grille]
+        gardes: list[Bloc] = []
+
+        def place(texte: str, sorte: str, minimum: float) -> int | None:
+            notes = [(ressemblance(_lu_hors_corps(x), texte), -r) for r, (s, x) in enumerate(restants) if s == sorte]
+            note, rang = max(notes, default=(0.0, 0))
+            corps = max([*(ressemblance(cle(a.texte), texte) for a in anciens if a.genre == "paragraphe"),
+                         *(ressemblance(x, texte) for x in lignes_du_corps)], default=0.0)
+            return -rang if note >= minimum and (sorte == "note" or corps < note) else None
+
+        def reporter(rang: int, cases: list[str]) -> None:
+            sorte, cible = restants.pop(rang)
+            self.hors_du_corps.add(_lu_hors_corps(cible))
+            if isinstance(cible, _Rang):
+                pleines = [r for r, x in enumerate(cible.textes) if x.strip()]
+                if len(pleines) == len(cases):
+                    self._cases(cible, dict(zip(pleines, cases, strict=True)))
+                return
+            avant = _texte(cible)
+            if cle(avant) != cle(" ".join(cases)) and poser_le_texte(_noeuds(cible), ("" if avant == avant.lstrip() else " ") + "\t".join(cases)):
+                self.bilan.modifies.append((avant.strip(), _texte(cible).strip()))
+
         for bloc in nouveaux:
             texte = cle(bloc.texte)
             if texte.casefold().startswith(_PROVENANCE) or (texte.startswith("[") and texte.endswith("]") and (
                     "en-tête" in texte.casefold() or "pied de page" in texte.casefold())):
                 continue
-            if bloc.genre != "tableau" and texte not in du_corps:
-                notes = [(ressemblance(cle(_texte(p)), texte), r) for r, p in enumerate(restants)]
-                meilleure = max(notes, default=(0.0, 0))
-                if meilleure[0] >= 0.75 and max(
-                        (ressemblance(cle(a.texte), texte) for a in anciens if a.genre == "paragraphe"), default=0) < meilleure[0]:
-                    paragraphe = restants.pop(meilleure[1])
-                    avant = _texte(paragraphe)
-                    if cle(avant) != texte and poser_le_texte(_noeuds(paragraphe), bloc.texte):
-                        self.bilan.modifies.append((avant, _texte(paragraphe)))
+            if self.notes and bloc.genre != "tableau":
+                bloc.texte = _APPEL_RE.sub("", bloc.texte)
+                note = _NOTE_RE.sub("", bloc.texte)
+                texte = cle(note)
+                if (rang := place(texte, "note", 0.3 if note != bloc.texte else 0.75)) is not None and not du_corps[texte]:
+                    reporter(rang, [note])
                     continue
+                if note != bloc.texte:
+                    raise NonRetouchable("note de bas de page à créer", 1.0)
+            if bloc.genre == "tableau":
+                restantes = []
+                for ligne in bloc.lignes:
+                    lue = _ligne_lue(ligne)
+                    if lue and (rang := place(cle(lue.replace("|", " ")), "bandeau", 0.75)) is not None:
+                        reporter(rang, [x for x in ligne if x.strip()])
+                    else:
+                        restantes.append(ligne)
+                if len(restantes) < len(bloc.lignes):
+                    bloc = Bloc("tableau", lignes=restantes)
+                if any(x.strip() for y in bloc.lignes for x in y):
+                    gardes.append(bloc)
+                continue
+            if du_corps[texte]:
+                du_corps[texte] -= 1
+            elif (rang := place(texte, "bandeau", 0.75)) is not None:
+                reporter(rang, [x for x in re.split(r"\t|\s\|\s", bloc.texte) if x.strip()])
+                continue
+            elif any(texte == _lu_hors_corps(x) for _, x in restants) or texte in self.hors_du_corps:
+                continue
             gardes.append(bloc)
         return gardes
 
@@ -326,11 +511,19 @@ class _Copie:
         bornes = [(-1, -1), *couples, (len(anciens), len(nouveaux))]
         for (i0, j0), (i1, j1) in zip(bornes, bornes[1:], strict=False):
             restes = [i for i in range(i0 + 1, i1)], [j for j in range(j0 + 1, j1)]
-            if restes[0] and restes[1] and (i0, i1) != (-1, len(anciens)):
+            if len(restes[0]) == len(restes[1]) <= 3 and (i0, i1) != (-1, len(anciens)) and all(
+                    self._meme_genre(anciens[i], nouveaux[j]) for i, j in zip(*restes, strict=True)):
+                couples += zip(*restes, strict=True)  # « Délais » devenu « Calendrier », à la même place.
+            elif restes[0] and restes[1] and (i0, i1) != (-1, len(anciens)):
                 genres = apparier([anciens[i] for i in restes[0]], [nouveaux[j] for j in restes[1]], self._reecriture,
                                   0.1 if self.permis.reecriture else 0.8)
                 couples += [(restes[0][a], restes[1][b]) for a, b in genres]
         return sorted(couples)
+
+    @staticmethod
+    def _meme_genre(ancien: _Unite, nouveau: Bloc) -> bool:
+        return ancien.genre != "tableau" != nouveau.genre and (nouveau.genre != "titre" or _est_titre(ancien.element) or len(ancien.texte) < 60) and (
+            len(nouveau.texte) <= 4 * len(ancien.texte) + 40)
 
     @staticmethod
     def _reecriture(ancien: _Unite, nouveau: Bloc) -> float:
@@ -582,6 +775,15 @@ class _Copie:
                 self.bilan.gardes.append(ancien.lecture())
 
 
+def _lu(element: Any) -> str:
+    return "\n".join(u.lecture() for u in _unites(element))
+
+
+def _lu_hors_corps(cible: Any) -> str:
+    lu: str = cle(_ligne_lue(cible.textes).replace("|", " ") if isinstance(cible, _Rang) else _texte(cible))
+    return lu
+
+
 def _precede(a: Any, b: Any) -> bool:
     parent = a.getparent()
     return bool(parent is b.getparent() and parent.index(a) < parent.index(b))
@@ -590,8 +792,8 @@ def _precede(a: Any, b: Any) -> bool:
 def _copie_nue(element: Any) -> Any:
     """Copie sans signets, images, sauts ni renvois."""
     copie = copy.deepcopy(element)
-    for balise in _A_NE_PAS_COPIER:
-        for noeud in list(copie.iter(qn(balise))):
+    for balise in (f"{_COMPATIBLE}AlternateContent", *map(qn, _A_NE_PAS_COPIER)):
+        for noeud in list(copie.iter(balise)):
             noeud.getparent().remove(noeud)
     for noeud in copie.iter():
         for attribut in [a for a in noeud.attrib if a.endswith("}paraId") or a.endswith("}textId")]:
@@ -630,10 +832,14 @@ def _ecrire_paragraphe(paragraphe: Any, texte: str, *, garder_le_gras: bool) -> 
                     police.addnext(marque)
                 else:
                     proprietes.insert(1 if proprietes.find(qn("w:rStyle")) is not None else 0, marque)
-        noeud = run.makeelement(qn("w:t"), {})
-        noeud.text = passage
-        noeud.set(XML_ESPACE, "preserve")
-        run.append(noeud)
+        for signe in re.split(r"([\t\n])", passage):
+            if signe in ("\t", "\n"):
+                run.append(run.makeelement(qn("w:tab" if signe == "\t" else "w:br"), {}))
+            elif signe:
+                noeud = run.makeelement(qn("w:t"), {})
+                noeud.text = signe
+                noeud.set(XML_ESPACE, "preserve")
+                run.append(noeud)
         paragraphe.append(run)
 
 
@@ -664,5 +870,5 @@ def _ecrire_case(case: Any, texte: str) -> None:
 def retoucher_word(chemin: Path, contenu: str, sortie: Path, *, titre: str | None = None, permis: Permis | None = None) -> Bilan:
     copie = _Copie(chemin, permis or Permis())
     bilan = copie.reporter(contenu, titre)
-    copie.document.save(str(sortie))
+    copie.enregistrer(sortie)
     return bilan

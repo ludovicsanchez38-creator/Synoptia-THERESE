@@ -1,0 +1,160 @@
+"""0.93, chasse « retouche » : le Word d'une entreprise, avec ce que Word y met vraiment.
+
+Sommaire et lettre à tabulations, notes de bas de page, tableaux imbriqués d'un devis,
+en-tête en tableau, adresse dans une zone de texte : relire le fichier sans rien changer
+le salissait déjà, et un mot demandé s'y perdait. Données inventées.
+"""
+import re
+from pathlib import Path
+
+import pytest
+from app.services.file_parser import extract_text
+from app.services.retouche.commun import blocs, permis
+from app.services.retouche.word import retoucher_word
+from docx import Document
+from docx.opc.constants import CONTENT_TYPE, RELATIONSHIP_TYPE
+from docx.opc.packuri import PackURI
+from docx.opc.part import Part
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
+from docx.shared import Cm
+
+NOTE = "Relevé fait le 8 décembre, bâtiment occupé."
+_ZONE = (
+    f'<w:p {nsdecls("w", "wp", "a")} xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+    'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:v="urn:schemas-microsoft-com:vml">'
+    '<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:inline><wp:extent cx="900000" cy="900000"/>'
+    '<wp:docPr id="7" name="Zone"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+    '<wps:wsp><wps:txbx><w:txbxContent>{x}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing>'
+    '</mc:Choice><mc:Fallback><w:pict><v:shape><v:textbox><w:txbxContent>{x}</w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback>'
+    '</mc:AlternateContent></w:r></w:p>')
+
+
+def _tableau(cote, lignes):
+    t = cote.add_table(rows=len(lignes), cols=len(lignes[0]))
+    for rang, ligne in zip(t.rows, lignes, strict=True):
+        for case, texte in zip(rang.cells, ligne, strict=True):
+            case.text = texte
+    return t
+
+
+@pytest.fixture
+def document(tmp_path: Path) -> Path:
+    d = Document()
+    entete = d.sections[0].header.add_table(1, 2, Cm(16))
+    entete.cell(0, 0).text, entete.cell(0, 1).text = "Menuiserie Fictive", "Dossier 14, version 2"
+    adresse = "".join(f"<w:p><w:r><w:t>{x}</w:t></w:r></w:p>" for x in ("Mairie inventée", "2 place du Marché"))
+    d.element.body.insert(0, parse_xml(_ZONE.format(x=adresse)))
+    d.add_heading("Rapport et devis", 0)
+    d.add_paragraph("Sommaire")
+    for ligne in ("Constat\t1", "Devis\t2", "Suites\t3"):
+        d.add_paragraph(ligne)
+    d.add_heading("Constat", 1)
+    p = d.add_paragraph("Douze portes ferment mal")
+    renvoi = OxmlElement("w:footnoteReference")
+    renvoi.set(qn("w:id"), "2")
+    p.add_run()._r.append(renvoi)
+    p.add_run(". Les ferme-portes datent de 2004.")
+    d.add_heading("Devis", 1)
+    page = d.add_table(1, 2)
+    page.cell(0, 0).text = "Acompte de 30 % à la commande.\nSolde à la fin."
+    _tableau(page.cell(0, 1), [("Total HT", "5 400 €"), ("Total TTC", "5 940 €")])
+    _tableau(d, [("Réf.", "Désignation", "Prix"), ("V1", "Volet battant\npeinture comprise", "2 060 €"), ("P1", "Porte en chêne", "3 340 €")])
+    d.add_heading("Suites", 1)
+    d.add_paragraph("Réf. :\tF-097\tÉchéance :\t30/11/2026")
+    d.add_paragraph("Une visite de contrôle est prévue en octobre.")
+    notes = (f'<w:footnotes {nsdecls("w")}><w:footnote w:type="separator" w:id="0"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>'
+             f'<w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> {NOTE}</w:t></w:r></w:p></w:footnote></w:footnotes>')
+    d.part.relate_to(Part(PackURI("/word/footnotes.xml"), CONTENT_TYPE.WML_FOOTNOTES, notes.encode(), d.part.package), RELATIONSHIP_TYPE.FOOTNOTES)
+    chemin = tmp_path / "rapport.docx"
+    d.save(chemin)
+    return chemin
+
+
+def _markdown(texte: str) -> str:
+    """Le même texte, comme un modèle le récrit : les lignes à tabulations deviennent des tableaux."""
+    sortie, bloc = [], []
+    for ligne in [*texte.split("\n"), "\u200b"]:
+        if "\t" in ligne:
+            bloc.append(ligne.split("\t"))
+            continue
+        if not ligne.strip() and bloc:
+            continue
+        if bloc:
+            # Un tableau par nombre de colonnes, comme le modèle les distingue.
+            for largeur in dict.fromkeys(len(x) for x in bloc):
+                rangs = [x for x in bloc if len(x) == largeur]
+                sortie += ["", "| " + " | ".join(rangs[0]) + " |", "|" + " --- |" * largeur, *("| " + " | ".join(x) + " |" for x in rangs[1:]), ""]
+            bloc = []
+        sortie.append(ligne)
+    return "\n".join(sortie[:-1])
+
+
+def _tout(chemin: Path) -> list[str]:
+    """Tous les paragraphes du fichier, notes et en-têtes compris."""
+    import zipfile
+
+    with zipfile.ZipFile(chemin) as archive:
+        pieces = [archive.read(n).decode() for n in sorted(archive.namelist()) if re.match(r"word/(document|header\d*|footnotes)\.xml", n)]
+    return ["".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", p)) for x in pieces for p in re.split(r"</w:p>", x)]
+
+
+def test_le_modele_lit_l_adresse_et_les_tableaux_cote_a_cote(document):
+    lu = (extract_text(document) or "").split("\n\n")
+    assert lu[:2] == ["Mairie inventée", "2 place du Marché"]  # une seule fois : la copie de repli ne se lit pas
+    i = lu.index("Total HT\t5 400 €")
+    assert lu[i - 1:i + 2] == ["Acompte de 30 % à la commande.\nSolde à la fin.", "Total HT\t5 400 €", "Total TTC\t5 940 €"]
+
+
+@pytest.mark.parametrize("ecrire", [str, _markdown])
+def test_relu_tel_quel_le_fichier_ne_bouge_pas(document, tmp_path, ecrire):
+    bilan = retoucher_word(document, ecrire(extract_text(document) or ""), tmp_path / "s.docx")
+    assert not bilan.change() and not bilan.gardes, bilan
+    assert _tout(tmp_path / "s.docx") == _tout(document)
+
+
+@pytest.mark.parametrize("ecrire", [str, _markdown])
+@pytest.mark.parametrize(("avant", "apres"), [
+    ("Échéance :\t30/11/2026", "Échéance :\t15/12/2026"),  # une ligne à tabulations
+    (NOTE, "Relevé fait le 9 décembre, bâtiment occupé."),  # une note de bas de page
+    ("Total TTC\t5 940 €", "Total TTC\t6 000 €"),  # un tableau dans une case
+    ("version 2", "version 3"),  # l'en-tête, en tableau
+    ("2 place du Marché", "4 place du Marché"),  # une zone de texte
+    ("peinture comprise", "peinture offerte"),  # la seconde ligne d'une case
+    ("Suites", "Prochaines étapes"),  # un titre remplacé, et sa ligne du sommaire
+])
+def test_un_mot_change_ou_qu_il_soit(document, tmp_path, ecrire, avant, apres):
+    texte = extract_text(document) or ""
+    assert avant in texte
+    bilan = retoucher_word(document, ecrire(texte.replace(avant, apres)), tmp_path / "s.docx", permis=permis("change ce passage"))
+    mots = [(x, y) for x, y in zip(avant.split("\t"), apres.split("\t"), strict=True) if x != y]
+    attendu = _tout(document)
+    for x, y in mots:
+        attendu = [t.replace(x, y) for t in attendu]
+    assert _tout(tmp_path / "s.docx") == attendu
+    assert bilan.modifies and not bilan.ajoutes and not bilan.gardes, bilan
+
+
+def test_une_ligne_ajoutee_garde_ses_tabulations(document, tmp_path):
+    texte = (extract_text(document) or "").replace("Échéance :\t30/11/2026", "Échéance :\t30/11/2026\n\nRéf. :\tF-098\tÉchéance :\t31/12/2026")
+    retoucher_word(document, texte, tmp_path / "s.docx")
+    neuve = next(p for p in Document(str(tmp_path / "s.docx")).paragraphs if "F-098" in p.text)
+    assert neuve.text == "Réf. :\tF-098\tÉchéance :\t31/12/2026" and len(neuve._p.findall(".//" + qn("w:tab"))) == 3
+
+
+def test_une_ligne_de_toute_la_largeur_reste_dans_son_tableau(tmp_path):
+    d = Document()
+    t = _tableau(d, [("Modèle", "Prix"), ("Volet", "412 €"), ("", "")])
+    t.cell(2, 0).merge(t.cell(2, 1)).text = "Prix valables jusqu’au 30 juin, hors dépose"
+    d.add_paragraph("Remise à partir de dix volets.")
+    d.save(tmp_path / "tarif.docx")
+    texte = "| Modèle | Prix |\n| --- | --- |\n| Volet | 430 € |\n\nPrix valables jusqu’au 31 août, hors dépose\n\nRemise à partir de dix volets."
+    bilan = retoucher_word(tmp_path / "tarif.docx", texte, tmp_path / "s.docx")
+    s = Document(str(tmp_path / "s.docx"))
+    assert [x.text for x in s.tables[0].columns[0].cells] == ["Modèle", "Volet", "Prix valables jusqu’au 31 août, hors dépose"]
+    assert [p.text for p in s.paragraphs] == ["Remise à partir de dix volets."] and len(bilan.modifies) == 2
+
+
+def test_des_lignes_a_tabulations_de_longueurs_differentes():
+    (tableau,) = blocs("Famille\tPrix HT\t\tDélai\n\n\tFourni\tPosé\n\nVolets\t290 €\t412 €\t5 semaines")
+    assert [len(x) for x in tableau.lignes] == [4, 4, 4]

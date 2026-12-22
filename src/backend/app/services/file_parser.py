@@ -289,6 +289,7 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
         return "[DOCX extraction unavailable - install python-docx]"
 
     doc = Document(str(file_path) if isinstance(file_path, Path) else file_path)
+    from app.services.retouche.texte_xml import zones_de_texte
     from docx.enum.section import WD_HEADER_FOOTER
     from docx.opc.constants import RELATIONSHIP_TYPE
     from docx.oxml import parse_xml
@@ -325,13 +326,14 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
 
     cellules_lues = 0
     avis_emis = False
+    _ENVELOPPES_DE_TEXTE = {qn(x) for x in ("w:ins", "w:moveTo", "w:fldSimple", "w:smartTag", "w:customXml")}
 
     def fragments_de_paragraphe(element: BaseOxmlElement) -> Iterable[str]:
         for enfant in element.iterchildren():
             if isinstance(enfant, (CT_R, CT_Hyperlink)):
                 yield enfant.text
-            elif enfant.tag == qn("w:ins"):
-                # Une insertion suivie fait partie du texte courant du paragraphe.
+            elif enfant.tag in _ENVELOPPES_DE_TEXTE:
+                # Une insertion suivie, un champ de fusion : du texte courant du paragraphe.
                 yield from fragments_de_paragraphe(enfant)
             elif enfant.tag == qn("w:sdt"):
                 # La valeur affichée du champ est dans son contenu, à la place du champ.
@@ -345,6 +347,10 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
         morceaux: list[str] = []
         for enfant in element.iterchildren():
             if enfant.tag == qn("w:p"):
+                # Une adresse dans une zone de texte : la personne la voit, elle se lit donc aussi.
+                for zone in zones_de_texte(enfant):
+                    if texte := extraire_blocs(zone, parent):
+                        morceaux.append(texte)
                 texte = "".join(fragments_de_paragraphe(enfant))
                 if texte.strip():
                     morceaux.append(texte)
@@ -370,6 +376,12 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                 tableau = Table(enfant, parent)
                 tronque = False
                 for ligne in tableau._tbl.iterchildren(qn("w:tr")):
+                    if next(ligne.iter(qn("w:tbl")), None) is not None:
+                        # Des tableaux posés côte à côte dans une ligne de mise en page : chacun se lit à son tour.
+                        for tc in ligne.iterchildren(qn("w:tc")):
+                            if cellules_lues < MAX_DOCX_CELLULES and (contenu := extraire_blocs(tc, _Cell(tc, tableau), lire_notes=lire_notes)):
+                                morceaux.append(contenu)
+                        continue
                     cellules: list[str] = []
                     colonnes = 0
                     colonnes_vides = 0
@@ -387,10 +399,8 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                             continue
                         cellules.extend([""] * colonnes_vides)
                         contenu = extraire_blocs(tc, _Cell(tc, tableau), lire_notes=lire_notes)
-                        if next(tc.iter(qn("w:tbl")), None) is None:
-                            # Deux lignes dans une case : sans marque, la ligne du tableau se coupe en deux.
-                            contenu = re.sub(r"\s*\n\s*", "<br>", contenu.strip())
-                        cellules.append(contenu)
+                        # Deux lignes dans une case : sans marque, la ligne du tableau se coupe en deux.
+                        cellules.append(re.sub(r"\s*\n\s*", "<br>", contenu.strip()))
                         colonnes_vides = span - 1
                     if cellules:
                         morceaux.append("\t".join(cellules))

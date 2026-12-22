@@ -228,6 +228,7 @@ def _tableau_recopie(lignes: list[str], rang: int) -> tuple[list[list[str]], int
     sans ligne de tirets, et parfois une ligne vide entre deux rangs."""
     signe = "\t" if "\t" in lignes[rang].strip() else "|"
     nombre = lignes[rang].count(signe)
+    tabule = signe == "\t"  # Une fin de ligne vide n'est pas écrite : les rangs n'ont pas tous le même compte.
     bordee = lignes[rang].lstrip().startswith("|")
     grille: list[list[str]] = []
     suivante = fin = rang
@@ -236,17 +237,20 @@ def _tableau_recopie(lignes: list[str], rang: int) -> tuple[list[list[str]], int
         suivante += 1
         if not ligne.strip():
             continue
-        if ligne.count(signe) != nombre:
+        if (not ligne.count(signe) or _SEPARATEUR_RE.match(ligne)) if tabule else ligne.count(signe) != nombre:
             break
-        grille.append([une_case(x) for x in ligne.split("\t")] if signe == "\t" else cellules(ligne, bordee=bordee))
+        grille.append([une_case(x) for x in ligne.split("\t")] if tabule else cellules(ligne, bordee=bordee))
         fin = suivante
-    return grille, fin
+    largeur = max(len(x) for x in grille)
+    return [[*x, *[""] * (largeur - len(x))] for x in grille], fin
 
 
 def blocs(contenu: str) -> list[Bloc]:
     """Une ligne du texte, un bloc ; un tableau Markdown, un seul bloc."""
     lus: list[Bloc] = []
-    lignes = sans_balises_de_retour(contenu.replace("\r\n", "\n")).split("\n")
+    # Une ligne à tabulations garde ses « <br> » : ce sont peut-être les cases d'un tableau.
+    lignes = [y for x in contenu.replace("\r\n", "\n").split("\n")
+              for y in ([x] if "\t" in x.strip() else sans_balises_de_retour(x).split("\n"))]
     rang = 0
     while rang < len(lignes):
         ligne = lignes[rang].rstrip().removesuffix("\\")
@@ -264,6 +268,8 @@ def blocs(contenu: str) -> list[Bloc]:
                 (recopie := _tableau_recopie(lignes, rang - 1))[0]) > 1:
             lus.append(Bloc("tableau", lignes=recopie[0]))
             rang = recopie[1]
+        elif "\t" in ligne and "<br" in ligne.casefold():
+            lignes[rang:rang] = sans_balises_de_retour(ligne).split("\n")
         elif _REGLE_RE.match(ligne):
             lus.append(Bloc("regle", ligne.strip()))
         elif titre := re.match(r"^\s*(#{1,6})\s+(.*?)\s*#*$", ligne):
