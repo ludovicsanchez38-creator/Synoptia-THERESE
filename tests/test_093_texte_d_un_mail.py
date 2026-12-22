@@ -1,4 +1,4 @@
-"""0.93 : « transfère le mail de Rexel » finissait par « ouvre-le et colle son contenu ici ».
+"""0.93 : « transfère le mail du fournisseur » finissait par « ouvre-le et colle son contenu ici ».
 
 Aucun outil ne rendait le texte d'un mail : la liste ne porte que les objets. Une recherche qui
 désigne un à trois messages rend maintenant leur texte entier. Boîte et adresses inventées."""

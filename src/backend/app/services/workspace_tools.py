@@ -1606,7 +1606,7 @@ ENVOIS_D_UN_RESUME = 12
 
 
 async def _textes_des_mails(provider: Any, messages: list[Any], au_plus: int = MAILS_LUS_EN_ENTIER) -> dict[str, str]:
-    """0.93 : « transfère le mail de Rexel », « que me demande-t-il exactement ? » restaient sans issue.
+    """0.93 : « transfère le mail du fournisseur », « que me demande-t-il exactement ? » restaient sans issue.
 
     La liste ne donne que les objets et un début de phrase. Quand la recherche désigne
     un, deux ou trois messages, leur texte entier suit : ce que la personne lirait en les ouvrant."""

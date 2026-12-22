@@ -27,7 +27,7 @@ def test_une_question_sur_l_application_recoit_les_emplacements(question):
 
 @pytest.mark.parametrize("demande", [
     "Où en est le chantier Les Cèdres ?", "Comment calculer une remise de 5 % ?", "Réponds à Karim que c'est d'accord", "Quels sont mes projets en cours ?",
-    "Combien Rexel me réclame et pour quand ?", "Fais un devis pour Mme Delorme", "Où habite Mme Delorme ?", "",
+    "Combien le fournisseur me réclame et pour quand ?", "Fais un devis pour Mme Delorme", "Où habite Mme Delorme ?", "",
 ])
 def test_une_demande_de_travail_ne_le_recoit_pas(demande):
     assert not question_sur_l_application(demande) and note_du_mode_d_emploi([demande]) == ""

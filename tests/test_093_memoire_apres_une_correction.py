@@ -32,7 +32,7 @@ async def delorme(db_session):
 
 @pytest.mark.parametrize("message,sujet,titre,contenu", [
     ("Souviens-toi que mon tarif horaire est de 48 € HT", "tarif horaire", "Tarif horaire", "Mon tarif horaire est de 48 € HT"),
-    ("Retiens que je commande chez Rexel le lundi", "commandes", "Commandes", "Je commande chez Rexel le lundi"),
+    ("Retiens que je commande chez Négoce Sud le lundi", "commandes", "Commandes", "Je commande chez Négoce Sud le lundi"),
 ])
 async def test_une_fiche_sans_rapport_s_enregistre(db_session, delorme, message, sujet, titre, contenu):
     assert (await dire(db_session, message, subject=sujet, title=titre, content=contenu))["receipt"]["operation"] == "creation"
