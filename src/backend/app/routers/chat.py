@@ -6261,8 +6261,10 @@ async def _executer_outils_et_continuer(
         tc.arguments = redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name))
         if tc.name == "create_invoice":
             tc.arguments, refus_du_brouillon = brouillon_facture.preparer(tc.arguments)
-            if tc.arguments.get("document_type") == "avoir" and refus_du_brouillon is None and session is not None:
-                refus_du_brouillon = await brouillon_facture.rattacher_l_avoir(tc.arguments, session)
+            if tc.arguments.get("lines") and refus_du_brouillon is None and session is not None:
+                rattacher = (brouillon_facture.rattacher_l_avoir if tc.arguments.get("document_type") == "avoir"
+                             else brouillon_facture.rattacher_le_devis)
+                refus_du_brouillon = await rattacher(tc.arguments, session)
         if tc.name in ("send_email", "generate_document"):
             from app.services.marquage_ia import provenance_ia
             effective = context.config_effective or llm_service.config

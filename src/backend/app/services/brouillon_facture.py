@@ -183,6 +183,35 @@ def preparer(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     return prets, None
 
 
+async def rattacher_le_devis(arguments: dict[str, Any], session: AsyncSession) -> str | None:
+    """La facture d'un devis entier : le devis visé, vérifié avant la carte. Un acompte n'y touche pas."""
+    from app.models.entities import Invoice
+    from app.routers.invoices import _au_centime, _montants_de_ligne
+
+    arguments.pop("_devis_origine_id", None)
+    reference = str(arguments.get("devis_origine") or "").strip()
+    if arguments.get("document_type") != "facture" or not reference:
+        arguments.pop("devis_origine", None)
+        return None
+    devis = (await session.execute(
+        select(Invoice).where(func.lower(Invoice.invoice_number) == reference.lower(), Invoice.document_type == "devis"))).scalar_one_or_none()
+    if devis is None:
+        return REFUS.format(motif=f"« {reference} » n’est pas un devis enregistré. Cherche sa référence avec search_invoices, ou retire devis_origine.")
+    if devis.status in ("converted", "cancelled"):
+        etat = "déjà converti en facture" if devis.status == "converted" else "annulé"
+        return REFUS.format(motif=f"le devis {devis.invoice_number} est {etat}. Dis-le ; retire devis_origine seulement si la personne veut quand même une facture.")
+    total = _au_centime(sum(_montants_de_ligne(InvoiceLineRequest(**ligne), arguments.get("tva_applicable") is not False)[1] for ligne in arguments["lines"]))
+    if total < _au_centime(devis.total_ttc) - 0.02:
+        # Acompte ou facture partielle : le devis garde son statut, il reste à facturer.
+        arguments.pop("devis_origine")
+        return None
+    arguments.update(devis_origine=devis.invoice_number, contact_id=devis.contact_id, currency=devis.currency, _devis_origine_id=devis.id)
+    arguments.pop("lier_au_contact_en_attente", None)
+    if devis.client_address:
+        arguments["client_address"] = devis.client_address
+    return None
+
+
 async def rattacher_l_avoir(arguments: dict[str, Any], session: AsyncSession) -> str | None:
     """Pose sur l'avoir le client et la facture qu'il corrige, ou dit au modèle ce qui l'empêche.
 

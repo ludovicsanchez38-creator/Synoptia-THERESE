@@ -182,6 +182,9 @@ const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   project_name: 'Projet',
   document_type: 'Type de document',
   facture_origine: 'Facture corrigée',
+  devis_origine: 'Devis facturé, qui passera à « Converti »',
+  service_date: 'Date des travaux ou de la livraison',
+  purchase_order: 'Bon de commande',
   currency: 'Devise',
   tva_applicable: 'TVA',
   lines: 'Lignes du brouillon',
@@ -293,7 +296,7 @@ function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>):
     if (key === 'jours' && /^[1-7]+$/.test(raw)) return [libelle, joursEnClair(raw)];
     const traduit = VALEURS_EN_FRANCAIS[key]?.[raw];
     if (traduit) return [libelle, traduit];
-    return [libelle, ['due_date', 'issue_date', 'start', 'end', 'valid_until', 'date'].includes(key) ? dateDeConfirmation(raw) : raw];
+    return [libelle, ['due_date', 'issue_date', 'service_date', 'start', 'end', 'valid_until', 'date'].includes(key) ? dateDeConfirmation(raw) : raw];
   }
   if (Array.isArray(raw) && raw.every((element) => typeof element === 'string' || typeof element === 'number')) {
     return raw.length ? [libelle, raw.join(', ')] : null;

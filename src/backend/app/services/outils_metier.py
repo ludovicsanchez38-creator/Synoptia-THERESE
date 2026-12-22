@@ -4,7 +4,8 @@ Aucun transport HTTP : même validation, calculs et transactions que les modules
 Les mutations sont appelées uniquement par le portillon de confirmation du chat.
 """
 import json
-from datetime import datetime
+import re
+from datetime import UTC, datetime
 from typing import Any
 
 from app.models.schemas import CreateInvoiceRequest, CreateTaskRequest
@@ -62,9 +63,15 @@ OUTILS_METIER = [
         )},
         'tva_applicable': {'type': 'boolean'},
         'currency': {'type': 'string', 'enum': ['EUR', 'CHF', 'USD', 'GBP', 'CAD']},
+        'devis_origine': {'type': 'string', 'description': (
+            'Facture qui reprend un devis EN ENTIER (« convertis le devis ») : sa référence, avec toutes ses lignes. Il passera à « Converti ». '
+            'Jamais pour un acompte.'
+        )},
+        'service_date': {'type': 'string', 'description': 'AAAA-MM-JJ : date des travaux ou de la livraison, si la personne la donne.'},
+        'purchase_order': {'type': 'string', 'description': 'Numéro du bon de commande du client, s’il est donné.'},
         'due_date': {'type': 'string', 'description': (
             'AAAA-MM-JJ : fin de validité d’un devis (« valable jusqu’au 31 janvier ») ou échéance d’une facture, si la personne '
-            'la donne (« à réception » : aujourd’hui ; « à 45 jours » : dans 45 jours). Jamais dans notes : le PDF l’imprime.'
+            'la donne (« à réception » : aujourd’hui ; « à 45 jours » : dans 45 jours). Absente, THÉRÈSE pose 30 jours : rien à compléter. Jamais dans notes : le PDF l’imprime.'
         )},
         'client_address': {'type': 'string', 'description': (
             'Adresse postale du client, si la personne la donne. Absente, prépare quand même le brouillon : elle se complète avant le PDF.'
@@ -134,6 +141,23 @@ async def _mention_de_tva_a_declarer(tva_applicable: bool, session: AsyncSession
             'Paramètres, rubrique Profil : je ne te le redemanderai plus.')
 
 
+#: La pièce dit déjà pourquoi elle n'a pas de TVA.
+_MOTIF_SANS_TVA_RE = re.compile(r'autoliquidation|exon[ée]r|293 ?B|article \d|\bart\. ?\d|reverse charge', re.IGNORECASE)
+
+
+async def _marquer_le_devis_converti(facture_id: str, devis_id: str, session: AsyncSession) -> str:
+    """« Convertis le devis en facture » : sans ce lien, le devis restait « Accepté » et se facturait une seconde fois."""
+    from app.models.entities import Invoice
+
+    facture, devis = await session.get(Invoice, facture_id), await session.get(Invoice, devis_id)
+    if facture is None or devis is None or devis.document_type != 'devis' or devis.status in ('converted', 'cancelled'):
+        return ''
+    facture.converted_from_id, devis.status, devis.updated_at = devis.id, 'converted', datetime.now(UTC)
+    session.add_all([facture, devis])
+    await session.commit()
+    return f' Le devis {devis.invoice_number} est marqué « Converti ».'
+
+
 async def executer_outil_metier(
     nom: str, arguments: dict[str, Any], session: AsyncSession, project_id: str | None,
 ) -> str:
@@ -168,7 +192,10 @@ async def executer_outil_metier(
         if cloisonne and demande_facture.contact_id != client:
             raise HTTPException(400, 'Choisis le client du projet courant pour ce brouillon.')
         facture = await invoices.create_invoice(demande_facture, session)
-        suite = await _mention_de_tva_a_declarer(facture.tva_applicable, session)
+        motif_ecrit = _MOTIF_SANS_TVA_RE.search(' '.join([facture.notes or '', *(ligne.description for ligne in facture.lines)]))
+        suite = '' if motif_ecrit else await _mention_de_tva_a_declarer(facture.tva_applicable, session)
+        if isinstance(arguments.get('_devis_origine_id'), str):
+            suite = await _marquer_le_devis_converti(facture.id, arguments['_devis_origine_id'], session) + suite
         if facture.document_type != 'devis':
             # Le PDF d'un brouillon n'a pas de numéro : la personne le remettait avant de l'émettre.
             suite += (" Elle prend son numéro quand tu la passes à « Envoyée »" if facture.document_type == 'facture'
