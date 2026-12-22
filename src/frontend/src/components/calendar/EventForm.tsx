@@ -19,6 +19,7 @@ import { Input } from '../ui/Input';
 import { Textarea } from '../ui/Textarea';
 import { useExternalActionConfirmation } from '../app/useExternalActionConfirmation';
 import * as api from '../../services/api';
+import { momentEnClair } from '../../lib/joursEnClair';
 import { Spinner } from '../ui/Spinner';
 
 export function EventForm() {
@@ -223,8 +224,8 @@ export function EventForm() {
       confirmLabel: isEditing ? 'Confirmer la modification' : 'Confirmer la création',
       details: [
         { label: 'Titre', value: summary },
-        { label: 'Début', value: allDay ? startDate : `${startDate} ${startTime}` },
-        { label: 'Fin', value: allDay ? endDate : `${endDate} ${endTime}` },
+        { label: 'Début', value: allDay ? startDate : momentEnClair(startDate, startTime) },
+        { label: 'Fin', value: allDay ? endDate : momentEnClair(endDate, endTime) },
         { label: 'Agenda', value: selectedCalendar?.summary || currentCalendarId },
         { label: 'Fournisseur', value: selectedCalendar?.provider || 'Destination locale' },
         { label: 'Compte', value: compteAgenda || 'Compte local' },
