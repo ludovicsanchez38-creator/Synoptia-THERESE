@@ -16,6 +16,7 @@ from datetime import timedelta
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
+from app.models.entities import InvoiceLine
 from app.models.schemas import CreateInvoiceRequest, InvoiceLineRequest
 from app.services.civil_time import date_civile_paris
 from app.services.outils_metier import regime_du_profil
@@ -244,6 +245,26 @@ async def rattacher_l_avoir(arguments: dict[str, Any], session: AsyncSession) ->
         arguments["client_address"] = origine.client_address
     arguments.pop("lier_au_contact_en_attente", None)
     return None
+
+
+def note_pour_le_modele(ecrits: dict[str, Any], prets: dict[str, Any]) -> str:
+    """Ce que la carte montre, dit au modèle.
+
+    Il relisait ses lignes transformées, croyait s'être trompé et écrivait « la première carte est
+    incorrecte, ne la valide pas » devant la seule carte, qui était juste."""
+    from app.routers.invoices import _calculate_invoice_totals, _montants_de_ligne
+
+    try:
+        montants = [_montants_de_ligne(InvoiceLineRequest(**ligne), prets.get("tva_applicable") is not False) for ligne in prets["lines"]]
+        ht, _, ttc = _calculate_invoice_totals([InvoiceLine(description="", unit_price_ht=0, tva_rate=0, invoice_id="", total_ht=h, total_ttc=t)
+                                                for h, t in montants])
+    except (ValidationError, KeyError, TypeError):
+        return ""
+    note = f" La carte est juste et complète ; son total, calculé par THÉRÈSE : {ht:.2f} HT, {ttc:.2f} TTC."
+    lues, _ = _lire_les_lignes(ecrits.get("lines"))
+    if any(_total(ligne) < 0 for ligne in lues) and ecrits.get("document_type") != "avoir":
+        note += " La déduction y est déjà répartie sur les lignes, le prix d’origine écrit sur chacune : c’est la forme voulue."
+    return note + " Ne la prépare pas une seconde fois et n’annonce aucune correction."
 
 
 def _simple(valeur: Decimal) -> int | float:

@@ -6257,9 +6257,11 @@ async def _executer_outils_et_continuer(
 
     result: _ResultatOutil
     refus_du_brouillon: str | None = None
+    lignes_ecrites: list[tuple[ToolCall, dict[str, Any]]] = []
     for tc in allowed_calls:
         tc.arguments = redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name))
         if tc.name == "create_invoice":
+            lignes_ecrites.append((tc, tc.arguments))
             tc.arguments, refus_du_brouillon = brouillon_facture.preparer(tc.arguments)
             if tc.arguments.get("lines") and refus_du_brouillon is None and session is not None:
                 rattacher = (brouillon_facture.rattacher_l_avoir if tc.arguments.get("document_type") == "avoir"
@@ -6410,7 +6412,8 @@ async def _executer_outils_et_continuer(
             logger.info("Brouillon sans client : %s", "joint à la fiche en attente" if attend_la_fiche else "refusé")
             tool_results.append(ToolResult(
                 tool_call_id=tc.id, is_error=not attend_la_fiche,
-                result=devis_du_contact.RESULTAT if attend_la_fiche else devis_du_contact.SANS_FICHE,
+                result=(devis_du_contact.RESULTAT + brouillon_facture.note_pour_le_modele(lignes_ecrites[-1][1], tc.arguments)
+                        if attend_la_fiche else devis_du_contact.SANS_FICHE),
             ))
             if not attend_la_fiche:
                 exec_records.append((tc.name, devis_du_contact.SANS_FICHE, True))
@@ -6652,6 +6655,8 @@ async def _executer_outils_et_continuer(
                         continue
                 if contact_carte is not None:
                     pending_arguments["_contact_ecran"] = contact_carte.display_name
+                if tc.name == "create_invoice":
+                    consigne_suite += brouillon_facture.note_pour_le_modele(lignes_ecrites[-1][1], tc.arguments)
             if tc.name == "create_task" and any(
                 carte["tool_name"] == "create_invoice" for carte in en_attente_du_fil(conversation_id)
             ):
@@ -7163,14 +7168,19 @@ async def _executer_outils_et_continuer(
                 yield evenement_confirmation(nom_suite, carte_suite)
                 exec_records.append((nom_suite, _ATTENTE_CONFIRMATION, False))
         for resultat_suite in tool_results:
-            if resultat_suite.result in (devis_du_contact.RESULTAT, _TACHE_APRES_ACCORD):
+            rendu = str(resultat_suite.result)
+            if rendu == _TACHE_APRES_ACCORD or rendu.startswith(devis_du_contact.RESULTAT):
                 resultat_suite.result = (
                     "Action préparée, rattachée à la fiche existante, et en attente de validation de l'utilisateur. "
-                    "NE PAS la considérer comme exécutée : l'utilisateur doit confirmer.")
+                    "NE PAS la considérer comme exécutée : l'utilisateur doit confirmer."
+                    + (rendu.removeprefix(devis_du_contact.RESULTAT) if rendu != _TACHE_APRES_ACCORD else ""))
 
     if lot_recherches:
         yield evenement_confirmation("web_search", _carte_de_recherches(lot_recherches))
 
+    for appel_ecrit, ecrits in lignes_ecrites:
+        # Le modèle relit l'appel qu'il a écrit ; la carte, elle, porte les lignes préparées.
+        appel_ecrit.arguments = ecrits
     # Créations bloquées par le cap : erreur honnête pour le LLM ET l'utilisateur
     for tc in blocked_calls:
         cap_msg = (

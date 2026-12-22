@@ -146,3 +146,21 @@ def test_le_delai_ecrit_en_note_fixe_l_echeance(note, jours):
     assert prets.get("due_date") == (None if jours is None else (date_civile_paris() + timedelta(days=jours)).isoformat())
     donnee, _ = brouillon_facture.preparer({"document_type": "facture", "notes": note, "lines": [POSE], "due_date": str(date(2027, 3, 1))})
     assert donnee["due_date"] == "2027-03-01", "la date donnée l'emporte"
+
+
+@pytest.mark.parametrize("client_connu", [True, False])
+async def test_le_modele_sait_que_la_carte_est_juste(client, monkeypatch, client_connu):
+    """« La première carte est incorrecte, ne la valide pas », devant l'unique carte, qui était juste : le modèle relisait
+    ses lignes transformées et croyait s'être trompé. Il relit maintenant son propre appel, et le total de la carte."""
+    appels_du_modele = [("create_invoice", REMISE)]
+    if client_connu:
+        contact = (await client.post("/api/memory/contacts", json=FICHE)).json()
+        appels_du_modele = [("create_invoice", {**REMISE, "contact_id": contact["id"], "lier_au_contact_en_attente": False})]
+    else:
+        appels_du_modele.insert(0, ("create_contact", FICHE))
+    appels, cartes, _ = await _jouer(client, monkeypatch, DEMANDE, [_outils(*appels_du_modele), flux_texte("Prêt.")])
+    relu = str(appels[-1])
+    assert "1760.00 HT, 2112.00 TTC" in relu and "forme voulue" in relu
+    assert "-100" in relu and "-54,84" not in relu, "son appel reste celui qu'il a écrit"
+    if client_connu:
+        assert "-54,84" in str(cartes["create_invoice"]["confirmation"]["arguments"]["lines"]).replace("\\xa0", " ")
