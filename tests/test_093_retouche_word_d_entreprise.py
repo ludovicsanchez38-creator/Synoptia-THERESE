@@ -413,3 +413,30 @@ def test_un_total_recrit_en_lignes_ne_repete_pas_son_intitule(tmp_path):
     retoucher_word(tmp_path / "devis.docx", texte, tmp_path / "s.docx", permis=permis("Mets les totaux à jour"))
     lus = [[c.text for c in r.cells] for r in Document(str(tmp_path / "s.docx")).tables[0].rows]
     assert lus == [["Total HT", "4 370,00 €"], ["TVA 10 %", "437,00 €"], ["Total TTC", "4 807,00 €"]]
+
+
+@pytest.mark.parametrize("entete", ["|  |  |\n| --- | --- |\n", ""])
+def test_une_ligne_du_tableau_ecrite_en_titre_y_retourne(tmp_path, entete):
+    """« # Devis n° D-2027-001 », puis un tableau qui commence à la date : le devis portait deux dates, et l'ancien numéro."""
+    d = Document()
+    d.add_paragraph("Menuiserie Fictive, 04300 Forcalquier")
+    _tableau(d, [("Devis n°", "D-2026-118"), ("Date", "18/12/2026"), ("Valable jusqu’au", "18/01/2027"), ("Client", "Mme Delmas")])
+    d.add_paragraph("Objet : remplacement de cinq volets et d’une porte d’entrée, pose comprise")
+    d.save(tmp_path / "devis.docx")
+    lignes = "| Date | 04/01/2027 |\n" + ("" if entete else "| --- | --- |\n") + "| Valable jusqu’au | 04/02/2027 |\n| Client | M. Yves Roche |"
+    texte = f"Menuiserie Fictive, 04300 Forcalquier\n\n# Devis n° D-2027-001\n\n{entete}{lignes}\n\nObjet : remplacement de cinq volets et d’une porte d’entrée, pose comprise"
+    bilan = retoucher_word(tmp_path / "devis.docx", texte, tmp_path / "s.docx", permis=permis("Le même pour M. Yves Roche, daté du 4 janvier 2027, numéro D-2027-001"))
+    s = Document(str(tmp_path / "s.docx"))
+    assert [[c.text for c in r.cells] for r in s.tables[0].rows] == [["Devis n°", "D-2027-001"], ["Date", "04/01/2027"], ["Valable jusqu’au", "04/02/2027"], ["Client", "M. Yves Roche"]]
+    assert len(s.paragraphs) == 2 and not bilan.ajoutes and not bilan.gardes and len(bilan.modifies) == 4
+
+
+def test_la_premiere_ligne_oubliee_d_un_tableau_reste_a_sa_place(tmp_path):
+    d = Document()
+    d.add_paragraph("Fiche du chantier des Amandiers, à garder dans le dossier")
+    _tableau(d, [("Référence", "A-14"), ("Date", "18/12/2026"), ("Lieu", "Volx"), ("Chef", "Luc")])
+    d.save(tmp_path / "fiche.docx")
+    texte = "Fiche du chantier des Amandiers, à garder dans le dossier\n\n| | |\n| --- | --- |\n| Date | 04/01/2027 |\n| Lieu | Volx |\n| Chef | Luc |"
+    bilan = retoucher_word(tmp_path / "fiche.docx", texte, tmp_path / "s.docx", permis=permis("Mets la date au 4 janvier 2027"))
+    lus = [[c.text for c in r.cells] for r in Document(str(tmp_path / "s.docx")).tables[0].rows]
+    assert lus == [["Référence", "A-14"], ["Date", "04/01/2027"], ["Lieu", "Volx"], ["Chef", "Luc"]] and len(bilan.modifies) == 1 and bilan.gardes == ["Référence | A-14"]

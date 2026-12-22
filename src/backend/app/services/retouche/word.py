@@ -340,6 +340,31 @@ def _tableaux_dits_en_lignes(nouveaux: list[Bloc], anciens: list[_Unite]) -> lis
     return rendus
 
 
+def _rentrer_la_ligne_sortie(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
+    """« Devis n° | D-2026-118 », première ligne du tableau : le modèle en fait un titre, « # Devis n° D-2027-001 »,
+    au-dessus d'un tableau qui commence à la date. La ligne retrouve sa place."""
+    rendus = list(nouveaux)
+    ecrits = {cle(a.texte) for a in anciens if a.genre == "paragraphe"}
+    for ancien in anciens:
+        noms = [cle(x[0]).rstrip(" :").casefold() for x in ancien.grille if len(x) == 2] if ancien.genre == "tableau" else []
+        if len(noms) < 3 or len(noms) < len(ancien.grille) or len(set(noms)) < len(noms):
+            continue
+        for bloc in [b for b in rendus if b.genre == "tableau" and b.lignes and len(b.lignes[0]) == 2]:
+            places = [noms.index(n) if (n := cle(x[0]).rstrip(" :").casefold()) in noms else -1 for x in bloc.lignes]
+            if 2 * sum(p >= 0 for p in places) < len(noms):
+                continue
+            for r in [r for r in range(len(noms)) if r not in places and noms[r]]:
+                sortie = next((b for b in rendus if b.genre != "tableau" and cle(b.texte) not in ecrits and cle(b.texte).casefold().startswith(noms[r] + " ")), None)
+                if sortie is None:
+                    continue
+                valeur = cle(sortie.texte)[len(noms[r]):].strip(" :")
+                rendus = [b for b in rendus if b is not sortie]
+                place = next((k for k, p in enumerate(places) if p > r), len(places))
+                bloc.lignes.insert(place, [ancien.grille[r][0], valeur])
+                places.insert(place, r)
+    return rendus
+
+
 def _separer_les_tableaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
     """Deux tableaux qui se suivent dans le fichier se lisent d'un trait, et se recopient en un seul."""
     connus = [[_ligne_lue(x) for x in a.grille] for a in anciens if a.genre == "tableau"]
@@ -483,6 +508,7 @@ class _Copie:
         nouveaux = _tableaux_dits_en_lignes(nouveaux, anciens)
         nouveaux = _separer_les_tableaux(nouveaux, anciens)
         nouveaux = _recoller_les_tableaux(nouveaux, anciens)
+        nouveaux = _rentrer_la_ligne_sortie(nouveaux, anciens)
         nouveaux = self._hors_du_corps(nouveaux, anciens)
         if self.permis.traduction:
             nouveaux = self._bandeaux_traduits(nouveaux, anciens)
@@ -762,7 +788,10 @@ class _Copie:
         paires = aligner([_ligne_lue(x) for x in grille], [communes(x) for x in neuve], str, meme_ligne)
         if self.permis.traduction and len(grille) == len(neuve):
             paires = [(r, r) for r in range(len(neuve))]
-        paires = [(0, 0), *[(a, b) for a, b in paires if a and b]]
+        # Un tableau sans en-tête, dont le modèle a oublié la première ligne : « Date » reste « Date ».
+        decales = [a for a, b in paires if b == 0 and a and intitules[_ligne_lue(grille[a]).partition(" | ")[0]] == 1 and _ligne_lue(
+            grille[a]).partition(" | ")[0] == communes(neuve[0]).partition(" | ")[0]]
+        paires = [*([(0, 0)] if not decales else []), *[(a, b) for a, b in paires if a and (b or decales)]]
         connues = {b: a for a, b in paires}
         simples = [r for r in range(1, len(rangs)) if None not in rangs[r].places] or [len(rangs) - 1]
         dernier: Any = None
@@ -780,7 +809,10 @@ class _Copie:
             avant = max((connues[k] for k in connues if k < b), default=0)
             modele = max((r for r in simples if r <= avant), default=min(simples))
             copie = _copie_nue(rangs[modele].element)
-            dernier.addnext(copie)
+            if dernier is None:
+                rangs[0].element.addprevious(copie)
+            else:
+                dernier.addnext(copie)
             posees = _lire_un_rang(copie)
             voulues = dict(self._par_case(posees, valeurs))
             for r, case in enumerate(posees.cases):
