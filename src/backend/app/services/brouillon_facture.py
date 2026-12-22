@@ -1,0 +1,162 @@
+"""Ce que le modèle demande pour un brouillon, rendu juste avant la carte (0.93).
+
+« Avec une remise de 10 % sur le tout » : le modèle écrivait une ligne « Remise » à prix
+négatif, le module la refusait sans dire pourquoi, et la personne ne voyait jamais le devis
+annoncé. « 3 spots à 100 € TTC pièce » devenait un « lot » d'une seule unité pour tomber
+juste. La remise se répartit et le prix TTC se convertit ici, au centime ; ce qui reste
+impossible est expliqué au modèle, sans carte, pour qu'il corrige ou pose la question.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import Any
+
+from app.models.schemas import CreateInvoiceRequest
+from app.services.outils_metier import regime_du_profil
+from pydantic import ValidationError
+
+_CENTIME = Decimal("0.01")
+_REMISE_RE = re.compile(r"remise|rabais|reduction|ristourne|geste|promo|discount|offert", re.IGNORECASE)
+_TAUX_DIT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
+_CHAMPS_DE_LIGNE = {"description", "quantity", "unit_price_ht", "unit_price_ttc", "tva_rate"}
+_MOTS_COURANTS = {"total", "totale", "sur", "tout", "toute", "ensemble", "commerciale", "commercial", "exceptionnelle", "fidelite", "client",
+                  "lignes", "ligne", "devis", "facture", "taux", "montant", "global", "globale", "deduite", "deduction"}
+REFUS = "Aucune carte préparée pour ce brouillon : {motif} Corrige et rappelle create_invoice, ou pose la question à la personne."
+
+
+def _plat(texte: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", texte.casefold()) if not unicodedata.combining(c))
+
+
+def _nombre(valeur: Any) -> Decimal | None:
+    """« 1 450,50 € » comme 1450.5 ; None si ce n'est pas un nombre."""
+    if isinstance(valeur, bool) or valeur is None:
+        return None
+    texte = re.sub(r"[\s  €]|EUR|HT|TTC|%", "", str(valeur)).replace(",", ".")
+    try:
+        nombre = Decimal(texte)
+    except InvalidOperation:
+        return None
+    return nombre if nombre.is_finite() else None
+
+
+def _euros(valeur: Decimal, devise: str = "EUR") -> str:
+    entier, centimes = f"{valeur:,.2f}".split(".")
+    return f"{entier.replace(',', chr(0xA0))},{centimes}{chr(0xA0)}{'€' if devise == 'EUR' else devise}"
+
+
+def _total(ligne: dict[str, Any]) -> Decimal:
+    return (ligne["quantity"] * ligne["unit_price_ht"]).quantize(_CENTIME, ROUND_HALF_UP)
+
+
+def _lire_les_lignes(brutes: Any) -> tuple[list[dict[str, Any]], str | None]:
+    if isinstance(brutes, str):
+        try:
+            brutes = json.loads(brutes)
+        except ValueError:
+            return [], "« lines » n’est pas une liste."
+    if not isinstance(brutes, list) or not brutes:
+        return [], "il n’a aucune ligne."
+    lignes = []
+    for rang, brute in enumerate(brutes, 1):
+        if not isinstance(brute, dict):
+            return [], f"la ligne {rang} n’est pas lisible."
+        if inconnu := next((cle for cle in brute if cle not in _CHAMPS_DE_LIGNE and _REMISE_RE.search(_plat(str(cle)))), None):
+            return [], (f"« {inconnu} » n’existe pas. Écris la remise comme une ligne de plus, à prix négatif, "
+                        "avec son taux de TVA ; THÉRÈSE la répartit.")
+        nom = str(brute.get("description") or "").strip()
+        quantite = _nombre(brute.get("quantity", 1))
+        taux = _nombre(brute.get("tva_rate", 20))
+        ht, ttc = _nombre(brute.get("unit_price_ht")), _nombre(brute.get("unit_price_ttc"))
+        if not nom:
+            return [], f"la ligne {rang} n’a pas de description."
+        if quantite is None or quantite == 0:
+            return [], f"la quantité de « {nom} » manque ou vaut zéro."
+        if taux is None or not 0 <= taux <= 100:
+            return [], f"le taux de TVA de « {nom} » n’est pas lisible."
+        if ttc is not None and ttc != 0:
+            converti = ttc / (1 + taux / 100)
+            if ht is not None and ht != 0 and abs(ht - converti) > Decimal("0.02") and abs(ht - ttc) > _CENTIME:
+                return [], (f"« {nom} » porte un prix HT ({_euros(ht)}) et un prix TTC ({_euros(ttc)}) qui ne correspondent pas à "
+                            f"{str(taux.normalize()).replace('.', ',')} % de TVA. Ne garde que celui que la personne a donné.")
+            ht = converti
+        if ht is None:
+            return [], f"le prix de « {nom} » manque. Demande-le, n’en suppose aucun."
+        lignes.append({"description": nom, "quantity": quantite, "unit_price_ht": ht, "tva_rate": taux})
+    return lignes, None
+
+
+def _lignes_visees(deduction: dict[str, Any], lignes: list[dict[str, Any]], montant: Decimal) -> list[dict[str, Any]]:
+    """Où va la remise : la ligne qu'elle nomme, tout le document si son pourcentage le dit, sinon son taux de TVA."""
+    mots = {m for m in re.findall(r"[a-z]{4,}", _plat(deduction["description"])) if m not in _MOTS_COURANTS and not _REMISE_RE.search(m)}
+    nommees = [ligne for ligne in lignes if mots & set(re.findall(r"[a-z]{4,}", _plat(ligne["description"])))]
+    if len(nommees) == 1 and _total(nommees[0]) >= montant:
+        return nommees
+    du_taux = [ligne for ligne in lignes if ligne["tva_rate"] == deduction["tva_rate"]]
+    if (dit := _TAUX_DIT_RE.search(deduction["description"])) and (part := _nombre(dit[1])):
+        for groupe in (du_taux, lignes):
+            if groupe and abs(sum(map(_total, groupe)) * part / 100 - montant) <= Decimal("0.02"):
+                return groupe
+    return du_taux if sum(map(_total, du_taux)) >= montant else lignes
+
+
+def _deduire(deduction: dict[str, Any], lignes: list[dict[str, Any]], devise: str) -> str | None:
+    """Répartit une ligne négative au prorata, au centime près, et l'écrit sur chaque ligne touchée."""
+    montant = -_total(deduction)
+    visees = [ligne for ligne in _lignes_visees(deduction, lignes, montant) if _total(ligne) > 0]
+    base = sum(map(_total, visees), Decimal(0))
+    if montant > base:
+        return (f"« {deduction['description']} » ({_euros(montant, devise)} HT) dépasse ce qu’il y a à facturer ({_euros(base, devise)} HT). "
+                "Un montant à rendre au client est un avoir, dans Devis et factures.")
+    parts = [(montant * _total(ligne) / base).quantize(_CENTIME, ROUND_FLOOR) for ligne in visees]
+    reste = int((montant - sum(parts)) / _CENTIME)
+    for rang in sorted(range(len(visees)), key=lambda r: montant * _total(visees[r]) / base - parts[r], reverse=True)[:reste]:
+        parts[rang] += _CENTIME
+    mot = "remise" if _REMISE_RE.search(_plat(deduction["description"])) else "déduction"
+    for ligne, part in zip(visees, parts, strict=True):
+        avant = _total(ligne)
+        ligne["unit_price_ht"] = (avant - part) / ligne["quantity"]
+        ligne["description"] += f" (avant {mot} : {_euros(avant, devise)} HT ; {deduction['description'].strip(' .')} : -{_euros(part, devise)})"
+    return None
+
+
+def preparer(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """(arguments prêts pour la carte, None), ou (arguments, ce qu'il faut dire au modèle)."""
+    demande = regime_du_profil(arguments)
+    if inconnu := next((cle for cle in demande if not cle.startswith("_") and _REMISE_RE.search(_plat(cle))), None):
+        return demande, REFUS.format(motif=(f"« {inconnu} » n’existe pas. Écris la remise comme une ligne de plus dans lines, à prix "
+                                            "négatif, avec son taux de TVA ; THÉRÈSE la répartit."))
+    if "lines" not in demande:
+        return demande, None  # Rien à préparer ; l'outil dit lui-même qu'il manque une ligne.
+    lignes, motif = _lire_les_lignes(demande["lines"])
+    if motif is None and demande.get("tva_applicable") is False:
+        for ligne in lignes:
+            ligne["tva_rate"] = Decimal(0)
+    if motif is None:
+        deductions = [ligne for ligne in lignes if _total(ligne) < 0]
+        lignes = [ligne for ligne in lignes if _total(ligne) >= 0]
+        if not lignes:
+            motif = "il ne porte que des montants négatifs. Un montant à rendre au client est un avoir, dans Devis et factures."
+        for deduction in deductions:
+            motif = motif or _deduire(deduction, lignes, str(demande.get("currency") or "EUR"))
+    if motif is not None:
+        return demande, REFUS.format(motif=motif)
+    pretes = [{"description": ligne["description"], **{cle: _simple(ligne[cle]) for cle in ("quantity", "unit_price_ht", "tva_rate")}}
+              for ligne in lignes]
+    prets = {**demande, "lines": pretes}
+    try:
+        CreateInvoiceRequest.model_validate({**{c: v for c, v in prets.items() if not c.startswith("_")},
+                                             "contact_id": prets.get("contact_id") or "fiche-en-attente"})
+    except ValidationError as erreur:
+        detail = " ; ".join(f"{'.'.join(str(x) for x in e['loc'])} : {e['msg']}" for e in erreur.errors()[:3])
+        return demande, REFUS.format(motif=f"un champ n’est pas valable ({detail}).")
+    return prets, None
+
+
+def _simple(valeur: Decimal) -> int | float:
+    """1450 reste 1450 sur la carte ; une conversion garde assez de décimales pour retomber sur le centime."""
+    return int(valeur) if valeur == valeur.to_integral_value() else float(round(valeur, 8))

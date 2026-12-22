@@ -74,8 +74,14 @@ OUTILS_METIER = [
             'type': 'object', 'properties': {
                 'description': {'type': 'string'}, 'quantity': {'type': 'number'},
                 'unit_price_ht': {'type': 'number'}, 'tva_rate': {'type': 'number'},
-            }, 'required': ['description', 'quantity', 'unit_price_ht', 'tva_rate'],
-        }},
+                'unit_price_ttc': {'type': 'number', 'description': (
+                    'À la place de unit_price_ht quand la personne donne un prix TTC, sans le convertir.'
+                )},
+            }, 'required': ['description', 'quantity', 'tva_rate'],
+        }, 'description': (
+            'Une ligne par prestation, à son plein tarif. Remise ou acompte à déduire : une ligne de plus à prix négatif (« Remise 10 % »), '
+            'avec son taux de TVA ; THÉRÈSE la répartit et l’écrit sur la pièce.'
+        )},
     }, ['document_type', 'lines']),
     # 0.93 : le même réglage que la carte locale (services/demandes_programmees.py),
     # pour les demandes dites autrement.

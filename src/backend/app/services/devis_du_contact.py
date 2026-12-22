@@ -13,10 +13,8 @@ import json
 import re
 from typing import Any
 
-from app.models.schemas import CreateInvoiceRequest
-from app.services import origines_documentaires
+from app.services import brouillon_facture, origines_documentaires
 from app.services.tool_confirmations import joindre_a_la_fiche_en_attente, register_pending
-from pydantic import ValidationError
 
 #: Sur la carte de la fiche : le brouillon à proposer après le oui.
 CLE = "_devis_apres_contact"
@@ -64,12 +62,10 @@ def brouillon(arguments: dict[str, Any]) -> dict[str, Any] | None:
         return None
     if arguments.get("document_type") not in ("devis", "facture") or not arguments.get("lines"):
         return None
-    garde = {cle: valeur for cle, valeur in arguments.items() if cle in _CHAMPS and valeur is not None}
-    try:
-        CreateInvoiceRequest.model_validate({**garde, "contact_id": "fiche-en-attente"})
-    except ValidationError:
+    prets, refus = brouillon_facture.preparer(arguments)
+    if refus is not None:
         return None
-    return garde
+    return {cle: valeur for cle, valeur in prets.items() if cle in _CHAMPS and valeur is not None}
 
 
 def joindre(conversation_id: str | None, arguments: dict[str, Any]) -> bool:

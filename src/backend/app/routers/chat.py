@@ -39,6 +39,7 @@ from app.models.schemas import (
 )
 from app.services import (
     accord_de_tache,
+    brouillon_facture,
     devis_du_contact,
     dossier_projet,
     dossiers_du_chat,
@@ -123,7 +124,7 @@ from app.services.notes_du_logiciel import (
     retirer_notes_du_logiciel,
     sans_paragraphe_redit,
 )
-from app.services.outils_metier import arguments_tache_apres_contact, regime_du_profil
+from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
 from app.services.premiers_gestes import (
@@ -6255,10 +6256,11 @@ async def _executer_outils_et_continuer(
         return contexte.annulation_observee() if contexte is not None else _is_cancelled(conversation_id)
 
     result: _ResultatOutil
+    refus_du_brouillon: str | None = None
     for tc in allowed_calls:
         tc.arguments = redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name))
         if tc.name == "create_invoice":
-            tc.arguments = regime_du_profil(tc.arguments)
+            tc.arguments, refus_du_brouillon = brouillon_facture.preparer(tc.arguments)
         if tc.name in ("send_email", "generate_document"):
             from app.services.marquage_ia import provenance_ia
             effective = context.config_effective or llm_service.config
@@ -6368,11 +6370,12 @@ async def _executer_outils_et_continuer(
             exec_records.append((tc.name, motif_ecriture, True))
             continue
 
-        if tc.name == "create_invoice" and (refus_echeance := _echeance_avant_emission(tc.arguments)) is not None:
+        if tc.name == "create_invoice" and (refus_echeance := refus_du_brouillon or _echeance_avant_emission(tc.arguments)) is not None:
             # 0.92, troisième vague (N-09) : pas de carte pour une échéance
             # antérieure à l'émission (erreur d'année du modèle). Le modèle la
             # corrige ; le module refuse aussi ces dates à l'enregistrement.
-            logger.info("create_invoice écarté avant la carte : échéance antérieure à l'émission")
+            # 0.93 : pas de carte non plus pour un prix absent ou une remise impossible.
+            logger.info("create_invoice écarté avant la carte : %s", "brouillon" if refus_du_brouillon else "échéance antérieure à l'émission")
             tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_echeance, is_error=True))
             exec_records.append((tc.name, refus_echeance, True))
             continue
@@ -7423,12 +7426,13 @@ async def _executer_outils_et_continuer(
                 # avec la fiche ; sinon, la phrase vraie.
                 devis_tardif = next((lu for a in new_tool_calls if devis_lie is None and a.name == "create_invoice"
                                      and (lu := devis_du_contact.brouillon(a.arguments)) is not None), None)
-                if (devis_lie is None and devis_tardif is None and "create_invoice" in noms_offerts and "create_invoice" not in tool_names
+                if (devis_lie is None and devis_tardif is None and "create_invoice" in noms_offerts
+                        and ("create_invoice" not in tool_names or refus_du_brouillon is not None)
                         and _demande_de_devis(context) and origine_contexte(context) == "sans_document"):
                     relance_devis = await _reprendre_tache_liee(
                         llm_service, context, assistant_content, tool_calls, tool_results, tools,
                         assistant_content_brut, usage_totals, prior_turns, outil="create_invoice",
-                        consigne=devis_du_contact.CONSIGNE, lire=devis_du_contact.brouillon,
+                        consigne=(refus_du_brouillon or "") + devis_du_contact.CONSIGNE, lire=devis_du_contact.brouillon,
                     )
                     if annulation_observee():
                         return
