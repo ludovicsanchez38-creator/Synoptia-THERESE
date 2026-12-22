@@ -5018,7 +5018,7 @@ async def _do_stream_response(
 
     if (any(nom == "upsert_memory_card" and not erreur for nom, _, erreur in tool_outcomes)
             # Le modèle reprend souvent la première phrase : la redire entière faisait doublon.
-            and CONDITIONS_RELECTURE_FICHE.partition(" « Analyser")[0] not in full_content):
+            and not re.search(r"est relue\b[^\n]{0,160}« Utiliser les fiches mémoire »", full_content)):
         notice_fiche = separateur_de_reprise(full_content, CONDITIONS_RELECTURE_FICHE) + CONDITIONS_RELECTURE_FICHE
         full_content += notice_fiche
         chunk = StreamChunk(type="text", content=notice_fiche, conversation_id=conversation_id)
