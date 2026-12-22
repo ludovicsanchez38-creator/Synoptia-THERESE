@@ -423,9 +423,14 @@ async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, s
     from app.services.provenance_documents import provenance as origine_message
     origines = [existante.provenance_documents] if existante else []
     if automatique:
+        # 0.93 : « Note que Tom prend ses congés du 15 au 20 février » ne doit rien à un
+        # document, même si la mémoire en a rapporté un extrait à ce tour. Contenu et
+        # raison sont déjà tenus aux mots du message ; ici, titre et sujet aussi.
+        dictee = existante is None and source is not None and not (
+            mots(f"{donnees.get('title', '')} {donnees.get('subject', '')}") - mots(source.content))
         origines += [origine_message(source) if source else 'inconnue',
-                     'documents' if contient_documents is True else
-                     'sans_document' if contient_documents is False else 'inconnue']
+                     'sans_document' if contient_documents is False or (dictee and contient_documents) else
+                     'documents' if contient_documents is True else 'inconnue']
     elif existante is not None and donnees.get('atteste_par_utilisateur') is True:
         # Tour 9 : attestation explicite depuis l'écran Mémoire (jamais par
         # l'outil du modèle, qui refuse cette clé). Elle ne vaut que pour une

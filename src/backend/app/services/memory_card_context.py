@@ -309,6 +309,12 @@ async def actualiser_fiches(context: ContextWindow, config: Any, tools: list[dic
         context.contient_documents = True
         if 'documents' in origines or origines - {'sans_document', 'inconnue'}:
             context.documents_averes = True
+            # 0.93 : la fiche se nomme, comme une pièce jointe. Sans cela, une seule
+            # fiche née près d'un document refusait projets, tâches et rappels partout.
+            from app.services.origines_documentaires import nommer_un_document
+            for fiche in fiches:
+                if fiche['id'] in (context.memory_used or []) and fiche.get('provenance_documents') == 'documents':
+                    nommer_un_document(f"fiche mémoire « {fiche.get('title')} »")
         # Accord présent ici (sinon la fiche a été retirée plus haut) ; un
         # retrait tardif reste refusé, puis revérifié au transport.
         from app.services.consentements import verifier_envoi_llm
