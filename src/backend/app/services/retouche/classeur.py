@@ -293,7 +293,7 @@ class _Copie:
                     couples = aligner([textes[c] for c in pleines], titres_ecrits, _sans_unite, _note_d_entete)
                     couples = [(a, b) for a, b in couples if propose.grille[tete][b].strip()]
                     note = 2 * len(couples) / (len(pleines) + sum(bool(t.strip()) for t in propose.grille[tete]))
-                    note += 0.05 if cle(propose.nom).casefold() == feuille.title.casefold() else 0
+                    note += 0.05 if cle(propose.nom).casefold() == cle(feuille.title).casefold() else 0
                     # « Semaine 1 | Semaine 2 » au-dessus des douze jours : l'en-tête est la ligne la plus remplie.
                     note += 0.01 * min(len(couples), 20)
                     # « Total | 264 | 2 714,90 € » se recopie mot pour mot, un en-tête à qui on ajoute une colonne, non.
@@ -1086,7 +1086,7 @@ class _Copie:
         titre = zone.feuille.cell(zone.entete, cellule.column).value
         dits = {x for x in _mots(f"{titre} {cellule.value}") if len(x) > 3}
         seule = sum(bool(x.strip()) for x in zone.propose.grille[rang]) >= 1
-        return seule and (self.permis.vide or (self.permis.retrait and bool(dits & self.permis.mots)) or self.permis.remplace(
+        return seule and (self.permis.vide or self.permis.sans(str(titre or "")) or (self.permis.retrait and bool(dits & self.permis.mots)) or self.permis.remplace(
             _affiche(cellule.value, cellule.number_format or "")))
 
     def _vider(self, zone: _Zone) -> None:

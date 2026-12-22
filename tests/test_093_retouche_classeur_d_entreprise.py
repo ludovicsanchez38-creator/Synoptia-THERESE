@@ -668,3 +668,29 @@ def test_le_planning_des_semaines_suivantes_change_ses_dates(tmp_path):
     assert f["B1"].value == "Semaine 3" and [f["B2"].value, f["C2"].value] == [D.datetime(2027, 1, 18), D.datetime(2027, 1, 19)]
     assert [[c.value for c in r] for r in f["A3:C4"]] == [["Luc", None, None], ["Tom", None, None]] and len(bilan.modifies) == 3 and len(bilan.retires) == 5
     assert [f[c].fill.fill_type for c in ("B3", "C4", "B5", "C5")] == [None] * 4 and [str(x) for x in f.merged_cells.ranges] == ["B1:C1"]
+
+
+def test_sans_les_recoltes_ni_les_remplissages_vide_ces_colonnes(tmp_path):
+    """Le modèle laissait les colonnes vides et l'annonçait ; le fichier gardait les chiffres de l'année d'avant."""
+    w = openpyxl.Workbook()
+    for x in (["Parcelle", "Hectares", "Récolte (hl)", "Remplie (hl)"], ["Les Clots", 2.4, 98, 90], ["Le Plan", 3.1, 121, 120], ["Total", "=SUM(B2:B3)", "=SUM(C2:C3)", "=SUM(D2:D3)"]):
+        w.active.append(x)
+    w.save(tmp_path / "vendange.xlsx")
+    texte = "| Parcelle | Hectares | Récolte (hl) | Remplie (hl) |\n| --- | --- | --- | --- |\n| Les Clots | | | |\n| Le Plan | 3,1 | | |\n| Total | 5,5 | | |"
+    bilan = retoucher_classeur(tmp_path / "vendange.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Le même tableau pour 2027, sans les récoltes ni les remplissages"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert [[c.value for c in r] for r in f["A2:D3"]] == [["Les Clots", 2.4, None, None], ["Le Plan", 3.1, None, None]] and len(bilan.retires) == 4 and f["C4"].value == "=SUM(C2:C3)"
+
+
+def test_deux_feuilles_aux_memes_colonnes_se_reconnaissent_a_leur_nom(tmp_path):
+    """« Scénario -20 % ventes », créée au tour d'avant sur le modèle de « Trésorerie » : le tour suivant refaisait tout."""
+    w = openpyxl.Workbook()
+    w.active.title = "Trésorerie"
+    for f, ventes in ((w.active, 100), (w.create_sheet("Scénario -20 % ventes"), 80)):
+        for x in (["Poste", "Janvier", "Février"], ["Ventes", ventes, ventes], ["Loyer", 30, 30]):
+            f.append(x)
+    w.save(tmp_path / "plan.xlsx")
+    texte = extract_text(tmp_path / "plan.xlsx").replace("Loyer | 30 | 30", "Loyer | 30 | 35")
+    bilan = retoucher_classeur(tmp_path / "plan.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Le loyer passe à 35 en février"))
+    rendu = openpyxl.load_workbook(tmp_path / "s.xlsx")
+    assert [f["C3"].value for f in rendu.worksheets] == [35, 35] and [f["B2"].value for f in rendu.worksheets] == [100, 80] and len(bilan.modifies) == 2

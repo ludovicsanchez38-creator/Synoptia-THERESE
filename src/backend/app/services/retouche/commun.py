@@ -331,7 +331,7 @@ _RETRAIT_RE = re.compile(
 _REMPLACE_RE = re.compile(
     r"\b(?:remplac\w+|chang\w+)\s+([^.;\n]{3,60}?)\s+(?:par|contre)\b|\b(?:au lieu d|à la place d)(?:e\s+|es\s+|u\s+|['’])([^.;,\n]{3,60})", re.IGNORECASE)
 #: « Le même devis, sans la chambre » : la chambre s'en va, et elle seule.
-_SANS_RE = re.compile(r"\bsans\s+(?:l[ea]s?\s+|l['’]|cet(?:te)?\s+|ces?\s+|aucune?\s+)((?:[\w’'-]+\s*){1,3})", re.IGNORECASE)
+_SANS_RE = re.compile(r"\b(?:sans|ni)\s+(?:l[ea]s?\s+|l['’]|cet(?:te)?\s+|ces?\s+|aucune?\s+)((?:(?!ni\b)[\w’'-]+\s*){1,3})", re.IGNORECASE)
 #: « La même pour janvier, vide » : les lignes restent, prêtes à remplir.
 _VIDE_RE = re.compile(r"\b(?:vide[rsz]?|vidée?s?|vierges?|à\s+(?:re)?remplir|remets?\w*\s+à\s+zéro)\b", re.IGNORECASE)
 _MOTS_VIDES = {"dans", "avec", "pour", "tout", "toute", "tous", "cette", "leur", "leurs", "notre", "votre"}
@@ -366,6 +366,11 @@ class Permis:
         dits = " ".join([*(x or y for x, y in _REMPLACE_RE.findall(self.message)), *_SANS_RE.findall(self.message)])
         racines = {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(dits).casefold())} - _MOTS_VIDES
         return bool(racines) and bool(racines & {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(passage).casefold())})
+
+    def sans(self, titre: str) -> bool:
+        """« Sans les récoltes ni les remplissages » : ces colonnes-là, laissées vides par le modèle, se vident."""
+        dits = {x[:5] for y in _SANS_RE.findall(self.message) for x in re.findall(r"[^\W\d_]{4,}", cle(y).casefold())} - _MOTS_VIDES
+        return bool(dits & {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(titre).casefold())})
 
     def remplace(self, valeur: str) -> bool:
         """« 100 € au lieu des 5 % » : ce « 5 % »-là s'en va."""
