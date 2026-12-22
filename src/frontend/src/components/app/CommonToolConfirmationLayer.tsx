@@ -159,7 +159,7 @@ export function CommonToolConfirmationLayer() {
       <div
         ref={carteRef}
         data-testid="pile-de-cartes"
-        className="pointer-events-auto max-h-[min(32rem,calc(100vh-16rem))] w-full max-w-2xl overflow-y-auto overscroll-contain"
+        className="pointer-events-auto max-h-[min(32rem,calc(100vh-16rem))] w-full max-w-2xl scroll-pb-14 overflow-y-auto overscroll-contain"
         style={hauteurMax === null ? undefined : { maxHeight: `${hauteurMax}px` }}
       >
         <ToolConfirmationCard />
