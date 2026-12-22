@@ -20,8 +20,9 @@ _ADRESSE_RE = re.compile(
     r"(?::(?P<c2>\$?)(?P<colb>[A-Za-z]{1,3})(?P<l2>\$?)(?P<ligb>\d{1,7})(?![\w(]))?"
 )
 
-#: (feuille ou None, colonne, ligne, est une fin de plage) -> nouvelle place, ou None si l'adresse n'existe plus.
-Deplacer = Callable[[str | None, int, int, bool], tuple[int, int] | None]
+#: (feuille ou None, colonne, ligne, fin de plage) -> nouvelle place, ou None si l'adresse n'existe plus.
+#: La fin d'une plage vaut 1, et 2 quand la plage tient sur une seule ligne : « =SUM(B13:M13) ».
+Deplacer = Callable[[str | None, int, int, int], tuple[int, int] | None]
 
 
 class AdresseInconnue(ValueError):
@@ -69,15 +70,16 @@ def transformer(formule: str, deplacer: Deplacer) -> str:
             return trouve[0]
         feuille = nom_de_feuille(trouve["feuille"])
 
-        def adresse(c: str, col: str, ligne_fixe: str, lig: str, fin: bool) -> str:
+        def adresse(c: str, col: str, ligne_fixe: str, lig: str, fin: int) -> str:
             place = deplacer(feuille, column_index_from_string(col.upper()), int(lig), fin)
             if place is None:
                 raise AdresseInconnue(trouve[0])
             return f"{c}{get_column_letter(place[0])}{ligne_fixe}{place[1]}"
 
-        rendu = (trouve["feuille"] or "") + adresse(trouve["c1"], trouve["col"], trouve["l1"], trouve["lig"], False)
+        rendu = (trouve["feuille"] or "") + adresse(trouve["c1"], trouve["col"], trouve["l1"], trouve["lig"], 0)
         if trouve["colb"]:
-            rendu += ":" + adresse(trouve["c2"], trouve["colb"], trouve["l2"], trouve["ligb"], True)
+            rendu += ":" + adresse(trouve["c2"], trouve["colb"], trouve["l2"], trouve["ligb"],
+                                   2 if trouve["ligb"] == trouve["lig"] and trouve["colb"].upper() != trouve["col"].upper() else 1)
         return rendu
 
     return _ADRESSE_RE.sub(remplacer, formule)
@@ -109,10 +111,11 @@ class Decalage:
         def visee(nom: str | None) -> bool:
             return propre if nom is None else nom.casefold() == self.feuille.casefold()
 
-        def adresse(nom: str | None, colonne: int, rang: int, fin: bool) -> tuple[int, int]:
+        def adresse(nom: str | None, colonne: int, rang: int, fin: int) -> tuple[int, int]:
             if not visee(nom):
                 return colonne, rang
-            return (colonne, self.bouger(rang, fin)) if self.ligne else (self.bouger(colonne, fin and self.sens < 0), rang)
+            # « =SUM(B13:M13) », le total d'une ligne, ne prend pas la ligne ajoutée dessous.
+            return (colonne, self.bouger(rang, fin == 1 or (fin == 2 and self.sens < 0))) if self.ligne else (self.bouger(colonne, bool(fin) and self.sens < 0), rang)
 
         def entiere(trouve: re.Match[str]) -> str:
             genre = trouve["la"] is not None
@@ -136,6 +139,6 @@ class Decalage:
         morceaux = []
         for plage in str(texte).split():
             c1, l1, c2, l2 = range_boundaries(plage.replace("$", ""))
-            a, b, c, d = self.bornes(c1, l1, c2, l2, etendre and (c1, l1) != (c2, l2))
+            a, b, c, d = self.bornes(c1, l1, c2, l2, etendre and (self.sens < 0 or (l1 != l2 if self.ligne else c1 != c2)))
             morceaux.append(f"{get_column_letter(a)}{b}" + ("" if (a, b) == (c, d) else f":{get_column_letter(c)}{d}"))
         return " ".join(morceaux)

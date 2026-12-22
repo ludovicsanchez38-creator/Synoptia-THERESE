@@ -142,3 +142,31 @@ def test_une_diapositive_de_plus_malgre_le_pied(presentation, tmp_path, corps):
     assert len(diapos) == 6 and bilan.ajoutes == ["diapositive « La suite »"] and lus[0] == "La suite" and "Menuiserie Fictive" in lus
     tableaux = [f.table for f in diapos[-1].shapes if f.has_table]
     assert ("Un devis\nUn planning" in lus) if corps.startswith("-") else (tableaux and tableaux[0].cell(1, 0).text == "Volets")
+
+
+def test_un_grand_chiffre_et_son_libelle_recrits_sur_une_ligne(tmp_path):
+    """« 42 » en grand, « portes posées » dessous : la diapositive affichait « 42 45 portes posées »."""
+    p = Presentation()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for r, texte in enumerate(("42", "portes posées", "98 %", "de clients satisfaits")):
+        s.shapes.add_textbox(Inches(1), Inches(1 + r), Inches(4), Inches(0.8)).text_frame.text = texte
+    p.save(tmp_path / "chiffres.pptx")
+    bilan = retoucher_presentation(tmp_path / "chiffres.pptx", "45 portes posées\n98 % de clients satisfaits", tmp_path / "s.pptx",
+                                   permis=permis("On en est à 45 portes"))
+    assert _tout(tmp_path / "s.pptx") == ["45", "portes posées", "98 %", "de clients satisfaits"] and bilan.modifies == [("42", "45")]
+
+
+def test_un_numero_de_diapositive_recalcule_par_le_modele_ne_gene_pas(tmp_path):
+    p = Presentation()
+    for titre, numero in (("Offre", 1), ("Suite", 2)):
+        s = p.slides.add_slide(p.slide_layouts[1])
+        s.shapes.title.text, s.placeholders[1].text_frame.text = titre, "Un point"
+        _pied(s, numero)
+        champ = next(f for f in s.shapes if f.has_text_frame and f.text_frame.text == str(numero))._element.find(".//" + qn("a:p"))
+        champ.append(parse_xml('<a:fld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" '
+                               f'type="slidenum"><a:t>{numero}</a:t></a:fld>'))
+        champ.remove(champ.find(qn("a:r")))
+    p.save(tmp_path / "offre.pptx")
+    texte = "## Offre\nUn point\nMenuiserie Fictive\n1\n\n---\n## Garanties\n- Dix ans\n\n---\n## Suite\nUn point\nMenuiserie Fictive\n3"
+    bilan = retoucher_presentation(tmp_path / "offre.pptx", texte, tmp_path / "s.pptx", permis=permis("Ajoute les garanties"))
+    assert bilan.ajoutes == ["diapositive « Garanties »"] and not bilan.modifies

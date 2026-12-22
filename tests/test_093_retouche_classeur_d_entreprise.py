@@ -270,3 +270,19 @@ def test_une_fiche_sans_en_tete(tmp_path):
     lues = _montre(tmp_path / "s.xlsx")
     assert [lues[f"Sheet!B{r}"] for r in range(3, 9)] == ["Mme Aubert", "8 rue Inventée", "04 92 00 00 00", 1500, 300, "Accès par la cour"]
     assert len(bilan.modifies) == 2 and len(bilan.ajoutes) == 1
+
+
+def test_le_total_d_une_ligne_ne_prend_pas_la_ligne_ajoutee_dessous(tmp_path):
+    """« Ajoute le carburant » sous les assurances : leur total annuel passait à la somme des deux lignes."""
+    w = openpyxl.Workbook()
+    f = w.active
+    for x in (["Dépenses", "Janv.", "Févr.", "Total"], ["Loyer", 1450, 1450, "=SUM(B2:C2)"], ["Assurances", 2100, 0, "=SUM(B3:C3)"],
+              ["Total", "=SUM(B2:B3)", "=SUM(C2:C3)", "=SUM(D2:D3)"]):
+        f.append(x)
+    w.save(tmp_path / "budget.xlsx")
+    texte = ("| Dépenses | Janv. | Févr. | Total |\n| --- | --- | --- | --- |\n| Loyer | 1450 | 1450 | 2900 |\n| Assurances | 2100 | 0 | 2100 |\n"
+             "| Carburant | 600 | 600 | 1200 |\n| Total | 4150 | 2050 | 6200 |")
+    bilan = retoucher_classeur(tmp_path / "budget.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Ajoute le carburant, 600 € par mois"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert [f[f"D{r}"].value for r in range(2, 6)] == ["=SUM(B2:C2)", "=SUM(B3:C3)", "=SUM(B4:C4)", "=SUM(D2:D4)"]
+    assert _montre(tmp_path / "s.xlsx")["Sheet!D5"] == 6200 and not bilan.ecarts

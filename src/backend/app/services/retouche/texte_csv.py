@@ -12,7 +12,12 @@ from collections import Counter
 from io import StringIO
 from pathlib import Path
 
-from app.services.retouche.classeur import _montre, _valeur_lue, lire_un_nombre
+from app.services.retouche.classeur import (
+    _montre,
+    _valeur_a_ecrire,
+    _valeur_lue,
+    lire_un_nombre,
+)
 from app.services.retouche.commun import (
     PART_RETROUVEE,
     Bilan,
@@ -78,6 +83,33 @@ def _brut(texte: str, signe: str, avant: str) -> str:
     return '"' + texte.replace('"', '""') + '"' if cite else texte
 
 
+def _sans_formules(grille: list[list[str]]) -> list[list[str]]:
+    """Un .csv ne calcule rien : « =E2-C3+D3 », que le modèle écrit pour un solde, devient sa valeur."""
+    if not any(x.strip().startswith("=") for ligne in grille for x in ligne):
+        return grille
+    from app.services.retouche.calcul import Calcul, EnErreur
+    from openpyxl import Workbook
+
+    feuille = Workbook().active
+    for r, ligne in enumerate(grille, 1):
+        for c, texte in enumerate(ligne, 1):
+            feuille.cell(r, c).value = texte.strip() if texte.strip().startswith("=") else _valeur_a_ecrire(texte) if texte.strip() else None
+    calcul = Calcul(feuille.parent)
+
+    def valeur(r: int, c: int, texte: str) -> str:
+        if not texte.strip().startswith("="):
+            return texte
+        try:
+            calcule = calcul.valeur(feuille, r, c)
+        except EnErreur:
+            calcule = None
+        if calcule is None:
+            raise NonRetouchable("formule dans un csv", 1.0)
+        return f"{calcule:.2f}".replace(".", ",") if isinstance(calcule, int | float) else str(calcule)
+
+    return [[valeur(r, c, x) for c, x in enumerate(ligne, 1)] for r, ligne in enumerate(grille, 1)]
+
+
 def retoucher_csv(chemin: Path, contenu: str, sortie: Path, *, permis: Permis | None = None) -> Bilan:
     from app.services.file_parser import separateur_du_csv
 
@@ -93,7 +125,7 @@ def retoucher_csv(chemin: Path, contenu: str, sortie: Path, *, permis: Permis | 
     tableaux = [b.lignes for b in blocs(contenu) if b.genre == "tableau"]
     if not tableaux or not anciennes:
         raise NonRetouchable("aucun tableau proposé")
-    nouvelles = [[sans_marques(x) for x in ligne] for ligne in max(tableaux, key=len) if any(x.strip() for x in ligne)]
+    nouvelles = _sans_formules([[sans_marques(x) for x in ligne] for ligne in max(tableaux, key=len) if any(x.strip() for x in ligne)])
     largeur = max(len(x) for x in anciennes)
     if max(len(x) for x in nouvelles) != largeur:
         raise NonRetouchable("colonnes différentes de celles du fichier", 1.0)

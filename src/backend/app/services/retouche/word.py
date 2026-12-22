@@ -26,6 +26,7 @@ from app.services.retouche.commun import (
     sans_marques,
     une_case,
 )
+from app.services.retouche.numerotation import Numerotation
 from app.services.retouche.texte_xml import XML_ESPACE, poser_le_texte, zones_de_texte
 from app.services.style_document import colorer_les_passages
 from docx import Document
@@ -391,6 +392,8 @@ class _Copie:
         self.bandeaux: list[Any] = []
         #: En-têtes, pieds et notes déjà retrouvés : le modèle les répète parfois.
         self.hors_du_corps: set[str] = set()
+        self.numerotation = Numerotation(self.document)
+        self.motifs = self.numerotation.motifs(list(self.corps.iter(qn("w:p"))))
         self.notes = [(partie, parse_xml(partie.blob)) for relation in self.document.part.rels.values()
                       if relation.reltype in (RELATIONSHIP_TYPE.FOOTNOTES, RELATIONSHIP_TYPE.ENDNOTES) and not relation.is_external
                       for partie in [relation.target_part]]
@@ -416,7 +419,9 @@ class _Copie:
         for bloc in nouveaux:
             while len(bloc.lignes) > 1 and not any(x.strip() for x in bloc.lignes[0]):
                 bloc.lignes = bloc.lignes[1:]  # « | | | » : un tableau sans en-tête, comme le Markdown l'exige.
-        nouveaux = _tableaux_dits_en_lignes(_lignes_a_tabulations(nouveaux, anciens), anciens)
+        nouveaux = _lignes_a_tabulations(nouveaux, anciens)
+        self._sans_numeros(nouveaux, anciens)
+        nouveaux = _tableaux_dits_en_lignes(nouveaux, anciens)
         nouveaux = _separer_les_tableaux(nouveaux, anciens)
         nouveaux = _recoller_les_tableaux(nouveaux, anciens)
         nouveaux = self._hors_du_corps(nouveaux, anciens)
@@ -444,6 +449,38 @@ class _Copie:
                 self.bilan.aspects.append(mot["texte"])
 
     # -- rapprocher
+
+    def _sans_numeros(self, nouveaux: list[Bloc], anciens: list[_Unite]) -> None:
+        """« 2.3 Tout retard… » : Word calcule ce numéro, il ne s'écrit pas une seconde fois."""
+        if not self.motifs:
+            return
+        a_la_main = [cle(a.texte) for a in anciens if a.genre == "paragraphe" and any(m.match(a.texte) for _, m in self.motifs)]
+        nus = [cle(a.texte) for a in anciens if a.genre == "paragraphe"]
+        ecrits = {cle(a.texte) for a in anciens if a.genre == "paragraphe"} | {cle(x) for a in anciens for y in a.grille for x in y}
+        for bloc in nouveaux:
+            if bloc.genre == "tableau":
+                bloc.lignes = [[x if cle(x) in ecrits else self._sans_son_numero(x)[0] for x in ligne] for ligne in bloc.lignes]
+            elif cle(bloc.texte) not in ecrits and "\t" not in bloc.texte:
+                nu, liste = self._sans_son_numero(bloc.texte)
+                if not liste:
+                    continue
+                # « Article 1 Objet 1 », la ligne du sommaire, porte un numéro écrit : elle le garde.
+                sans_tiret = cle(re.sub(r"\s+[—–-]\s+", " ", bloc.texte))
+                ecrit = max((ressemblance(sans_tiret, x) for x in a_la_main), default=0.0)
+                if ecrit >= 0.7 and ecrit > max(ressemblance(cle(nu), x) for x in nus):
+                    continue
+                bloc.texte, bloc.liste = nu, liste
+
+    def _sans_son_numero(self, texte: str) -> tuple[str, str]:
+        lu = sans_marques(texte)
+        liste, trouve = next(((nom, m) for nom, motif in self.motifs if (m := motif.match(lu))), ("", None))
+        if trouve is None:
+            return texte, ""
+        numero = re.escape(trouve[0].strip())
+        for motif, suite in ((rf"^\s*\*\*\s*{numero}\s*\*\*\s*", ""), (rf"^\s*\*\*\s*{numero}\s*", "**"), (rf"^\s*{numero}\s*", "")):
+            if (nu := re.sub(motif, suite, texte)) != texte:
+                return nu, liste
+        return lu[trouve.end():], liste
 
     def _hors_du_corps(self, nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
         """L'en-tête, le pied de page et les notes, que le modèle recopie dans le texte : ce qui
@@ -603,7 +640,8 @@ class _Copie:
             ancien, nouveau = anciens[i], nouveaux[j]
             if ancien.genre == "tableau":
                 self._tableau(ancien, nouveau)
-            elif cle(ancien.texte) != cle(nouveau.texte):
+            elif cle(ancien.texte) != cle(ecrit := _comme_a_l_origine(ancien.texte, nouveau.texte)):
+                nouveau.texte = ecrit
                 par_paragraphe.setdefault(ancien.element, []).append((ancien.ligne, nouveau.texte))
         for paragraphe, changes in par_paragraphe.items():
             lignes = _texte(paragraphe).split("\n")
@@ -736,7 +774,7 @@ class _Copie:
                 continue
             if bloc.genre == "titre" and titre and cle(bloc.texte).casefold() == cle(titre).casefold():
                 continue  # Le titre du document, que le modèle répète en tête.
-            if bloc.genre == "texte" and self._suit_les_titres(bloc.texte, anciens):
+            if bloc.genre == "texte" and not bloc.liste and self._suit_les_titres(bloc.texte, anciens):
                 bloc = Bloc("titre", bloc.texte, 2)
             neuf = self._element_neuf(bloc, dernier)
             if dernier is None:
@@ -776,6 +814,8 @@ class _Copie:
     def _modele(self, bloc: Bloc, apres: Any) -> Any:
         """Le paragraphe du même genre le plus proche au-dessus, sinon au-dessous."""
         tous = [p for p in self.corps.iterchildren(qn("w:p")) if _texte(p).strip()]
+        if bloc.liste and (soeurs := [p for p in tous if self.numerotation.forme(p) == bloc.liste]):
+            return next((p for p in reversed(soeurs) if p is apres or (apres is not None and _precede(p, apres))), soeurs[0])
         rang = next((r for r, p in enumerate(tous) if p is apres), None)
         if rang is None:
             avant = [p for p in tous if apres is None or _precede(p, apres)]
@@ -838,6 +878,13 @@ class _Copie:
                 self.bilan.retires.append(ancien.lecture())
             else:
                 self.bilan.gardes.append(ancien.lecture())
+
+
+def _comme_a_l_origine(ancien: str, nouveau: str) -> str:
+    """« Article 1 — Objet — 1 » ou « Objet ........ 1 », pour une ligne de sommaire à tabulation."""
+    if "\t" not in ancien or re.search(r"[—–]|\.{4,}", ancien):
+        return nouveau
+    return re.sub(r"\s+[—–]\s+|\s*\.{4,}\s*", " ", nouveau)
 
 
 def _d_un_trait(texte: str) -> str:

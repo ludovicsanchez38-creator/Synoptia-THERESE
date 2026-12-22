@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from app.services.retouche.classeur import lire_un_nombre
 from app.services.retouche.commun import (
     PART_RETROUVEE,
     PUCE_RE,
@@ -322,7 +323,7 @@ class _Copie:
                 self.bilan.ajoutes.append(f"note : {sans_marques(nouvelle.texte)}")
 
     def _reporter_dans(self, anciennes: list[_Ligne], proposee: _Proposee) -> None:
-        nouvelles = proposee.lignes()
+        nouvelles = _separer_les_lignes_jointes(anciennes, proposee.lignes())
         couples = [(r, r) for r in range(len(anciennes))] if (
             self.permis.traduction and len(anciennes) == len(nouvelles)) else _couples(anciennes, nouvelles)
         bornes = [(-1, -1), *couples, (len(anciennes), len(nouvelles))]
@@ -358,8 +359,8 @@ class _Copie:
                 self.bilan.gardes.append(ancienne.texte)
 
     def _changer(self, ancienne: _Ligne, bloc: Bloc) -> None:
-        if cle(ancienne.texte) == cle(bloc.texte):
-            return
+        if cle(ancienne.texte) == cle(bloc.texte) or (ancienne.mobilier and ancienne.element.find(qn("a:fld")) is not None):
+            return  # Le numéro de la diapositive suit tout seul.
         if not ancienne.tableau:
             lignes = _texte(ancienne.element).split("\n")
             lignes[ancienne.rang] = sans_marques(bloc.texte)
@@ -544,6 +545,30 @@ def _deplacees(avant: list[Any], apres: list[Any]) -> int:
     for r, valeur in enumerate(rangs):
         longueurs.append(1 + max((longueurs[k] for k in range(r) if rangs[k] < valeur), default=0))
     return len(rangs) - max(longueurs, default=0)
+
+
+def _separer_les_lignes_jointes(anciennes: list[_Ligne], nouvelles: list[Bloc]) -> list[Bloc]:
+    """« 42 » en grand, « portes posées » dessous : le modèle écrit « 45 portes posées », et l'ancien
+    chiffre restait à côté du neuf. Chaque morceau retrouve sa zone."""
+    lues = [cle(x.texte) for x in anciennes]
+    connues = {cle(b.texte) for b in nouvelles}
+    rendues: list[Bloc] = []
+    for bloc in nouvelles:
+        texte = cle(bloc.texte)
+        couple = None
+        if bloc.genre != "rang" and texte not in lues:
+            for a, b in zip(lues, lues[1:], strict=False):
+                if a in connues or b in connues or len(b) < 3:
+                    continue
+                seule = max(ressemblance(a, texte), ressemblance(b, texte))
+                if texte.casefold().endswith(" " + b.casefold()) and lire_un_nombre(a) is not None:
+                    couple = (texte[:-len(b)].strip(" :-–—"), b)
+                elif texte.casefold().startswith(a.casefold() + " ") and ressemblance(f"{a} {b}", texte) > max(seule, 0.75):
+                    couple = (a, texte[len(a):].strip(" :-–—"))
+                if couple is not None:
+                    break
+        rendues += [Bloc(bloc.genre, x, bloc.niveau) for x in couple] if couple is not None else [bloc]
+    return rendues
 
 
 def _separer(bloc: Bloc, entete: list[str]) -> list[Bloc]:

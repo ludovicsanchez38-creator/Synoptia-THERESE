@@ -192,6 +192,8 @@ class Bloc:
     texte: str = ""
     niveau: int = 0
     lignes: list[list[str]] = field(default_factory=list)
+    #: La liste de Word dont ce passage portait le numéro (voir `numerotation`).
+    liste: str = ""
 
     def lecture(self) -> str:
         return "\n".join(" | ".join(ligne) for ligne in self.lignes) if self.genre == "tableau" else self.texte

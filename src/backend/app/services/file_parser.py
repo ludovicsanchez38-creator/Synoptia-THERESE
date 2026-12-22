@@ -312,6 +312,7 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
         return "[DOCX extraction unavailable - install python-docx]"
 
     doc = Document(str(file_path) if isinstance(file_path, Path) else file_path)
+    from app.services.retouche.numerotation import Numerotation
     from app.services.retouche.texte_xml import zones_de_texte
     from docx.enum.section import WD_HEADER_FOOTER
     from docx.opc.constants import RELATIONSHIP_TYPE
@@ -325,6 +326,7 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
     from docx.types import ProvidesStoryPart
     from lxml.etree import XMLSyntaxError
 
+    numerotation = Numerotation(doc)
     notes_par_renvoi: dict[str, tuple[str, dict[str, BaseOxmlElement]]] = {}
     if inclure_entetes_et_pieds:
         for type_relation, balise, libelle in (
@@ -375,6 +377,8 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                     if texte := extraire_blocs(zone, parent):
                         morceaux.append(texte)
                 texte = "".join(fragments_de_paragraphe(enfant))
+                if marque := numerotation.marque(enfant):
+                    texte = f"{marque} {texte}".rstrip()  # « 2.3 », que Word calcule et n'écrit pas.
                 if texte.strip():
                     morceaux.append(texte)
                 if lire_notes:

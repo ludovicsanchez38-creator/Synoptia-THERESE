@@ -189,3 +189,41 @@ def test_le_devis_et_le_sommaire_recrits_autrement(tmp_path):
     bilan = retoucher_word(tmp_path / "devis.docx", texte, tmp_path / "s.docx", permis=permis("Date du 19"))
     assert _tout(tmp_path / "s.docx") == [x.replace("18/12", "19/12") for x in _tout(tmp_path / "devis.docx")]
     assert bilan.modifies == [("18/12/2026", "19/12/2026")] and not bilan.ajoutes
+
+
+@pytest.fixture
+def numerote(tmp_path: Path) -> Path:
+    """« Article 1 », « 1.1 » : des numéros que Word calcule, et un sommaire où ils sont écrits."""
+    d = Document()
+    racine = d.part.numbering_part.element
+    niveaux = "".join(f'<w:lvl w:ilvl="{i}"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="{t}"/></w:lvl>' for i, t in enumerate(("Article %1", "%1.%2")))
+    racine.insert(0, parse_xml(f'<w:abstractNum {nsdecls("w")} w:abstractNumId="80"><w:multiLevelType w:val="multilevel"/>{niveaux}</w:abstractNum>'))
+    racine.append(parse_xml(f'<w:num {nsdecls("w")} w:numId="80"><w:abstractNumId w:val="80"/></w:num>'))
+    for ligne in ("Article 1 Objet\t1", "Article 2 Prix\t2"):
+        d.add_paragraph(ligne)
+    for texte, rang in (("Objet", 0), ("Le contrat porte sur la pose.", 1), ("Prix", 0), ("Le prix est de 900 €.", 1), ("Il est payé à trente jours.", 1)):
+        p = d.add_heading(texte, 1) if rang == 0 else d.add_paragraph(texte)
+        p._p.get_or_add_pPr().append(parse_xml(f'<w:numPr {nsdecls("w")}><w:ilvl w:val="{rang}"/><w:numId w:val="80"/></w:numPr>'))
+    d.save(tmp_path / "contrat.docx")
+    return tmp_path / "contrat.docx"
+
+
+def test_les_numeros_calcules_par_word_se_lisent(numerote):
+    assert (extract_text(numerote) or "").split("\n\n") == [
+        "Article 1 Objet\t1", "Article 2 Prix\t2", "Article 1 Objet", "1.1 Le contrat porte sur la pose.",
+        "Article 2 Prix", "2.1 Le prix est de 900 €.", "2.2 Il est payé à trente jours."]
+
+
+@pytest.mark.parametrize("ecrire", [
+    str, lambda x: x.replace("Article 1 Objet\t1", "Article 1 — Objet — 1").replace("Article 2 Prix\t2", "Article 2 ..... Prix ..... 2").replace("\n\nArticle ", "\n\n## Article "),
+    lambda x: x.replace("\n\n2.1 ", "\n\n**2.1** ").replace("\n\n1.1 ", "\n\n").replace("Article 2 Prix\n", "Prix\n")])
+def test_un_numero_calcule_ne_s_ecrit_pas_une_seconde_fois(numerote, tmp_path, ecrire):
+    bilan = retoucher_word(numerote, ecrire(extract_text(numerote) or ""), tmp_path / "s.docx")
+    assert _tout(tmp_path / "s.docx") == _tout(numerote) and not bilan.gardes, bilan
+
+
+def test_un_article_ajoute_prend_le_numero_de_sa_liste(numerote, tmp_path):
+    texte = (extract_text(numerote) or "").replace("2.2 Il est", "2.2 Il est révisé chaque année.\n\n2.3 Il est")
+    retoucher_word(numerote, texte, tmp_path / "s.docx", permis=permis("Ajoute que le prix est révisé chaque année"))
+    lu = (extract_text(tmp_path / "s.docx") or "").split("\n\n")
+    assert lu[-2:] == ["2.2 Il est révisé chaque année.", "2.3 Il est payé à trente jours."]

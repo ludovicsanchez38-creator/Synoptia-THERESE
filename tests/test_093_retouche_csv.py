@@ -72,3 +72,11 @@ async def test_la_carte_reprend_le_csv_sauf_si_un_classeur_est_demande(db_sessio
     arguments = {"format": "xlsx", "content": _markdown(banque).replace("426,40", "430,00")}
     note = await poser_la_retouche(arguments, db_session, fil.id, demande)
     assert (CLE_RETOUCHE in arguments) is retouche and permis(demande) and ("repris tel quel" in note) is retouche
+
+
+def test_une_formule_du_modele_devient_sa_valeur(banque, tmp_path):
+    """« Corrige les soldes d'après » : le modèle écrivait « =E3-C4+D4 », et la formule partait telle quelle dans le fichier."""
+    texte = _markdown(banque).replace("426,40", "430,00").replace("17 163,72", "=E3-C4+D4").replace("17 590,12", "=E2-C3+D3")
+    bilan = retoucher("xlsx", banque, texte, tmp_path / "s.csv", message="Le chèque 412 est de 430 €, corrige les soldes")
+    ecrit = (tmp_path / "s.csv").read_bytes().decode("cp1252")
+    assert ecrit == BANQUE.replace("426,40", "430,00").replace("17 163,72", "17 160,12") and len(bilan.modifies) == 2
