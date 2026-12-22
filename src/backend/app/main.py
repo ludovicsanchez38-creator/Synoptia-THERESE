@@ -712,7 +712,8 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     safe_details = [
         {
             "field": ".".join(str(x) for x in err.get("loc", []) if x != "body"),
-            "message": err.get("msg", ""),
+            # « Value error, Indique l'adresse HTTPS… » : seul le conseil s'affiche, et l'écran ferme la phrase.
+            "message": str(err.get("msg", "")).removeprefix("Value error, ").removesuffix("."),
         }
         for err in exc.errors()
     ]
