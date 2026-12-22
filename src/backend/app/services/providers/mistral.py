@@ -52,6 +52,16 @@ def normaliser_content(content: "str | list[Any] | None") -> str:
     return "".join(morceaux)
 
 
+def _code_de_la_panne(event: dict[str, Any]) -> int:
+    """Le code HTTP que porte une erreur rendue dans le flux ; 502 quand elle n'en dit pas."""
+    detail = event.get("error") if isinstance(event.get("error"), dict) else event
+    for cle in ("status", "status_code", "raw_status_code", "code"):
+        brut = str((detail or {}).get(cle) or "")
+        if brut.isdigit() and 400 <= int(brut) < 600:
+            return int(brut)
+    return 502
+
+
 class MistralProvider(BaseProvider):
     """Mistral API provider."""
 
@@ -129,7 +139,7 @@ class MistralProvider(BaseProvider):
                 tool_calls: dict[int, dict] = {}
 
                 brut_du_tour: list[Any] = []
-                tour_en_chunks = False
+                tour_en_chunks = recu = False
                 async for line in response.aiter_lines():
                     if not line.startswith("data: "):
                         continue
@@ -153,9 +163,18 @@ class MistralProvider(BaseProvider):
                         input_tokens = usage.get("prompt_tokens", input_tokens)
                         output_tokens = usage.get("completion_tokens", output_tokens)
 
+                    if event.get("object") == "error" or event.get("error"):
+                        # 0.93 : une panne rendue dans un flux ouvert en 200 passait inaperçue, et l'écran
+                        # accusait le modèle de n'avoir rien écrit. Le texte du service reste au journal.
+                        code = _code_de_la_panne(event)
+                        logger.error("Mistral : erreur dans le flux (%s)", code)
+                        yield StreamEvent(type="error", content=message_erreur_http(self.config.provider, code))
+                        return
+
                     choices = event.get("choices", [])
                     if not choices:
                         continue
+                    recu = True
                     delta = choices[0].get("delta", {})
                     finish_reason = normalize_finish_reason(choices[0].get("finish_reason"))
 
@@ -218,7 +237,11 @@ class MistralProvider(BaseProvider):
 
             # Filet : si le flux se termine sans jamais voir [DONE] (coupure
             # après finish_reason, ou pas de finish_reason explicite du tout).
-            if not done_emitted:
+            if not done_emitted and not recu:
+                # Un flux ouvert puis fermé sans un mot, ni même sa fin annoncée : la connexion, pas le modèle.
+                logger.error("Mistral : flux fermé avant le premier morceau")
+                yield StreamEvent(type="error", content="Erreur réseau vers le service d'IA (flux interrompu)")
+            elif not done_emitted:
                 yield StreamEvent(
                     type="done",
                     stop_reason=pending_stop_reason or "end_turn",

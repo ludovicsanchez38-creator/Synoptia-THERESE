@@ -4894,7 +4894,8 @@ async def _do_stream_response(
                 tools, en_attente_du_fil(conversation_id), contenu_modele, user_message,
             )
         elif (tools and dossier is None and "generate_document" in noms_offerts
-              and _FICHIER_DIT_PRET.search(contenu_modele)
+              and (_FICHIER_DIT_PRET.search(contenu_modele) or (
+                  _document_joint_dans_le_fil(context) and _retouche_annoncee(contenu_modele, user_message)))
               and not await _documents_crees_dans_la_conversation(session, conversation_id)):
             # 0.92, seconde vague (N-04) : « Le document Word est prêt :
             # Télécharger… » sans aucun appel d'outil ni fichier dans le fil.
@@ -5415,6 +5416,23 @@ _FICHIER_DIT_PRET = re.compile(
     r"\s+(?:est|a été)\s+(?:prêt|prête|disponible|créé|créée|généré|générée)\b",
     re.IGNORECASE,
 )
+
+#: 0.93 : « Fais le même devis pour M. Roche », devis joint : « Je reprends le devis à l'identique, avec le
+#: nouveau client », puis plus rien, une fois sur quatre. Ni carte ni question : la personne attendait.
+_RETOUCHE_DEMANDEE = re.compile(
+    r"\b(?:re)?(?:fais|mets|passe|change|remplace|ajoute|enl[eè]ve|supprime|retire|trie|corrige|traduis|renomme|divise|regroupe|d[ée]place|modifie|"
+    r"adapte|duplique|reprends|efface|compl[èe]te)\b", re.IGNORECASE)
+_RETOUCHE_ANNONCEE = re.compile(
+    r"(?:^|[.!?:]\s+|\n)[\W_]*je (?:vais (?:reprendre|pr[ée]parer|modifier|remplacer|mettre|changer|ajouter|corriger|supprimer|retirer|refaire|g[ée]n[ée]rer|"
+    r"cr[ée]er|appliquer|passer|recalculer|trier|traduire|adapter)|reprends|pr[ée]pare|modifie|remplace|mets|change|ajoute|corrige|supprime|retire|refais|"
+    r"g[ée]n[èe]re|cr[ée]e|applique|passe|recalcule|trie|traduis|adapte)\b", re.IGNORECASE)
+
+
+def _retouche_annoncee(texte: str, demande: str) -> bool:
+    """Le modèle dit qu'il change le fichier joint et s'arrête là. Une question ou une vraie réponse n'en est pas."""
+    return bool(len(texte) <= 700 and "?" not in texte and "```" not in texte and "?" not in demande
+                and _RETOUCHE_DEMANDEE.search(demande) and _RETOUCHE_ANNONCEE.search(texte.replace("’", "'")))
+
 
 _RELANCE_ANNONCE_SANS_OUTIL = (
     "\nTa réponse précédente annonçait une action ou une carte sans appeler d'outil : "
