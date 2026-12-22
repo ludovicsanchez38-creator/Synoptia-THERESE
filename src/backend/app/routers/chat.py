@@ -6451,6 +6451,15 @@ async def _executer_outils_et_continuer(
             ))
             continue
 
+        if tc.name == "create_calendar_event" and session is not None:
+            # 0.93 (Plateau, passe 8) : avec deux agendas, la carte partait sans destination, puis « un document a servi » ou une erreur après l'accord.
+            from app.services.workspace_tools import agenda_a_demander
+
+            if question := await agenda_a_demander(session, _messages_de_la_personne(context, 6)):
+                tool_results.append(ToolResult(tool_call_id=tc.id, result=question, is_error=True))
+                exec_records.append((tc.name, question, True))
+                continue
+
         if ((tc.name in ECRITURES_SANS_DOCUMENT or (tc.name == changements.OUTIL and changements.texte_venu_d_ailleurs(
                 tc.arguments, "\n".join(_messages_de_la_personne(context, 2)))))
                 and (origine_ecriture := origine_contexte(context)) != "sans_document"

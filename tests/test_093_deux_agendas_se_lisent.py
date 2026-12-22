@@ -39,3 +39,27 @@ async def test_ecrire_demande_toujours_dans_lequel(client, db_session):
     debut = datetime(2027, 3, 4, 9)
     lu = await _create_calendar_event({"summary": "Banque", "start": debut.isoformat(), "end": debut.replace(hour=10).isoformat()}, db_session)
     assert "Plusieurs agendas" in lu
+
+
+async def test_un_rendez_vous_demande_dans_quel_agenda(client, db_session):
+    from app.services import workspace_tools
+
+    await _agenda(client, "Perso")
+    assert await workspace_tools.agenda_a_demander(db_session, ["Bloque jeudi de 14 h à 16 h"]) == "", "un seul agenda : rien à demander"
+    await _agenda(client, "Équipe du chantier")
+    question = await workspace_tools.agenda_a_demander(db_session, ["Bloque jeudi de 14 h à 16 h"])
+    assert "2 agendas" in question and "Perso" in question and "Équipe du chantier" in question
+
+
+async def test_l_agenda_nomme_devient_celui_de_la_demande(client, db_session):
+    from app.services import workspace_tools
+
+    await _agenda(client, "Perso")
+    await _agenda(client, "Équipe du chantier")
+    workspace_tools.poser_ecran(calendar_id=None)
+    try:
+        assert await workspace_tools.agenda_a_demander(db_session, ["dans equipe du chantier", "Bloque jeudi de 14 h à 16 h"]) == ""
+        destination = await workspace_tools.get_calendar_confirmation_destination(db_session)
+        assert destination["calendar_name"] == "Équipe du chantier" and not destination["error"]
+    finally:
+        workspace_tools.poser_ecran(calendar_id=None)
