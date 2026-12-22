@@ -1098,6 +1098,12 @@ async def fiche_selon_le_contrat(
     }
 
 
+def _sans_civilite(requete: str) -> set[str]:
+    from app.services.civilite_contact import est_civilite
+
+    return {mot for mot in re.findall(r"\w+", requete) if not est_civilite(mot)}
+
+
 async def _regarder_les_mails(session: AsyncSession) -> str:
     """0.93 : « tu as le numéro de Lucas Petit ? » répondait non, alors qu'il signait son mail avec."""
     from app.models.entities import EmailAccount
@@ -1172,6 +1178,12 @@ async def execute_read_contact(
         # réponse. Sans elle, la fiche existait sans être trouvable.
         or q in _fold(c.email or "")
     ]
+
+    if not matches and (mots_du_nom := _sans_civilite(q)):
+        # 0.93 : « Mme Delorme », « M. Rossi », « Delorme Martine » : « voulais-tu dire Martine Delorme ? »
+        # arrêtait la demande entière. Chaque mot du nom, sans la civilité, doit s'y trouver.
+        matches = [c for c in contacts if mots_du_nom <= set(re.findall(
+            r"\w+", _fold(f"{c.first_name or ''} {c.last_name or ''} {c.display_name or ''} {c.company or ''}")))]
 
     if not matches:
         # BUG-146 : zéro résultat exact -> proposer les orthographes PROCHES

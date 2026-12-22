@@ -5892,6 +5892,30 @@ def _document_joint_dans_le_fil(context: Any) -> bool:
                for m in getattr(context, "messages", None) or [])
 
 
+#: 0.93 : où regarder ensuite quand la première recherche ne rend rien.
+_RECHERCHES_VOISINES = {
+    "search_invoices": ("search_emails",), "search_emails": ("search_invoices", "search_files"), "search_files": ("search_emails",),
+}
+
+
+def _chercher_ailleurs(tool_calls: list[ToolCall], tool_results: list[ToolResult], offerts: set[str]) -> set[str]:
+    """0.93 : « retrouve le montant que j'avais proposé à M. Rossi » s'arrêtait sur « aucun devis ».
+
+    Le prix était dans le mail envoyé. La première recherche vide renvoie une fois vers les autres
+    endroits offerts à ce tour, sans elle-même. Rend les outils à retirer, vide si rien d'autre n'est offert."""
+    noms = {tc.id: tc.name for tc in tool_calls}
+    vides = {noms.get(tr.tool_call_id, "") for tr in tool_results
+             if not tr.is_error and isinstance(tr.result, str) and _message_recherche_vide(noms.get(tr.tool_call_id, ""), tr.result) is not None}
+    ailleurs = sorted({voisin for nom in vides for voisin in _RECHERCHES_VOISINES.get(nom, ()) if voisin in offerts} - set(noms.values()))
+    if not ailleurs:
+        return set()
+    for tr in tool_results:
+        if noms.get(tr.tool_call_id, "") in vides and isinstance(tr.result, str):
+            tr.result += (f"\nCe n'est pas forcément absent : cherche maintenant avec {' ou '.join(ailleurs)}, puis réponds. Si rien ne vient, dis en une "
+                          "phrase où tu as regardé. N'invente ni montant, ni date, ni contenu.")
+    return vides
+
+
 def _prevenir_recherche_vide_avec_document(
     tool_calls: list[ToolCall], tool_results: list[ToolResult],
 ) -> set[str]:
@@ -7315,6 +7339,10 @@ async def _executer_outils_et_continuer(
         tools = _sans_recherche_de_fichiers(tools)
         relance_creation = True
         outils_avant_relance = len(tool_outcomes)
+        sans_resultat = False
+    elif sans_resultat and recherches_vides and not limites and not recherche_vide_deja_vue and (
+            vides := _chercher_ailleurs(tool_calls, tool_results, {n for n in noms_offerts if n})):
+        tools = [o for o in tools if _nom_d_outil(o) not in vides]
         sans_resultat = False
     if sans_resultat:
         # Un inventaire sans mot-clé ne porte que sur les fichiers déjà
