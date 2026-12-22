@@ -39,10 +39,17 @@ class Bilan:
     deplaces: int = 0
     #: Passages mis en couleur, en gras, en italique ou soulignés à la demande.
     aspects: list[str] = field(default_factory=list)
+    #: Nom de la ligne, valeur écrite par le modèle, valeur que le classeur calcule et garde.
+    ecarts: list[tuple[str, str, str]] = field(default_factory=list)
     avis: list[str] = field(default_factory=list)
 
     def change(self) -> bool:
         return bool(self.modifies or self.ajoutes or self.retires or self.deplaces or self.aspects)
+
+    def ecarts_en_clair(self) -> str:
+        """Le classeur garde ses formules : quand elles disent autre chose que la réponse, il faut le savoir."""
+        dits = " ; ".join(f"{nom or 'une case'}, {calcule} et non {ecrit}" for nom, ecrit, calcule in self.ecarts[:3])
+        return f"Les formules du fichier donnent un autre résultat que la réponse : {dits}. C'est le fichier qui fait foi."
 
     def en_clair(self) -> str:
         def compte(nombre: int, un: str, plusieurs: str) -> str:
@@ -284,6 +291,7 @@ _RETRAIT_RE = re.compile(
 )
 
 
+_FEUILLE_DE_PLUS_RE = re.compile(r"\b(?:r?ajout|nouvel|autre|second|deuxi[èe]me|cr[ée]e|dans une?)\w*\b[^.;\n]{0,30}\b(?:feuille|onglet)\b", re.IGNORECASE)
 _REECRITURE_RE = re.compile(r"\b(?:r[ée][ée]cri|reformul|simplifi|remplac|corrig|am[ée]lior|adoucis|raccourci|condens)", re.IGNORECASE)
 _TRADUCTION_RE = re.compile(r"\b(?:tradui|traduct|translate)|\b(?:en|version)\s+(?:anglais|anglaise|allemand|allemande|italien|"
                             r"italienne|espagnol|espagnole|néerlandais|portugais)\b", re.IGNORECASE)
@@ -296,6 +304,10 @@ class Permis:
     retrait: bool = False
     reecriture: bool = False
     traduction: bool = False
+    #: « Ajoute une feuille » : un tableau que le classeur n'a pas est voulu.
+    feuille: bool = False
+    #: La demande elle-même : un nombre qu'elle donne remplace une formule.
+    message: str = ""
     #: Les mots de la demande : un intitulé ne change que si elle en parle.
     mots: frozenset[str] = frozenset()
     #: Les passages à colorer ou à graisser, lus par `style_document`.
@@ -320,5 +332,5 @@ def _mots(texte: str) -> frozenset[str]:
 def permis(message: str, passages: Sequence[dict[str, Any]] = ()) -> Permis:
     """« Enlève l'article 4 », « raccourcis-le », « réécris l'article 3 », « en anglais »."""
     lu = message or ""
-    return Permis(bool(_RETRAIT_RE.search(lu)), bool(_REECRITURE_RE.search(lu)), bool(_TRADUCTION_RE.search(lu)), _mots(lu),
-                  tuple(passages))
+    return Permis(bool(_RETRAIT_RE.search(lu)), bool(_REECRITURE_RE.search(lu)), bool(_TRADUCTION_RE.search(lu)),
+                  bool(_FEUILLE_DE_PLUS_RE.search(lu)), lu, _mots(lu), tuple(passages))

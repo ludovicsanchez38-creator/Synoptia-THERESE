@@ -138,22 +138,21 @@ def _tableaux_d_une_ligne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
         if len(ancien.grille) != 1 or len(ancien.grille[0]) < 2:
             continue
         rang = ancien.grille[0]
-        suivi = cle(" ".join(rang))
-        for debut in range(len(rendus)):
+        suivi, seul = cle(" ".join(rang)), _ligne_lue(rang)
+        if any(b.genre == "tableau" and len(b.lignes) <= 1 + max(x.count("\n") for x in rang) and _ligne_lue(b.lignes[0]) == seul for b in rendus):
+            continue
+        deplies = []
+        for debut, bloc in enumerate(rendus):
+            signe = "\t" if "\t" in bloc.texte else "|"
+            lignes = [[une_case(x) for x in bloc.texte.strip("|").split(signe)]]
+            if bloc.genre == "texte" and len(lignes[0]) == len(rang) and (note := ressemblance(seul, _ligne_lue(lignes[0]))) >= 0.75:
+                deplies.append((note, -debut, debut + 1, lignes))
             for fin in range(debut + 1, min(len(rendus), debut + 2 + sum(x.count("\n") + 1 for x in rang)) + 1):
-                bloc = rendus[debut:fin]
-                if all(x.genre == "texte" for x in bloc) and cle(" ".join(x.texte for x in bloc)) == suivi:
-                    rendus[debut:fin] = [Bloc("tableau", lignes=[list(rang)])]
-                    break
-            else:
-                texte = rendus[debut].texte
-                signe = "\t" if "\t" in texte else "|"
-                lignes = [[une_case(x) for x in texte.strip("|").split(signe)]]
-                if (rendus[debut].genre != "texte" or len(lignes[0]) != len(rang)
-                        or ressemblance(_ligne_lue(rang), _ligne_lue(lignes[0])) < 0.75):
-                    continue
-                rendus[debut] = Bloc("tableau", lignes=lignes)
-            break
+                if all(x.genre == "texte" for x in rendus[debut:fin]) and cle(" ".join(x.texte for x in rendus[debut:fin])) == suivi:
+                    deplies.append((0.99, -debut, fin, [list(rang)]))
+        if deplies:
+            _, debut, fin, lignes = max(deplies, key=lambda x: x[:2])
+            rendus[-debut:fin] = [Bloc("tableau", lignes=lignes)]
     return rendus
 
 

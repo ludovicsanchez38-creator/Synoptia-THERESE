@@ -112,6 +112,15 @@ async def _fichiers_du_fil(session: AsyncSession, conversation_id: str, fmt: str
     return sources[:6]
 
 
+def _meme_document(source: Path, contenu: str) -> bool:
+    """Le texte proposé reprend l'essentiel de ce fichier, même quand la retouche n'y arrive pas."""
+    from app.services.file_parser import extract_text
+
+    mots = set(re.findall(r"[^\W_]{4,}|\d{2,}", (extract_text(source) or "").casefold()))
+    communs = mots & set(re.findall(r"[^\W_]{4,}|\d{2,}", contenu.casefold()))
+    return len(mots) >= 5 and len(communs) >= 0.5 * len(mots)
+
+
 def _essayer(fmt: str, source: _Source, contenu: str, titre: str | None, message: str, passages: list[dict[str, Any]]) -> Bilan:
     with TemporaryDirectory(prefix="therese-retouche-") as dossier:
         return retoucher(fmt, source.chemin, contenu, Path(dossier) / f"essai.{fmt}", titre=titre, message=message, passages=passages)
@@ -139,8 +148,10 @@ async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversatio
             bilan = await asyncio.to_thread(_essayer, fmt, source, contenu, titre, message, passages)
         except NonRetouchable as refus:
             logger.info("Retouche écartée pour ce fichier : %s", refus)
-            if not source.du_gabarit and (refus.part >= _PART_COMMUNE or permis(message).traduction):
-                proche = proche or source
+            if not source.du_gabarit and proche is None and (
+                    refus.part >= _PART_COMMUNE or permis(message).traduction
+                    or await asyncio.to_thread(_meme_document, source.chemin, contenu)):
+                proche = source
             continue
         except Exception as exc:  # noqa: BLE001 - un fichier qu'on ne sait pas reprendre se refait au gabarit
             logger.warning("Retouche impossible (%s), gabarit", type(exc).__name__)
@@ -169,6 +180,8 @@ async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversatio
         if bilan.gardes:
             note += (f" {len(bilan.gardes)} passage(s) absent(s) de ton texte restent dans le fichier : "
                      f"« {bilan.gardes[0][:80]} ». N'annonce pas leur retrait.")
+        if bilan.ecarts:
+            note += f" À dire à l'utilisateur : {bilan.ecarts_en_clair()}"
         return note
     if proche is None:
         return ""
@@ -229,4 +242,6 @@ def recu(nom: str, bilan: Bilan) -> str:
         extrait = " ".join(bilan.gardes[0].split())
         phrase += f" Gardé aussi, faute de demande de retrait : « {extrait[:80]}{'…' if len(extrait) > 80 else ''} »"
         phrase += f" et {len(bilan.gardes) - 1} autre(s) passage(s)." if len(bilan.gardes) > 1 else "."
+    if bilan.ecarts:
+        phrase += f" {bilan.ecarts_en_clair()}"
     return " ".join([phrase, *bilan.avis])
