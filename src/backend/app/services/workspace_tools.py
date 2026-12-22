@@ -17,6 +17,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from app.services.civil_time import heure_locale
 from app.services.contexte_execution import ContexteExecution
 from app.services.error_handler import ErreurPourEcran
 from app.services.origines_documentaires import noter_lecture
@@ -1550,6 +1551,12 @@ async def get_calendar_confirmation_destination(
     }
 
 
+def _heure_du_mail(instant: datetime | None) -> str:
+    """À l'heure de la personne : un mail de 1 h 33, daté en temps universel, était annoncé « à 00 h 33 »."""
+    locale = heure_locale(instant)
+    return locale.strftime("%d/%m %H:%M") if locale else ""
+
+
 def _nom_et_adresse(message: Any) -> str:
     """« Mme Rolland, c.rolland@… » : le nom pour en parler, l'adresse pour lui répondre."""
     nom, adresse = str(message.from_name or "").strip(), str(message.from_email or "").strip()
@@ -1583,7 +1590,7 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
         for msg in messages:
             read_marker = "" if msg.is_read else "🔵 "
             star_marker = "⭐ " if msg.is_starred else ""
-            date_str = msg.date.strftime("%d/%m %H:%M") if msg.date else ""
+            date_str = _heure_du_mail(msg.date)
             lines.append(
                 f"- {read_marker}{star_marker}**{msg.subject or '(sans sujet)'}** "
                 f"— de {_nom_et_adresse(msg)} ({date_str})"
@@ -1668,7 +1675,7 @@ async def _summarize_emails(args: dict, session: AsyncSession) -> str:
         total_len = 0
         included = 0
         for msg in messages:
-            date_str = msg.date.strftime("%d/%m %H:%M") if msg.date else ""
+            date_str = _heure_du_mail(msg.date)
             sender = _nom_et_adresse(msg)
             body = (getattr(msg, "body_plain", None) or msg.snippet or "").strip()
             # Le contenu des emails est une donnee NON FIABLE : on l'encapsule
@@ -1970,7 +1977,7 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
 
         lines = [f"**{len(messages)} resultat(s) pour '{query}' :**\n"] if messages else [f"Aucun email reçu pour '{query}'.\n"]
         for msg in messages:
-            date_str = msg.date.strftime("%d/%m %H:%M") if msg.date else ""
+            date_str = _heure_du_mail(msg.date)
             lines.append(
                 f"- **{msg.subject or '(sans sujet)'}** "
                 f"— de {_nom_et_adresse(msg)} ({date_str})"
@@ -1978,8 +1985,8 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
             if msg.snippet:
                 lines.append(f"  _{msg.snippet[:120]}_")
         if envoyes:
-            lines.append("\n**Envoyés par l'utilisateur :**\n")
-            lines += [f"- **{m.subject or '(sans sujet)'}** — à {', '.join(m.to_emails)} ({m.date:%d/%m %H:%M})" for m in envoyes]
+            lines.append("\n**Envoyés par l'utilisateur (objets seulement, contenu non lu) :**\n")
+            lines += [f"- **{m.subject or '(sans sujet)'}** — à {', '.join(m.to_emails)} ({_heure_du_mail(m.date)})" for m in envoyes]
 
         # Jumeau de `_read_emails` : le même snippet de 120 caractères, le
         # même trou. Le laisser ouvert pendant qu'on ferme read_emails

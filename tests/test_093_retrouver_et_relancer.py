@@ -67,3 +67,21 @@ def test_la_recherche_elargie_regarde_les_personnes_mot_a_mot():
     elargis = str(ImapSmtpProvider._criteres_elargis(True, "mairie cantine", False))
     assert 'FROM "mairie"' in elargis and 'FROM "cantine"' in elargis and "UNSEEN" in elargis
     assert ImapSmtpProvider._criteres_elargis(False, "subject:mairie", False) is None
+
+
+@pytest.mark.parametrize("outil", ["read_emails", "search_emails"])
+async def test_l_heure_d_un_mail_est_celle_de_la_personne(boite, monkeypatch, outil):
+    """« Paul t'a écrit à 00 h 33 » pour un mail reçu à 1 h 33 : l'en-tête était en temps universel."""
+    import time
+
+    monkeypatch.setenv("TZ", "Europe/Paris")
+    time.tzset()
+    try:
+        message = _dto("p", "Annulation", de="paul@clients.test", a="moi@exemple.test")
+        message.date = datetime(2026, 12, 22, 0, 33, tzinfo=UTC)
+        boite.list_messages.return_value = ([message], None)
+        lu = await workspace_tools.execute_workspace_tool(outil, {"query": "Paul"}, None)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    assert "22/12 01:33" in lu and "00:33" not in lu
