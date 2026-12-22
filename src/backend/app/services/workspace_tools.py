@@ -1819,13 +1819,15 @@ async def reprendre_l_objet(arguments: dict[str, Any], demande: str, session: As
     """0.93 (Plateau, passe 3) : « Réponds à Yvan » sous un objet inventé partait hors de son fil.
 
     La carte montre « Re: » et l'objet du message reçu de cette personne ; l'envoi le
-    rattache alors à son fil. Un objet dicté, ou un mail qui n'est pas une réponse, ne change pas."""
+    rattache alors à son fil. Un objet dicté, ou un mail qui n'est pas une réponse, ne change pas.
+    Dit autrement (« relance-le », « confirme à Karim »), le mail suit l'échange dont il reprend
+    l'objet, reçu ou envoyé : « Relance, devis éclairage » ouvrait une conversation neuve."""
     objet, destinataire = str(arguments.get("subject") or ""), arguments.get("to")
     if isinstance(destinataire, list):
         destinataire = destinataire[0] if len(destinataire) == 1 else None
     trouve = _DEMANDE_DE_REPONSE_RE.search(demande or "")
-    if (trouve is None or not isinstance(destinataire, str) or _PREFIXE_DE_REPONSE_RE.match(objet)
-            or re.search(r"\b(?:objet|sujet)\b", demande, re.IGNORECASE)):
+    if (not isinstance(destinataire, str) or _PREFIXES_RE.match(objet) or not objet.strip()
+            or re.search(r"\b(?:objet|sujet)\b", demande or "", re.IGNORECASE)):
         return arguments
     adresse = (re.findall(r"[\w.+-]+@[\w.-]+", destinataire) or [destinataire])[0].strip().casefold()
     try:
@@ -1833,7 +1835,7 @@ async def reprendre_l_objet(arguments: dict[str, Any], demande: str, session: As
         if erreur:
             return arguments
         async with asyncio.timeout(8):
-            recus, _, _ = await provider.lire_en_tetes_suivi(100, datetime.now(UTC) - timedelta(days=90))
+            recus, envoyes, _ = await provider.lire_en_tetes_suivi(100, datetime.now(UTC) - timedelta(days=90))
     except Exception as exc:  # noqa: BLE001 - la carte se montre avec l'objet du modèle
         logger.info("Message d'origine non lu pour l'objet (%s)", type(exc).__name__)
         return arguments
@@ -1841,12 +1843,18 @@ async def reprendre_l_objet(arguments: dict[str, Any], demande: str, session: As
     def plat(texte: str) -> str:
         return "".join(c for c in unicodedata.normalize("NFKD", texte.casefold()) if not unicodedata.combining(c))
 
+    def proche(message: Any) -> tuple[int, float]:
+        return _meme_echange(objet, message.subject), message.date.timestamp() if message.date else 0
+
     siens = [m for m in recus if (m.from_email or "").strip().casefold() == adresse and m.message_id and (m.subject or "").strip()]
-    nommee = trouve["pronom"] or any(
-        mot in re.findall(r"\w+", plat(trouve["qui"])) for m in siens for mot in re.findall(r"\w{3,}", plat(f"{m.from_name or ''} {adresse}")))
-    if not siens or not nommee:
+    nommee = trouve is not None and (trouve["pronom"] or any(
+        mot in re.findall(r"\w+", plat(trouve["qui"])) for m in siens for mot in re.findall(r"\w{3,}", plat(f"{m.from_name or ''} {adresse}"))))
+    if not nommee or not siens:
+        partis = [m for m in envoyes if adresse in (a.strip().casefold() for a in m.to_emails) and m.message_id and (m.subject or "").strip()]
+        siens = [m for m in (*siens, *partis) if proche(m)[0]]
+    if not siens:
         return arguments
-    origine = max(siens, key=lambda m: (_meme_echange(objet, m.subject), m.date.timestamp() if m.date else 0))
+    origine = max(siens, key=proche)
     return {**arguments, "subject": f"Re: {_PREFIXE_DE_REPONSE_RE.sub('', origine.subject).strip()}"}
 
 
