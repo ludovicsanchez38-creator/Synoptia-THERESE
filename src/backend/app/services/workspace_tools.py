@@ -2481,6 +2481,7 @@ async def _create_calendar_event(
             f"Événement créé : **{event.summary}** "
             + (_jours_en_clair(*journees) if journees else f"le {event.start.strftime('%d/%m/%Y %H:%M') if event.start else ''}")
             + await _rendez_vous_du_meme_nom(provider, cal_id, event)
+            + await _deja_pris(provider, cal_id, event)
         )
     except Exception:
         logger.exception("Erreur creation evenement")
@@ -2509,6 +2510,34 @@ async def _rendez_vous_du_meme_nom(provider: Any, calendrier: str, cree: Any) ->
     quand = [f"{jour_en_clair(e.start.date())}{'' if getattr(e, 'all_day', False) else ', ' + heure_en_clair(e.start)}" for e in autres[:2]]
     return (f". Un rendez-vous du même nom est toujours dans ton agenda : {' et '.join(quand)}. "
             "S'il est remplacé, supprime-le dans Agenda")
+
+
+async def _deja_pris(provider: Any, calendrier: str, cree: Any) -> str:
+    """0.93 : une réunion posée au milieu des congés, sans un mot. Le reçu dit ce qui occupe déjà ce moment."""
+    from app.services.calendar.local_provider import LocalCalendarProvider
+
+    if not isinstance(provider, LocalCalendarProvider) or not cree.start or not cree.end:
+        return ""
+
+    def bornes(evenement: Any) -> tuple[datetime, datetime]:
+        def mural(quand: Any, *, fin: bool) -> datetime:
+            if isinstance(quand, datetime) and not evenement.all_day:
+                return quand.replace(tzinfo=None)
+            jour = quand.date() if isinstance(quand, datetime) else quand
+            return datetime.combine(jour, time.min) + timedelta(days=1 if fin else 0)
+        return mural(evenement.start, fin=False), mural(evenement.end or evenement.start, fin=True)
+
+    try:
+        debut, fin = bornes(cree)
+        prevus, _ = await provider.list_events(calendrier, time_min=debut, time_max=fin, max_results=50, expand_recurring=True)
+        genes = [e.summary or "Sans titre" for e in prevus if e.id != cree.id and e.start and bornes(e)[0] < fin and bornes(e)[1] > debut]
+    except Exception as exc:  # noqa: BLE001 - le rendez-vous est créé, ce constat est un plus
+        logger.info("Chevauchements non lus (%s)", type(exc).__name__)
+        return ""
+    if not genes:
+        return ""
+    noms = ", ".join(f"« {' '.join(nom.split())[:60]} »" for nom in dict.fromkeys(genes[:3]))
+    return f". À ce moment, ton agenda a déjà : {noms}{' et d’autres' if len(genes) > 3 else ''}"
 
 
 async def outils_workspace_disponibles(
