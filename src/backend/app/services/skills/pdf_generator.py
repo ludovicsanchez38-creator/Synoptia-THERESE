@@ -83,6 +83,26 @@ def _texte(texte: str) -> str:
     return "".join(resultat)
 
 
+def _largeurs(rangs: list[list[Paragraph]], largeur: float) -> list[float]:
+    """Des colonnes égales, sauf si l'une coupe un mot : « FACT-2026-00 / 1 » (0.93).
+
+    Chaque colonne reçoit alors de quoi écrire son mot le plus long, et le reste
+    se partage selon la longueur des textes."""
+    colonnes = list(zip(*rangs, strict=True))
+    egale = largeur / len(colonnes)
+    mots = [max((c.minWidth() for c in colonne), default=0) + 13 for colonne in colonnes]
+    if max(mots) <= egale or sum(mots) > largeur:
+        return [egale] * len(colonnes)
+    # Un Paragraph sait mesurer sa ligne la plus longue quand rien ne la coupe.
+    textes = []
+    for colonne in colonnes:
+        for cellule in colonne:
+            cellule.wrap(10_000, 10_000)
+        textes.append(max(float(c.getActualLineWidths0()[0]) if c.getActualLineWidths0() else 0.0 for c in colonne))
+    reste, poids = largeur - sum(mots), sum(max(t - m, 1) for t, m in zip(textes, mots, strict=True))
+    return [mot + reste * max(texte - mot, 1) / poids for mot, texte in zip(mots, textes, strict=True)]
+
+
 class PdfSkill(BaseSkill):
     """Le contenu reste du texte : aucun code ni ressource externe exécutés."""
 
@@ -252,7 +272,7 @@ class PdfSkill(BaseSkill):
                     )
                     continue
                 tableau = Table(
-                    donnees, colWidths=[document.width / len(entete)] * len(entete),
+                    donnees, colWidths=_largeurs(donnees, document.width),
                     repeatRows=1, splitByRow=1, splitInRow=1, spaceAfter=8,
                 )
                 tableau.setStyle(TableStyle([

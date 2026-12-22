@@ -134,3 +134,35 @@ async def test_l_export_porte_toutes_les_pieces_sans_les_recopier(db_session):
     assert "| 01/12/2026 | FACT-2026-004 | Avoir | Lucie Faure | -50.00 |" in contenu
     assert "=SUM(E2:E20)" in contenu and "TVA 5,5 %" in contenu and "PROV-" not in contenu
     assert "search_invoices" in str(tool_confirmations.refus_de_document(appel, conversation_id="autre-fil"))
+
+
+async def test_le_meme_tableau_se_lit_dans_un_pdf(db_session, tmp_path):
+    """Dans un PDF, le tableau du classeur sortait en barres et en « =SUM(E2:E8) »."""
+    from app.services.skills.base import SkillParams
+    from app.services.skills.pdf_generator import PdfSkill
+    from pypdf import PdfReader
+
+    await _exercice(db_session)
+    await _chercher(db_session, du="2026-10-01", au="2026-12-31", fil="fil-pdf")
+    appel = {"format": "pdf", "title": "Factures du trimestre", "content": "[[pieces:1]]"}
+    contenu = tool_confirmations.canoniser_arguments("generate_document", appel, conversation_id="fil-pdf")["content"]
+    assert "=SUM" not in contenu
+    rendu = await PdfSkill(tmp_path).execute(SkillParams(title="Factures du trimestre", content=contenu))
+    texte = " ".join((PdfReader(rendu.file_path).pages[0].extract_text() or "").split())
+    assert "|" not in texte and "1 730,00 €" in texte and "1 901,50 €" in texte and "FACT-2026-004 (avoir)" in texte
+    assert "5,5 % 100,00 € 5,50 €" in texte
+
+
+@pytest.mark.parametrize(("formule", "attendu"), [
+    ("=MAX(0,Paramètres!$B$2-C2)", "#,##0"), ("=MAX(0,TODAY()-C2)", "#,##0"), ("=MAX(C2-B2,0)", "#,##0"), ("=MAX(B2,C2)", "DD/MM/YYYY"), ("=MIN(B2:C2)", "DD/MM/YYYY"),
+])
+async def test_des_jours_de_retard_ne_s_affichent_pas_en_date(tmp_path, formule, attendu):
+    from app.services.skills.base import SkillParams
+    from app.services.skills.xlsx_generator import XlsxSkill
+    from openpyxl import load_workbook
+
+    rendu = await XlsxSkill(tmp_path).execute(SkillParams(title="Impayés", content=(
+        f"## Impayés\n| Client | Émise | Échéance | Montant TTC (€) | Calcul |\n|---|---|---|---|---|\n| Faure | 18/10/2026 | 17/11/2026 | 696 | {formule} |\n\n"
+        "## Paramètres\n| Nom | Valeur |\n|---|---|\n| Date de référence | 22/12/2026 |\n")))
+    feuille = load_workbook(rendu.file_path).worksheets[0]
+    assert [c.number_format for rangee in feuille.iter_rows() for c in rangee if c.data_type == "f"] == [attendu]

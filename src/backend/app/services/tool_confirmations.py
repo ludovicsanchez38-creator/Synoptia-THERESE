@@ -629,7 +629,8 @@ def canoniser_arguments(
         avec_donnees: dict[str, Any] = inserer_les_telechargements(arguments, conversation_id)
         if isinstance(contenu := avec_donnees.get("content"), str):
             # 0.93 : « ##Contact », sans espace, s'imprimait tel quel sur la diapositive.
-            avec_donnees = {**avec_donnees, "content": releve_facturation.inserer(_TITRE_COLLE_RE.sub(r"\1 ", contenu), conversation_id)}
+            avec_donnees = {**avec_donnees, "content": releve_facturation.inserer(
+                _TITRE_COLLE_RE.sub(r"\1 ", contenu), conversation_id, classeur=str(arguments.get("format")).strip().lower() == "xlsx")}
         return avec_donnees
     if _base_tool_name(tool_name) != "send_email":
         return arguments

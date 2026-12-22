@@ -217,7 +217,8 @@ def totaux(pieces: Sequence[Any], noms: dict[str, str], *, sur_paiement: bool) -
 # --- Le tableau complet, pour un fichier ---------------------------------------------------------------
 
 MARQUEUR = re.compile(r"\[\[\s*pieces\s*:\s*([\w-]+)\s*\]\]", re.IGNORECASE)
-_releves: dict[str, dict[str, str]] = {}
+#: Par fil, deux versions du même tableau : (à calculer dans un classeur, à lire dans un PDF, un Word ou une présentation).
+_releves: dict[str, dict[str, tuple[str, str]]] = {}
 _RELEVES_PAR_FIL, _FILS = 8, 50
 
 
@@ -247,6 +248,33 @@ def tableau(pieces: Sequence[Any], noms: dict[str, str]) -> str:
     return "\n".join("| " + " | ".join(ligne) + " |" for ligne in rendu)
 
 
+def _a_lire(montant: Decimal, devise: str) -> str:
+    entier, centimes = f"{montant:,.2f}".split(".")
+    return f"{entier.replace(',', chr(0xA0))},{centimes}{chr(0xA0)}{'€' if devise == 'EUR' else devise}"
+
+
+def tableau_a_lire(pieces: Sequence[Any], noms: dict[str, str]) -> str:
+    """Hors d'un classeur : sept colonnes, des totaux déjà calculés, puis la TVA par taux."""
+    ordre = sorted(pieces, key=lambda p: (p.issue_date.replace(tzinfo=None), p.invoice_number))
+    signes = [(-1 if p.document_type == "avoir" else 1, p) for p in ordre]
+    rendu = [["Date", "Numéro", "Client", "HT", "TVA", "TTC", "Statut"], ["---"] * 7]
+    for signe, p in signes:
+        genre = "" if p.document_type == "facture" else f" ({_TYPES.get(p.document_type, p.document_type).lower()})"
+        rendu.append([
+            f"{p.issue_date:%d/%m/%Y}", ("Brouillon" if str(p.invoice_number).startswith("PROV-") else p.invoice_number) + genre,
+            cellule_pour_classeur(noms[p.id]), *(_a_lire(signe * _dec(m), p.currency) for m in (p.subtotal_ht, p.total_tax, p.total_ttc)),
+            libelle_statut_pdf(statut_reel(p), p.document_type)])
+    for devise in dict.fromkeys(p.currency for p in ordre):
+        lot = [(s, p) for s, p in signes if p.currency == devise]
+        rendu.append(["**Total**", "", "", *(f"**{_a_lire(sum((s * _dec(getattr(p, c)) for s, p in lot), Decimal(0)), devise)}**"
+                                             for c in ("subtotal_ht", "total_tax", "total_ttc")), ""])
+    texte = "\n".join("| " + " | ".join(ligne) + " |" for ligne in rendu)
+    if len({p.currency for p in ordre}) == 1 and len(taux := tva_par_taux(ordre)) > 1:
+        texte += "\n\n| Taux de TVA | Base HT | TVA |\n| --- | --- | --- |\n" + "\n".join(
+            f"| {_taux(t)} | {_a_lire(base, ordre[0].currency)} | {_a_lire(taxe, ordre[0].currency)} |" for t, (base, taxe) in taux.items())
+    return texte
+
+
 def deposer(conversation_id: str | None, pieces: Sequence[Any], noms: dict[str, str]) -> str:
     """Le tableau attend son fichier. Rend la phrase qui dit au modèle comment le poser."""
     if not conversation_id or len(pieces) < 2:
@@ -254,7 +282,7 @@ def deposer(conversation_id: str | None, pieces: Sequence[Any], noms: dict[str, 
     # Un brouillon ou un devis additionné aux factures émises fausse le total remis à la comptable.
     emises = [p for p in pieces if p.document_type in ("facture", "avoir") and p.status in EMISES]
     autres = [p for p in pieces if p not in emises]
-    reperes = [(lot, _ranger(conversation_id, tableau(lot, noms))) for lot in (emises, autres) if lot]
+    reperes = [(lot, _ranger(conversation_id, (tableau(lot, noms), tableau_a_lire(lot, noms)))) for lot in (emises, autres) if lot]
     premier, cle = reperes[0]
     quoi = "factures et avoirs émis" if premier is emises else "pièces"
     return (
@@ -265,7 +293,7 @@ def deposer(conversation_id: str | None, pieces: Sequence[Any], noms: dict[str, 
     )
 
 
-def _ranger(conversation_id: str, contenu: str) -> str:
+def _ranger(conversation_id: str, contenu: tuple[str, str]) -> str:
     fil = _releves.setdefault(conversation_id, {})
     cle = str(max((int(c) for c in fil), default=0) + 1)
     fil[cle] = contenu
@@ -285,7 +313,7 @@ def refus_de_reference(contenu: Any, conversation_id: str | None) -> str | None:
     return "le tableau des pièces n'est plus disponible : appelle d'abord search_invoices, puis reprends le repère qu'il donne"
 
 
-def inserer(contenu: str, conversation_id: str | None) -> str:
+def inserer(contenu: str, conversation_id: str | None, *, classeur: bool) -> str:
     """Le repère devient le tableau, sur la carte comme dans le fichier."""
     fil = _releves.get(conversation_id or "", {})
-    return MARQUEUR.sub(lambda m: f"\n{fil[m[1]]}\n" if m[1] in fil else m[0], contenu)
+    return MARQUEUR.sub(lambda m: f"\n{fil[m[1]][0 if classeur else 1]}\n" if m[1] in fil else m[0], contenu)
