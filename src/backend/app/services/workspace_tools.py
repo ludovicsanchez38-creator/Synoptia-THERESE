@@ -275,9 +275,7 @@ GENERATE_DOCUMENT_TOOL = {
             "paragraphes, listes, tableaux simples), sans code Python. Excel : tableau Markdown "
             "avec | entre colonnes et | --- | --- | après l’en-tête (ligne 1). Ni CSV ni tabulations. "
             "Donne toute valeur calculée en formule anglaise (=D2+E2, =SUM(D2:D7), =EDATE(C2,1), "
-            "=TODAY()-C2). Dates en jj/mm/aaaa. Word : aucun saut de page sans [saut de page]. "
-            "Modifier un fichier joint : même format, content reprend tout son texte mot pour mot, avec les seuls "
-            "changements demandés ; sa mise en page est gardée."
+            "=TODAY()-C2). Dates en jj/mm/aaaa. Word : aucun saut de page sans [saut de page]."
         ),
         "parameters": {
             "type": "object",
