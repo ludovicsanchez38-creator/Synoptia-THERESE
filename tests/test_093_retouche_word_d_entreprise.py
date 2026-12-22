@@ -308,3 +308,34 @@ def test_remplacer_une_ligne_retire_l_ancienne(tmp_path, demande, restent):
     assert (bilan.gardes if restent == 2 else bilan.retires) == ["Volet battant posé | 6"] and len(bilan.ajoutes) == 1
     lus = [r.cells[0].text for r in Document(str(tmp_path / "s.docx")).tables[0].rows[1:]]
     assert len(lus) == restent + 1 and ("Volet battant posé" in lus) is (restent == 2)
+
+
+def test_une_ligne_recopiee_a_premiere_case_vide_ne_se_recolle_pas():
+    (tableau,) = blocs("Vertige |  | Facture | FA-204\n |  | Échéance | 17/01\nFacturé à |  |  | \nLes Cèdres |  |  | ")
+    assert len(tableau.lignes) == 4 and tableau.lignes[1] == ["", "", "Échéance", "17/01"]
+
+
+def test_un_petit_tableau_recrit_intitule_puis_valeur(tmp_path):
+    """« **Contrat** », puis « CDI, 35 heures » à la ligne : le tableau restait, avec un second à côté."""
+    d = Document()
+    _tableau(d, [("Service", "Restauration"), ("Contrat", "CDI, 30 heures"), ("Salaire", "1 560 € brut")])
+    d.add_paragraph("Le poste est ouvert à compter du 15 janvier 2027.")
+    d.save(tmp_path / "fiche.docx")
+    texte = "**Service**  \nRestauration\n\n**Contrat**  \nCDI, 35 heures\n\n**Salaire**  \n1 820 € brut\n\nLe poste est ouvert à compter du 15 janvier 2027."
+    bilan = retoucher_word(tmp_path / "fiche.docx", texte, tmp_path / "s.docx", permis=permis("On passe à 35 heures, 1 820 € brut"))
+    assert [c.text for r in Document(str(tmp_path / "s.docx")).tables[0].rows for c in r.cells][3::2] == ["CDI, 35 heures", "1 820 € brut"]
+    assert len(bilan.modifies) == 2 and not bilan.ajoutes and not bilan.gardes
+
+
+def test_un_passage_deplace_ne_se_recopie_pas(tmp_path):
+    """« La même fiche pour un plongeur » : la plonge passait en tête, et restait aussi à sa place."""
+    d = Document()
+    for x in ("Fiche de poste", "Préparer les entrées et les desserts", "Signaler les ruptures de stock", "Assurer la plonge et le nettoyage", "Contrôler les températures"):
+        d.add_paragraph(x)
+    d.save(tmp_path / "fiche.docx")
+    texte = "Fiche de poste\n\nAssurer la plonge et le nettoyage\n\nSignaler les ruptures de stock\n\nContrôler les températures"
+    for demande, attendus in (("Pour un plongeur, enlève la cuisine", 4), ("Mets la plonge en premier", 5)):
+        bilan = retoucher_word(tmp_path / "fiche.docx", texte, tmp_path / "s.docx", permis=permis(demande))
+        lus = [p.text for p in Document(str(tmp_path / "s.docx")).paragraphs]
+        assert len(lus) == attendus and lus.count("Assurer la plonge et le nettoyage") == 1 and not bilan.ajoutes
+        assert lus.index("Assurer la plonge et le nettoyage") == 1

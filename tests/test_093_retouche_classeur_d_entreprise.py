@@ -414,3 +414,20 @@ def test_une_annee_de_plus_dans_un_budget(tmp_path, totaux):
     assert [f[f"D{r}"].value for r in range(4, 10)] == [2028, "=C5*1.6", 1400, "=SUM(D5:D6)", 2000, "=D7-D8"]
     assert f["E4"].value == "Écart 2026 / 2025" and f["E5"].value == "=(C5-B5)/B5" and f["E5"].number_format == "0.0%"
     assert not bilan.modifies and not bilan.ecarts and bilan.ajoutes == ["colonne « 2028 »"]
+
+
+def test_le_titre_d_une_feuille_n_est_pas_le_nom_d_une_feuille_neuve(tmp_path):
+    """« ## Novembre », puis « Recettes de novembre 2026 » : une seconde feuille de novembre était créée."""
+    w = openpyxl.Workbook()
+    w.remove(w.active)
+    for mois, montant in (("Octobre", 4200), ("Novembre", 3900)):
+        f = w.create_sheet(mois)
+        for x in ([f"Recettes de {mois.lower()}"], [], ["Activité", "Séances", "Recettes"], ["Cours", 42, montant], ["Boutique", 16, 640], ["Total", "=SUM(B4:B5)", "=SUM(C4:C5)"]):
+            f.append(x)
+    w.save(tmp_path / "mois.xlsx")
+    bloc = "## {m}\nRecettes de {n}\n\n| Activité | Séances | Recettes |\n| --- | --- | --- |\n| Cours | 42 | {c} |\n| Boutique | 16 | 640 |\n{s}| Total | {t} | {u} |\n\n"
+    texte = bloc.format(m="Octobre", n="octobre", c=4200, s="", t=58, u=4840) + bloc.format(m="Novembre", n="novembre", c=3900, s="| Stages | 3 | 750 |\n", t=61, u=5290)
+    bilan = retoucher_classeur(tmp_path / "mois.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Il manque les stages en novembre"))
+    rendu = openpyxl.load_workbook(tmp_path / "s.xlsx")
+    assert rendu.sheetnames == ["Octobre", "Novembre"] and rendu["Novembre"]["A6"].value == "Stages" and len(bilan.ajoutes) == 1
+    assert _montre(tmp_path / "s.xlsx")["Novembre!C7"] == 5290 and not bilan.ecarts

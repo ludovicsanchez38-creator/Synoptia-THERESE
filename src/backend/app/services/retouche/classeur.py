@@ -110,21 +110,25 @@ class _Zone:
     colonnes_neuves: set[int] = field(default_factory=set)
 
 
-def _proposes(contenu: str) -> tuple[list[_Propose], list[tuple[str, str]]]:
-    """Les tableaux proposés, et les textes seuls (titre, note) avec leur feuille."""
+def _proposes(contenu: str, connues: frozenset[str] = frozenset()) -> tuple[list[_Propose], list[tuple[str, str]]]:
+    """Les tableaux proposés, et les textes seuls (titre, note) avec leur feuille.
+    `connues` : les feuilles du classeur. « ## Novembre », puis « Recettes de novembre 2026 » : c'est Novembre."""
     lus: list[_Propose] = []
     seuls: list[tuple[str, str]] = []
     nom = annonce = ""
+    titree = False
     for bloc in blocs(contenu):
         if bloc.genre == "titre":
             nom, annonce = _FEUILLE_RE.sub("", sans_marques(bloc.texte)).strip(), ""
+            titree = nom.casefold() in connues
         elif bloc.genre == "texte":
             annonce = _FEUILLE_RE.sub("", sans_marques(bloc.texte)).strip()
+            seuls.append((nom, sans_marques(bloc.texte)))
         if bloc.genre != "tableau":
             continue
-        if annonce and len(annonce) <= 31 and not annonce.endswith((".", ":")) and not annonce.startswith("["):
+        if annonce and (annonce.casefold() in connues or not titree) and len(annonce) <= 31 and not annonce.endswith((".", ":")) and not annonce.startswith("["):
             nom = annonce  # « Tarifs », seul sur sa ligne au-dessus du second tableau.
-        annonce = ""
+        annonce, titree = "", False
         largeur = max(len(x) for x in bloc.lignes)
         grille = [[*x, *[""] * (largeur - len(x))] for x in bloc.lignes]
         remplies = [[x for x in ligne if x.strip()] for ligne in grille]
@@ -411,7 +415,7 @@ class _Copie:
     # -- reporter
 
     def reporter(self, contenu: str) -> Bilan:
-        proposes, seuls = _proposes(contenu)
+        proposes, seuls = _proposes(contenu, frozenset(f.title.casefold() for f in self.classeur.worksheets))
         if not proposes:
             raise NonRetouchable("aucun tableau proposé")
         zones, a_creer = self._placer(proposes)

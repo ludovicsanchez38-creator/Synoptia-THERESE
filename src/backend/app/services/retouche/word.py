@@ -305,6 +305,14 @@ def _tableaux_dits_en_lignes(nouveaux: list[Bloc], anciens: list[_Unite]) -> lis
                 suite = rendus[place:place + hauteur]
                 if any(b.genre == "tableau" for b in suite) or not suite:
                     break
+                if cle(suite[0].texte).rstrip(" :").casefold() == cle(intitule).rstrip(" :").casefold():
+                    # « Service », et « Restauration » à la ligne d'après.
+                    valeurs = rendus[place + 1:place + 1 + hauteur]
+                    if len(valeurs) < hauteur or any(b.genre == "tableau" for b in valeurs):
+                        break
+                    trouves.append([intitule, "\n".join(sans_marques(b.texte) for b in valeurs)])
+                    place += 1 + hauteur
+                    continue
                 dite = "\n".join(sans_marques(b.texte) for b in suite)
                 debut_dit = re.match(rf"\s*{re.escape(cle(intitule))}\s*:?\s*", cle(suite[0].texte), re.IGNORECASE)
                 lue = cle(dite.split("\n")[0])
@@ -427,6 +435,8 @@ class _Copie:
         self.bandeaux: list[Any] = []
         #: En-têtes, pieds et notes déjà retrouvés : le modèle les répète parfois.
         self.hors_du_corps: set[str] = set()
+        #: Rang du passage proposé -> rang de l'original, pour ceux qui ont seulement changé de place.
+        self.deplaces: dict[int, int] = {}
         self.numerotation = Numerotation(self.document)
         self.motifs = self.numerotation.motifs(list(self.corps.iter(qn("w:p"))))
         self.notes = [(partie, parse_xml(partie.blob)) for relation in self.document.part.rels.values()
@@ -636,10 +646,11 @@ class _Copie:
         if self.permis.traduction and [a.genre == "tableau" for a in anciens] == [b.genre == "tableau" for b in nouveaux]:
             return [(r, r) for r in range(len(anciens))]
         couples = aligner(anciens, nouveaux, lambda x: cle(x.lecture()), _score)
+        self._reperer_les_deplaces(anciens, nouveaux, couples)
         # Entre deux passages retrouvés, ce qui reste des deux côtés est une réécriture.
         bornes = [(-1, -1), *couples, (len(anciens), len(nouveaux))]
         for (i0, j0), (i1, j1) in zip(bornes, bornes[1:], strict=False):
-            restes = [i for i in range(i0 + 1, i1)], [j for j in range(j0 + 1, j1)]
+            restes = ([i for i in range(i0 + 1, i1) if i not in self.deplaces.values()], [j for j in range(j0 + 1, j1) if j not in self.deplaces])
             if len(restes[0]) == len(restes[1]) <= 3 and (i0, i1) != (-1, len(anciens)) and all(
                     self._meme_genre(anciens[i], nouveaux[j]) for i, j in zip(*restes, strict=True)):
                 couples += zip(*restes, strict=True)  # « Délais » devenu « Calendrier », à la même place.
@@ -647,7 +658,16 @@ class _Copie:
                 genres = apparier([anciens[i] for i in restes[0]], [nouveaux[j] for j in restes[1]], self._reecriture,
                                   0.1 if self.permis.reecriture else 0.8)
                 couples += [(restes[0][a], restes[1][b]) for a, b in genres]
-        return sorted(couples)
+        return sorted([*couples, *((i, j) for j, i in self.deplaces.items())])
+
+    def _reperer_les_deplaces(self, anciens: list[_Unite], nouveaux: list[Bloc], couples: list[tuple[int, int]]) -> None:
+        """Le même paragraphe, mot pour mot, à une autre place : il se déplace, il ne se recopie pas."""
+        pris, places = {i for i, _ in couples}, {j for _, j in couples}
+        libres = {cle(a.texte): i for i, a in enumerate(anciens) if i not in pris and a.genre == "paragraphe" and a.lignes == 1
+                  and len(a.texte) >= 8 and a.element.find(f"{qn('w:pPr')}/{qn('w:sectPr')}") is None}
+        for j, bloc in enumerate(nouveaux):
+            if j not in places and bloc.genre != "tableau" and (i := libres.pop(cle(bloc.texte), None)) is not None:
+                self.deplaces[j] = i
 
     @staticmethod
     def _meme_genre(ancien: _Unite, nouveau: Bloc) -> bool:
@@ -813,6 +833,16 @@ class _Copie:
     def _inserer(self, anciens: list[_Unite], nouveaux: list[Bloc], inverses: dict[int, int], titre: str | None) -> None:
         dernier: Any = None
         for j, bloc in enumerate(nouveaux):
+            if j in self.deplaces:
+                element = anciens[self.deplaces[j]].element
+                suivant = next((anciens[inverses[k]].element for k in range(j + 1, len(nouveaux)) if k in inverses and k not in self.deplaces), None)
+                if dernier is not None:
+                    dernier.addnext(element)
+                elif suivant is not None:
+                    suivant.addprevious(element)
+                dernier = element
+                self.bilan.modifies.append((bloc.texte, f"{sans_marques(bloc.texte)} (déplacé)"))
+                continue
             if j in inverses:
                 dernier = anciens[inverses[j]].element
                 continue

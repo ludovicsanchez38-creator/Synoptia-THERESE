@@ -260,7 +260,8 @@ def _cases_coupees(lignes: list[str]) -> list[str]:
     while rang < len(lignes):
         ligne = lignes[rang].rstrip()
         rang += 1
-        if ligne.lstrip().startswith("|") and not ligne.endswith("|"):
+        # « [espace]| | Échéance | 17/01 » est une ligne entière du fichier, dont la première case est vide.
+        if ligne.startswith("|") and not ligne.endswith("|"):
             fin = next((r for r in range(rang, min(rang + 8, len(lignes))) if not lignes[r].strip() or lignes[r].lstrip().startswith("|")
                         or lignes[r].rstrip().endswith("|")), None)
             if fin is not None and lignes[fin].rstrip().endswith("|") and not lignes[fin].lstrip().startswith("|"):
