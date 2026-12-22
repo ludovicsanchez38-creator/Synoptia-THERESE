@@ -419,8 +419,15 @@ class _Copie:
         prises, posees = {a for a, _ in paires}, {b for _, b in paires}
         seules = sorted(a for a in range(len(vieilles)) if a not in prises and any(vieilles[a]))
         voulues = sorted(b for b in range(len(neuves)) if b not in posees and any(neuves[b]))
-        noms = [sorted(nom(x) + x[0].casefold() for x in y) for y in ([vieilles[a] for a in seules], [neuves[b] for b in voulues])]
-        if seules and noms[0] == noms[1] and all(noms[0]):
+        def nommee(x: list[str]) -> str:
+            return nom(x) + x[0].casefold()
+
+        # Une ligne nommée des deux côtés a changé de place ; les autres sont retirées, ou neuves.
+        communs = Counter(nommee(vieilles[a]) for a in seules) & Counter(nommee(neuves[b]) for b in voulues)
+        reste = [Counter(communs), Counter(communs)]
+        seules = [a for a in seules if reste[0][nommee(vieilles[a])] > 0 and not reste[0].subtract([nommee(vieilles[a])])]
+        voulues = [b for b in voulues if reste[1][nommee(neuves[b])] > 0 and not reste[1].subtract([nommee(neuves[b])])]
+        if seules and all(communs):
             zone.triee = True
             en_jeu, a_poser = set(seules), set(voulues)
             while suivantes := [(a, b) for a, b in paires if a not in en_jeu and (
@@ -801,7 +808,7 @@ class _Copie:
                     cellule.value = suite
                     continue
                 if not propose and not neuve and self._s_efface(zone, rang, cellule):
-                    self.bilan.retires.append(f"« {_affiche(cellule.value, cellule.number_format or '')} »")
+                    self.bilan.retires.append(f"« {_dit(cellule.value, cellule.number_format or '')} »")
                     cellule.value = None
                     continue
                 if not propose or (not neuve and cellule.value in (None, "") and self._ecrit_a_cote(zone, ligne, propose)):
@@ -1044,7 +1051,8 @@ class _Copie:
         titre = zone.feuille.cell(zone.entete, cellule.column).value
         dits = {x for x in _mots(f"{titre} {cellule.value}") if len(x) > 3}
         seule = sum(bool(x.strip()) for x in zone.propose.grille[rang]) >= 1
-        return seule and (self.permis.vide or (self.permis.retrait and bool(dits & self.permis.mots)))
+        return seule and (self.permis.vide or (self.permis.retrait and bool(dits & self.permis.mots)) or self.permis.remplace(
+            _affiche(cellule.value, cellule.number_format or "")))
 
     def _vider(self, zone: _Zone) -> None:
         for ligne in sorted(zone.a_vider):
@@ -1149,7 +1157,8 @@ class _Copie:
                     if nouvelle is None:
                         continue
                     if not orpheline and not propose.startswith("="):
-                        avant = self.avant.get(id(cellule)) or "calculé"
+                        lu = lire_un_nombre(self.avant.get(id(cellule), ""))
+                        avant = _montre(lu, cellule.number_format or "") if lu is not None else "calculé"
                         self.bilan.modifies.append((f"{nom} : {avant}" if nom else avant, propose))
                     cellule.value = nouvelle
                     ecrites.add(id(cellule))
@@ -1200,7 +1209,7 @@ class _Copie:
             nombre = lire_un_nombre(propose)
             if _meme_valeur(valeur, propose, nombre, cellule.number_format):
                 return None
-            if nombre is not None and nombre in nombres:
+            if nombre is not None and {nombre, -nombre} & nombres:  # « Une remise de 100 € » s'écrit -100.
                 return _valeur_a_ecrire(propose, cellule.number_format or "")
             avant = self.avant.get(id(cellule), "")
             if nombre is not None and isinstance(valeur, int | float) and _affiche(nombre).casefold() != avant.casefold():

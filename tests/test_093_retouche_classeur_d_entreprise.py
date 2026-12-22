@@ -576,3 +576,32 @@ def test_un_changement_demande_avec_un_fichier_porte_sur_ce_fichier():
     from app.routers.chat import BLOC_PIECES_JOINTES
 
     assert "porte sur CE fichier" in BLOC_PIECES_JOINTES and "generate_document" in BLOC_PIECES_JOINTES
+
+
+def test_une_remise_en_euros_a_la_place_d_un_pourcentage(tmp_path):
+    """« Une remise de 100 € au lieu des 5 % » : la formule restait à 5 %."""
+    w = openpyxl.Workbook()
+    f = w.active
+    for x in (["Travaux", "Quantité", "Prix", "Montant"], ["Murs", 40, 10, "=B2*C2"], ["Plafond", 20, 30, "=B3*C3"], ["Total HT", None, None, "=SUM(D2:D3)"], ["Remise", None, 0.05, "=-D4*C5"], ["Net", None, None, "=D4+D5"]):
+        f.append(x)
+    f["C5"].number_format = "0%"
+    w.save(tmp_path / "devis.xlsx")
+    texte = "| Travaux | Quantité | Prix | Montant |\n| --- | --- | --- | --- |\n| Murs | 40 | 10 | 400 |\n| Plafond | 20 | 30 | 600 |\n| Total HT | | | 1000 |\n| Remise | | | -100 |\n| Net | | | 900 |"
+    bilan = retoucher_classeur(tmp_path / "devis.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Une remise de 100 € au lieu des 5 %"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert f["D5"].value == -100 and f["C5"].value is None and bilan.retires == ["« 5 % »"] and not bilan.ecarts
+    assert _montre(tmp_path / "s.xlsx")[f"{f.title}!D6"] == 900
+
+
+def test_retirer_des_lignes_et_trier_le_reste(tmp_path):
+    w = openpyxl.Workbook()
+    f = w.active
+    for x in (["Article", "Quantité", "Prix", "Valeur"], ["Charnière", 140, 4, "=B2*C2"], ["Poignée", 35, 19, "=B3*C3"], ["Vis", 18, 12, "=B4*C4"], ["Tasseau", 62, 11, "=B5*C5"], ["Lasure", 9, 40, "=B6*C6"],
+              ["Total", "=SUM(B2:B6)", None, "=SUM(D2:D6)"]):
+        f.append(x)
+    w.save(tmp_path / "stock.xlsx")
+    texte = "| Article | Quantité | Prix | Valeur |\n| --- | --- | --- | --- |\n| Tasseau | 62 | 11 | 682 |\n| Poignée | 35 | 19 | 665 |\n| Charnière | 140 | 4 | 560 |\n| Total | 237 | | 1907 |"
+    bilan = retoucher_classeur(tmp_path / "stock.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Supprime les articles à moins de 20 pièces et trie par valeur"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert [[c.value for c in r] for r in f["A2:D5"]] == [["Tasseau", 62, 11, "=B2*C2"], ["Poignée", 35, 19, "=B3*C3"], ["Charnière", 140, 4, "=B4*C4"], ["Total", "=SUM(B2:B4)", None, "=SUM(D2:D4)"]]
+    assert len(bilan.retires) == 2 and not bilan.ajoutes and not bilan.gardes

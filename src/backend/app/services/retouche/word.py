@@ -329,7 +329,8 @@ def _tableaux_dits_en_lignes(nouveaux: list[Bloc], anciens: list[_Unite]) -> lis
                     continue
                 if debut_dit is None or max((ressemblance(p, lue) for p in paragraphes), default=0.0) >= 0.95:
                     break
-                etiquette = r"\s+".join(map(re.escape, cle(intitule).split())).replace("'", "['’]")
+                # Lettre par lettre : « TVA 10 % » et « TVA 10% », l'apostrophe droite et la courbe, sont le même intitulé.
+                etiquette = r"\s*".join("['’]" if x == "'" else re.escape(x) for x in cle(intitule) if not x.isspace())
                 premiere = re.sub(rf"^\W*{etiquette}\s*:?\s*", "", dite.split("\n")[0], flags=re.IGNORECASE)
                 trouves.append([intitule, "\n".join([premiere, *dite.split("\n")[1:]]).strip()])
                 place += hauteur

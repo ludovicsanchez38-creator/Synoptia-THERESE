@@ -367,6 +367,11 @@ class Permis:
         racines = {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(dits).casefold())} - _MOTS_VIDES
         return bool(racines) and bool(racines & {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(passage).casefold())})
 
+    def remplace(self, valeur: str) -> bool:
+        """« 100 € au lieu des 5 % » : ce « 5 % »-là s'en va."""
+        dits = [cle(x or y).casefold() for x, y in _REMPLACE_RE.findall(self.message)]
+        return bool(valeur.strip()) and any(re.search(rf"(?<!\w){re.escape(cle(valeur).casefold())}(?!\w)", x) for x in dits)
+
     def mises_en_valeur(self, contenu: str) -> list[dict[str, Any]]:
         """« Mets la caution en gras » : le modèle l'écrit parfois dans le texte, entre astérisques."""
         connus = {m["texte"] for m in self.passages}

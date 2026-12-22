@@ -401,3 +401,15 @@ def test_le_meme_planning_vierge_ne_garde_pas_les_horaires(tmp_path, demande, vi
     lus = [[c.text for c in r.cells] for r in Document(str(tmp_path / "s.docx")).tables[0].rows]
     assert (lus == [["", "Mardi", "Mercredi"], ["Léa", "", ""], ["Tom", "", ""]]) is vide
     assert len(bilan.retires) == 4 * vide and len(bilan.gardes) == 4 * (not vide)
+
+
+def test_un_total_recrit_en_lignes_ne_repete_pas_son_intitule(tmp_path):
+    """« TVA 10 % : 437,00 € » : la case du montant recevait l'intitulé avec."""
+    d = Document()
+    d.add_paragraph("Devis établi pour la pose d’un store banne, dépose et évacuation comprises.")
+    _tableau(d, [("Total HT", "5 400,00 €"), ("TVA 10 %", "540,00 €"), ("Total TTC", "5 940,00 €")])
+    d.save(tmp_path / "devis.docx")
+    texte = "Devis établi pour la pose d’un store banne, dépose et évacuation comprises.\n\nTotal HT : 4 370,00 €\n\nTVA 10 % : 437,00 €\n\nTotal TTC : 4 807,00 €"
+    retoucher_word(tmp_path / "devis.docx", texte, tmp_path / "s.docx", permis=permis("Mets les totaux à jour"))
+    lus = [[c.text for c in r.cells] for r in Document(str(tmp_path / "s.docx")).tables[0].rows]
+    assert lus == [["Total HT", "4 370,00 €"], ["TVA 10 %", "437,00 €"], ["Total TTC", "4 807,00 €"]]
