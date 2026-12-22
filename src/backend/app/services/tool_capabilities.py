@@ -54,7 +54,8 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
     if "calculer" in tool_names:
         capabilities += (
             "- **calculer** : refait un calcul exact. Pour relire un devis ou une facture, recalcule chaque ligne, "
-            "le total HT, la TVA par taux et le TTC avec le montant annoncé, avant de dire ce qui est juste.\n"
+            "le total HT, la TVA par taux et le TTC avec le montant annoncé, avant de dire ce qui est juste. "
+            "Taux de marge = marge / coût ; taux de marque = marge / prix de vente.\n"
         )
     if "browser_navigate" in tool_names:
         capabilities += "- **browser_navigate** : Navigue sur une page web, extrait le contenu, interagit (clic, formulaire, liens, screenshot). Utilise-le quand l'utilisateur demande d'aller sur un site précis.\n"
