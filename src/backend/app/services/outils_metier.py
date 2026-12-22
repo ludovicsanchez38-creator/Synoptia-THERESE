@@ -180,7 +180,7 @@ async def _programmer(arguments: dict[str, Any], session: AsyncSession) -> str:
         regle = await routes.poser_un_rappel(routes.DemandeRappel.model_validate(
             {'texte': arguments.get('texte') or '', 'le': arguments.get('date'), 'heure': arguments.get('heure')},
         ), session)
-        phrase = f"Rappel programmé {regle['prochaine_en_clair']} : {regle['texte']}. Il s'affichera dans THÉRÈSE, sans sonner."
+        phrase = f"Rappel programmé {regle['prochaine_en_clair']} : {regle['texte'].rstrip(' .')}. Il s'affichera dans THÉRÈSE, sans sonner."
     elif genre == 'alerte_sans_reponse':
         envoi = await suivi_reponses.dernier_envoi_a(session, str(arguments.get('destinataire') or ''))
         if envoi is None:
