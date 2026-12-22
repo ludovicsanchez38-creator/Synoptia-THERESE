@@ -170,6 +170,26 @@ def test_un_lot_retire_quitte_le_total(chiffrage, tmp_path):
         retoucher_classeur(chiffrage, sans.replace("=E7+E11", "816"), tmp_path / "t.xlsx", permis=demande)
 
 
+def test_une_remise_entre_dans_les_totaux(chiffrage, tmp_path):
+    """La TVA et le TTC partent du total après remise, pas de l'ancien."""
+    bas = ("| | | | Total HT | =E7+E11 | | | | |\n| | | | Remise 15 % | =-E13*15% | | | | |\n| | | | Net HT | =E13+E14 | | | | |\n"
+           "| | | | TVA 20 % | =E15*20% | | | | |\n| | | | Total TTC | =E15+E16 | | | | |\n")
+    texte = _texte()[:_texte().index("| | | | Total HT")] + bas
+    bilan = retoucher_classeur(chiffrage, texte, tmp_path / "s.xlsx", permis=permis("15 % de remise sur le total HT"))
+    f, _, valeurs = _ouvrir(tmp_path / "s.xlsx")
+    assert [f[f"D{r}"].value for r in range(13, 18)] == ["Total HT", "Remise 15 %", "Net HT", "TVA 20 %", "Total TTC"]
+    assert [round(valeurs[f"Chiffrage!E{r}"], 2) for r in range(13, 18)] == [3240, -486, 2754, 550.8, 3304.8]
+    assert bilan.modifies == [("TVA 20 % : 648", "550.8"), ("Total TTC : 3888", "3304.8")] and not bilan.ecarts
+
+
+def test_une_colonne_masquee_oubliee_reste_masquee(chiffrage, tmp_path):
+    texte = "\n".join("|".join(x for r, x in enumerate(ligne.split("|")) if r != 6 or not ligne.startswith("|")) for ligne in _texte(dalles=25).split("\n"))
+    assert "Marge" not in texte
+    bilan = retoucher_classeur(chiffrage, texte, tmp_path / "s.xlsx", permis=permis("Enlève 5 m² de dalles"))
+    f, _, _ = _ouvrir(tmp_path / "s.xlsx")
+    assert f["F3"].value == "Marge" and f.column_dimensions["F"].hidden and not bilan.retires and f["C9"].value == 25
+
+
 HEURES = [["Date", "Salarié", "Heures"], ["01/12/2026", "Ada", 7], ["01/12/2026", "Bob", 7.5], ["02/12/2026", "Ada", 8]]
 
 

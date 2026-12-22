@@ -41,6 +41,7 @@ _NOMBRE_RE = re.compile(r"^(?P<signe>[-–+]?)\s*(?P<n>\d[\d\s\u00a0\u202f.,]*)\
 _DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _DATE_ISO_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T]00:00(?::00)?)?$")
 _LIGNES_MAX, _COLONNES_MAX = 5000, 80
+_RECAPITULATIF_RE = re.compile(r"\b(?:sous-total|total|remise|rabais|escompte|tva|ttc|net|acompte|solde|reste|cumul)\b", re.IGNORECASE)
 #: Ce que la copie ne sait pas reprendre, et comment le dire.
 _PERTES = (("xl/ctrlProps/", "les boutons et cases à cocher"), ("xl/slicers/", "les segments"),
            ("xl/diagrams/", "les schémas SmartArt"), ("xl/threadedComments/", "les fils de commentaires"))
@@ -550,12 +551,16 @@ class _Copie:
         du dessus, pour un cumul), et jamais sa propre case. Dans le doute, rien."""
         formule = self._traduire(propose, zone, zones)
         lignes = {*zone.lignes_de.values()} - {zone.entete}
+        rang = next((r for r, x in zone.lignes_de.items() if x == cellule.row), None)
+        # « Total après remise » lit les lignes de total au-dessus de lui.
+        recapitulatif = rang is not None and _RECAPITULATIF_RE.search(_nom_de_la_ligne(zone.propose.grille[rang])) is not None
         for a in adresses(formule):
             if a.feuille is not None and a.feuille.casefold() != zone.feuille.title.casefold():
                 continue
             if a.contient(cellule.column, cellule.row):
                 raise NonRetouchable("formule qui se lit elle-même", 1.0)
-            if not a.plage and not a.fixe and a.ligne in lignes and a.ligne not in (cellule.row, cellule.row - 1):
+            if not a.plage and not a.fixe and a.ligne in lignes and a.ligne not in (cellule.row, cellule.row - 1) and not (
+                    recapitulatif and a.ligne < cellule.row):
                 raise NonRetouchable("formule qui lit une autre ligne", 1.0)
         cellule.value = formule
 
@@ -572,6 +577,8 @@ class _Copie:
         gardees = set(zone.colonnes_de.values())
         for colonne in sorted((x for x in zone.colonnes if x not in gardees), reverse=True):
             texte = _affiche(zone.feuille.cell(zone.entete, colonne).value)
+            if zone.feuille.column_dimensions[get_column_letter(colonne)].hidden:
+                continue  # Masquée : le modèle n'a pas à la recopier, et elle reste où elle est.
             if self.permis.retrait:
                 self._decaler(zone.feuille, "colonne", colonne, zones, -1)
                 self.bilan.retires.append(f"colonne « {texte} »")
@@ -612,34 +619,46 @@ class _Copie:
             if valeur is not None and not _meme_valeur(valeur, propose, nombre, cellule.number_format):
                 cellule.value = _valeur_a_ecrire(propose)
         nombres = {n for x in re.findall(r"\d[\d\s\u00a0\u202f]*(?:[.,]\d+)?", self.permis.message) if (n := lire_un_nombre(x.strip())) is not None}
-        calcul = Calcul(self.classeur)
-        a_ecrire: list[tuple[Any, Any, str, str]] = []
+        ecrites: set[int] = set()
         for zone in zones:
-            for rang, ligne in zone.lignes_de.items():
+            calcul = Calcul(self.classeur)
+            for rang, ligne in sorted(zone.lignes_de.items()):
                 nom = _nom_de_la_ligne(zone.propose.grille[rang])
                 for b, colonne in zone.colonnes_de.items():
                     propose = zone.propose.grille[rang][b].strip()
                     cellule = zone.feuille.cell(ligne, colonne)
-                    formule = cellule.value
-                    if not isinstance(formule, str) or not formule.startswith("="):
+                    if not isinstance(cellule.value, str) or not cellule.value.startswith("="):
                         continue
-                    if id(cellule) in self.orphelines:
-                        a_ecrire.append((cellule, self._formule_sans_la_ligne(zone, zones, cellule, propose), nom, propose))
+                    if orpheline := id(cellule) in self.orphelines:
+                        nouvelle = self._formule_sans_la_ligne(zone, zones, cellule, propose)
+                    elif not propose or rang in zone.neuves or b in zone.colonnes_neuves:
                         continue
-                    if not propose or rang in zone.neuves or b in zone.colonnes_neuves:
+                    else:
+                        nouvelle = self._valeur_voulue(calcul, zone, zones, cellule, propose, nombres)
+                    if nouvelle is None:
                         continue
-                    if (nouvelle := self._valeur_voulue(calcul, zone, zones, cellule, propose, nombres)) is not None:
-                        a_ecrire.append((cellule, nouvelle, nom, propose))
-        orphelines = {i for i, c in self.orphelines.items() if isinstance(c.value, str) and c.value.startswith("=")}
-        if orphelines - {id(c) for c, *_ in a_ecrire}:
+                    if not orpheline and not propose.startswith("="):
+                        avant = self.avant.get(id(cellule)) or "calculé"
+                        self.bilan.modifies.append((f"{nom} : {avant}" if nom else avant, propose))
+                    cellule.value = nouvelle
+                    ecrites.add(id(cellule))
+                    calcul = Calcul(self.classeur)
+                    if not orpheline and propose.startswith("="):
+                        self.bilan.modifies.append((f"{nom} : {self.avant.get(id(cellule)) or 'calculé'}",
+                                                    self._resultat(calcul, cellule)))
+        if any(isinstance(c.value, str) and c.value.startswith("=") and i not in ecrites for i, c in self.orphelines.items()):
             raise NonRetouchable("une formule lisait la ligne retirée", 1.0)
-        for cellule, nouvelle, nom, propose in a_ecrire:
-            if id(cellule) not in self.orphelines:
-                avant = self.avant.get(id(cellule)) or "calculé"
-                self.bilan.modifies.append((f"{nom} : {avant}" if nom else avant, propose))
-            cellule.value = nouvelle
         if self._en_erreur() > self.erreurs:
             raise NonRetouchable("formule en erreur dans la copie", 1.0)
+
+    @staticmethod
+    def _resultat(calcul: Any, cellule: Any) -> str:
+        from app.services.retouche.calcul import EnErreur
+
+        try:
+            return _affiche(calcul.valeur(cellule.parent, cellule.row, cellule.column), cellule.number_format or "") or "recalculé"
+        except EnErreur as erreur:
+            return str(erreur)
 
     def _formule_sans_la_ligne(self, zone: _Zone, zones: list[_Zone], cellule: Any, propose: str) -> str:
         """La formule du modèle, si elle ne lit que ce que l'ancienne lisait déjà."""
@@ -673,24 +692,27 @@ class _Copie:
                 self.bilan.ecarts.append((_nom_de_la_ligne(zone.propose.grille[_rang_de(zone, cellule.row)]),
                                           propose, _affiche(valeur, cellule.number_format or "")))
             return None
-        dits = {n for x in re.findall(r"(?<![A-Za-z$\d])\d+(?:[.,]\d+)?", propose) if (n := lire_un_nombre(x)) is not None}
-        if not dits & nombres:
-            return None
         try:
             neuve = self._traduire(propose, zone, zones)
         except NonRetouchable:
             return None
         ancienne, cellule.value = cellule.value, neuve
         try:
-            from app.services.retouche.calcul import Calcul
-
-            autre = Calcul(self.classeur).valeur(zone.feuille, cellule.row, cellule.column)
+            autre = type(calcul)(self.classeur).valeur(zone.feuille, cellule.row, cellule.column)
         except EnErreur:
             autre = None
         cellule.value = ancienne
         if not isinstance(autre, int | float) or not isinstance(valeur, int | float) or abs(autre - valeur) <= 0.005 * max(1, abs(valeur)):
             return None
-        return neuve
+        dits = {n for x in re.findall(r"(?<![A-Za-z$\d])\d+(?:[.,]\d+)?", propose) if (n := lire_un_nombre(x)) is not None}
+        neuves = {zone.lignes_de[r] for r in zone.neuves}
+        ajoutees = {zone.colonnes_de[b] for b in zone.colonnes_neuves}
+        lues = [a for a in adresses(neuve) if a.feuille is None]
+        if dits & nombres or any(not a.plage and (a.ligne in neuves or a.colonne in ajoutees) for a in lues):
+            return neuve  # « Total TTC » qui part désormais du total après remise.
+        self.bilan.ecarts.append((_nom_de_la_ligne(zone.propose.grille[_rang_de(zone, cellule.row)]),
+                                  _affiche(autre, cellule.number_format or ""), _affiche(valeur, cellule.number_format or "")))
+        return None
 
     def _en_erreur(self) -> int:
         """Combien de formules du classeur donnent une erreur."""
