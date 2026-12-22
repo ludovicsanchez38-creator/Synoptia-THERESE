@@ -33,6 +33,7 @@ LETTRE = (
 @pytest.mark.parametrize("message", [
     RETOUCHE, "Mets le texte plus gros", "agrandis le texte", "écris en plus grand", "Le texte est trop petit",
     "Écriture plus grande s'il te plaît", "augmente la taille du texte", "les caractères sont trop petits",
+    "C'est trop petit", "C'est écrit trop petit, agrandis",
 ])
 def test_plus_gros_se_comprend_en_retouche(message):
     assert style.style_dans(message)["grand"] is True
@@ -41,6 +42,7 @@ def test_plus_gros_se_comprend_en_retouche(message):
 @pytest.mark.parametrize("message", [
     "Fais un tableau de mes plus gros clients", "En gros, il me faut une page", "Le plus grand chantier d'abord",
     "Un devis pour un ballon plus grand que l'ancien",
+    "Écris au propriétaire que le local est trop petit", "Une lettre : c'est trop petit pour mes quatre salariés",
 ])
 def test_le_sujet_ne_change_pas_la_taille(message):
     assert not (style.style_dans(message) or {}).get("grand")

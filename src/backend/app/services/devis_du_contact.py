@@ -78,18 +78,25 @@ def joindre(conversation_id: str | None, arguments: dict[str, Any]) -> bool:
     return jointe
 
 
-def carte_apres_la_fiche(
-    arguments: dict[str, Any], resultat: str, conversation_id: str | None, origine: str, documents: list[str] | None,
-) -> dict[str, Any] | None:
-    """La carte du brouillon, une fois la fiche créée ou retrouvée."""
+def avec_le_contact(arguments: dict[str, Any], resultat: str, origine: str) -> dict[str, Any] | None:
+    """Le brouillon ou la tâche, rattachés à la fiche que dit ce reçu (créée ou déjà là)."""
     try:
         recu = json.loads(resultat)
     except (ValueError, TypeError):
         return None
     if not isinstance(recu, dict) or recu.get("error") or not isinstance(contact_id := recu.get("contact_id"), str):
         return None
-    carte = {**arguments, "contact_id": contact_id, "_contact_ecran": recu.get("display_name") or "",
-             "_provenance_documents": origine}
+    return {**arguments, "contact_id": contact_id, "_contact_ecran": recu.get("display_name") or "",
+            "_provenance_documents": origine}
+
+
+def carte_apres_la_fiche(
+    arguments: dict[str, Any], resultat: str, conversation_id: str | None, origine: str, documents: list[str] | None,
+) -> dict[str, Any] | None:
+    """La carte du brouillon, une fois la fiche créée ou retrouvée."""
+    carte = avec_le_contact(arguments, resultat, origine)
+    if carte is None:
+        return None
     origines_documentaires.poser_les_champs("create_invoice", carte, documents or [])
     return {"confirmation_id": register_pending("create_invoice", carte, conversation_id),
             "tool_name": "create_invoice", "arguments": carte}

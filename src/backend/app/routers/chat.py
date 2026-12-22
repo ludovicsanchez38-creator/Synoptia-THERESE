@@ -5460,6 +5460,7 @@ def _sources_du_meme_tour(appels: list[ToolCall]) -> str:
     return " et ".join(libelles)
 
 
+_TACHE_APRES_ACCORD = "La tâche pourra être proposée après l’accord sur le contact. Elle n’a pas été créée."
 _PHRASE_TACHE_APRES_CONTACT = "La tâche de rappel te sera proposée après ton accord sur le contact."
 _PHRASE_TACHE_NON_PREPAREE = (
     "Je n'ai pas pu préparer la tâche de rappel demandée. Confirme le contact, puis redemande-la moi."
@@ -6184,7 +6185,10 @@ async def _executer_outils_et_continuer(
     contact_differe: dict[str, Any] | None = None
     #: 0.93 : le devis d'un client dont la fiche attend encore l'accord.
     devis_lie: dict[str, Any] | None = None
+    devis_a_presenter = False
     fiche_en_carte = False
+    #: Le modèle recrée un client déjà fiché : ses suites se rattachent à cette fiche.
+    fiche_existante: str | None = None
     appels_tache_liee: list[ToolCall] = []
     lot_recherches: list[dict[str, Any]] = []
     annonces_non_proposes: list[str] = []
@@ -6355,7 +6359,7 @@ async def _executer_outils_et_continuer(
                 appels_tache_liee.append(tc)
             tool_results.append(ToolResult(
                 tool_call_id=tc.id, is_error=not valide,
-                result=("La tâche pourra être proposée après l’accord sur le contact. Elle n’a pas été créée."
+                result=(_TACHE_APRES_ACCORD
                         if valide else "Impossible de rattacher cette tâche à un contact en attente dans ce tour."),
             ))
             continue
@@ -6368,6 +6372,7 @@ async def _executer_outils_et_continuer(
             attend_la_fiche = deja_jointe or (sans_client is not None and devis_lie is None and "create_contact" in tool_names)
             if attend_la_fiche:
                 devis_lie = sans_client
+                devis_a_presenter = not deja_jointe
             if deja_jointe:
                 phrases_moteur.append(devis_du_contact.phrase(tc.arguments))
             logger.info("Brouillon sans client : %s", "joint à la fiche en attente" if attend_la_fiche else "refusé")
@@ -6454,6 +6459,7 @@ async def _executer_outils_et_continuer(
                 )
                 deja = json.dumps(recu, ensure_ascii=False)
                 logger.info("create_contact : contact déjà présent, aucune carte proposée")
+                fiche_existante = deja
                 tool_results.append(ToolResult(tool_call_id=tc.id, result=deja, is_error=False))
                 exec_records.append((tc.name, deja, False))
                 continue
@@ -7082,6 +7088,23 @@ async def _executer_outils_et_continuer(
         if compte is not None:
             compte.compter()
             yield _evenement_du_compte(compte, conversation_id)
+
+    if fiche_existante is not None and not fiche_en_carte:
+        # 0.93 : « fais-lui un devis », et le modèle recrée une fiche qui existe. Aucune
+        # carte de contact à attendre : le devis et la tâche ont la leur tout de suite.
+        suites = [("create_invoice", devis_lie)] if devis_lie is not None and devis_a_presenter else []
+        suites += [("create_task", arguments_tache_apres_contact(a.arguments)) for a in appels_tache_liee[:1]]
+        for nom_suite, suite in suites:
+            carte_suite = devis_du_contact.avec_le_contact(suite, fiche_existante, origine_contexte(context)) if suite else None
+            if carte_suite is not None:
+                sensitive_pending = True
+                yield evenement_confirmation(nom_suite, carte_suite)
+                exec_records.append((nom_suite, _ATTENTE_CONFIRMATION, False))
+        for resultat_suite in tool_results:
+            if resultat_suite.result in (devis_du_contact.RESULTAT, _TACHE_APRES_ACCORD):
+                resultat_suite.result = (
+                    "Action préparée, rattachée à la fiche existante, et en attente de validation de l'utilisateur. "
+                    "NE PAS la considérer comme exécutée : l'utilisateur doit confirmer.")
 
     if lot_recherches:
         yield evenement_confirmation("web_search", _carte_de_recherches(lot_recherches))

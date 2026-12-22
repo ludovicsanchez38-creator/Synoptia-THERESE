@@ -165,7 +165,9 @@ _GRAND_RE = re.compile(
     r"|\bmets(?:[-\s](?:le|la|les|moi|ca|tout))*\s+en\s+(?:(?:un peu|beaucoup|encore)\s+)?plus\s+(?:gros|grand)\b"
     r"|\bagrandi(?:s|r|ssez|t)?\s+(?:un peu\s+|encore\s+)?(?:le texte|la police|l'ecriture|les caracteres|les lettres|tout)\b"
     r"|\baugmente[rz]?\s+(?:un peu\s+)?la\s+(?:taille|police)\b"
-    r"|\b(?:texte|police|ecriture|caracteres|lettres|c'est|est)\s+(?:(?:est|sont|un peu|beaucoup|encore|bien)\s+){0,2}trop\s+petite?s?\b"
+    r"|\b(?:texte|police|ecriture|caracteres|lettres)\s+(?:(?:est|sont|un peu|beaucoup|encore|bien)\s+){0,2}trop\s+petite?s?\b"
+    # « Le local est trop petit » parle du sujet ; « C'est trop petit », seul, parle du document.
+    r"|(?:^|[.!?\n]\s*)c'est\s+(?:(?:un peu|beaucoup|encore|bien|vraiment)\s+)?(?:ecrit\s+)?trop\s+petit(?=\s*(?:$|[.,;!?]|a lire|pour (?:lire|l'imprim)))"
 )
 #: Le retour : « finalement c'est trop gros », « remets une taille normale ».
 _PETIT_RE = re.compile(

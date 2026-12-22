@@ -1752,6 +1752,9 @@ def _refus_du_serveur_d_envoi(erreur: BaseException) -> str | None:
         adresses = ", ".join(str(r.recipient) for r in cause.recipients)
         return (f"Le mail n'est pas parti : le serveur d'envoi refuse l'adresse {adresses}. "
                 "Vérifie-la avec la personne. Rien n'a été envoyé.")
+    if isinstance(cause, (aiosmtplib.SMTPConnectError, aiosmtplib.SMTPConnectTimeoutError)):
+        return ("Le mail n'est pas parti : ton serveur d'envoi ne répond pas. Vérifie ta connexion internet, "
+                "puis réessaie. Rien n'a été envoyé.")
     if not isinstance(cause, aiosmtplib.SMTPResponseException):
         return None
     motif = " ".join(str(cause.message).split())[:160]

@@ -74,6 +74,26 @@ async def test_la_limite_du_jour_ne_perd_ni_le_devis_ni_le_rappel(client, monkey
     assert [c["tool_name"] for c in oui["confirmations"]] == ["create_invoice"]
 
 
+@pytest.mark.parametrize("ordre", ["fiche-d-abord", "suites-d-abord"])
+async def test_le_client_deja_fiche_a_ses_cartes_tout_de_suite(client, monkeypatch, ordre):
+    """Le modèle recrée une fiche qui existe : le devis et le rappel ne se perdent pas avec elle."""
+    contact = (await client.post("/api/memory/contacts", json=FICHE)).json()
+    tache = {"title": "Relancer Mme Rolland", "due_date": "2027-01-04", "lier_au_contact_en_attente": True}
+    appels_du_modele = [("create_contact", FICHE), ("create_invoice", DEVIS), ("create_task", tache)]
+    if ordre == "suites-d-abord":
+        appels_du_modele.reverse()
+    appels, cartes, _ = await _jouer(client, monkeypatch, DEMANDE + " Et rappelle-moi de la relancer lundi 4 janvier.",
+                                     [_outils(*appels_du_modele), flux_texte("C'est prêt.")])
+    assert set(cartes) == {"create_invoice", "create_task"}
+    assert "rattachée à la fiche existante" in str(appels[1])
+    for carte in cartes.values():
+        await _confirmer(client, carte["confirmation"], carte["conversation_id"])
+    devis, = (await client.get("/api/invoices/")).json()
+    rappel, = (await client.get("/api/tasks/")).json()
+    assert devis["contact_id"] == rappel["contact_id"] == contact["id"]
+    assert len((await client.get("/api/memory/contacts")).json()) == 1
+
+
 async def test_sans_brouillon_obtenu_la_reponse_ne_promet_rien(client, monkeypatch):
     appels, cartes, texte = await _jouer(client, monkeypatch, DEMANDE, [
         _outils(("create_contact", FICHE)), flux_texte("Après confirmation, je préparerai le devis."), flux_texte("D'accord."),

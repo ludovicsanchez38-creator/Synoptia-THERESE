@@ -89,6 +89,14 @@ async def test_un_refus_du_serveur_se_dit(client, boite, cause, attendu):
     assert attendu in resultat and "Rien n'a été envoyé" in resultat and "journal" not in resultat
 
 
+async def test_un_serveur_injoignable_n_a_rien_envoye(client, boite):
+    panne = RuntimeError("SMTP : connexion refusée par le serveur (port 465).")
+    panne.__cause__ = aiosmtplib.SMTPConnectError("Error connecting")
+    boite.send_message.side_effect = panne
+    resultat = (await _envoyer(client))["result"]
+    assert "ne répond pas" in resultat and "Rien n'a été envoyé" in resultat and "peut-être" not in resultat
+
+
 async def test_sans_reponse_claire_le_doute_se_dit(client, boite):
     boite.send_message.side_effect = RuntimeError("coupure après l'envoi")
     resultat = (await _envoyer(client))["result"]
