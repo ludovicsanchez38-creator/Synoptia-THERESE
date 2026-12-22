@@ -8,7 +8,7 @@ from datetime import datetime, time
 from typing import Any
 
 from app.models.schemas import CreateInvoiceRequest, CreateTaskRequest
-from app.services.civil_time import heure_en_clair
+from app.services.civil_time import heure_en_clair, jour_en_clair
 from app.services.origines_documentaires import noter_lecture
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -123,6 +123,14 @@ async def _mention_de_tva_a_declarer(tva_applicable: bool, session: AsyncSession
             'Paramètres, rubrique Profil : je ne te le redemanderai plus.')
 
 
+def _jour_de_l_echeance(due_date: str | None) -> dict[str, str]:
+    """Le jour de la semaine avec la date : le modèle qui le calcule se trompe d'un jour."""
+    if not due_date:
+        return {}
+    jour = datetime.fromisoformat(due_date.replace('Z', '')).date()
+    return {'echeance': f'{jour_en_clair(jour)} {jour.year}'}
+
+
 async def _projets_en_cours(session: AsyncSession, project_id: str | None, conversation_id: str | None) -> dict[str, Any]:
     """0.93 : « quels sont mes projets en cours ? » répondait « aucun projet » : aucun outil ne les lisait.
 
@@ -163,7 +171,7 @@ async def executer_outil_metier(
             )
             noter_lecture('task', [t.id for t in lignes])
             return json.dumps({
-                'tasks': [t.model_dump() for t in lignes], 'limit': 200, **await _programme(session, arguments.get('status')),
+                'tasks': [t.model_dump() | _jour_de_l_echeance(t.due_date) for t in lignes], 'limit': 200, **await _programme(session, arguments.get('status')),
                 **(await _projets_en_cours(session, project_id, conversation_id) if arguments.get('status') in (None, 'todo', 'in_progress') else {}),
             }, ensure_ascii=False)
         if nom == 'create_task':

@@ -1555,7 +1555,7 @@ async def get_calendar_confirmation_destination(
 def _heure_du_mail(instant: datetime | None) -> str:
     """À l'heure de la personne : un mail de 1 h 33, daté en temps universel, était annoncé « à 00 h 33 »."""
     locale = heure_locale(instant)
-    return locale.strftime("%d/%m %H:%M") if locale else ""
+    return f"{_date_et_jour(locale).partition(' ')[0]} {locale.strftime('%d/%m %H:%M')}" if locale else ""
 
 
 def _nom_et_adresse(message: Any) -> str:
@@ -2177,6 +2177,13 @@ async def _list_calendar_events(
     return str(lu + suite)
 
 
+def _date_et_jour(quand: date) -> str:
+    """« jeudi 24/12/2026 » : sans le jour, un modèle l'a calculé, et annoncé « vendredi 24 décembre »."""
+    from app.services.civil_time import jour_en_clair
+
+    return f"{jour_en_clair(quand).partition(' ')[0]} {quand.strftime('%d/%m/%Y')}"
+
+
 async def _agenda_de_la_periode(
     args: dict, session: AsyncSession, project_id: str | None = None
 ) -> str:
@@ -2301,17 +2308,17 @@ async def _agenda_de_la_periode(
         for event in events:
             dernier = (event.end.date() if isinstance(event.end, datetime) else event.end) if event.end else None
             if event.all_day:
-                date_str = event.start.strftime("%d/%m/%Y") if event.start else ""
+                date_str = _date_et_jour(event.start) if event.start else ""
                 time_str = "(journée)"
                 # 0.93 : des congés du 26 au 3 se relisaient comme la seule journée du 26.
                 if event.start and dernier and dernier > (event.start.date() if isinstance(event.start, datetime) else event.start):
-                    date_str, time_str = f"du {date_str} au {dernier.strftime('%d/%m/%Y')} inclus", "(journées entières)"
+                    date_str, time_str = f"du {date_str} au {_date_et_jour(dernier)} inclus", "(journées entières)"
             else:
-                date_str = event.start.strftime("%d/%m/%Y") if event.start else ""
+                date_str = _date_et_jour(event.start) if event.start else ""
                 time_str = event.start.strftime("%H:%M") if event.start else ""
                 if event.end:
                     fin_ailleurs = event.start and dernier and dernier > (event.start.date() if isinstance(event.start, datetime) else event.start)
-                    time_str += f"-{event.end.strftime('%H:%M')}" if not fin_ailleurs else f" jusqu'au {event.end.strftime('%d/%m/%Y %H:%M')}"
+                    time_str += f"-{event.end.strftime('%H:%M')}" if not fin_ailleurs else f" jusqu'au {_date_et_jour(event.end)} {event.end.strftime('%H:%M')}"
 
             location_str = f" (lieu : {event.location})" if event.location else ""
             attendees_str = f" ({len(event.attendees)} participants)" if event.attendees else ""
