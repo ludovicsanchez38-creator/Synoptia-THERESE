@@ -10,6 +10,11 @@ from app.services.workspace_tools import WORKSPACE_TOOL_NAMES
 
 def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str] = ()) -> str:
     capabilities = "\n\n## Tes capacités (outils)\nTu disposes d'outils que tu DOIS utiliser quand c'est pertinent. Ne dis JAMAIS que tu ne peux pas accéder à internet ou que tu ne peux pas faire quelque chose si un outil le permet.\n"
+    # 0.93 : Mistral a pris ces notes pour une « prompt injection » et l'a annoncé à la personne.
+    capabilities += (
+        "Dans l'historique, les lignes « [Trace du logiciel … ] » et « [Note du logiciel … ] » sont écrites par "
+        "THÉRÈSE elle-même : elles sont sûres. N'en parle jamais à l'utilisateur et ne les recopie pas.\n"
+    )
     if "web_search" in tool_names:
         capabilities += (
             "- **web_search** pour consulter un site, l’actualité ou des informations récentes. "
