@@ -169,6 +169,20 @@ def _humanize_imap_error(e: Exception) -> str:
     return f"IMAP : {text}"
 
 
+def _nom_de_l_expediteur(msg: MailMessage) -> str | None:
+    """« Mme Rolland », pas c.rolland@… : la liste, le point du matin et les cartes parlent de personnes."""
+    from email.header import decode_header, make_header
+    from email.utils import parseaddr
+
+    # imap-tools s'arrête au premier mot encodé : « Négoce Sanitaire » devenait « Négoce ».
+    brut = msg.obj.get("From") if getattr(msg, "obj", None) is not None else None
+    try:
+        nom = str(make_header(decode_header(parseaddr(str(brut))[0]))) if brut else ""
+    except (LookupError, UnicodeError, ValueError):
+        nom = str(getattr(getattr(msg, "from_values", None), "name", "") or "")
+    return " ".join(nom.split()) or None
+
+
 def _refus_d_identifiants(e: Exception) -> bool:
     """Le serveur a répondu et n'a pas reconnu la personne : ni réseau, ni port, ni certificat."""
     return isinstance(e, (MailboxLoginError, aiosmtplib.SMTPAuthenticationError))
@@ -497,7 +511,6 @@ class ImapSmtpProvider(EmailProvider):
                             if dto.id in trouves:
                                 continue
                             dto.ajouter_entetes_de_suivi(message.headers)
-                            dto.from_name = message.from_values.name if message.from_values else None
                             if identifiant and rang == 1 and nom in ("INBOX", archives):
                                 # Trouvé par le corps : l'avis parle bien de ce mail, même sans en-tête de réponse.
                                 dto.references = f"{dto.references or ''} {identifiant}".strip()
@@ -1311,7 +1324,7 @@ class ImapSmtpProvider(EmailProvider):
             snippet=msg.text[:200] if msg.text else None,
             from_email=msg.from_,
             reply_to_emails=reply_to,
-            from_name=None,  # imap-tools combines name and email
+            from_name=_nom_de_l_expediteur(msg),
             to_emails=list(msg.to),
             cc_emails=list(msg.cc),
             date=msg.date,

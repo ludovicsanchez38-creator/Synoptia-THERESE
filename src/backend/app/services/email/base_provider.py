@@ -79,7 +79,13 @@ class EmailMessageDTO:
         self.message_id = lire("message-id") or None
         self.in_reply_to = lire("in-reply-to") or None
         self.references = lire("references") or None
-        self.automatique = bool(lire("list-id")) or lire("auto-submitted").split(";", 1)[0].strip().lower() not in ("", "no")
+        # 0.93 : une lettre d'information se désabonne, elle n'attend pas de réponse.
+        # Beaucoup n'ont pas de List-ID, seulement List-Unsubscribe ou Precedence.
+        self.automatique = (
+            bool(lire("list-id") or lire("list-unsubscribe"))
+            or lire("precedence").strip().lower() in ("bulk", "list", "junk")
+            or lire("auto-submitted").split(";", 1)[0].strip().lower() not in ("", "no")
+        )
 
 
 @dataclass

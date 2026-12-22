@@ -118,7 +118,7 @@ def rubrique_du_courrier(envoyes: Iterable[Courrier], recus: Iterable[Courrier],
                 and not any(_SANS_REPONSE_POSSIBLE.match(a) for a in c.correspondants)]
 
     lignes = [
-        f"{_ligne(', '.join(sorted(c.correspondants)), 60)} attend une réponse : « {_ligne(c.dto.subject or 'Sans objet', 80)} »"
+        f"{_ligne((c.dto.from_name or '').strip() or ', '.join(sorted(c.correspondants)), 60)} attend une réponse : « {_ligne(c.dto.subject or 'Sans objet', 80)} »"
         for c in utiles(recus, FRAICHEUR_DES_RECUS)
     ] + [
         f"Sans réponse de {_ligne(', '.join(sorted(c.correspondants)), 60)} depuis le {jour_en_clair(c.date.astimezone())} : "
