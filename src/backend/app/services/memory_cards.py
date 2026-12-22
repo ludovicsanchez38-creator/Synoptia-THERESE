@@ -579,12 +579,33 @@ _MOTS_COMMUNS = frozenset(normaliser(m) for m in (
     'entreprise', 'société', 'changement', 'change', 'changé', 'correction', 'nouveau', 'nouvelle', 'maintenant', 'désormais', 'fait', 'être', 'avoir', 'tout', 'tous'))
 
 
+#: La même donnée sous deux noms : « son numéro » et « téléphone », « mon tarif » et « mes prix ».
+_MEMES_DONNEES: dict[str, str] = {
+    variante: famille for famille, variantes in {
+        'telephone': 'téléphone téléphones numéro numéros portable mobile fixe', 'mail': 'mail mails email emails courriel courriels',
+        'adresse': 'adresse adresses', 'tarif': 'tarif tarifs prix taux', 'conge': 'congé congés vacances', 'siret': 'siret siren', 'rib': 'rib iban',
+    }.items() for variante in normaliser(variantes).split()}
+#: Chacun a les siennes : elles ne rapprochent deux fiches que pour la même personne.
+_COORDONNEES = frozenset({'telephone', 'mail', 'adresse'})
+_TELEPHONE_RE = re.compile(r'\b0[1-9](?:[ .-]?\d{2}){4}\b')
+
+
+def _donnees_nommees(texte: str) -> set[str]:
+    """Les données dont parle une fiche, quel que soit le mot employé ; un numéro ou un e-mail se reconnaît aussi à sa forme."""
+    lu = normaliser(texte)
+    trouvees = {_MEMES_DONNEES[m] for m in re.findall(r'[^\W_]+', lu) if m in _MEMES_DONNEES}
+    if _TELEPHONE_RE.search(lu):
+        trouvees.add('telephone')
+    return trouvees - {'adresse'} | {'mail'} if re.search(r'[^\s@]+@[^\s@]+\.\w+', lu) else trouvees
+
+
 async def _meme_sujet(session: Any, a: MemoryCard, b: MemoryCard) -> bool:
     """0.93 : après « le numéro de Mme Delorme a changé », « souviens-toi que mon tarif est de 48 € »
     était refusé, comme toute fiche nouvelle : la protection ne regardait que les dossiers et les contacts.
 
-    Elle garde ce qu'elle protégeait, une seconde fiche qui contredit la correction : même fiche, ou un
-    mot en commun hors des noms de personnes. Le contenu reste tenu aux mots de la personne."""
+    Elle garde ce qu'elle protégeait, une seconde fiche qui contredit la correction : même fiche, un mot en
+    commun hors des noms de personnes, ou la même donnée dite autrement (« Email : … » et « Son mail est … »).
+    Le numéro de l'un ne protège pas celui de l'autre. Le contenu reste tenu aux mots de la personne."""
     from app.services.user_profile import get_user_profile
 
     if a.id == b.id:
@@ -592,16 +613,27 @@ async def _meme_sujet(session: Any, a: MemoryCard, b: MemoryCard) -> bool:
     # Le sujet d'une fiche sur soi est souvent son propre nom : il ne rapproche rien.
     profil = await get_user_profile(session)
     noms = mots(f"{getattr(profil, 'name', '') or ''} {getattr(profil, 'company', '') or ''}") if profil else set()
+    clients: set[str] = set()
     for identifiant in {a.contact_id, b.contact_id} - {None}:
         if (contact := await session.get(Contact, identifiant)) is not None:
-            noms |= mots(' '.join(p for p in (contact.first_name, contact.last_name, contact.company) if p))
+            clients |= mots(' '.join(p for p in (contact.first_name, contact.last_name, contact.company) if p))
+    noms |= clients
     noms |= mots(a.subject) if a.contact_id else set()
     noms |= mots(b.subject) if b.contact_id else set()
 
-    def sens(fiche: MemoryCard) -> set[str]:
-        return mots(f'{fiche.subject} {fiche.title} {fiche.content}') - _MOTS_COMMUNS - noms
+    def tout(fiche: MemoryCard) -> str:
+        return f'{fiche.subject} {fiche.title} {fiche.content}'
 
-    return bool(sens(a) & sens(b))
+    meme_personne = bool((a.contact_id and a.contact_id == b.contact_id) or mots(a.subject) & mots(b.subject)
+                         or (bool(a.contact_id) != bool(b.contact_id) and clients & mots(tout(a)) & mots(tout(b))))
+
+    def sens(fiche: MemoryCard) -> set[str]:
+        # « 06 » n'est pas un mot : deux numéros de téléphone le partagent toujours.
+        propres = mots(_TELEPHONE_RE.sub(' ', tout(fiche))) - _MOTS_COMMUNS - noms
+        return propres if meme_personne else {m for m in propres if _MEMES_DONNEES.get(m) not in _COORDONNEES}
+
+    memes_donnees = _donnees_nommees(tout(a)) & _donnees_nommees(tout(b)) - (set() if meme_personne else _COORDONNEES)
+    return bool(sens(a) & sens(b) or memes_donnees)
 
 
 _CORRECTION_DITE_RE = re.compile(
