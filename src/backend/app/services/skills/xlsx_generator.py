@@ -263,6 +263,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         self._nommer_l_onglet_des_donnees(wb, poses)
         self._formules_pour_les_totaux(wb, poses)
         _totaux_lus_dans_un_autre_onglet(wb, poses)
+        _totaux_d_un_modele_vide(wb, poses)
         self._somme_de_bloc_decalee(wb, poses)
         self._formules_par_ligne(wb, poses)
         self._formule_isolee_qui_lit_une_autre_ligne(wb, poses)
@@ -2593,6 +2594,37 @@ def _completer_parts_absentes(ws: Any, colonne: int, postes: list[int], total: i
         return
     for ligne in postes:
         ws.cell(ligne, colonne).value = f"={lettre}{ligne}/${lettre}${total}"
+
+
+def _totaux_d_un_modele_vide(wb: Any, poses: list["_Pose"]) -> None:
+    """0.93 (Plateau, passe 3) : « un Excel pour suivre mes locations », trente lignes vides.
+
+    Le modèle compte mal ses lignes vides : `=SUM(E4:E33)` écrit en E33 se lisait
+    lui-même, et le classeur était refusé après l'accord. Dans une colonne encore
+    vide, le total de la colonne ne peut être que celui des lignes du dessus."""
+    for total in [p for p in poses if p.genre == "donnee"]:
+        ws = wb[total.feuille]
+        if not _ligne_de_total(ws, total.ligne):
+            continue
+        lignes = {p.ligne for p in poses if p.feuille == total.feuille and p.table == total.table and p.genre in ("donnee", "vide")}
+        debut = total.ligne
+        while debut - 1 in lignes and not _ligne_de_total(ws, debut - 1):
+            debut -= 1
+        fin = total.ligne - 1
+        if fin - debut < 1:
+            continue
+        for colonne in range(1, ws.max_column + 1):
+            cellule = ws.cell(row=total.ligne, column=colonne)
+            lettre = get_column_letter(colonne)
+            trouve = _SOMME_UNE_COLONNE.match(cellule.value.replace(" ", "")) if isinstance(cellule.value, str) else None
+            if trouve is None or not trouve[1].upper() == trouve[3].upper() == lettre:
+                continue
+            haut, bas = int(trouve[2]) - debut, int(trouve[4]) - fin
+            if (haut, bas) == (0, 0) or abs(haut) > 3 or abs(bas) > 3 or any(
+                    ws.cell(row=r, column=colonne).value not in (None, "") for r in range(debut, fin + 1)):
+                continue
+            logger.info("[xlsx-pro] total d'un modèle vide recalé : %s!%s%d", total.feuille, lettre, total.ligne)
+            cellule.value = f"=SUM({lettre}{debut}:{lettre}{fin})"
 
 
 def _tableaux_du_repli(poses: list[_Pose]) -> list[tuple[str, int | None, list[int]]]:
