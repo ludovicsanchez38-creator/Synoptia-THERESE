@@ -154,10 +154,12 @@ def mots_changes(ancien: str, nouveau: str) -> list[tuple[int, int, str]]:
     """Les remplacements (début, fin, texte) à faire dans l'ancien, mot par mot.
     Une différence d'espace ou d'apostrophe n'en est pas un."""
     a, b = _JETONS_RE.findall(ancien), _JETONS_RE.findall(nouveau)
+    # Autant de retours des deux côtés : chacun garde sa place entre les lignes.
+    par_ligne = ancien.count("\n") == nouveau.count("\n") > 0
 
     def forme(jeton: str) -> str:
         if jeton.isspace():
-            return " "
+            return "\n" if par_ligne and "\n" in jeton else " "
         return jeton[0] * 3 if len(jeton) > 2 and not jeton[0].isalnum() else jeton.translate(_EQUIVALENTS)
 
     debuts = [0]

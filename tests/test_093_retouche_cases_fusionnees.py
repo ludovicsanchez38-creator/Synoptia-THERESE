@@ -115,6 +115,15 @@ def test_un_signataire_change_dans_un_bloc_deplie(contrat, tmp_path, bloc):
     assert not bilan.ajoutes and not bilan.gardes
 
 
+def test_le_meme_contrat_pour_un_autre_client(contrat, tmp_path):
+    """L'ancien client restait sous le nouveau, dans le bloc de signatures."""
+    texte = TETE + TABLEAU.replace("300,00 € | 4 200", "280,00 € | 3 920") + "| Total annuel HT | | | 5 880,00 € |\n" + FIN
+    bilan = retoucher_word(contrat, texte + "Pour l’entreprise  \nAda Fictive\n\nPour la mairie inventée  \nZoé Imaginaire\n", tmp_path / "s.docx",
+                           permis=permis("Fais-moi le même contrat pour la mairie inventée"))
+    assert _tableaux(tmp_path / "s.docx")[1] == [["Pour l’entreprise\nAda Fictive", "Pour la mairie inventée\nZoé Imaginaire"]]
+    assert not bilan.ajoutes and not bilan.gardes
+
+
 def test_un_montant_efface_par_le_modele_reste_et_se_dit(contrat, tmp_path):
     texte = TETE + TABLEAU.replace("300,00 € | 4 200,00 €", " | 3 920,00 €") + "| Total annuel HT | | | 5 880,00 € |\n" + FIN + SIGNE
     bilan = retoucher_word(contrat, texte, tmp_path / "s.docx")
