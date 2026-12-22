@@ -58,6 +58,7 @@ from app.services.skills.markdown_table import cellules_markdown
 from app.services.skills.prompts_de_code import PROMPTS
 from app.services.skills.tableau_sans_entete import rendre_l_entete_aux_formules
 from app.services.skills.taux_en_fraction import format_du_taux, fractions_des_taux
+from app.services.skills.tva_au_centime import tva_au_centime
 from app.services.style_document import palette_des_pages
 from openpyxl import Workbook
 from openpyxl.styles import (
@@ -283,6 +284,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             dates_facturation=params.metadata.get("_dates_facturation"),
         )
         self._formats_des_taux(wb, poses)
+        tva_au_centime(wb)
         for ws in wb.worksheets:
             self._auto_fit_columns(ws)
         # 0.93 : couleurs du document, totaux, formats, largeurs. Sur le

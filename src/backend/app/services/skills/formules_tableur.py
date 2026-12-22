@@ -441,6 +441,8 @@ def lire_nombre(texte: str) -> Nombre | None:
     entier = chiffres.lstrip("+-").split(".")[0]
     if "." not in chiffres and len(entier) > 1 and entier.startswith("0"):
         return None
+    if brut.isdigit() and len(brut) >= 9:
+        return None  # « 90214768500017 », écrit d'un trait : un SIRET, un numéro de compte, pas quatre-vingt-dix mille milliards.
     valeur: int | float = float(chiffres) if "." in chiffres else int(chiffres)
     if est_monnaie:
         return Nombre(valeur, FORMAT_EUROS_CENTIMES if "." in chiffres else FORMAT_EUROS)
