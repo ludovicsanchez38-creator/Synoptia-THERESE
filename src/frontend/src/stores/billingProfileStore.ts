@@ -36,6 +36,8 @@ interface BillingProfileState {
   statutLecture: StatutLectureProfil;
   /** P-136 : le numéro de TVA de l'émetteur est-il au profil ? `null` = inconnu. */
   tvaIntraRenseigne: boolean | null;
+  /** Franchise ou exonération déclarée au profil : aucune TVA à facturer. */
+  sansTva: boolean;
   refresh: () => Promise<void>;
 }
 
@@ -56,6 +58,7 @@ export const useBillingProfileStore = create<BillingProfileState>((set, get) => 
     missingPdf: [],
     statutLecture: 'jamais_lu',
     tvaIntraRenseigne: null,
+    sansTva: false,
 
     refresh: async () => {
       const jeton = ++dernierJeton;
@@ -67,6 +70,7 @@ export const useBillingProfileStore = create<BillingProfileState>((set, get) => 
           missingPdf: status.pdf_missing ?? status.missing,
           statutLecture: 'lu',
           tvaIntraRenseigne: typeof status.tva_intra_renseigne === 'boolean' ? status.tva_intra_renseigne : null,
+          sansTva: status.sans_tva === true,
         });
       } catch {
         if (jeton !== dernierJeton) return;

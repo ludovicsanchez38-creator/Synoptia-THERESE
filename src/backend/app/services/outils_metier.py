@@ -59,7 +59,14 @@ OUTILS_METIER = [
         'document_type': {'type': 'string', 'enum': ['facture', 'devis']},
         'tva_applicable': {'type': 'boolean'},
         'currency': {'type': 'string', 'enum': ['EUR', 'CHF', 'USD', 'GBP', 'CAD']},
-        'due_date': {'type': 'string'}, 'notes': {'type': 'string'},
+        'due_date': {'type': 'string'},
+        'client_address': {'type': 'string', 'description': (
+            'Adresse postale du client, si la personne la donne. Absente, prépare quand même le brouillon : elle se complète avant le PDF.'
+        )},
+        'notes': {'type': 'string', 'description': (
+            'Imprimées sur la pièce remise au client : conditions ou précisions pour lui. Jamais une information manquante, '
+            'une remarque interne ni la mention de TVA, que THÉRÈSE imprime.'
+        )},
         'lines': {'type': 'array', 'minItems': 1, 'items': {
             'type': 'object', 'properties': {
                 'description': {'type': 'string'}, 'quantity': {'type': 'number'},
@@ -84,6 +91,32 @@ OUTILS_METIER = [
     }, ['type']),
 ]
 NOMS_OUTILS_METIER = {o['function']['name'] for o in OUTILS_METIER}
+
+
+def regime_du_profil(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Franchise ou exonération déclarée au profil : aucun brouillon ne porte de TVA, même si le modèle met 20 %."""
+    from app.services.user_profile import get_cached_profile
+
+    profil = get_cached_profile()
+    if profil is None or not profil.sans_tva():
+        return arguments
+    lignes = arguments.get('lines')
+    if isinstance(lignes, list):
+        lignes = [{**ligne, 'tva_rate': 0} if isinstance(ligne, dict) else ligne for ligne in lignes]
+    return {**arguments, 'tva_applicable': False, **({'lines': lignes} if lignes is not None else {})}
+
+
+async def _mention_de_tva_a_declarer(tva_applicable: bool, session: AsyncSession) -> str:
+    """Sans TVA et sans régime déclaré, le PDF ne peut pas imprimer la mention légale : la personne sait où le dire."""
+    from app.services.user_profile import get_user_profile
+
+    if tva_applicable:
+        return ''
+    profil = await get_user_profile(session)
+    if profil is not None and profil.sans_tva():
+        return ''
+    return (' Pour y imprimer la mention légale (« TVA non applicable, art. 293 B… »), choisis ton régime de TVA dans '
+            'Paramètres, rubrique Profil : je ne te le redemanderai plus.')
 
 
 async def executer_outil_metier(
@@ -118,7 +151,8 @@ async def executer_outil_metier(
         if cloisonne and demande_facture.contact_id != client:
             raise HTTPException(400, 'Choisis le client du projet courant pour ce brouillon.')
         facture = await invoices.create_invoice(demande_facture, session)
-        return json.dumps({'success': True, 'invoice_id': facture.id, 'message': f'Brouillon de {facture.document_type} créé dans Devis et factures.'}, ensure_ascii=False)
+        suite = await _mention_de_tva_a_declarer(facture.tva_applicable, session)
+        return json.dumps({'success': True, 'invoice_id': facture.id, 'message': f'Brouillon de {facture.document_type} créé dans Devis et factures.{suite}'}, ensure_ascii=False)
     except ValidationError:
         return json.dumps({'success': False, 'message': 'Vérifie les champs obligatoires, les dates et les montants de la carte.'}, ensure_ascii=False)
     except HTTPException as erreur:

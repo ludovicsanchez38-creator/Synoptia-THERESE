@@ -132,6 +132,7 @@ export async function getBillingProfileStatus(): Promise<{
   missing: string[];
   pdf_missing?: string[];
   tva_intra_renseigne?: boolean;
+  sans_tva?: boolean;
 }> {
   const response = await apiFetch(`${API_BASE}/api/invoices/billing/profile-status`);
   if (!response.ok) throw new Error('Failed to get billing profile status');

@@ -132,6 +132,8 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
   const statutLectureProfil = useBillingProfileStore((s) => s.statutLecture);
   const tvaIntraRenseigne = useBillingProfileStore((s) => s.tvaIntraRenseigne);
   const refreshBillingStatus = useBillingProfileStore((s) => s.refresh);
+  // En franchise ou en exonération, une ligne neuve commence à 0 % : 20 % serait une TVA due à tort.
+  const tauxParDefaut = useBillingProfileStore((s) => (s.sansTva ? 0 : 20.0));
   useEffect(() => {
     void refreshBillingStatus();
   }, [refreshBillingStatus]);
@@ -207,7 +209,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
       unit_price_ht: line.unit_price_ht,
       tva_rate: line.tva_rate,
     })) || [
-      { description: '', quantity: 1, unit_price_ht: 0, tva_rate: 20.0 },
+      { description: '', quantity: 1, unit_price_ht: 0, tva_rate: tauxParDefaut },
     ]
   );
   const [lineInputs, setLineInputs] = useState<InvoiceLineInputState[]>(
@@ -218,6 +220,15 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
       { quantity: '1', unit_price_ht: '0' },
     ]
   );
+
+  // Le régime arrive après l'ouverture : il corrige seulement les lignes encore vierges.
+  const nouvellePiece = !invoice;
+  useEffect(() => {
+    if (nouvellePiece && tauxParDefaut === 0) {
+      setLines((avant) => avant.map((ligne) => (
+        !ligne.description && !ligne.unit_price_ht && ligne.tva_rate === 20 ? { ...ligne, tva_rate: 0 } : ligne)));
+    }
+  }, [nouvellePiece, tauxParDefaut]);
 
   const [isSaving, setIsSaving] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
@@ -330,7 +341,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
   }
 
   function addLine() {
-    setLines([...lines, { description: '', quantity: 1, unit_price_ht: 0, tva_rate: 20.0 }]);
+    setLines([...lines, { description: '', quantity: 1, unit_price_ht: 0, tva_rate: tauxParDefaut }]);
     setLineInputs([...lineInputs, { quantity: '1', unit_price_ht: '0' }]);
   }
 
@@ -1146,13 +1157,13 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
             </div>
           </div>
 
-          <FormField label="Notes" htmlFor="notes">
+          <FormField label="Notes" htmlFor="notes" description="Imprimées sur le PDF que reçoit ton client.">
             <Textarea
               id="notes"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               rows={3}
-              placeholder="Notes internes ou mentions spécifiques..."
+              placeholder="Ex : acompte de 30 % à la commande, livraison comprise"
             />
           </FormField>
           </fieldset>

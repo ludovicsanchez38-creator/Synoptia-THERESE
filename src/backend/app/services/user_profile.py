@@ -43,6 +43,17 @@ def montant_du_capital(texte: str | None) -> Decimal | None:
         return None
     return montant
 
+_ENTREPRENEUR_INDIVIDUEL_RE = re.compile(
+    r"\s*(?:e\.?i\.?|micro[\s-]*(?:entreprise|entrepreneur|entrepreneuse)?|auto[\s-]*(?:entreprise|entrepreneur|entrepreneuse)|"
+    r"entrepreneu(?:r|se) individuel(?:le)?|entreprise individuelle)\s*", re.IGNORECASE)
+
+
+def forme_juridique(saisie: str | None) -> str:
+    """La forme à imprimer : une micro-entreprise est un régime, sa forme est EI."""
+    texte = (saisie or "").strip()
+    return "EI" if _ENTREPRENEUR_INDIVIDUEL_RE.fullmatch(texte) else texte
+
+
 @dataclass
 class UserProfile:
     """User profile data structure."""
@@ -121,7 +132,7 @@ class UserProfile:
     def missing_invoice_identity_fields(self) -> list[str]:
         """Mentions d'identité requises pour produire une pièce de facturation."""
         missing = self.missing_billing_fields()
-        forme = (self.legal_form or '').strip().upper()
+        forme = forme_juridique(self.legal_form).upper()
         if not forme:
             missing.append('forme juridique : EI pour un entrepreneur individuel')
         if forme == 'EI' and not (self.name or '').strip():
@@ -132,6 +143,10 @@ class UserProfile:
             if montant_du_capital(self.share_capital) is None:
                 missing.append('capital social')
         return missing
+
+    def sans_tva(self) -> bool:
+        """La personne a déclaré ne pas facturer de TVA."""
+        return self.regime_tva in ("franchise", "exoneration_formation")
 
     def format_for_llm(self) -> str:
         """Format profile for injection into LLM system prompt."""
@@ -176,6 +191,11 @@ class UserProfile:
             legal.append(f"TVA intra {self.tva_intra}")
         if self.nda:
             legal.append(f"déclaration d'activité (OF) {self.nda}")
+        # 0.93 (Plateau, passe 2) : le régime déclaré n'arrivait pas au modèle, qui
+        # redemandait à chaque devis « HT ou TTC ? quel taux de TVA ? ».
+        if self.sans_tva():
+            regime = "franchise en base" if self.regime_tva == "franchise" else "formation exonérée"
+            legal.append(f"aucune TVA ({regime} : prix donnés = prix à payer, tva_applicable=false, ne demande ni HT/TTC ni taux)")
         if legal:
             parts.append(
                 f" Identité légale exacte (à reprendre telle quelle, ne jamais inventer) : "

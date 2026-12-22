@@ -993,6 +993,7 @@ async def _search_invoices(
             # part dans le mot de l'écran et du PDF, jamais l'identifiant.
             f"statut : {libelle_statut_pdf(invoice.status, invoice.document_type).lower()}, "
             f"émise le {invoice.issue_date.date().isoformat()}"
+            + (f", adresse du client : {' '.join(invoice.client_address.split())[:160]}" if (invoice.client_address or "").strip() else "")
         )
     # F9 revue : les noms/sociétés des contacts sont des données NON FIABLES
     # réinjectées dans la boucle LLM - mêmes délimiteurs que les emails.

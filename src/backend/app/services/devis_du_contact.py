@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 #: Sur la carte de la fiche : le brouillon à proposer après le oui.
 CLE = "_devis_apres_contact"
-_CHAMPS = {"document_type", "tva_applicable", "currency", "due_date", "notes", "lines"}
+_CHAMPS = {"document_type", "tva_applicable", "currency", "due_date", "notes", "lines", "client_address"}
 
 _DEMANDE_RE = re.compile(
     r"\b(?:fais|faire|faites|prépare[rz]?|établi[srt]?\w*|crée[rz]?|rédige[rz]?|génère[rz]?|monte[rz]?|édite[rz]?|sors|lance[rz]?|"

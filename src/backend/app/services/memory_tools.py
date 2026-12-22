@@ -85,8 +85,8 @@ CREATE_CONTACT_TOOL = {
                 "address": {
                     "type": "string",
                     "description": (
-                        "Adresse postale du contact (optionnel). Indispensable "
-                        "pour etablir un devis ou une facture."
+                        "Adresse postale du contact (optionnel). Utile au PDF d'un devis ou "
+                        "d'une facture, jamais necessaire pour en preparer le brouillon."
                     ),
                 },
                 "notes": {

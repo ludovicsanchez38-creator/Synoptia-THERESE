@@ -13,6 +13,7 @@ const LIBELLES_DE_CHAMP: Record<string, string> = {
   phone: 'Téléphone',
   address: 'Adresse',
   notes: 'Notes',
+  client_address: 'Adresse du client',
   tags: 'Étiquettes',
   title: 'Titre',
   description: 'Description',

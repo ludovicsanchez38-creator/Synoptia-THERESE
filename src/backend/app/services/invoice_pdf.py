@@ -18,12 +18,14 @@ from pathlib import Path
 from typing import Any
 
 from app.services.pdf_theme import SYNOPTIA_THEME, PDFTheme
+from app.services.user_profile import forme_juridique
 from reportlab.lib import colors
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import (
+    KeepTogether,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -382,7 +384,7 @@ class InvoicePDFGenerator:
                 f'<font name="{theme.font_bold}" size="10">{company}</font>'
             )
         name = user_profile.get("name", "")
-        forme = user_profile.get("legal_form", "").strip()
+        forme = forme_juridique(user_profile.get("legal_form"))
         if forme.upper() == 'EI':
             emetteur_parts.append(f"{name} EI")
             name = ''
@@ -709,7 +711,7 @@ class InvoicePDFGenerator:
             ])
         )
 
-        return [wrapper, Spacer(1, 8 * mm)]
+        return [wrapper, Spacer(1, 6 * mm)]
 
     def _build_notes_block(
         self,
@@ -732,7 +734,7 @@ class InvoicePDFGenerator:
             ),
         )
         body = Paragraph(_texte_pdf(notes), s["normal"])
-        return [heading, body, Spacer(1, 6 * mm)]
+        return [heading, body, Spacer(1, 4 * mm)]
 
     def _build_conditions_block(
         self,
@@ -842,15 +844,12 @@ class InvoicePDFGenerator:
             reglement = f"{reference}Montant à déduire du solde dû ou à rembourser au client.<br/>"
             penalty_lines = ""
 
-        conditions_text = (
-            f"{reglement}"
-            f"{penalty_lines}"
-            f"<br/>"
-            f"<b>Mentions légales :</b> {tva_mention}"
-        )
+        conditions_text = f"{reglement}{penalty_lines}<b>Mentions légales :</b> {tva_mention}"
         body = Paragraph(conditions_text, s["small"])
 
-        return [heading, body]
+        # 0.93 (Plateau, passe 2) : sur un devis de deux lignes avec une note, la
+        # mention légale partait seule en page 2. Le bloc ne se coupe plus.
+        return [KeepTogether([heading, body])]
 
     # -----------------------------------------------------------------
     # Generation principale

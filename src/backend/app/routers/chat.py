@@ -122,7 +122,7 @@ from app.services.notes_du_logiciel import (
     retirer_notes_du_logiciel,
     sans_paragraphe_redit,
 )
-from app.services.outils_metier import arguments_tache_apres_contact
+from app.services.outils_metier import arguments_tache_apres_contact, regime_du_profil
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
 from app.services.premiers_gestes import (
@@ -6234,6 +6234,8 @@ async def _executer_outils_et_continuer(
     result: _ResultatOutil
     for tc in allowed_calls:
         tc.arguments = redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name))
+        if tc.name == "create_invoice":
+            tc.arguments = regime_du_profil(tc.arguments)
         if tc.name in ("send_email", "generate_document"):
             from app.services.marquage_ia import provenance_ia
             effective = context.config_effective or llm_service.config

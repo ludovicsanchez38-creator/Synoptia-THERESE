@@ -47,7 +47,7 @@ from sqlalchemy import and_, or_, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from sqlmodel import select
+from sqlmodel import col, select
 
 logger = logging.getLogger(__name__)
 
@@ -839,6 +839,16 @@ def _invoice_to_response(invoice: Invoice) -> InvoiceResponse:
     )
 
 
+async def _adresse_de_sa_derniere_piece(session: AsyncSession, contact_id: str) -> str | None:
+    """L'adresse écrite sur le devis vaut pour la facture : la fiche ne la porte pas toujours."""
+    adresse: str | None = (await session.execute(
+        select(Invoice.client_address).where(
+            Invoice.contact_id == contact_id, col(Invoice.client_address).is_not(None), Invoice.client_address != "",
+        ).order_by(col(Invoice.created_at).desc()).limit(1)
+    )).scalar_one_or_none()
+    return adresse
+
+
 def _snapshot_du_contact(contact: Contact) -> dict[str, str | None]:
     """Copie l'identité utilisée par une pièce, une seule fois."""
     return {
@@ -1064,6 +1074,8 @@ async def create_invoice(
     snapshot_client = _snapshot_du_contact(contact)
     if request.client_address is not None:
         snapshot_client['client_address'] = request.client_address.strip()
+    elif not (snapshot_client['client_address'] or '').strip():
+        snapshot_client['client_address'] = await _adresse_de_sa_derniere_piece(session, request.contact_id)
     date_prestation = _date_du_client(request.service_date, "Date de livraison ou de prestation") if request.service_date else None
 
     invoice = await _inserer_piece(
@@ -1634,6 +1646,8 @@ async def billing_profile_status(session: AsyncSession = Depends(get_session)):
         # P-136 : le formulaire avertit (sans bloquer) d'une facture avec TVA
         # de plus de 150 € HT sans numéro de TVA de l'émetteur (F31808).
         "tva_intra_renseigne": bool((profile.tva_intra or "").strip()),
+        # Franchise ou exonération : une nouvelle ligne commence à 0 %, pas à 20 %.
+        "sans_tva": profile.sans_tva(),
     }
 
 

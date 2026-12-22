@@ -188,6 +188,7 @@ const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   phone: 'Téléphone',
   address: 'Adresse',
   notes: 'Notes',
+  client_address: 'Adresse du client',
   name: 'Nom',
   description: 'Description',
   status: 'Statut',
@@ -248,6 +249,8 @@ function lignesDuBrouillon(args: Record<string, unknown>): Record<string, unknow
 function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>): [string, ReactNode] | null {
   const libelle = LIBELLES_DES_ARGUMENTS[key] ?? key;
   if (raw == null || raw === '') return null;
+  // Les notes d'un brouillon de facturation partent chez le client, sur le PDF.
+  if (key === 'notes' && Array.isArray(args.lines)) return ['Notes imprimées sur la pièce', String(raw)];
   if (key === 'contact_id') {
     // La tâche liée à un contact porte déjà son nom (contact_name).
     if (typeof args.contact_name === 'string' && args.contact_name) return null;

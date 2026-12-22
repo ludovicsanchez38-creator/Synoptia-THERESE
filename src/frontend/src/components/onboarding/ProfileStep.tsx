@@ -15,6 +15,7 @@ import { Alerte } from '../ui/Alerte';
 import { FormField } from '../ui/FormField';
 import { Input } from '../ui/Input';
 import { Textarea } from '../ui/Textarea';
+import { Select } from '../ui/Select';
 import { remarqueSiret } from '../../lib/siret';
 
 interface ProfileStepProps {
@@ -73,6 +74,7 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
     tva_intra: '',
     legal_form: '',
     share_capital: '',
+    regime_tva: 'normal' as api.RegimeTva,
   });
   // La remarque attend la fin de la saisie : pas d'alerte à chaque chiffre.
   const [saisieDuSiret, setSaisieDuSiret] = useState(false);
@@ -120,8 +122,9 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
               tva_intra: profil.tva_intra || '',
               legal_form: profil.legal_form || '',
               share_capital: profil.share_capital || '',
+              regime_tva: profil.regime_tva || 'normal',
             };
-            for (const champ of champsModifies.current) fusion[champ] = prev[champ];
+            for (const champ of champsModifies.current) fusion[champ] = prev[champ] as never;
             return fusion;
           });
         }).catch(() => {
@@ -175,6 +178,7 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
           tva_intra: importedProfile.tva_intra || prev.tva_intra,
           legal_form: importedProfile.legal_form || prev.legal_form,
           share_capital: importedProfile.share_capital || prev.share_capital,
+          regime_tva: importedProfile.regime_tva || prev.regime_tva,
         }));
       }
     } catch (err) {
@@ -229,6 +233,7 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
         // Laissés vides sans y toucher, ils ne changent rien à la fiche.
         ...(profileForm.legal_form.trim() || champsModifies.current.has('legal_form') ? { legal_form: profileForm.legal_form.trim() } : {}),
         ...(profileForm.share_capital.trim() || champsModifies.current.has('share_capital') ? { share_capital: profileForm.share_capital.trim() } : {}),
+        ...(champsModifies.current.has('regime_tva') ? { regime_tva: profileForm.regime_tva } : {}),
       });
       saved = true;
       setSaveState('success');
@@ -447,6 +452,18 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
                   />
                 </FormField>
               </div>
+              <FormField label="Factures-tu la TVA ?" htmlFor="profile-regime-tva" description="En micro-entreprise, c’est presque toujours non. Ta réponse règle tes devis et la mention légale du PDF.">
+                <Select
+                  id="profile-regime-tva"
+                  value={profileForm.regime_tva}
+                  onChange={(e) => modifierChamp('regime_tva', e.target.value)}
+                  options={[
+                    { value: 'normal', label: 'Oui' },
+                    { value: 'franchise', label: 'Non, franchise en base (art. 293 B)' },
+                    { value: 'exoneration_formation', label: 'Non, formation professionnelle exonérée' },
+                  ]}
+                />
+              </FormField>
             </div>
           )}
         </div>
