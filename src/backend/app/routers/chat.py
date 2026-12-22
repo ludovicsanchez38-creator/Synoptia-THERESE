@@ -4353,6 +4353,10 @@ async def _do_stream_response(
             "sans faire examiner ni créer le dossier de destination : l’écriture signalera un dossier indisponible. "
             "Préserve les fichiers sources et n’annonce l’écriture qu’après confirmation et réussite."
         )
+    if not disable_tools:
+        from app.services.tool_capabilities import note_des_connecteurs_en_panne
+        context.system_prompt = (context.system_prompt or "") + note_des_connecteurs_en_panne(
+            mcp_service, _messages_de_la_personne(context, 1))
     if "generate_document" in noms_offerts and dossier is None:
         # 0.93 : les données déjà reçues restent utilisables au message suivant.
         context.system_prompt = (context.system_prompt or "") + note_des_depots(conversation_id)

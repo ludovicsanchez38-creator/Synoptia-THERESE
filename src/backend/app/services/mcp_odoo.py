@@ -596,6 +596,67 @@ def erreur_du_resultat(resultat: Any) -> str | None:
     return None
 
 
+_CALCULS = {"sum": "total", "avg": "moyenne", "min": "minimum", "max": "maximum", "count": "nombre", "count_distinct": "nombre"}
+
+
+def _nombre(valeur: Any) -> str:
+    if isinstance(valeur, int):
+        return f"{valeur:,}".replace(",", " ")
+    return _valeur("", valeur) or "0"
+
+
+def _mesures(groupe: dict[str, Any], cles: list[str]) -> list[str]:
+    """« Montant total (total) : 1 234,50 » pour chaque calcul demandé, hors comptage."""
+    mesures = []
+    for cle in cles:
+        champ, _, calcul = cle.partition(":")
+        if champ in ("__count", "id") or cle not in groupe:
+            continue
+        libelle = LIBELLES_DES_CHAMPS.get(champ) or _inerte(champ)
+        precision = _CALCULS.get(calcul, "")
+        if precision and precision not in libelle.lower():
+            libelle += f" ({precision})"
+        mesures.append(f"{libelle} : {_nombre(groupe[cle])}")
+    return mesures
+
+
+def _presenter_un_calcul(donnees: dict[str, Any], singulier: str, pluriel: str) -> str | None:
+    """0.93 : « combien de clients dans Odoo ? » se répond par un nombre. Le
+    regroupement brut (« Groups : ; Aggregates : __count ; Has more : non »)
+    s'affichait tel quel."""
+    groupes = [g for g in donnees["groups"] if isinstance(g, dict)]
+    regroupement = [c for c in donnees.get("groupby") or [] if isinstance(c, str)]
+    calculs = [c for c in donnees.get("aggregates") or [] if isinstance(c, str)]
+
+    def compte(groupe: dict[str, Any]) -> int | None:
+        brut = groupe.get("__count", next((groupe[c] for c in calculs if c.startswith("id:") and c in groupe), None))
+        return brut if isinstance(brut, int) and not isinstance(brut, bool) else None
+
+    def en_mots(nombre: int) -> str:
+        nom = re.sub(r"^(?:le |la |l'|l’|un |une )", "", singulier) if nombre == 1 else pluriel
+        return f"{_nombre(nombre)} {nom}"
+
+    if not regroupement:
+        groupe = groupes[0] if groupes else {"__count": 0}
+        nombre = compte(groupe)
+        mesures = _mesures(groupe, calculs)
+        if nombre == 0 or (nombre is None and not mesures):
+            return f"Aucune fiche ne correspond dans Odoo ({pluriel})."
+        lignes = [f"{en_mots(nombre)} dans Odoo." if nombre is not None else f"Dans Odoo ({pluriel}) :"]
+        return "\n".join([*lignes, *(f"- {m}" for m in mesures)])
+    if not groupes:
+        return f"Aucune fiche ne correspond dans Odoo ({pluriel})."
+    lignes = []
+    for groupe in groupes[:_LISTE_MAX]:
+        noms = [_valeur(c.partition(":")[0], groupe.get(c, groupe.get(c.partition(":")[0]))) or "Non renseigné" for c in regroupement]
+        nombre = compte(groupe)
+        lignes.append(f"- {' · '.join(noms)} : " + " ; ".join([
+            *([en_mots(nombre)] if nombre is not None else []), *_mesures(groupe, calculs)]))
+    par = ", ".join((LIBELLES_DES_CHAMPS.get(c.partition(":")[0]) or _inerte(c.partition(":")[0])).lower() for c in regroupement)
+    suite = donnees.get("has_more") is True or len(groupes) > _LISTE_MAX
+    return "\n".join([f"Dans Odoo, {pluriel} par {par}" + (", les premiers résultats :" if suite else " :"), *lignes])
+
+
 def presenter_resultat(outil: str, resultat: Any) -> str | None:
     """Le résultat d'une lecture Odoo présenté par le logiciel, ou None.
 
@@ -609,6 +670,8 @@ def presenter_resultat(outil: str, resultat: Any) -> str | None:
     if outil == "get_record" and isinstance(donnees.get("record"), dict):
         lignes = _lignes_de_fiche(donnees["record"])
         return "\n".join([f"Fiche Odoo ({singulier}) :", *lignes]) if lignes else None
+    if outil == "aggregate_records" and isinstance(donnees.get("groups"), list):
+        return _presenter_un_calcul(donnees, singulier, pluriel)
     if outil != "search_records" or not isinstance(donnees.get("records"), list):
         return None
     fiches = [f for f in donnees["records"] if isinstance(f, dict)]

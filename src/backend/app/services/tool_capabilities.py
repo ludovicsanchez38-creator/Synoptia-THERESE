@@ -1,5 +1,7 @@
 """Description des capacités, commune à la sélection et au prompt."""
+import re
 from collections.abc import Collection
+from typing import Any
 
 from app.services.memory_tools import MEMORY_TOOL_NAMES
 from app.services.tool_confirmations import bloc_outils_sous_confirmation
@@ -132,3 +134,23 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
     if mcp_tools:
         capabilities += f"- **Outils externes** : {', '.join(mcp_tools[:10])}{'...' if len(mcp_tools) > 10 else ''}\n"
     return capabilities + bloc_outils_sous_confirmation([nom for nom in tool_names if nom not in lectures_locales])
+
+
+def note_des_connecteurs_en_panne(service: Any, messages: list[str]) -> str:
+    """0.93 : « combien de clients dans Odoo ? », connecteur installé mais refusé.
+
+    Ses outils manquent, et la réponse disait « je n'ai pas de connecteur Odoo »
+    en proposant un export. La note ne part que si la personne nomme ce connecteur."""
+    demande = " ".join(messages).casefold()
+    serveurs = getattr(service, "servers", None)
+    noms = [
+        str(serveur.name) for serveur in (serveurs.values() if isinstance(serveurs, dict) else [])
+        if str(getattr(serveur, "name", "")).strip() and re.search(rf"\b{re.escape(str(serveur.name).casefold())}\b", demande)
+        and getattr(getattr(serveur, "status", None), "value", getattr(serveur, "status", None)) not in ("running", "starting")
+    ]
+    if not noms:
+        return ""
+    liste = ", ".join(f"« {nom} »" for nom in noms)
+    return (f"\nLe connecteur {liste} est installé dans l'application mais ne répond pas en ce moment. Dis-le simplement et "
+            "envoie l'utilisateur dans Paramètres, Connecteurs : sa fiche donne la cause et permet de corriger ses accès. "
+            "Ne dis pas qu'il n'existe pas, et n'invente aucune donnée venant de lui.\n")
