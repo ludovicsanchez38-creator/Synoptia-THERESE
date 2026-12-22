@@ -12,8 +12,7 @@ from sqlmodel import col, select
 
 CONFIRMATION_FICHE = 'La fiche est enregistrée dans Mémoire.'
 CONDITIONS_RELECTURE_FICHE = (
-    'La relecture des fiches mémoire dépend du sujet, du périmètre et des accords du prochain échange. '
-    '« Analyser le dossier du projet » traite le dossier sans utiliser les fiches mémoire.'
+    'Elle est relue quand une conversation porte sur ce sujet, si « Utiliser les fiches mémoire » est coché.'
 )
 
 MEMORY_CARD_TOOL: dict[str, Any] = {

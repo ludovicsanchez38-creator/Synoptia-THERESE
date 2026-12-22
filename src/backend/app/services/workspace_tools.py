@@ -1628,6 +1628,8 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
             )
             if msg.snippet:
                 lines.append(f"  _{msg.snippet[:120]}..._" if len(msg.snippet or "") > 120 else f"  _{msg.snippet}_")
+            if noms := [p.filename for p in msg.attachments if p.filename]:
+                lines.append(f"  Pièces jointes : {', '.join(noms)}")
 
         # Finding 1 (30/08) : le snippet mail arrivait nu. summarize_emails
         # enveloppe déjà mail par mail : on n'y touche pas. Les messages
