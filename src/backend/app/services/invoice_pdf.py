@@ -252,6 +252,17 @@ def _make_header_footer(
 
 
 
+def _tenir_sur_une_page(story: list[Any], largeur: float, hauteur: float) -> None:
+    """0.93 (Plateau, passe 4) : deux lignes à deux taux de TVA envoyaient les conditions seules
+    en page 2. Quand il manque peu, les blancs entre les blocs se resserrent ; sinon rien ne bouge."""
+    blocs = [piece for bloc in story for piece in (bloc._content if isinstance(bloc, KeepTogether) else [bloc])]
+    besoin = sum(piece.wrap(largeur, 100_000)[1] + piece.getSpaceBefore() + piece.getSpaceAfter() for piece in blocs)
+    blancs = [piece for piece in blocs if isinstance(piece, Spacer) and piece.height > 2 * mm]
+    if 0 < besoin - hauteur + 6 <= 0.6 * sum(blanc.height for blanc in blancs):
+        for blanc in blancs:
+            blanc.height *= 0.4
+
+
 def _texte_pdf(texte: str) -> str:
     """Échappe un texte libre pour Paragraph (B-507) : « Réf <ABC-12> » est
     un texte, pas une balise. Les retours à la ligne deviennent <br/> APRÈS
@@ -953,6 +964,7 @@ class InvoicePDFGenerator:
         )
 
         # Build PDF
+        _tenir_sur_une_page(story, doc.width, doc.height)
         doc.build(story, onFirstPage=on_first, onLaterPages=on_later)
         if contenu is not None:
             # Publication atomique sans remplacement, même si deux processus
