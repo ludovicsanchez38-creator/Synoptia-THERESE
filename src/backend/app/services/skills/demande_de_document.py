@@ -83,13 +83,20 @@ _CASE_A_REMPLIR_RE = re.compile(r"\b(?:cases?|cellules?)\b[^.;\n]{0,40}\ben\s+\w
 
 #: « Une affiche pour la vitrine » se lit de loin ; « affiche le total en rouge » est un ordre.
 _AFFICHE_RE = re.compile(r"\b(?:une?|l['’]|cette|mon|ma|notre|des|petite|grande|belle)\s*(?:petite\s+|grande\s+|belle\s+)?(?:affiches?|affichettes?|pancartes?|[ée]criteaux?)\b", re.IGNORECASE)
+#: « Un panneau à coller sur la porte », « un mot à scotcher sur la vitrine » (0.93, passe 8). Un panneau solaire n'en est pas une.
+_A_AFFICHER_RE = re.compile(
+    r"\bpanneaux?\b(?!\s+(?:solaires?|photovolta\w*|rayonnants?|sandwichs?|de (?:bois|contreplaqué|particules|toiture|bardage|commande|configuration)|électriques?|isolants?|acoustiques?))"
+    r"(?=[^.;\n]{0,80}\b(?:portes?|vitrines?|entr[ée]e|mur|comptoir|caisse|portail|devanture|coll\w+|affich\w+|accroch\w+|scotch\w+|fermé\w*|ouvert\w*)\b)"
+    r"|\b(?:mots?|papiers?|feuilles?|avis|messages?|pages?|documents?|word|textes?|annonces?)\b[^.;\n]{0,40}?\b(?:à|pour|qu['’]on|que je)\s+(?:\w+\s+)?(?:coll|affich|accroch|scotch|plac|pos|mett)\w*\s+"
+    r"(?:sur|à|au|dans)\s+(?:la|le|l['’]|ma|mon|notre)?\s*(?:portes?|vitrines?|entr[ée]e|mur|comptoir|caisse|portail|devanture|façade)\b",
+    re.IGNORECASE)
 _AUTRE_DOCUMENT_RE = re.compile(r"\b(?:lettre|courrier|contrat|devis|facture|convention|attestation|rapport|compte[- ]rendu|planning|programme|menu|carte|bon|ordre)\b", re.IGNORECASE)
 
 
 def affiche_demandee(messages: Sequence[str]) -> bool:
     """Le dernier document nommé dans la conversation est une affiche."""
     for message in messages:
-        affiche, autre = _AFFICHE_RE.search(message or ""), _AUTRE_DOCUMENT_RE.search(message or "")
+        affiche, autre = _AFFICHE_RE.search(message or "") or _A_AFFICHER_RE.search(message or ""), _AUTRE_DOCUMENT_RE.search(message or "")
         if affiche or autre:
             # « Une lettre pour dire que l'affiche est prête » : le premier nommé est celui qu'on demande.
             return affiche is not None and (autre is None or affiche.start() < autre.start())
