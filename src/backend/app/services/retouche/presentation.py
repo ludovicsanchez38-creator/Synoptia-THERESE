@@ -43,6 +43,8 @@ from pptx.text.text import _Paragraph
 #: Une diapositive proposée et une diapositive d'origine de cette ressemblance sont la même.
 _MEME_DIAPOSITIVE = 0.45
 _ENTRE_DIAPOS_RE = re.compile(r"^\s*-{3,}\s*(?:Diapositive \d+\s*-{3,}\s*)?$", re.MULTILINE | re.IGNORECASE)
+_SANS_GRAPHIQUE_RE = re.compile(
+    r"\b(?:enl[eè]ve|retire|supprime|vire|sans)\w*\s+(?:l[ea]s?|ces?|cette)\s+(?:\w+\s+)?(?:graphiques?|courbes?|camemberts?|diagrammes?)\b", re.IGNORECASE)
 _GRAPHIQUE_RE = re.compile(r"^\s*Graphique\s*:", re.IGNORECASE)
 _NOTES_RE = re.compile(r"^\s*(?:\[Notes\]|Notes?\s*(?:du présentateur|orateur)?\s*:)", re.IGNORECASE)
 
@@ -194,7 +196,7 @@ class _Copie:
         paires = self._rapprocher(avec_graphiques, proposees)
         inverses = {j: i for i, j in paires.items()}
         for i, j in paires.items():
-            self._graphiques(graphiques[i], proposees[j])
+            self._graphiques(graphiques[i], proposees[j], diapos[i])
             self._colonnes(diapos[i], proposees[j])
             self._sans_titre_invente(diapos[i], lues[i], proposees[j])
             self._cartes(diapos[i], proposees[j])
@@ -252,7 +254,7 @@ class _Copie:
 
     # -- les graphiques et les colonnes d'une diapositive retrouvée
 
-    def _graphiques(self, graphiques: list[Any], proposee: _Proposee) -> None:
+    def _graphiques(self, graphiques: list[Any], proposee: _Proposee, diapo: Any) -> None:
         """Le tableau qui précède « Graphique : … » porte les valeurs du graphique, pas un tableau de la diapositive."""
         for graphique in graphiques:
             grille = grille_du_graphique(graphique)
@@ -265,6 +267,14 @@ class _Copie:
             choix = next((r for r in suivis if r in semblables), None)
             if choix is None:
                 choix = suivis[0] if suivis and (self.permis.traduction or not semblables) else semblables[0] if semblables else None
+            if choix is None or choix not in suivis:
+                if _SANS_GRAPHIQUE_RE.search(self.permis.message):
+                    if choix is not None:
+                        proposee.corps.pop(choix)  # Ses valeurs, que le modèle garde en tableau, partent avec lui.
+                    for cadre in [f for f in diapo.shapes if f.has_chart and f.chart.part is graphique.part]:
+                        cadre._element.getparent().remove(cadre._element)
+                    self.bilan.retires.append("graphique")
+                    continue
             if choix is None:
                 continue
             bloc = proposee.corps.pop(choix)

@@ -309,3 +309,22 @@ def test_un_titre_invente_ne_s_imprime_pas_sur_une_diapositive_sans_titre(tmp_pa
     bilan = retoucher_presentation(tmp_path / "chiffres.pptx", texte, tmp_path / "s.pptx", permis=permis(demande))
     lus = [f.text_frame.text for f in Presentation(str(tmp_path / "s.pptx")).slides[0].shapes]
     assert lus == [voulu, "portes posées", "98 %", "de clients satisfaits", "15 ans", "d’expérience"] and not bilan.ajoutes
+
+
+@pytest.mark.parametrize("valeurs", ["", "\n\n| Année | Factures |\n| --- | --- |\n| 2025 | 9800 |\n| 2026 | 10400 |"])
+def test_enlever_le_graphique(tmp_path, valeurs):
+    """« Enlève le graphique » : il restait, et la réponse devait le dire."""
+    p = Presentation()
+    for titre in ("Notre offre", "Vos économies"):
+        s = p.slides.add_slide(p.slide_layouts[1])
+        s.shapes.title.text, s.placeholders[1].text_frame.text = titre, f"{titre}, en détail"
+    donnees = CategoryChartData()
+    donnees.categories = ["2025", "2026"]
+    donnees.add_series("Factures", (9800, 10400))
+    s.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, 0, 0, Inches(4), Inches(3), donnees)
+    p.save(tmp_path / "offre.pptx")
+    texte = f"## Notre offre\nNotre offre, en détail\n\n---\n\n## Vos économies\nVos économies, en détail{valeurs}"
+    for demande, restent in (("Enlève le graphique", 0), ("Relis-la", 1)):
+        bilan = retoucher_presentation(tmp_path / "offre.pptx", texte, tmp_path / "s.pptx", permis=permis(demande))
+        formes = Presentation(str(tmp_path / "s.pptx")).slides[1].shapes
+        assert sum(f.has_chart for f in formes) == restent and not any(f.has_table for f in formes) and bilan.retires == ["graphique"] * (1 - restent)
