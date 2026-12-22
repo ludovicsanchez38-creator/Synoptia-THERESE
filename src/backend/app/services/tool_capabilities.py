@@ -19,6 +19,12 @@ _NOTES_DE_THERESE = (
 
 
 #: L'analyse d'un dossier n'a pas de fichier joint, et son prompt est déjà ajusté à la fenêtre du modèle : elle s'en passe.
+# 0.93 (Plateau, passe 5) : « Ajoute 10 % de remise », devis à peine créé : THÉRÈSE dictait une ligne à −50,40 €
+# que l'écran refuse, puis tous les totaux à recopier.
+_CHANGER_UN_BROUILLON = (
+    "  Changer un brouillon déjà créé (remise, ligne, prix, quantité) : prépare tout de suite un nouveau brouillon complet, avec les "
+    "mêmes lignes, les mêmes taux et le changement, puis dis que l'ancien, par sa référence, reste à supprimer dans Devis et factures. "
+    "Ne fais jamais saisir une ligne à prix négatif : cet écran la refuse.\n")
 _FICHIER_JOINT = (
     " Pour modifier un fichier joint, même un devis ou une facture (« 8 volets au lieu de 6 », « la même pour Mme X », « trie-le », « ajoute un client », de nouvelles valeurs données avec le fichier) : "
     "prépare-le avec cet outil sans attendre, pas avec create_invoice ni create_contact ; "
@@ -133,7 +139,7 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
             "corrige sur la fiche du contact, pas dans une fiche mémoire. Une facture, un projet, un mail déjà envoyé ne se changent pas ici.\n"
         )
     if "create_invoice" in tool_names:
-        capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et aucun réglage ne permet de choisir le premier numéro, dis-le au lieu de le retenir comme une préférence. Le PDF est toujours en français, même pour un client étranger : dis-le.\n"
+        capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et aucun réglage ne permet de choisir le premier numéro, dis-le au lieu de le retenir comme une préférence. Le PDF est toujours en français, même pour un client étranger : dis-le.\n" + _CHANGER_UN_BROUILLON
         if "create_contact" in tool_names:
             capabilities += (
                 "  Client sans fiche : prépare create_contact et create_invoice dans le même tour, avec "
