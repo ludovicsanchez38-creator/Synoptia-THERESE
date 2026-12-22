@@ -23,6 +23,7 @@ import { ApiError } from '../../services/api/core';
 import { EmailPriorityBadge } from './EmailPriorityBadge';
 import { mapEmailList } from '../prototype/emailReadModels';
 import { useExternalActionConfirmation } from '../app/useExternalActionConfirmation';
+import { dateDeCourrier } from '../../lib/dateDeCourrier';
 import { Spinner } from '../ui/Spinner';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
@@ -525,23 +526,6 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
     });
   }
 
-  function formatDate(dateStr: string): string {
-    const date = new Date(dateStr);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-
-    if (diffDays === 0) {
-      return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-    } else if (diffDays === 1) {
-      return 'Hier';
-    } else if (diffDays < 7) {
-      return date.toLocaleDateString('fr-FR', { weekday: 'short' });
-    } else {
-      return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-    }
-  }
-
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col @min-[60rem]:w-96 @min-[60rem]:flex-none @min-[60rem]:border-r @min-[60rem]:border-border/30">
       {/* Search */}
@@ -680,7 +664,7 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
                     <span
                       className="shrink-0 text-sm text-text-muted group-hover:invisible group-focus-within:invisible"
                     >
-                      {formatDate(message.date)}
+                      {dateDeCourrier(message.date)}
                     </span>
                   </div>
 
