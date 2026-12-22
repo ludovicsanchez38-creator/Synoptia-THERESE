@@ -358,15 +358,29 @@ _SENS = {
     **dict.fromkeys(("vif", "vive", "flashy", "criard", "fluo", "eclatant", "voyant", "agressif"), (_PLUS_VIF, _PLUS_DOUX)),
     **dict.fromkeys(("terne", "fade"), (_PLUS_DOUX, _PLUS_VIF)),
 }
-_NUANCE_DITE_RE = re.compile(rf"\b(?:(?P<peu>un peu|legerement)\s+)?(?:(?:encore|beaucoup|bien|nettement|bcp)\s+)?(?P<sens>plus|moins|trop)\s+(?P<a>{'|'.join(_SENS)})(?:es?|s)?\b")
+_NUANCE_DITE_RE = re.compile(rf"\b(?:(?P<peu>un (?:tout )?(?:petit )?peu|legerement|un (?:petit )?(?:poil|chouia|cran|tantinet|soupcon|brin|iota)|une (?:petite )?idee|a peine)\s+)?(?:(?:encore|beaucoup|bien|nettement|bcp)\s+)?(?P<sens>plus|moins|trop)\s+(?P<a>{'|'.join(_SENS)})(?:es?|s)?\b")
 _MOTS_AUTOUR_D_UNE_NUANCE = frozenset(
-    ["un", "une", "le", "la", "les", "l", "de", "du", "d", "en", "dans", "mets", "met", "mettre", "mettez", "fais", "faire", "passe", "passer", "je", "j", "voudrais", "veux", "aimerais", "prefere", "preferais", "tu", "peux", "pourrais", "me", "moi", "svp", "stp", "s", "te", "t", "il", "elle", "plait", "merci", "c", "ce", "ca", "est", "etait", "trop", "mais", "et", "ou", "alors", "donc", "plutot", "juste", "finalement", "encore", "non", "oui", "ok", "bon", "couleur", "teinte", "ton", "vert", "faut", "faudrait", "on", "y", "a", "que", "qu", "soit", "serait", "mieux", "bien", "stp", "the", "ton", "tons", "tout", "toujours", "assez", "pas", "maintenant", "pour", "document", "fichier", "rends"])
+    ["un", "une", "le", "la", "les", "l", "de", "du", "d", "en", "dans", "mets", "met", "mettre", "mettez", "fais", "faire", "passe", "passer", "je", "j", "voudrais", "veux", "aimerais", "prefere", "preferais", "tu", "peux", "pourrais", "me", "moi", "svp", "stp", "s", "te", "t", "il", "elle", "plait", "merci", "c", "ce", "ca", "est", "etait", "trop", "mais", "et", "ou", "alors", "donc", "plutot", "juste", "finalement", "encore", "non", "oui", "ok", "bon", "couleur", "teinte", "ton", "vert", "faut", "faudrait", "on", "y", "a", "que", "qu", "soit", "serait", "mieux", "bien", "stp", "the", "ton", "tons", "tout", "toujours", "assez", "pas", "maintenant", "pour", "document", "fichier", "rends", "gout", "mon", "trouve", "peu", "petit", "poil"])
+#: « Éclaircis un peu », « fonce-le », « tu peux adoucir ? » : la nuance dans le verbe (0.93, passe 8).
+_NUANCE_EN_VERBE_RE = re.compile(r"\b(?:(?P<clair>eclairci(?:s|r|ssez)?)|(?P<fonce>(?:assombri|obscurci)(?:s|r|ssez)?|foncer?(?=\s*-?\s*(?:l[ea]s?\b|un (?:petit )?peu|legerement)))|(?P<doux>adouci(?:s|r|ssez)?|attenue[rz]?)|(?P<vif>raviver?|avive[rz]?))\b")
+
+
+def _verbes_en_nuances(plat: str) -> str:
+    """« Éclaircis un peu » se lit « un peu plus clair »."""
+    trouve = _NUANCE_EN_VERBE_RE.search(plat)
+    if trouve is None or _NUANCE_DITE_RE.search(plat):
+        return plat
+    reste = plat[:trouve.start()] + " " + plat[trouve.end():]
+    peu = re.search(r"\b(?:un (?:petit )?(?:peu|poil|chouia|brin)|legerement)\b", reste)
+    if peu:
+        reste = reste[:peu.start()] + " " + reste[peu.end():]
+    return f"{'un peu ' if peu else ''}plus {trouve.lastgroup} {reste}"
 
 
 def nuance_relative(message: str) -> Nuance | None:
     """« Un vert plus foncé », « c'est trop flashy », « plus clair stp » : la couleur du moment change de nuance. None dès que la
     phrase vise autre chose (« écris le total en plus foncé », « une peinture d'un vert plus foncé dans les travaux »)."""
-    plat = _plat(message or "")
+    plat = _verbes_en_nuances(_plat(message or ""))
     dites = list(_NUANCE_DITE_RE.finditer(plat))
     if not dites:
         return None
@@ -384,7 +398,7 @@ def nuance_relative(message: str) -> Nuance | None:
     return Nuance(clarte, vivacite, mots, _couleur_lue(nom) if nom else None, nom)
 
 
-_COULEURS_D_AVANT = (r"\b(?:couleurs?|teintes?)\s+(?:(?P<avant>d'avant|precedentes?|comme avant)|d'origine|de depart|du depart|du debut|initiales?|originales?|de base|"
+_COULEURS_D_AVANT = (rf"\b(?:couleurs?|teintes?|{_SUITE_DE_COULEURS})\s+(?:" r"(?P<avant>d'avant|precedentes?|comme avant)|d'origine|de depart|du depart|du debut|initiales?|originales?|de base|"
                      r"qu'il y avait|normales?)\b")
 _RETOUR_AUX_COULEURS_RE = re.compile(
     r"\b(?:remet\w*|revien\w*|reveni\w*|retour\w*|rend\w*|redonne\w*|retrouve\w*|repren\w*|repasse\w*|prefer\w*|veux|voudrais)\b[^.;!?\n]{0,40}" + _COULEURS_D_AVANT)
