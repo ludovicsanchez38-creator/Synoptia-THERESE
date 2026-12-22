@@ -19,7 +19,7 @@ from copy import copy
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any, AsyncGenerator, Protocol
+from typing import Any, AsyncGenerator, Callable, Protocol
 
 import anyio
 from app.models.database import get_session, replier_texte_pour_recherche
@@ -39,6 +39,7 @@ from app.models.schemas import (
 )
 from app.services import (
     accord_de_tache,
+    devis_du_contact,
     dossier_projet,
     dossiers_du_chat,
     mcp_odoo,
@@ -5460,6 +5461,11 @@ _PHRASE_TACHE_NON_PREPAREE = (
 )
 
 
+def _demande_de_devis(context: ContextWindow) -> bool:
+    """Vrai si le dernier message de la personne demande un devis ou une facture."""
+    return devis_du_contact.est_demande(next((m.content for m in reversed(context.messages) if m.role == "user"), ""))
+
+
 def _demande_de_rappel(context: ContextWindow) -> bool:
     """Vrai si le dernier message de la personne demande une tâche ou un rappel."""
     demande = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
@@ -5469,18 +5475,21 @@ def _demande_de_rappel(context: ContextWindow) -> bool:
 async def _reprendre_tache_liee(
     llm: LLMService, context: ContextWindow, contenu: str, appels: list[ToolCall], resultats: list[ToolResult],
     outils: list[dict[str, Any]], brut: Any, usage: dict[str, Any] | None, prior_turns: list[ToolTurn] | None,
+    *, outil: str = "create_task", consigne: str = _CONSIGNE_TACHE_LIEE,
+    lire: Callable[[dict[str, Any]], dict[str, Any] | None] = arguments_tache_apres_contact,
 ) -> ToolCall | None:
-    """Redemander une seule fois la tâche liée au contact en attente, avec ce seul outil.
+    """Redemander une seule fois la tâche liée au contact en attente, avec ce seul outil
+    (0.93 : ou le devis, `outil="create_invoice"`).
 
     Le moteur garantit ainsi qu'une relance demandée a sa carte ou une phrase
     vraie : il ne se fie pas à la réponse du modèle qui l'annonce en texte."""
-    outils_tache = [o for o in outils if _nom_d_outil(o) == "create_task"]
+    outils_tache = [o for o in outils if _nom_d_outil(o) == outil]
     appel_contact = next((a for a in appels if a.name == "create_contact"), None)
     if not outils_tache or appel_contact is None:
         return None
     reprise = [
         ToolResult(tool_call_id=r.tool_call_id, is_error=r.is_error,
-                   result=r.result + _CONSIGNE_TACHE_LIEE if r.tool_call_id == appel_contact.id else r.result)
+                   result=r.result + consigne if r.tool_call_id == appel_contact.id else r.result)
         for r in resultats
     ]
     jetons = _jetons_de_continuation(context, contenu, appels, reprise, prior_turns)
@@ -5499,11 +5508,11 @@ async def _reprendre_tache_liee(
                 _noter_usage_d_appel(usage, evenement)
             for appel in propositions:
                 # Cette relance ne porte que sur le contact en attente.
-                if appel.name == "create_task" and appel.arguments.get("contact_id") is None:
+                if appel.name == outil and appel.arguments.get("contact_id") is None:
                     appel.arguments.setdefault("lier_au_contact_en_attente", True)
-            taches = [a for a in propositions if a.name == "create_task"
+            taches = [a for a in propositions if a.name == outil
                       and not getattr(a, "arguments_invalides", False)
-                      and arguments_tache_apres_contact(a.arguments) is not None]
+                      and lire(a.arguments) is not None]
             return taches[0] if len(taches) == 1 else None
     return None
 
@@ -6166,6 +6175,9 @@ async def _executer_outils_et_continuer(
     # un fichier préparé avant ses données le dit (décision du 17/12).
     phrases_moteur: list[str] = []
     contact_differe: dict[str, Any] | None = None
+    #: 0.93 : le devis d'un client dont la fiche attend encore l'accord.
+    devis_lie: dict[str, Any] | None = None
+    fiche_en_carte = False
     appels_tache_liee: list[ToolCall] = []
     lot_recherches: list[dict[str, Any]] = []
     annonces_non_proposes: list[str] = []
@@ -6334,6 +6346,24 @@ async def _executer_outils_et_continuer(
             ))
             continue
 
+        if tc.name == "create_invoice" and (
+                not tc.arguments.get("contact_id") or tc.arguments.get("lier_au_contact_en_attente") is True):
+            sans_client = devis_du_contact.brouillon(tc.arguments)
+            attend_la_fiche = sans_client is not None and devis_lie is None and (
+                "create_contact" in tool_names or devis_du_contact.joindre(conversation_id, sans_client))
+            if attend_la_fiche:
+                devis_lie = sans_client
+                if "create_contact" not in tool_names:
+                    phrases_moteur.append(devis_du_contact.phrase(tc.arguments))
+            logger.info("Brouillon sans client : %s", "joint à la fiche en attente" if attend_la_fiche else "refusé")
+            tool_results.append(ToolResult(
+                tool_call_id=tc.id, is_error=not attend_la_fiche,
+                result=devis_du_contact.RESULTAT if attend_la_fiche else devis_du_contact.SANS_FICHE,
+            ))
+            if not attend_la_fiche:
+                exec_records.append((tc.name, devis_du_contact.SANS_FICHE, True))
+            continue
+
         if (adresse_web := adresse_web_donnee_a_un_outil_de_fichiers(tc.name, tc.arguments)) is not None:
             # 0.92 (défauts du 14/12, point 3) : un outil de fichiers locaux ne
             # lit pas une adresse web. Pas de carte vouée à l'échec.
@@ -6459,7 +6489,12 @@ async def _executer_outils_et_continuer(
                 }
             consigne_suite = ""
             if tc.name == "create_contact":
+                fiche_en_carte = True
                 pending_arguments.pop("_tache_apres_contact", None)
+                pending_arguments.pop(devis_du_contact.CLE, None)
+                if (devis_lie is None and "create_invoice" in noms_offerts and "create_invoice" not in tool_names
+                        and _demande_de_devis(context)):
+                    consigne_suite = devis_du_contact.CONSIGNE
                 projet_du_contact.oublier_les_cles_du_moteur(pending_arguments)
             if tc.name == "create_project":
                 # 0.93 (décision du 17/12) : le projet né avec la fiche d'un contact la rejoint.
@@ -6679,7 +6714,7 @@ async def _executer_outils_et_continuer(
                 contact_differe = pending_arguments
                 if not any(a.name == "create_task" for a in allowed_calls):
                     consigne_suite = (
-                        " Si l’utilisateur a demandé une tâche liée à ce contact, prépare maintenant create_task "
+                        consigne_suite + " Si l’utilisateur a demandé une tâche liée à ce contact, prépare maintenant create_task "
                         "avec lier_au_contact_en_attente=true et sans contact_id. "
                         "Ne demande pas à nouveau la création du contact."
                     )
@@ -7294,6 +7329,31 @@ async def _executer_outils_et_continuer(
                     tache = arguments_tache_apres_contact(appels_tache_liee[0].arguments)
                 yield evenement_confirmation("create_contact", contact_differe, tache=tache)
                 contact_differe = None
+            if fiche_en_carte and not annulation_observee():
+                # 0.93 : « fais un devis pour Mme Rolland », sans fiche. Le brouillon
+                # du même tour, de la suite du modèle ou d'une seule relance attend
+                # avec la fiche ; sinon, la phrase vraie.
+                if devis_lie is None:
+                    devis_lie = next((lu for a in new_tool_calls if a.name == "create_invoice"
+                                      and (lu := devis_du_contact.brouillon(a.arguments)) is not None), None)
+                if (devis_lie is None and "create_invoice" in noms_offerts and "create_invoice" not in tool_names
+                        and _demande_de_devis(context) and origine_contexte(context) == "sans_document"):
+                    relance_devis = await _reprendre_tache_liee(
+                        llm_service, context, assistant_content, tool_calls, tool_results, tools,
+                        assistant_content_brut, usage_totals, prior_turns, outil="create_invoice",
+                        consigne=devis_du_contact.CONSIGNE, lire=devis_du_contact.brouillon,
+                    )
+                    if annulation_observee():
+                        return
+                    logger.info("Devis du nouveau client redemandé une fois au modèle : %s",
+                                "obtenu" if relance_devis is not None else "absent")
+                    if relance_devis is not None:
+                        devis_lie = devis_du_contact.brouillon(relance_devis.arguments)
+                    else:
+                        phrases_moteur.append(devis_du_contact.PHRASE_NON_PREPARE)
+                if devis_lie is not None and devis_du_contact.joindre(conversation_id, devis_lie):
+                    phrases_moteur.append(devis_du_contact.phrase(devis_lie))
+                fiche_en_carte = False
             texte_en_attente += filtre_redite.pousser(filtre_notes.vider()) + filtre_redite.vider()
             if texte_en_attente:
                 continued_content += texte_en_attente
@@ -8979,6 +9039,12 @@ async def _executer_action_confirmee(
             arguments.get(origines_documentaires.DOCUMENTS))
         if suite is not None:
             payload["confirmation"] = suite
+    if tool_name == "create_contact" and (devis := arguments.get(devis_du_contact.CLE)):
+        carte_du_devis = devis_du_contact.carte_apres_la_fiche(
+            devis, result, conversation_id, str(arguments.get("_provenance_documents") or "inconnue"),
+            arguments.get(origines_documentaires.DOCUMENTS))
+        if carte_du_devis is not None:
+            payload["confirmations"] = [*(payload.get("confirmations") or []), carte_du_devis]
     if accord is not None and tool_name != "web_search":
         # 0.92 (réglage 1 de Ludo) : après le oui sur une page, un téléchargement
         # ou une étape née pendant la tâche, THÉRÈSE reprend seule, sous le même

@@ -53,6 +53,9 @@ OUTILS_METIER = [
     }, ['title']),
     _outil('create_invoice', 'Préparer un BROUILLON de facture ou de devis dans Devis et factures, jamais un document Word/Excel. Demander le client ou les montants manquants. Écriture seulement après Confirmer ; aucune émission ni envoi.', {
         'contact_id': {'type': 'string', 'description': 'Identifiant obtenu avec read_contact.'},
+        'lier_au_contact_en_attente': {'type': 'boolean', 'description': (
+            'Vrai si le client n’a pas de fiche et que create_contact est demandé dans ce tour : omets alors contact_id.'
+        )},
         'document_type': {'type': 'string', 'enum': ['facture', 'devis']},
         'tva_applicable': {'type': 'boolean'},
         'currency': {'type': 'string', 'enum': ['EUR', 'CHF', 'USD', 'GBP', 'CAD']},
@@ -63,7 +66,7 @@ OUTILS_METIER = [
                 'unit_price_ht': {'type': 'number'}, 'tva_rate': {'type': 'number'},
             }, 'required': ['description', 'quantity', 'unit_price_ht', 'tva_rate'],
         }},
-    }, ['contact_id', 'document_type', 'lines']),
+    }, ['document_type', 'lines']),
     # 0.93 : le même réglage que la carte locale (services/demandes_programmees.py),
     # pour les demandes dites autrement.
     _outil('programmer', (

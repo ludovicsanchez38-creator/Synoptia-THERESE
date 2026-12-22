@@ -96,6 +96,11 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
         )
     if "create_invoice" in tool_names:
         capabilities += "- **create_invoice** : Préparer un brouillon de facture ou de devis dans le module Devis et factures, à confirmer. Aucune émission ni envoi.\n"
+        if "create_contact" in tool_names:
+            capabilities += (
+                "  Client sans fiche : prépare create_contact et create_invoice dans le même tour, avec "
+                "lier_au_contact_en_attente=true et sans contact_id.\n"
+            )
     if "search_invoices" in tool_names:
         capabilities += "- **search_invoices** : Retrouver une facture, un devis ou un avoir LOCAL par sa reference (ex: FACT-2026-001) ou par client. Utilise-le des qu'une facture ou un devis est mentionne, AU LIEU de dire que tu ne peux pas les chercher, et ne propose JAMAIS de recreer un document existant. Il ne couvre QUE la facturation : ne l'utilise pas pour des fichiers ou des documents indexes. L'envoi d'une facture par email est impossible dans l'application, y compris depuis la vue Facturation : n'utilise pas send_email pour ca et n'affirme jamais un envoi. Le parcours reel est : telecharger le PDF, l'envoyer soi-meme, puis marquer le document « Envoyee » a la main.\n"
     if "invoice_totals" in tool_names:

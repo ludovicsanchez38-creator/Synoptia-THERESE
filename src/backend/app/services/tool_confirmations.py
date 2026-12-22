@@ -288,6 +288,18 @@ def rattacher_la_tache_au_contact(conversation_id: str | None, tache: dict[str, 
     return True
 
 
+def joindre_a_la_fiche_en_attente(conversation_id: str | None, cle: str, suite: dict[str, Any]) -> bool:
+    """0.93 : une action née pour un contact encore en carte attend avec elle.
+
+    Vrai si une seule carte de contact attend dans le fil et n'a pas déjà
+    cette suite."""
+    contacts = [arguments for nom, arguments, fil in _pending.values() if fil == conversation_id and nom == "create_contact"]
+    if len(contacts) != 1 or contacts[0].get(cle):
+        return False
+    contacts[0][cle] = deepcopy(suite)
+    return True
+
+
 def tache_deja_en_attente(conversation_id: str | None, arguments: dict[str, Any]) -> bool:
     """Même titre et même échéance qu'une tâche déjà en carte (ou déjà liée au contact)."""
     def identite(tache: Any) -> tuple[str, str] | None:
