@@ -166,8 +166,8 @@ SEARCH_EMAILS_TOOL = {
     "function": {
         "name": "search_emails",
         "description": (
-            "Recherche dans les emails de l'utilisateur avec une requete. "
-            "Utilise cet outil quand l'utilisateur cherche un email specifique."
+            "Recherche dans les emails de l'utilisateur avec une requete, recus et envoyes. "
+            "Utilise cet outil quand l'utilisateur cherche un email specifique ou veut relancer quelqu'un."
         ),
         "parameters": {
             "type": "object",
@@ -1739,9 +1739,13 @@ async def _message_auquel_repondre(provider: Any, destinataire: str, objet: str)
 
     try:
         async with asyncio.timeout(12):
-            recus, _, _ = await provider.lire_en_tetes_suivi(100, datetime.now(UTC) - timedelta(days=90))
+            recus, envoyes, _ = await provider.lire_en_tetes_suivi(100, datetime.now(UTC) - timedelta(days=90))
         candidats = [(proche, m) for m in recus if (m.from_email or "").strip().casefold() == destinataire.casefold()
                      and m.message_id and (proche := _meme_echange(objet, m.subject or ""))]
+        # Une relance suit le mail resté sans réponse, dans le même fil.
+        candidats = candidats or [
+            (proche, m) for m in envoyes if destinataire.casefold() in (a.strip().casefold() for a in m.to_emails)
+            and m.message_id and (proche := _meme_echange(objet, m.subject or ""))]
         if not candidats:
             return None
         origine = max(candidats, key=lambda c: (c[0], c[1].date.timestamp() if c[1].date else 0))[1]
@@ -1918,6 +1922,27 @@ async def _constater_l_envoi(
     return phrase
 
 
+async def _envoyes_correspondants(provider: Any, query: str) -> list[Any]:
+    """0.93 (Plateau, passe 2) : « relance la mairie » cherchait seulement dans les messages reçus.
+
+    Les derniers envois dont l'objet ou le destinataire porte tous les mots cherchés."""
+    def plat(texte: str) -> str:
+        return "".join(c for c in unicodedata.normalize("NFKD", texte.casefold()) if not unicodedata.combining(c))
+
+    mots = [m for m in re.findall(r"[\w@.-]+", re.sub(r"\b(?:from|to|de|à|subject|objet)\s*:", " ", plat(query))) if len(m) > 2]
+    if not mots:
+        return []
+    try:
+        async with asyncio.timeout(12):
+            _, envoyes, _ = await provider.lire_en_tetes_suivi(60, datetime.now(UTC) - timedelta(days=90))
+        trouves = [m for m in envoyes if m.date and all(
+            mot in plat(f"{m.subject or ''} {' '.join(m.to_emails)}") for mot in mots)]
+        return sorted(trouves, key=lambda m: m.date.timestamp(), reverse=True)[:5]
+    except Exception as exc:  # noqa: BLE001 - les messages reçus restent utiles sans les envoyés
+        logger.info("Messages envoyés non lus pour la recherche (%s)", type(exc).__name__)
+        return []
+
+
 async def _search_emails(args: dict, session: AsyncSession) -> str:
     """Search emails."""
     cible = _id_compte_demande(args=args)
@@ -1939,10 +1964,11 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
             query=query,
         )
 
-        if not messages:
+        envoyes = await _envoyes_correspondants(provider, query)
+        if not messages and not envoyes:
             return f"Aucun email trouve pour la recherche '{query}'."
 
-        lines = [f"**{len(messages)} resultat(s) pour '{query}' :**\n"]
+        lines = [f"**{len(messages)} resultat(s) pour '{query}' :**\n"] if messages else [f"Aucun email reçu pour '{query}'.\n"]
         for msg in messages:
             date_str = msg.date.strftime("%d/%m %H:%M") if msg.date else ""
             lines.append(
@@ -1951,6 +1977,9 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
             )
             if msg.snippet:
                 lines.append(f"  _{msg.snippet[:120]}_")
+        if envoyes:
+            lines.append("\n**Envoyés par l'utilisateur :**\n")
+            lines += [f"- **{m.subject or '(sans sujet)'}** — à {', '.join(m.to_emails)} ({m.date:%d/%m %H:%M})" for m in envoyes]
 
         # Jumeau de `_read_emails` : le même snippet de 120 caractères, le
         # même trou. Le laisser ouvert pendant qu'on ferme read_emails

@@ -184,6 +184,16 @@ def _nom_de_l_expediteur(msg: MailMessage) -> str | None:
     return " ".join(nom.split()) or None
 
 
+_PERSONNE_CHERCHEE_RE = re.compile(r'(?<!\S)(?P<sens>from|de|to|à)\s*:\s*(?P<nom>"[^"]+"|\S+)', re.IGNORECASE)
+
+
+def _personnes_cherchees(query: str) -> tuple[list[tuple[str, str]], str]:
+    """« from:comptable facture » : ([("from", "comptable")], "facture")."""
+    trouvees = [("from" if m["sens"].casefold() in ("from", "de") else "to", m["nom"].strip('"').strip())
+                for m in _PERSONNE_CHERCHEE_RE.finditer(query)]
+    return [(sens, nom) for sens, nom in trouvees if nom], " ".join(_PERSONNE_CHERCHEE_RE.sub(" ", query).split())
+
+
 def _objet_du_message(msg: MailMessage) -> str:
     """L'objet, déplié avant d'être décodé : imap-tools perdait l'espace au
     repli (« pièces à » puis « fournir » donnait « pièces àfournir »)."""
@@ -359,8 +369,24 @@ class ImapSmtpProvider(EmailProvider):
                     sujet = sujet[1:-1].strip()
                 if sujet:
                     return AND(subject=sujet, **conditions)
+            personnes, reste = _personnes_cherchees(query)
+            if personnes:
+                # « from:comptable » est annoncé au modèle : en IMAP, il cherchait ces mots dans le corps.
+                par_personne = [AND(from_=nom) if sens == "from" else AND(to=nom) for sens, nom in personnes]
+                return AND(*par_personne, *([OR(subject=reste, body=reste)] if reste else []), **conditions)
             return AND(OR(subject=query, body=query), **conditions)
         return AND(**conditions) if conditions else "ALL"
+
+    @classmethod
+    def _criteres_elargis(cls, unread_only: bool, query: str | None, flagged_only: bool) -> Any | None:
+        """Rien dans l'objet ni dans le corps : la même demande, chez l'expéditeur et mot à mot."""
+        if not query or ":" in query:
+            return None
+        mots = [mot for mot in re.findall(r"[\w@.-]+", query) if len(mot) > 2][:6]
+        if not mots:
+            return None
+        conditions = {**({"seen": False} if unread_only else {}), **({"flagged": True} if flagged_only else {})}
+        return AND(*(OR(subject=mot, body=mot, from_=mot, to=mot) for mot in mots), **conditions)
 
     def _connect_mailbox(
         self,
@@ -584,6 +610,13 @@ class ImapSmtpProvider(EmailProvider):
                         "La recherche avec des accents a échoué sur ce serveur IMAP. "
                         "Essaie un terme sans accent ou affiche les messages récents."
                     ) from None
+                if not all_msgs and not offset and (elargis := self._criteres_elargis(unread_only, query, flagged_only)) is not None:
+                    # « Relance la mairie » : son nom n'est ni dans l'objet ni dans le texte.
+                    with contextlib.suppress(MailboxUidsError, IMAP4.error):
+                        all_msgs = list(mailbox.fetch(
+                            elargis, charset=charset, reverse=True, limit=slice(0, max_results + 1),
+                            mark_seen=False, headers_only=True, bulk=True,
+                        ))
                 paginated = all_msgs[:max_results]
 
                 result = []
