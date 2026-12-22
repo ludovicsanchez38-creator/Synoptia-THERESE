@@ -721,7 +721,8 @@ class _Copie:
         proches = [(max(ressemblance(cle(c.value), cle(texte)), 0.9 if etiquette and re.match(  # « Client : … », un autre client.
             rf"\s*{re.escape(etiquette[1])}\s*:", c.value, re.IGNORECASE) else 0.0), -r) for r, c in enumerate(cases)]
         note, rang = max(proches, default=(0.0, 0))
-        if note >= 0.5 and self.permis.renomme(cases[-rang].value, texte):
+        # Tous les mots nouveaux viennent de la demande : « Facture F-2026-120 du 22 décembre », où il y avait « Devis … du 15 ».
+        if note >= 0.35 and self.permis.renomme(cases[-rang].value, texte):
             self.bilan.modifies.append((cases[-rang].value, sans_marques(texte)))
             cases[-rang].value = sans_marques(texte)
 

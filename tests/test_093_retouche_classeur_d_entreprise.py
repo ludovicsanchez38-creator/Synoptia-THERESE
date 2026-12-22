@@ -539,6 +539,19 @@ def test_une_case_a_effacer_s_efface(tmp_path, demande, vide):
     assert (f["C2"].value is None) is vide and bool(bilan.retires) is vide and f["C3"].value == "06 00 00 00 02"
 
 
+def test_un_devis_devient_une_facture(tmp_path):
+    """« Fais-en une facture datée du 22 décembre » : le fichier rendu était une copie, titre compris."""
+    w = openpyxl.Workbook()
+    f = w.active
+    for x in (["PEINTURES FICTIVES"], ["Devis D-2026-118 du 15 décembre 2026, valable deux mois"], ["Client : Mme Roubaud"], [], ["Travaux", "Montant"], ["Murs", 399], ["Plafond", 384], ["Total", "=B6+B7"]):
+        f.append(x)
+    w.save(tmp_path / "devis.xlsx")
+    texte = "| PEINTURES FICTIVES | |\n| --- | --- |\n| Facture F-2026-120 du 22 décembre 2026 | |\n| Client : Mme Roubaud | |\n| | |\n| Travaux | Montant |\n| Murs | 399 |\n| Plafond | 384 |\n| Total | =B6+B7 |"
+    bilan = retoucher_classeur(tmp_path / "devis.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Fais-en une facture datée du 22 décembre 2026, numéro F-2026-120, même contenu"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert [f[f"A{r}"].value for r in (1, 2, 3)] == ["PEINTURES FICTIVES", "Facture F-2026-120 du 22 décembre 2026", "Client : Mme Roubaud"] and len(bilan.modifies) == 1
+
+
 def test_le_meme_devis_pour_un_autre_client_sans_une_piece(tmp_path):
     """« Le même pour M. Aubert, sans la chambre » : le nom du premier client restait, et la chambre aussi."""
     w = openpyxl.Workbook()
