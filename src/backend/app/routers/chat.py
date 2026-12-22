@@ -61,6 +61,7 @@ from app.services.adresse_web_fichiers import (
     consigne_pour_le_modele,
 )
 from app.services.calcul_exact import OUTIL_CALCULER, OUTIL_TOTAUX, outils_de_calcul
+from app.services.champs_presque_justes import champs_d_un_outil, redresser_les_champs
 from app.services.chat_actions import (
     ParsedChatAction,
     available_actions_text,
@@ -6226,6 +6227,7 @@ async def _executer_outils_et_continuer(
 
     result: _ResultatOutil
     for tc in allowed_calls:
+        tc.arguments = redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name))
         if tc.name in ("send_email", "generate_document"):
             from app.services.marquage_ia import provenance_ia
             effective = context.config_effective or llm_service.config
