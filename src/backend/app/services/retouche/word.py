@@ -22,6 +22,7 @@ from app.services.retouche.commun import (
     morceaux_en_gras,
     ressemblance,
     sans_marques,
+    une_case,
 )
 from app.services.retouche.texte_xml import XML_ESPACE, poser_le_texte
 from app.services.style_document import colorer_les_passages
@@ -67,6 +68,26 @@ def _texte(paragraphe: Any) -> str:
 
 
 @dataclass
+class _Rang:
+    """Une ligne de tableau, dépliée colonne par colonne comme le modèle l'a lue."""
+
+    element: Any
+    cases: list[Any]
+    textes: list[str]
+    #: Pour chaque colonne : le rang de sa case, ou None quand une case fusionnée la couvre.
+    places: list[int | None]
+
+
+def _lire_un_rang(rang: Any) -> _Rang:
+    lu = _Rang(rang, list(rang.iterchildren(qn("w:tc"))), [], [])
+    for r, case in enumerate(lu.cases):
+        suite = case.vMerge == "continue"
+        lu.textes += ["" if suite else _contenu_de_cellule(case), *[""] * (case.grid_span - 1)]
+        lu.places += [None if suite else r, *[None] * (case.grid_span - 1)]
+    return lu
+
+
+@dataclass
 class _Unite:
     """Un paragraphe (ou une de ses lignes) ou un tableau du fichier."""
 
@@ -76,9 +97,64 @@ class _Unite:
     ligne: int = 0  # rang de la ligne dans un paragraphe à retours
     lignes: int = 1
     grille: list[list[str]] = field(default_factory=list)
+    rangs: list[_Rang] = field(default_factory=list)
 
     def lecture(self) -> str:
         return "\n".join(" | ".join(x) for x in self.grille) if self.genre == "tableau" else self.texte
+
+
+def _ligne_lue(textes: Sequence[str]) -> str:
+    """Une ligne de tableau sans ses cases vides ni répétées : chacun écrit une fusion à sa façon."""
+    pleines = [x for x in textes if x.strip()]
+    lue: str = cle(" | ".join(x for r, x in enumerate(pleines) if not r or x != pleines[r - 1]))
+    return lue
+
+
+def _regrouper(grille: list[list[str]], neuve: list[list[str]]) -> list[list[str]]:
+    """« Claire Vasseur » sous « Pour l'entreprise », dans la même case : le modèle en
+    fait parfois deux lignes de tableau. Elles n'en font qu'une."""
+    lignes = [list(x) for x in neuve]
+    for ancienne in grille:
+        nombre = 1 + max((x.count("\n") for x in ancienne), default=0)
+        voulue = _ligne_lue(ancienne)
+        if nombre < 2 or len(lignes) <= len(grille):
+            continue
+        notes = []
+        for debut in range(len(lignes) - nombre + 1):
+            bloc = lignes[debut:debut + nombre]
+            jointe = ["\n".join(x[c] for x in bloc if c < len(x) and x[c].strip()) for c in range(max(len(x) for x in bloc))]
+            notes.append((ressemblance(voulue, _ligne_lue(jointe)), -debut, jointe))
+        seule = max(ressemblance(voulue, _ligne_lue(x)) for x in lignes)
+        note, debut, jointe = max(notes, default=(0.0, 0, []))
+        if note >= 0.6 and note > seule:
+            lignes[-debut:-debut + nombre] = [jointe]
+    return lignes
+
+
+def _tableaux_d_une_ligne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
+    """Le bloc des signatures, recopié au fil du texte, reste le tableau d'une ligne qu'il est."""
+    rendus = list(nouveaux)
+    for ancien in anciens:
+        if len(ancien.grille) != 1 or len(ancien.grille[0]) < 2:
+            continue
+        rang = ancien.grille[0]
+        suivi = cle(" ".join(rang))
+        for debut in range(len(rendus)):
+            for fin in range(debut + 1, min(len(rendus), debut + 2 + sum(x.count("\n") + 1 for x in rang)) + 1):
+                bloc = rendus[debut:fin]
+                if all(x.genre == "texte" for x in bloc) and cle(" ".join(x.texte for x in bloc)) == suivi:
+                    rendus[debut:fin] = [Bloc("tableau", lignes=[list(rang)])]
+                    break
+            else:
+                texte = rendus[debut].texte
+                signe = "\t" if "\t" in texte else "|"
+                lignes = [[une_case(x) for x in texte.strip("|").split(signe)]]
+                if (rendus[debut].genre != "texte" or len(lignes[0]) != len(rang)
+                        or ressemblance(_ligne_lue(rang), _ligne_lue(lignes[0])) < 0.75):
+                    continue
+                rendus[debut] = Bloc("tableau", lignes=lignes)
+            break
+    return rendus
 
 
 def _contenu_de_cellule(cellule: Any) -> str:
@@ -93,8 +169,8 @@ def _unites(element: Any) -> Iterator[_Unite]:
                 if ligne.strip():
                     yield _Unite(enfant, "paragraphe", ligne, rang, len(lignes))
         elif enfant.tag == qn("w:tbl"):
-            grille = [[_contenu_de_cellule(tc) for tc in tr.iterchildren(qn("w:tc"))] for tr in enfant.iterchildren(qn("w:tr"))]
-            yield _Unite(enfant, "tableau", grille=grille)
+            rangs = [_lire_un_rang(tr) for tr in enfant.iterchildren(qn("w:tr"))]
+            yield _Unite(enfant, "tableau", grille=[r.textes for r in rangs], rangs=rangs)
         elif enfant.tag in (qn("w:sdt"), qn("w:sdtContent")):
             yield from _unites(enfant)
 
@@ -145,6 +221,7 @@ class _Copie:
         nouveaux = self._hors_du_corps(nouveaux, anciens)
         if self.permis.traduction:
             nouveaux = self._bandeaux_traduits(nouveaux, anciens)
+        nouveaux = _tableaux_d_une_ligne(nouveaux, anciens)
         couples = self._rapprocher(anciens, nouveaux)
         self._verifier(anciens, couples)
         connus = dict(couples)
@@ -258,74 +335,101 @@ class _Copie:
                 self.bilan.modifies += [(avant[rang], lignes[rang]) for rang, _ in changes]
 
     def _tableau(self, ancien: _Unite, nouveau: Bloc) -> None:
-        tableau = ancien.element
-        rangs = list(tableau.iterchildren(qn("w:tr")))
-        grille, neuve = ancien.grille, nouveau.lignes
+        tableau, rangs, grille = ancien.element, ancien.rangs, ancien.grille
+        neuve = _regrouper(grille, nouveau.lignes)
         if not grille or not neuve:
             return
+        largeur = max(len(x) for x in grille)
         colonnes = {b: a for a, b in aligner(grille[0], neuve[0], cle, ressemblance)}
-        if len(grille[0]) == len(neuve[0]):
-            colonnes = {r: r for r in range(len(neuve[0]))}
+        if largeur == len(neuve[0]):
+            colonnes = {r: r for r in range(largeur)}
         nouvelles = [b for b in range(len(neuve[0])) if b not in colonnes]
-        if nouvelles and (len({len(x) for x in grille}) != 1 or tableau.findall(".//" + qn("w:gridSpan"))):
-            raise NonRetouchable("colonne à ajouter dans un tableau à cases fusionnées")
 
         def communes(ligne: list[str]) -> str:
-            texte: str = cle(" | ".join(ligne[b] if b < len(ligne) else "" for b in sorted(colonnes)))
-            return texte
+            return _ligne_lue([ligne[b] if b < len(ligne) else "" for b in sorted(colonnes)])
 
-        paires = aligner([cle(" | ".join(x)) for x in grille], [communes(x) for x in neuve], str, ressemblance)
+        paires = aligner([_ligne_lue(x) for x in grille], [communes(x) for x in neuve], str, ressemblance)
         if self.permis.traduction and len(grille) == len(neuve):
             paires = [(r, r) for r in range(len(neuve))]
         paires = [(0, 0), *[(a, b) for a, b in paires if a and b]]
         connues = {b: a for a, b in paires}
+        simples = [r for r in range(1, len(rangs)) if None not in rangs[r].places] or [len(rangs) - 1]
         dernier: Any = None
-        modele: Any = None
         for b, ligne in enumerate(neuve):
+            valeurs = {colonnes[c]: ligne[c] if c < len(ligne) else "" for c in sorted(colonnes)}
             if b in connues:
-                dernier = rangs[connues[b]]
-                modele = dernier if b else modele
-                self._cases(dernier, [ligne[c] if c < len(ligne) else "" for c in sorted(colonnes)], sorted(colonnes.values()))
+                dernier = rangs[connues[b]].element
+                self._cases(rangs[connues[b]], valeurs)
                 continue
-            source = modele if modele is not None else rangs[-1]
-            copie = _copie_nue(source)
+            # Une ligne nouvelle imite sa voisine du dessus, jamais une ligne à cases fusionnées si une autre existe.
+            avant = max((connues[k] for k in connues if k < b), default=0)
+            modele = max((r for r in simples if r <= avant), default=min(simples))
+            copie = _copie_nue(rangs[modele].element)
             dernier.addnext(copie)
-            cases = list(copie.iterchildren(qn("w:tc")))
-            for c, case in enumerate(cases):
-                voulue = next((b2 for b2, a2 in colonnes.items() if a2 == c), None)
-                _ecrire_case(case, ligne[voulue] if voulue is not None and voulue < len(ligne) else "")
+            posees = _lire_un_rang(copie)
+            voulues = dict(self._par_case(posees, valeurs))
+            for r, case in enumerate(posees.cases):
+                _ecrire_case(case, voulues.get(r, ""))
             dernier = copie
             self.bilan.ajoutes.append(" | ".join(ligne))
         if self.permis.retrait:
             for a, rang in enumerate(rangs):
                 if a not in {x for x, _ in paires}:
-                    self.bilan.retires.append(" | ".join(grille[a]))
-                    tableau.remove(rang)
+                    self.bilan.retires.append(" | ".join(x for x in grille[a] if x))
+                    tableau.remove(rang.element)
         for b in nouvelles:
             self._colonne(tableau, neuve, b)
 
-    def _cases(self, rang: Any, textes: Sequence[str], colonnes: Sequence[int]) -> None:
-        cases = list(rang.iterchildren(qn("w:tc")))
-        for texte, colonne in zip(textes, colonnes, strict=True):
-            if colonne >= len(cases):
+    @staticmethod
+    def _par_case(rang: _Rang, valeurs: dict[int, str]) -> list[tuple[int, str]]:
+        """Le texte voulu pour chaque case du rang. Une valeur qui ne trouve pas sa case
+        n'est jamais perdue en silence : le tableau ne se retouche pas."""
+        places = rang.places
+        posees = [(place, texte) for c, texte in valeurs.items() if c < len(places) and (place := places[c]) is not None]
+        egarees = [(c, x) for c, x in valeurs.items() if x.strip() and (c >= len(places) or places[c] is None)]
+        connues = {cle(x) for _, x in posees} | {cle(_contenu_de_cellule(c)) for c in rang.cases}
+        if all(cle(x) in connues for _, x in egarees):
+            return posees  # La même valeur, répétée sur la largeur ou la hauteur de la case fusionnée.
+        # « | Total | 6 780 € | | | » pour une case « Total » sur trois colonnes : les valeurs se suivent.
+        pleines = [x for _, x in sorted(valeurs.items()) if x.strip()]
+        libres = [p for p in places if p is not None]
+        if len(pleines) == len(libres):
+            return list(zip(libres, pleines, strict=True))
+        raise NonRetouchable("valeur sans case dans un tableau à cases fusionnées", 1.0)
+
+    def _cases(self, rang: _Rang, valeurs: dict[int, str]) -> None:
+        for r, texte in self._par_case(rang, valeurs):
+            avant = _contenu_de_cellule(rang.cases[r])
+            if cle(avant) == cle(texte):
                 continue
-            avant = _contenu_de_cellule(cases[colonne])
-            if cle(avant) == cle(texte) or not texte.strip():
-                continue
-            _ecrire_case(cases[colonne], texte)
-            self.bilan.modifies.append((avant, texte))
+            if not texte.strip():
+                if not self.permis.retrait:
+                    self.bilan.gardes.append(avant)
+                    continue
+                self.bilan.retires.append(avant)
+            else:
+                self.bilan.modifies.append((avant, texte))
+            _ecrire_case(rang.cases[r], texte)
 
     def _colonne(self, tableau: Any, neuve: list[list[str]], b: int) -> None:
-        rangs = list(tableau.iterchildren(qn("w:tr")))
+        """Une colonne de plus : une case fusionnée qui passe par là s'élargit."""
+        rangs = [_lire_un_rang(tr) for tr in tableau.iterchildren(qn("w:tr"))]
         if len(rangs) != len(neuve):
-            raise NonRetouchable("colonne à ajouter sans correspondance des lignes")
+            raise NonRetouchable("colonne à ajouter sans correspondance des lignes", 1.0)
         for rang, ligne in zip(rangs, neuve, strict=True):
-            cases = list(rang.iterchildren(qn("w:tc")))
-            voisine = cases[min(max(b - 1, 0), len(cases) - 1)]
+            texte = ligne[b] if b < len(ligne) else ""
+            place = min(max(b - 1, 0), len(rang.places) - 1)
+            voisine = rang.cases[next(r for c in range(place, -1, -1) if (r := rang.places[c]) is not None)]
+            if b and b < len(rang.places) and rang.places[b] is None and voisine.grid_span > 1:
+                if texte.strip():
+                    raise NonRetouchable("valeur sous une case fusionnée", 1.0)
+                voisine.grid_span += 1
+                continue
             copie = _copie_nue(voisine)
-            _ecrire_case(copie, ligne[b] if b < len(ligne) else "")
+            copie.grid_span = 1
+            _ecrire_case(copie, texte)
             voisine.addnext(copie)
-        nombre = len(list(rangs[0].iterchildren(qn("w:tc"))))
+        nombre = max(len(x.places) for x in rangs) + 1
         grille = tableau.find(qn("w:tblGrid"))
         if grille is not None and len(grille):
             grille.append(copy.deepcopy(grille[-1]))
@@ -505,16 +609,26 @@ def _ecrire_paragraphe(paragraphe: Any, texte: str, *, garder_le_gras: bool) -> 
 
 
 def _ecrire_case(case: Any, texte: str) -> None:
+    """Le nouveau texte de la case, chaque ligne à sa place."""
     paragraphes = list(case.iterchildren(qn("w:p")))
     if not paragraphes:
         return
     garder = _entierement_gras(paragraphes[0])
     remplis = [p for p in paragraphes if _texte(p).strip()] or paragraphes[:1]
-    if len(remplis) == 1 and _noeuds(remplis[0]) and any(n is not None for n, _ in _noeuds(remplis[0])) and texte.strip():
-        poser_le_texte(_noeuds(remplis[0]), texte)
+    lignes = texte.split("\n")
+    comptes = [_texte(p).count("\n") + 1 for p in remplis]
+    if texte.strip() and sum(comptes) == len(lignes) and all(any(n is not None for n, _ in _noeuds(p)) for p in remplis):
+        for paragraphe, compte in zip(remplis, comptes, strict=True):
+            poser_le_texte(_noeuds(paragraphe), "\n".join(lignes[:compte]))
+            lignes = lignes[compte:]
         return
-    _ecrire_paragraphe(remplis[0], texte, garder_le_gras=garder)
-    for autre in remplis[1:]:
+    while len(remplis) < len(lignes):
+        copie = _copie_nue(remplis[-1])
+        remplis[-1].addnext(copie)
+        remplis.append(copie)
+    for paragraphe, ligne in zip(remplis, lignes, strict=False):
+        _ecrire_paragraphe(paragraphe, ligne, garder_le_gras=garder)
+    for autre in remplis[len(lignes):]:
         case.remove(autre)
 
 

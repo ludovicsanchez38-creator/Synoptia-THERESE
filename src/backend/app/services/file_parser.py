@@ -386,7 +386,11 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                             colonnes_vides += span
                             continue
                         cellules.extend([""] * colonnes_vides)
-                        cellules.append(extraire_blocs(tc, _Cell(tc, tableau), lire_notes=lire_notes))
+                        contenu = extraire_blocs(tc, _Cell(tc, tableau), lire_notes=lire_notes)
+                        if tc.find(qn("w:tbl")) is None:
+                            # Deux lignes dans une case : sans marque, la ligne du tableau se coupe en deux.
+                            contenu = re.sub(r"\s*\n\s*", "<br>", contenu.strip())
+                        cellules.append(contenu)
                         colonnes_vides = span - 1
                     if cellules:
                         morceaux.append("\t".join(cellules))

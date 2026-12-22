@@ -3,6 +3,7 @@ rapprocher de celui du fichier, compter ce qui change."""
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -184,16 +185,31 @@ _SEPARATEUR_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*
 _REGLE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,7}|\[saut de page\])\s*$", re.IGNORECASE)
 
 
+_RETOUR_RE = re.compile(r"\s*<br\s*/?>\s*", re.IGNORECASE)
+
+
+def une_case(texte: str) -> str:
+    """Une case comme elle se lit : « <br> » y est un retour à la ligne, et le moteur
+    met entre guillemets une case d'Excel qui en contient un."""
+    texte = texte.strip()
+    if len(texte) > 1 and texte[0] == texte[-1] == '"' and "\\" in texte:
+        try:
+            texte = str(json.loads(texte))
+        except ValueError:
+            pass
+    return _RETOUR_RE.sub("\n", texte.replace("\\|", "|"))
+
+
 def cellules(ligne: str, *, bordee: bool = True) -> list[str]:
     ligne = ligne.strip("\r\n")
     if not bordee or not ligne.lstrip().startswith("|"):
         # Recopiée de la lecture du fichier : la dernière barre ouvre une case vide.
-        return [x.strip().replace("\\|", "|") for x in re.split(r"(?<!\\)\|", ligne)]
+        return [une_case(x) for x in re.split(r"(?<!\\)\|", ligne)]
     ligne = ligne.strip()
     ligne = ligne.removeprefix("|")
     if ligne.endswith("|") and not ligne.endswith("\\|"):
         ligne = ligne[:-1]
-    return [x.strip().replace("\\|", "|") for x in re.split(r"(?<!\\)\|", ligne)]
+    return [une_case(x) for x in re.split(r"(?<!\\)\|", ligne)]
 
 
 def _tableau_recopie(lignes: list[str], rang: int) -> tuple[list[list[str]], int]:
@@ -211,7 +227,7 @@ def _tableau_recopie(lignes: list[str], rang: int) -> tuple[list[list[str]], int
             continue
         if ligne.count(signe) != nombre:
             break
-        grille.append([x.strip() for x in ligne.split("\t")] if signe == "\t" else cellules(ligne, bordee=bordee))
+        grille.append([une_case(x) for x in ligne.split("\t")] if signe == "\t" else cellules(ligne, bordee=bordee))
         fin = suivante
     return grille, fin
 
