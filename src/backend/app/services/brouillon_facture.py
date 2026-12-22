@@ -130,9 +130,10 @@ def _deduire(deduction: dict[str, Any], lignes: list[dict[str, Any]], devise: st
     for rang in sorted(range(len(visees)), key=lambda r: montant * _total(visees[r]) / base - parts[r], reverse=True)[:reste]:
         parts[rang] += _CENTIME
     # « Remise de 10 % sur la pose d'une borne » : la ligne dit déjà la pose. Un acompte garde sa référence.
-    libelle = deduction["description"].strip(" .")
-    if _REMISE_RE.search(_plat(libelle)):
-        libelle = re.split(r"\s+(?:sur|appliquée|appliqué|accordée|accordé)\b", libelle, flags=re.IGNORECASE)[0].strip(" :,-") or libelle
+    entier = deduction["description"].strip(" .")
+    libelle = re.split(r"\s+(?:sur|appliquée|appliqué|accordée|accordé)\b|\s+[—–-]\s+", entier, flags=re.IGNORECASE)[0].strip(" :,-") or entier
+    if (piece := re.search(r"\b(?:FACT|DEV)-\d{4}-\d+\b", entier)) and piece[0] not in libelle:
+        libelle += f", {piece[0]}"
     for ligne, part in zip(visees, parts, strict=True):
         avant = _total(ligne)
         ligne["unit_price_ht"] = (avant - part) / ligne["quantity"]

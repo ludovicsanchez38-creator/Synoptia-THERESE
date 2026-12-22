@@ -94,3 +94,30 @@ def test_un_long_devis_garde_son_dessin(tmp_path):
 async def test_une_note_de_reglement_ne_cotoie_pas_30_jours_sur_une_facture(client, monkeypatch, tmp_path):
     _, texte = await _pdf(client, monkeypatch, tmp_path, document_type="facture", notes="Payable à réception.", issue_date="2026-12-01", due_date="2026-12-31")
     assert "Paiement à 30 jours" not in texte and "Paiement au plus tard le 31/12/2026." in texte
+
+
+def _hauteurs(chemin):
+    """Position des « Total TTC » et « CONDITIONS » : la page où ils tombent."""
+    return [page.extract_text() or "" for page in PdfReader(chemin).pages]
+
+
+@pytest.mark.parametrize("mots", [0, 12, 25, 40, 60, 90])
+def test_une_piece_tient_sur_une_page_ou_garde_son_dessin(tmp_path, mots):
+    """Une facture finale longue se resserrait ET partait en page 2. On compare au même dessin sans resserrement."""
+    from app.services import invoice_pdf
+
+    texte = "Pose d'une borne " + "avec toutes ses fournitures " * (mots // 4)
+    lignes = [{"description": texte, "quantity": 1, "unit_price_ht": 100, "tva_rate": t, "total_ht": 100, "total_ttc": 100 + t} for t in (5.5, 20)]
+    donnees = {"invoice_number": f"FACT-{mots}", "document_type": "facture", "issue_date": "2026-12-22", "due_date": "2027-01-21", "status": "sent",
+               "tva_applicable": True, "subtotal_ht": 200, "total_tax": 25.5, "total_ttc": 225.5, "notes": "Facture finale, acompte déduit.", "lines": lignes}
+
+    def sortir(dossier):
+        return InvoicePDFGenerator(output_dir=str(tmp_path / dossier)).generate_invoice_pdf(invoice_data=donnees, contact_data={"name": "Bob"}, user_profile=PROFIL)
+
+    pages = _hauteurs(sortir("resserre"))
+    ordinaire, invoice_pdf._tenir_sur_une_page = invoice_pdf._tenir_sur_une_page, lambda *a: None
+    try:
+        aerees = _hauteurs(sortir("aere"))
+    finally:
+        invoice_pdf._tenir_sur_une_page = ordinaire
+    assert len(pages) == 1 or pages == aerees

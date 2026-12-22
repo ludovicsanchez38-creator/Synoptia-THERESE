@@ -263,22 +263,32 @@ def _tenir_sur_une_page(story: list[Any], largeur: float, hauteur: float) -> Non
     trop = besoin() - hauteur + 6
     if trop <= 0:
         return
-    if trop > (gain := 0.6 * sum(blanc.height for blanc in blancs)):
+    tableaux: list[Any] = []
+    if trop > 0.6 * sum(blanc.height for blanc in blancs):
         # Une remise ou trois taux de TVA : les cases des tableaux se resserrent aussi, si cela suffit.
         tableaux = [t for bloc in blocs for t in _tableaux(bloc)]
-        rangees = sum(len(t._cellvalues) for t in tableaux)
-        prestations = max((len(t._cellvalues) - 1 for t in tableaux if t._ncols == 6), default=0)
-        if prestations > _PETITE_PIECE or trop > gain + rangees * 2 * _RESSERRE * 0.95:
+        if max((len(t._cellvalues) - 1 for t in tableaux if t._ncols == 6), default=0) > _PETITE_PIECE:
             return
-        for tableau in tableaux:
-            for rangee in tableau._cellStyles:
-                for case in rangee:
-                    case.topPadding = max(1, case.topPadding - _RESSERRE)
-                    case.bottomPadding = max(1, case.bottomPadding - _RESSERRE)
-            # La hauteur déjà mesurée ne vaut plus.
-            tableau._rowHeights = list(tableau._argH)
+    cases = [case for tableau in tableaux for rangee in tableau._cellStyles for case in rangee]
+    avant = [(blanc, blanc.height) for blanc in blancs], [(case, case.topPadding, case.bottomPadding) for case in cases]
     for blanc in blancs:
         blanc.height *= 0.4
+    for case in cases:
+        case.topPadding, case.bottomPadding = max(1, case.topPadding - _RESSERRE), max(1, case.bottomPadding - _RESSERRE)
+    _remesurer(tableaux)
+    if besoin() - hauteur + 6 > 0:
+        # Deux pages de toute façon : le dessin aéré revient, plutôt que resserré ET coupé.
+        for blanc, haut in avant[0]:
+            blanc.height = haut
+        for case, dessus, dessous in avant[1]:
+            case.topPadding, case.bottomPadding = dessus, dessous
+        _remesurer(tableaux)
+
+
+def _remesurer(tableaux: list[Any]) -> None:
+    """La hauteur déjà mesurée d'un tableau ne vaut plus quand ses cases changent."""
+    for tableau in tableaux:
+        tableau._rowHeights = list(tableau._argH)
 
 
 #: Points retirés en haut et en bas d'une case quand la pièce déborde de peu.

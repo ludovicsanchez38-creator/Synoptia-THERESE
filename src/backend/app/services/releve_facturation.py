@@ -214,6 +214,10 @@ def totaux(pieces: Sequence[Any], noms: dict[str, str], *, sur_paiement: bool) -
         instant = (lambda p: p.payment_date or p.issue_date) if sur_paiement else (lambda p: p.issue_date)
         texte += _par_groupe("Par mois (émises, avoirs déduits)", emises, lambda p: f"{instant(p):%Y-%m}", limite=24)
         if len(pieces) > LISTEES:
+            # Dix pièces seulement sont listées : la plus grosse peut ne pas y être.
+            grosses = sorted((p for p in emises if p.document_type == "facture"), key=lambda p: -_dec(p.total_ttc))[:3]
+            texte += "\nPlus grosses factures : " + " ; ".join(
+                f"{numero(p)}, {noms[p.id]}, {_montants(p)}, émise le {_jour(p.issue_date)}" for p in grosses) + "."
             texte += _par_groupe("Par client (émises, avoirs déduits)", emises, lambda p: noms[p.id], limite=12)
     return texte
 
