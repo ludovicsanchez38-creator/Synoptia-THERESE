@@ -120,6 +120,27 @@ async def test_des_conges_se_deplacent_en_journees_entieres(agenda):
     assert (evenement.start_date, evenement.end_date, evenement.all_day) == (nouveau.isoformat(), (nouveau + timedelta(days=3)).isoformat(), True)
 
 
+async def test_des_conges_poses_de_minuit_a_minuit_se_prolongent(agenda):
+    """Posés avant que l'agenda ne sache dire des journées : du jeudi au lundi inclus."""
+    (identifiant,) = await ranger(CalendarEvent(id="vieux", calendar_id="local", summary="Congés", start_datetime=datetime.combine(JEUDI, time.min),
+                                                end_datetime=datetime.combine(JEUDI + timedelta(days=5), time.min)))
+    fin = JEUDI + timedelta(days=6)
+    carte = await preparer(quoi="rendez_vous", geste="modifier", cible="congés", fin=fin.isoformat())
+    assert "journées entières" in carte["avant"] and "lundi" in carte["avant"]
+    assert (await confirmer(carte))["success"]
+    evenement = await relire(CalendarEvent, identifiant)
+    assert (evenement.start_date, evenement.end_date, evenement.all_day) == (JEUDI.isoformat(), fin.isoformat(), True)
+
+
+async def test_le_rappel_du_rendez_vous_deplace_se_signale(agenda):
+    ecart = (JEUDI - date.today()).days
+    await ranger(rendez_vous("Rendez-vous chez le comptable", debut=14), rappel("Rendez-vous chez le comptable à 14 h", jours=ecart, heure="13:00"),
+                 rappel("Appeler Karim", jours=ecart))
+    carte = await preparer(quoi="rendez_vous", geste="modifier", cible="comptable", date=VENDREDI.isoformat())
+    assert carte["element"] == "« Rendez-vous chez le comptable »", "le genre ne se redit pas"
+    assert "Un rappel en parle aussi" in carte["a_savoir"] and "13\u00a0h" in carte["a_savoir"] and "Karim" not in carte["a_savoir"]
+
+
 async def test_un_rendez_vous_s_annule(agenda):
     (identifiant,) = await ranger(rendez_vous("Visite Rossi"))
     recu = await confirmer(await preparer(quoi="rendez_vous", geste="annuler", cible="Rossi"))

@@ -92,6 +92,12 @@ class _Carte:
     valeurs: dict[str, Any] = field(default_factory=dict)
 
 
+def _nomme(genre: str, nom: str) -> str:
+    """« Rendez-vous chez le comptable » se nomme seul ; « Comptable » a besoin de son genre."""
+    deja = normaliser(nom).replace('-', ' ').startswith(normaliser(genre).replace('-', ' '))
+    return f'« {_court(nom)} »' if deja else f'{genre} « {_court(nom)} »'
+
+
 def _court(texte: str, limite: int = 90) -> str:
     propre = ' '.join((texte or '').split())
     return propre if len(propre) <= limite else propre[:limite].rstrip() + '…'
@@ -216,7 +222,7 @@ def _nouveau_texte(arguments: dict[str, Any], champ: str) -> str | None:
 
 def _jour(jour: date) -> str:
     loin = abs((jour - datetime.now(PARIS).date()).days) > 300
-    return jour_en_clair(jour) + (f' {jour.year}' if loin else '')
+    return f"{jour_en_clair(jour)}{f' {jour.year}' if loin else ''}"
 
 
 def _mural(valeur: datetime) -> datetime:
@@ -321,7 +327,7 @@ async def _preparer_tache(arguments: dict[str, Any], geste: str, session: AsyncS
     choisi = _un_seul([_Element(t.id, t.title, _echeance(t.due_date), t.due_date, t, t.description or '') for t in taches],
                       arguments, ('Aucune tâche en cours' if geste != 'annuler' else 'Aucune tâche', 'Plusieurs tâches'), 'task')
     tache: Task = choisi.objet
-    carte = _Carte(f'Tâche « {_court(tache.title)} »', {'id': tache.id, 'version': tache.updated_at.isoformat()}, avant=_echeance(tache.due_date))
+    carte = _Carte(_nomme('Tâche', tache.title), {'id': tache.id, 'version': tache.updated_at.isoformat()}, avant=_echeance(tache.due_date))
     if geste == 'terminer':
         carte.apres = 'terminée'
         return carte
@@ -370,7 +376,7 @@ async def _preparer_rappel(arguments: dict[str, Any], geste: str, session: Async
 
     choisi = _un_seul(await _rappels(session), arguments, ('Aucun rappel', 'Plusieurs rappels'), 'programmation')
     prog: Programmation = choisi.objet
-    carte = _Carte(f'Rappel « {_court(choisi.nom)} »', {'id': prog.id, 'version': f'{prog.le} {prog.heure} {prog.texte}'}, avant=choisi.quand)
+    carte = _Carte(_nomme('Rappel', choisi.nom), {'id': prog.id, 'version': f'{prog.le} {prog.heure} {prog.texte}'}, avant=choisi.quand)
     if geste == 'annuler':
         carte.apres = 'annulé'
         return carte
@@ -423,9 +429,14 @@ async def _agenda(session: AsyncSession) -> tuple[Any, str, str | None, str]:
 
 
 def _evenement(dto: Any) -> _Element:
+    from app.services.workspace_tools import _journees_entieres
+
     debut = _mural(dto.start) if isinstance(dto.start, datetime) and not dto.all_day else _en_date(dto.start)
     fin = dto.end or dto.start
     fin = _mural(fin) if isinstance(fin, datetime) and not dto.all_day else _en_date(fin)
+    # Des congés posés de minuit à minuit, avant que l'agenda ne sache les dire, se lisent en journées.
+    if isinstance(debut, datetime) and isinstance(fin, datetime) and fin > debut and (jours := _journees_entieres(debut, fin)):
+        debut, fin = jours
     return _Element(str(dto.id), dto.summary or 'Sans titre', _creneau(debut, fin), debut, SimpleNamespace(dto=dto, debut=debut, fin=fin), dto.location or '')
 
 
@@ -439,6 +450,8 @@ def _nouveau_creneau(arguments: dict[str, Any], debut: Any, fin: Any) -> tuple[A
         if ':' in fin_dite:
             arrivee = datetime.combine(base.date(), _nouvelle_heure(arguments, 'fin') or time.min)
             return base, arrivee if arrivee > base else arrivee + timedelta(days=1)
+        if fin_dite and isinstance(fin, datetime) and (dernier := _nouvelle_date(arguments, 'fin')) and dernier >= base.date():
+            return base, datetime.combine(dernier, fin.time())
         return base, base + (fin - debut if isinstance(debut, datetime) and isinstance(fin, datetime) and fin > debut else timedelta(hours=1))
     premier = jour or debut
     if fin_dite and ':' not in fin_dite:
@@ -447,6 +460,15 @@ def _nouveau_creneau(arguments: dict[str, Any], debut: Any, fin: Any) -> tuple[A
             raise Refus('Le dernier jour est avant le premier : vérifie les deux dates.')
         return premier, dernier
     return premier, premier + (fin - debut)
+
+
+async def _rappels_du_rendez_vous(session: AsyncSession, nom: str, jour: date) -> list[str]:
+    """Le rappel posé pour ce rendez-vous ne bouge pas avec lui : autant le savoir avant de confirmer."""
+    voulus = _mots(nom)
+    lies = [r for r in await _rappels(session) if isinstance(r.moment, datetime) and r.moment.date() in (jour, jour - timedelta(days=1))
+            and any(_se_ressemblent(m, s) for m in voulus if not m.isdigit() for s in _mots(r.nom))]
+    noter_lecture('programmation', [r.identifiant for r in lies[:2]])
+    return [f'Un rappel en parle aussi et reste en place : {r.en_clair()}.' for r in lies[:2]]
 
 
 async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
@@ -470,13 +492,14 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
     dto, debut, fin = choisi.objet.dto, choisi.objet.debut, choisi.objet.fin
     if dto.recurrence or dto.recurring_event_id or str(dto.id).startswith('occurrence:'):
         raise Refus(f'{choisi.en_clair()} se répète : une série ne se change pas d’ici. Dis à la personne de l’ouvrir dans Agenda.')
-    carte = _Carte(f'Rendez-vous « {_court(choisi.nom)} »', {
+    carte = _Carte(_nomme('Rendez-vous', choisi.nom), {
         'id': str(dto.id), 'agenda': agenda, 'compte': compte, 'debut': debut.isoformat(), 'fin': fin.isoformat()}, avant=choisi.quand)
     if not local:
         carte.a_savoir.append(f'Agenda « {_court(nom_agenda, 40)} ».')
     if dto.attendees:
         combien = len(dto.attendees)
         carte.a_savoir.append(f'{combien} participant{"s" if combien > 1 else ""} : ton agenda peut {"les" if combien > 1 else "le"} prévenir du changement, THÉRÈSE ne le fait pas.')
+    carte.a_savoir += await _rappels_du_rendez_vous(session, choisi.nom, _en_date(debut))
     if geste == 'annuler':
         carte.apres = 'supprimé de ton agenda'
         return carte

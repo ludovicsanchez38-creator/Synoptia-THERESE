@@ -228,8 +228,8 @@ async def poser_la_retouche(
             "aspects": [x[:200] for x in bilan.aspects[:8]],
         }
         # Ce qui contredit la réponse se lit sur la carte, pas seulement sous le fichier une fois créé.
-        if avis := [x for x in (avis_annonce, bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
-            arguments[CLE_ECRAN]["avis"] = avis
+        if a_lire := [x for x in (avis_annonce, bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
+            arguments[CLE_ECRAN]["avis"] = a_lire
         if not bilan.change():
             return (f" Attention : ce contenu est identique à « {source.nom} », le fichier ne changera pas. "
                     f"{bilan.perdus_en_clair() + ' ' if bilan.perdus else ''}Si une "
