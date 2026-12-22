@@ -2143,6 +2143,31 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
 async def _list_calendar_events(
     args: dict, session: AsyncSession, project_id: str | None = None
 ) -> str:
+    """L'agenda, puis les rappels posés sur la même période : « j'ai quoi demain ? » les oubliait."""
+    lu = await _agenda_de_la_periode(args, session, project_id)
+    if not isinstance(session, AsyncSession):
+        return lu
+    from app.services import programmations
+
+    try:
+        days = max(1, min(int(args.get("days", 30)), 90))
+        debut = datetime.fromisoformat(args["time_min"]).astimezone() if args.get("time_min") else datetime.now().astimezone()
+        fin = datetime.fromisoformat(args["time_max"]).astimezone() if args.get("time_max") else debut + timedelta(days=days)
+        rappels = await programmations.rappels_a_venir(session, depuis=debut.date(), jusqu_a=fin.replace(tzinfo=None))
+    except Exception as exc:  # noqa: BLE001 - l'agenda lu reste utile
+        logger.info("Rappels non lus avec l'agenda (%s)", type(exc).__name__)
+        return lu
+    if not rappels:
+        return lu
+    lignes = "\n".join(f"- {r['quand']} : {r['quoi']}" for r in rappels)
+    suite = f"\n\nRappels posés dans THÉRÈSE sur cette période, à citer aussi (hors agenda) :\n{lignes}\n{programmations.OU_LES_CHANGER}"
+    # Une chaîne simple : la phrase toute faite « aucun événement » s'afficherait seule, sans les rappels.
+    return str(lu + suite)
+
+
+async def _agenda_de_la_periode(
+    args: dict, session: AsyncSession, project_id: str | None = None
+) -> str:
     """List upcoming calendar events.
 
     `project_id` : le dossier de la conversation, quand elle est rattachee.

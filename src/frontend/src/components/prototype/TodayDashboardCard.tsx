@@ -172,6 +172,7 @@ export function TodayDashboardCard({
   const videNonConstate = items.length === 0 && !sansMessagerie && sourcesEnPanne.length > 0;
   const nbRetards = items.filter((item) => item.urgent).length;
   const nonAffiches = donnees ? nombreNonAffiche(donnees) : 0;
+  const rappelsDuJour = donnees?.summary?.reminders_count ?? 0;
 
   let titre = 'Ta journée';
   let meta = 'Lecture des sources locales';
@@ -185,7 +186,7 @@ export function TodayDashboardCard({
   } else if (lu && sansMessagerie) meta = 'Messagerie non branchée';
   else if (lu && videNonConstate) meta = `${metaDesPannes(sourcesEnPanne)}, lecture incomplète`;
   else if (lu) {
-    titre = todayBriefTitle(0);
+    titre = rappelsDuJour > 0 ? pluriel(rappelsDuJour, 'Un rappel aujourd’hui', `${rappelsDuJour} rappels aujourd’hui`) : todayBriefTitle(0);
     meta = 'Aucune échéance, aucune facture en attente';
   }
 
@@ -402,9 +403,12 @@ export function TodayDashboardCard({
         </>
       ) : (
         <>
-          <EtatVide data-testid="today-dashboard-empty" titre="Ta journée est dégagée.">
+          <EtatVide data-testid="today-dashboard-empty" titre={rappelsDuJour > 0 ? 'Rien d’autre aujourd’hui.' : 'Ta journée est dégagée.'}>
             Quand tu ajouteras une tâche, un rendez-vous ou une facture, ils
             apparaîtront ici avec leur échéance.
+            {/* 0.93 : boîte branchée, « rien ne presse » passait pour un tri des mails. */}
+            {setup?.has_email === true && !modulesMasques.includes('email')
+              && ' Tes mails n’y sont pas triés : demande « Qu’ai-je d’urgent dans mes mails ? ».'}
           </EtatVide>
           {listeDeMiseEnRoute}
         </>

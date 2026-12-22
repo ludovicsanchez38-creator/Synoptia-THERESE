@@ -83,6 +83,8 @@ export interface DashboardSummary {
   tasks_total?: number;
   follow_ups_total?: number;
   invoices_total?: number;
+  /** 0.93 : rappels posés pour aujourd'hui, encore à venir. Leur texte est sur la ligne du point. */
+  reminders_count?: number;
 }
 
 export interface TodayDashboard {

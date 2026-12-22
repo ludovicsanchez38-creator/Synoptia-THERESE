@@ -90,7 +90,8 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
             "en même temps que le rendez-vous.\n"
         )
     if "list_tasks" in tool_names:
-        capabilities += "- **list_tasks** : Lire les tâches du module Tâches, distinctes de l'agenda.\n"
+        capabilities += ("- **list_tasks** : Lire les tâches du module Tâches, distinctes de l'agenda, et les rappels posés. "
+            "Pour « qu'ai-je demain ? », « mes rappels » ou un point, appelle-le aussi.\n")
     if "create_task" in tool_names:
         capabilities += "- **create_task** : Préparer une tâche à confirmer ; ne pas la remplacer par un rendez-vous.\n"
         if "create_contact" in tool_names:
@@ -104,7 +105,8 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
             "- **programmer** : Faire revenir un point du jour (agenda, tâches, relances, factures, mails), poser un rappel unique "
             "à une heure précise, ou alerter si un mail envoyé reste sans réponse. Rien d'autre ne se répète : dis-le si "
             "on te demande de refaire seul une recherche, un document ou un envoi. THÉRÈSE doit être ouverte ; sinon, "
-            "l'échéance est rattrapée une fois à l'ouverture.\n"
+            "l'échéance est rattrapée une fois à l'ouverture. Un seul point existe : un nouveau remplace l'ancien, dis-le. "
+            "Tu ne peux ni déplacer ni annuler un rappel posé : dis de l'annuler sur l'accueil, carte « Ta journée », bouton « Régler ».\n"
         )
     if "create_invoice" in tool_names:
         capabilities += "- **create_invoice** : Préparer un brouillon de facture ou de devis dans le module Devis et factures, à confirmer. Aucune émission ni envoi.\n"

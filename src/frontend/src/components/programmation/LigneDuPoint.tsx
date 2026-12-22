@@ -2,6 +2,7 @@
  * 0.93 : le point qui revient, sur la carte « Ta journée ». Une ligne ; la fenêtre porte l'heure, les jours et les rappels à venir.
  */
 import { useState } from 'react';
+import { useDemoMask } from '../../hooks';
 import { X } from '../../lib/icones';
 import { useDemoStore } from '../../stores/demoStore';
 import { Button } from '../ui/Button';
@@ -13,14 +14,21 @@ import { useProgrammations } from './usePointProgramme';
 export function LigneDuPoint({ montrer }: { montrer: 'programme' | 'propose' }) {
   const { lu, point, rappels } = useProgrammations();
   const demonstration = useDemoStore((etat) => etat.enabled);
+  const { maskText } = useDemoMask();
   const [ouvert, setOuvert] = useState(false);
   const programme = point !== null || rappels.length > 0;
+  // Un rappel du jour se lit ici : « 1 rappel à venir » laissait croire à une journée vide.
+  const duJour = rappels.filter((rappel) => rappel.prochaine_en_clair?.startsWith('aujourd'));
+  const plusTard = rappels.length - duJour.length;
   if (!lu || demonstration || (!ouvert && programme !== (montrer === 'programme'))) return null;
   return (
     <div data-testid="ligne-du-point" className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5">
       <span className="text-sm text-text-muted">
         {point ? <>Ton point arrive {point.prochaine_en_clair}.</> : montrer === 'propose' && 'Ce résumé peut arriver tout seul, chaque matin.'}
-        {rappels.length > 0 && ` ${rappels.length > 1 ? `${rappels.length} rappels` : 'Un rappel'} à venir.`}
+        {plusTard > 0 && ` ${plusTard > 1 ? `${plusTard} ${duJour.length ? 'autres ' : ''}rappels` : duJour.length ? 'Un autre rappel' : 'Un rappel'} à venir.`}
+        {duJour.map((rappel) => (
+          <span key={rappel.id} className="block text-text [overflow-wrap:anywhere]">Rappel {rappel.prochaine_en_clair} : {maskText(rappel.texte ?? '')}</span>
+        ))}
       </span>
       <Button variant="ghost" size="sm" onClick={() => setOuvert(true)}>{programme ? 'Régler' : 'Recevoir le point du matin'}</Button>
       {ouvert && <FenetreDuPoint onClose={() => setOuvert(false)} />}
