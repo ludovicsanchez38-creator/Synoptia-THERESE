@@ -46,3 +46,15 @@ it('ouverte sans venir d’Odoo, la page ne bouge pas', async () => {
   await new Promise((r) => setTimeout(r, 450));
   expect(amenes).toEqual([]);
 });
+
+it('la fiche du catalogue montre qu’elle s’installe d’un clic, sauf si sa commande manque', async () => {
+  const { unmount } = render(<ToolsPanel onError={vi.fn()} presetAOuvrir="odoo" />);
+  expect(await screen.findByText('Installer')).toBeInTheDocument();
+  unmount();
+  api.checkMCPPresetRequirements.mockResolvedValue({
+    all_satisfied: false, help_message: '', commands: { uvx: { available: false, aide: 'Installe uv.' } },
+  });
+  render(<ToolsPanel onError={vi.fn()} presetAOuvrir="odoo" />);
+  expect(await screen.findByText(/Indisponible sur cet ordinateur/)).toBeInTheDocument();
+  expect(screen.queryByText('Installer')).toBeNull();
+});

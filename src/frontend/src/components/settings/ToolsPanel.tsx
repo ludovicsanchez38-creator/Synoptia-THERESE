@@ -267,6 +267,12 @@ function PresetCategory({
                         Requiert: {preset.env_required.map(libelleVariable).join(', ')}
                       </p>
                     )}
+                    {/* 0.93 : toute la carte est le bouton, et rien ne le montrait. Le bouton porte déjà le nom lu à voix haute. */}
+                    {!isInstalled && !isInstalling && conseilAbsent === undefined && (
+                      <p aria-hidden="true" className="pointer-events-none relative z-10 mt-2 text-sm font-semibold text-accent-cyan-ink">
+                        Installer
+                      </p>
+                    )}
                   </div>
                 );
               })}
