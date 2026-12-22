@@ -38,8 +38,12 @@ def build_outline_prompt(title: str, brief: str) -> str:
         f"Titre du document : {title}\n"
         f"Besoin exprimé par l'utilisateur : {brief}\n\n"
         "Propose une trame hiérarchique claire qui couvre ce besoin de bout "
-        "en bout (sections principales et, si utile, sous-sections). Pour "
-        "chaque élément de la trame, donne :\n"
+        "en bout (sections principales et, si utile, sous-sections). La "
+        "longueur demandée décide du nombre de sections : trois à cinq pour "
+        "une ou deux pages, jamais une section par chiffre ou par fait. Sans "
+        "longueur demandée, vise le plus court qui répond au besoin. Le titre "
+        "du document n'est pas une section. Pour chaque élément de la trame, "
+        "donne :\n"
         "- title : un titre concis\n"
         "- brief : une consigne d'une ligne (ce que la section doit couvrir)\n"
         "- depth : 0 pour une section principale, 1 pour une sous-section\n\n"
@@ -208,6 +212,8 @@ def build_section_context(
             "répéter son titre en tête (il est déjà affiché dans l'atelier). "
             "Ne rédige QUE cette section, jamais les autres sections de la "
             "trame.",
+            "Si le besoin fixe une longueur pour le document, cette section "
+            "n'en prend que sa part.",
             "Si une idée te semble intéressante mais hors sujet pour cette "
             "section précise, ne l'intègre pas dans le texte : ajoute-la en "
             "toute fin de ta réponse, dans un bloc optionnel qui commence "
