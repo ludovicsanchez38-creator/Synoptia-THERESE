@@ -480,6 +480,26 @@ def _entierement_gras(paragraphe: Any) -> bool:
     return bool(runs) and all((p := r.find(qn("w:rPr"))) is not None and p.find(qn("w:b")) is not None for r in runs)
 
 
+def _recoller_les_bandeaux(nouveaux: list[Bloc], bandeaux: list[str], du_corps: set[str]) -> list[Bloc]:
+    """« GARAGE DU LAC   12 route de Mane », une seule ligne d'en-tête que le modèle recopie en deux : le nom quittait l'en-tête et
+    s'imprimait dans la page, sans sa couleur. Les morceaux se recollent quand ils refont la ligne mot pour mot."""
+    connus = {x for x in bandeaux if x}
+    rendus: list[Bloc] = []
+    j = 0
+    while j < len(nouveaux):
+        for combien in (3, 2):
+            lot = nouveaux[j:j + combien]
+            if len(lot) == combien and all(b.genre != "tableau" and cle(b.texte) not in connus | du_corps for b in lot) and cle(
+                    " ".join(sans_marques(b.texte) for b in lot)) in connus:
+                rendus.append(Bloc("texte", " ".join(sans_marques(b.texte).strip() for b in lot)))
+                j += combien
+                break
+        else:
+            rendus.append(nouveaux[j])
+            j += 1
+    return rendus
+
+
 class _Copie:
     """Une copie du Word, et les gestes qui y reportent les différences."""
 
@@ -599,6 +619,7 @@ class _Copie:
         self.bandeaux = [x for _, x in restants if not isinstance(x, _Rang)]
         restants += [("note", p) for _, racine in self.notes for note in racine if note.get(qn("w:type")) in (None, "normal")
                      for p in note.iter(qn("w:p")) if _texte(p).strip()]
+        nouveaux = _recoller_les_bandeaux(nouveaux, [_lu_hors_corps(x) for _, x in restants], {cle(a.lecture()) for a in anciens})
         du_corps = Counter(cle(a.lecture()) for a in anciens)
         lignes_du_corps = [_ligne_lue(x) for a in anciens for x in a.grille]
         gardes: list[Bloc] = []
@@ -849,7 +870,9 @@ class _Copie:
             if a in {x for x, _ in paires}:
                 continue
             dite = " | ".join(x for x in grille[a] if x)
-            if self.permis.retire(" ".join(grille[a])):
+            # « Le même pour Mme X : plaquettes et disques » : les travaux du premier client laissent la place aux siens.
+            d_un_autre = len(connues) < len(neuve) and _REPRISE_RE.search(self.permis.message) is not None
+            if d_un_autre or self.permis.retire(" ".join(grille[a])):
                 self.bilan.retires.append(dite)
                 rang.element.getparent().remove(rang.element)
             elif dite:
