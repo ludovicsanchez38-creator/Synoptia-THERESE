@@ -913,7 +913,45 @@ class InvoicePDFGenerator:
 
         # 0.93 (Plateau, passe 2) : sur un devis de deux lignes avec une note, la
         # mention légale partait seule en page 2. Le bloc ne se coupe plus.
+        if self._current_document_type == "devis":
+            return self._avec_place_pour_signer([heading, body])
         return [KeepTogether([heading, body])]
+
+    def _avec_place_pour_signer(self, conditions: list[Any]) -> list[Any]:
+        """0.93 (décision de Ludo du 22/12) : au bas du devis, la place où le client donne son accord.
+
+        Elle se pose à droite des conditions, pour ne pas envoyer un petit devis sur deux pages.
+        Des conditions très longues gardent toute la largeur : la case passe dessous.
+        """
+        theme = self.theme
+        # 6 points de marge intérieure de chaque côté : la page de ReportLab les retire au texte.
+        largeur = A4[0] - (theme.margin_left + theme.margin_right) * mm - 12
+        case = Table(
+            [[Paragraph("Bon pour accord, date et signature", ParagraphStyle(
+                "PlacePourSigner", fontName=theme.font_bold, fontSize=9, leading=11, textColor=theme.c_primary,
+            ))]],
+            colWidths=[66 * mm], rowHeights=[28 * mm],
+        )
+        case.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("BOX", (0, 0), (-1, -1), 0.6, HexColor("#93A3C0")),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        gauche = largeur - 72 * mm
+        hauteur = sum(bloc.wrap(gauche, 100_000)[1] for bloc in conditions)
+        if hauteur > 80 * mm:
+            return [*conditions, Spacer(1, 4 * mm), case]
+        cote_a_cote = Table([[conditions, case]], colWidths=[gauche, 72 * mm])
+        cote_a_cote.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        return [cote_a_cote]
 
     # -----------------------------------------------------------------
     # Generation principale
