@@ -225,3 +225,11 @@ async def test_la_reponse_a_quelle_partie_garde_la_couleur_demandee(db_session, 
     arguments = {"format": "docx", "content": extract_text(source), "_style_demande": {"accents": [VERT]}}
     await poser_la_retouche(arguments, db_session, "fil", reponse)
     assert arguments["_retouche_ecran"]["bilan"] == bilan
+
+
+@pytest.mark.parametrize("message", ["Ajoute une colonne Couleur : vert, bleu, rouge", "Ajoute une colonne « Couleur » : vert, bleu, rouge", "Crée une ligne couleur : vert"])
+def test_une_colonne_nommee_couleur_ne_colore_rien(message):
+    from app.services.style_document import style_dans
+
+    assert demande_de_couleur(message) is None and not (style_dans(message) or {}).get("accents")
+    assert style_dans("Couleurs : vert et bleu")["accents"]

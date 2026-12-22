@@ -103,7 +103,8 @@ _COULEURS_DE_RE = re.compile(
     rf"\bcouleurs?\s+(?:du|de la|de l'|de l|de mon|de ma|de mes|de notre|de nos|de votre|des)\s*(?:{_PORTEURS})s?"
     rf"[^.;\n]{{0,40}}?(?P<c>{_SUITE_DE_COULEURS})"
     rf"|\b(?:mes|nos|vos|aux)\s+couleurs?\b[^.;\n]{{0,30}}?(?P<c2>{_SUITE_DE_COULEURS})"
-    rf"|\bcouleurs?\s*(?:a utiliser|souhaitees?|voulues?|du (?:document|powerpoint|fichier|word))?\s*[:=]\s*(?P<c3>{_SUITE_DE_COULEURS})"
+    # « Ajoute une colonne Couleur : vert, bleu, rouge » : le contenu d'une colonne, pas l'aspect du fichier.
+    rf"|(?<!colonne )(?<!colonne « )(?<!colonne \")(?<!ligne )(?<!champ )\bcouleurs?\s*(?:a utiliser|souhaitees?|voulues?|du (?:document|powerpoint|fichier|word))?\s*[:=]\s*(?P<c3>{_SUITE_DE_COULEURS})"
 )
 #: Entre le mot de style et la couleur, seuls ces mots passent : « ton pierre
 #: et blanc cassé » (une façade) ou « maison provençale, volets bleus »
