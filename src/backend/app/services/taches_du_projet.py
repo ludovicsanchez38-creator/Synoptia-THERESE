@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.models.entities import Project, Task
-from app.services.tool_confirmations import cartes_soeurs, tour_de_l_accord
+from app.services.tool_confirmations import cartes_soeurs, tour_de_l_accord, tour_du_fil
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -32,6 +32,9 @@ async def projet_de_la_tache(
 ) -> str | None:
     """Le projet préparé à ce tour, sinon celui de ce fil que la demande nomme. None au moindre doute."""
     noms = [nom for p in projets_du_tour if (nom := str(p.get("name") or "").strip())]
+    # Le modèle prépare parfois le projet d'abord, ses tâches ensuite : le projet attend déjà en carte.
+    noms = noms or [nom for _, outil, carte in cartes_soeurs(conversation_id, tour_du_fil(conversation_id))
+                    if outil == "create_project" and (nom := str(carte.get("name") or "").strip())]
     if noms:
         return noms[0] if len(noms) == 1 else None
     if not conversation_id or not isinstance(session, AsyncSession):

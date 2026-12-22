@@ -174,6 +174,7 @@ from app.services.tool_confirmations import (
     canoniser_pour_connecteur,
     carte_retiree,
     cartes_du_fil,
+    cartes_soeurs,
     empreinte_action,
     en_attente_du_fil,
     en_attente_sauf_fichiers_a_refaire,
@@ -6606,7 +6607,8 @@ async def _executer_outils_et_continuer(
                     (m.content for m in reversed(context.messages) if m.role == "user" and isinstance(m.content, str)), "")
                 fiche = projet_du_contact.fiche_du_projet(pending_arguments, [
                     ranger_civilite(a.arguments, derniere_demande) for a in allowed_calls
-                    if a.name == "create_contact" and not getattr(a, "arguments_invalides", False)])
+                    if a.name == "create_contact" and not getattr(a, "arguments_invalides", False)] or [
+                    carte for _, outil, carte in cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == "create_contact"])
                 consigne_suite = projet_du_contact.preparer_la_carte(
                     pending_arguments, fiche, await _contact_deja_present(session, fiche, conversation_id) if fiche else None)
             if tc.name == "create_task":
@@ -8762,7 +8764,6 @@ async def _executer_les_cartes_soeurs(
     des 25 étapes ; au-delà, les cartes couvertes attendent « 25 étapes de
     plus ». Rend les identifiants des cartes prises en charge.
     """
-    from app.services.tool_confirmations import cartes_soeurs
 
     couvertes: list[str] = []
     for ident, nom, arguments in cartes_soeurs(conversation_id, tour):
