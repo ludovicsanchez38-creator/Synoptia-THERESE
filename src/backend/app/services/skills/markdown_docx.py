@@ -18,7 +18,7 @@ from app.services.export_profile import ExportProfile
 from app.services.style_document import Palette, contraste, melange
 from docx import Document
 from docx.document import Document as DocumentObject
-from docx.enum.table import WD_ALIGN_VERTICAL
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_ROW_HEIGHT_RULE
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -330,6 +330,7 @@ def _nouvelle_liste_numerotee(doc: DocumentObject, debut: int) -> int:
 
 
 _VALEUR_CHIFFREE = re.compile(r"^\s*(?:\*\*)?[+\-−–]?\s?\d[\d\s\u00a0\u202f.,]*\s*(?:€(?:\s*/\s*\w+\.?)?|%|[a-zA-Zµ²³°/]{0,8}\.?)?(?:\*\*)?\s*$")
+_LIGNE_A_SIGNER = re.compile(r"^\W*(?:date et )?(?:signatures?|cachet|paraphe|bon pour accord|lu et approuvé)\b(?!\s*(?:le|du|électronique)\b)", re.IGNORECASE)
 _LIGNE_DE_TOTAL = re.compile(r"^\s*(?:\*\*)?(?:(?:montant|prix)\s+)?(?:total|net à payer|reste à payer|solde à payer|à payer)\b", re.IGNORECASE)
 
 
@@ -398,6 +399,10 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
         proprietes.append(OxmlElement("w:cantSplit"))
         entete = avec_entete and i == 0
         total = not entete and any(_LIGNE_DE_TOTAL.match(c) for c in cellules)
+        a_signer = not entete and any(_LIGNE_A_SIGNER.match(c) for c in cellules)
+        if a_signer:
+            # 0.93 (Plateau, passe 4) : on signe à la main, dans une ligne haute.
+            rangee.height, rangee.height_rule = Cm(2), WD_ROW_HEIGHT_RULE.AT_LEAST
         if entete:
             proprietes.append(OxmlElement("w:tblHeader"))
         for j, texte in enumerate(cellules):
@@ -407,7 +412,7 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
             _bords_de_cellule(cellule, palette.filet)
             if entete or total:
                 _ombrage(cellule._tc.get_or_add_tcPr(), fond_entete if entete else melange(palette.surface, palette.accent, 0.06))
-            cellule.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+            cellule.vertical_alignment = WD_ALIGN_VERTICAL.TOP if a_signer else WD_ALIGN_VERTICAL.CENTER
             paragraphe = cellule.paragraphs[0]
             paragraphe.paragraph_format.space_before = paragraphe.paragraph_format.space_after = Pt(3)
             paragraphe.paragraph_format.line_spacing = 1.0
