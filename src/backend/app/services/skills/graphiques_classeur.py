@@ -28,7 +28,9 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.skills.apercu_classeur import colonne_de_mois
 from app.services.skills.bilan_classeur import LecteurDuVide
+from app.services.skills.formules_tableur import valeurs_des_formules
 from app.services.style_document import Palette
 from openpyxl.chart import BarChart, LineChart, PieChart, Reference
 from openpyxl.chart.label import DataLabelList
@@ -432,7 +434,11 @@ def poser_graphiques(
             graphique.x_axis.delete = False
             graphique.y_axis.delete = False
             if x is not None and _colonne_de_dates(tableau, x):
-                graphique.x_axis.number_format = "dd/mm/yyyy"
+                mois = colonne_de_mois(entetes[x], [ws.cell(row=ligne, column=x).value for ligne in tableau.lignes])
+                graphique.x_axis.number_format = "mmm yyyy" if mois else "dd/mm/yyyy"
+            if isinstance(graphique, BarChart) and _rien_sous_zero(tableau, gardees):
+                # 3 080 € à côté de 3 335 € : l'axe partait de 2 950 € et le mois semblait s'effondrer.
+                graphique.y_axis.scaling.min = 0
         if palette is not None and not consigne.titre:
             # La légende nomme déjà les séries ; l'unité est sur l'axe.
             graphique.title = (str(ws["A1"].value or ws.title) if len(gardees) > 1
@@ -440,6 +446,22 @@ def poser_graphiques(
         _poser(graphique, ws, entetes, tableau.entete, poses_par_feuille, palette,
                parts=len(tableau.lignes) if isinstance(graphique, PieChart) else None)
     return constats
+
+
+def _rien_sous_zero(tableau: Any, colonnes: list[int]) -> bool:
+    """Toutes les barres connues et positives ; un résultat inconnu ou négatif laisse l'axe au tableur."""
+    ws = tableau.feuille
+    calcules = valeurs_des_formules(ws.parent)
+    for ligne in tableau.lignes:
+        for colonne in colonnes:
+            valeur = ws.cell(row=ligne, column=colonne).value
+            if isinstance(valeur, str) and valeur.startswith("="):
+                valeur = calcules.get((ws.title, ligne, colonne))
+                if valeur is None:
+                    return False
+            if isinstance(valeur, (int, float)) and valeur < 0:
+                return False
+    return True
 
 
 def _poser(

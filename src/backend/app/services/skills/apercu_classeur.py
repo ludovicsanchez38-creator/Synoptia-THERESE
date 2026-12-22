@@ -57,6 +57,17 @@ def _decimales(section: str) -> int:
     return len(re.match(r"0*", partie[1]).group(0)) if len(partie) == 2 else 0  # type: ignore[union-attr]
 
 
+#: « 01/07/2026 » dans une colonne « Mois » se lit « juillet 2026 ».
+FORMAT_DU_MOIS = "mmmm yyyy"
+_MOIS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
+
+
+def colonne_de_mois(entete: str, valeurs: list[Any]) -> bool:
+    """Une colonne « Mois » où le modèle a écrit le premier jour de chaque mois."""
+    dates = [v for v in valeurs if isinstance(v, (datetime.datetime, datetime.date))]
+    return bool(re.match(r"\s*mois\b", entete, re.IGNORECASE)) and len(dates) > 1 and all(d.day == 1 for d in dates)
+
+
 def valeur_affichee(valeur: Any, format_: str | None) -> str:
     """La cellule telle que le tableur l'affichera (format simple compris)."""
     if valeur is None:
@@ -64,7 +75,7 @@ def valeur_affichee(valeur: Any, format_: str | None) -> str:
     if isinstance(valeur, bool):
         return "VRAI" if valeur else "FAUX"
     if isinstance(valeur, (datetime.datetime, datetime.date)):
-        return valeur.strftime("%d/%m/%Y")
+        return f"{_MOIS[valeur.month - 1]} {valeur.year}" if (format_ or "").lower() == FORMAT_DU_MOIS else valeur.strftime("%d/%m/%Y")
     if isinstance(valeur, str):
         return valeur
     if not isinstance(valeur, (int, float)):

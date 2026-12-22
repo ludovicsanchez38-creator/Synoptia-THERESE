@@ -20,7 +20,12 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from app.services.skills.apercu_classeur import NOTE_DES_SAISIES, valeur_affichee
+from app.services.skills.apercu_classeur import (
+    FORMAT_DU_MOIS,
+    NOTE_DES_SAISIES,
+    colonne_de_mois,
+    valeur_affichee,
+)
 from app.services.skills.couleur_d_etat import colorer_l_etat
 from app.services.skills.formules_tableur import references_de, valeurs_des_formules
 from app.services.style_document import Palette, contraste, lisible_sur, melange, portions_colorees
@@ -213,6 +218,12 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
                 for colonne in range(max(courant) + 1, plein + 1):
                     courant[colonne] = ""
             entete_de[pose.ligne] = courant
+        for colonne in {c for ligne in donnees for c in entete_de[ligne]}:
+            siennes = [ws.cell(row=ligne, column=colonne) for ligne in donnees if colonne in entete_de[ligne]]
+            if colonne_de_mois(entete_de[siennes[0].row][colonne], [c.value for c in siennes]):
+                for cellule in siennes:
+                    if isinstance(cellule.value, datetime.date):
+                        cellule.number_format = FORMAT_DU_MOIS
         for ligne in donnees:
             largeur = max([*entete_de[ligne], 1]) if entete_de[ligne] else ws.max_column
             cellules = [ws.cell(row=ligne, column=c) for c in range(1, largeur + 1)]
