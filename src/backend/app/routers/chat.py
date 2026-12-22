@@ -6677,8 +6677,11 @@ async def _executer_outils_et_continuer(
                     "Présente seulement la tâche à confirmer et le contact si sa fiche est indiquée."
                 )
             if tc.name == "send_email" and session is not None:
+                from app.services.email_response_generator import texte_de_courriel
                 from app.services.workspace_tools import reprendre_l_objet
 
+                if not pending_arguments.get("is_html") and isinstance(pending_arguments.get("body"), str):
+                    pending_arguments["body"] = texte_de_courriel(pending_arguments["body"])
                 pending_arguments.update(await reprendre_l_objet(
                     pending_arguments, next((m.content for m in reversed(context.messages) if m.role == "user"), ""), session))
             if tc.name == "generate_document":
