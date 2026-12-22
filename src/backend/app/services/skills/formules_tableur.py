@@ -322,7 +322,39 @@ def traduire_formule(formule: str) -> str:
         # seule lecture valide est `=ROUND(D2*0.2,2)`.
         texte = _ARRONDI_A_TROIS.sub(r"\1(\2.\3,\4)", texte)
         sortie.append(texte)
-    return "".join(sortie)
+    return _virgules_decimales("".join(sortie))
+
+
+_JUSTE_AVANT_UN_APPEL_RE = re.compile(r"([A-Za-z_][\w.]*)\s*$")
+
+
+def _virgules_decimales(formule: str) -> str:
+    """0.93 (Plateau, passe 6) : `=ROUND(7,9*1,04,2)` et `=D5/(1-0,55)`, écrites par Mistral Large avec les virgules de la langue.
+
+    Deux lectures sont certaines : entre deux chiffres, dans une parenthèse qui n'est pas celle d'une fonction, la virgule est
+    décimale ; dans un ROUND, qui n'a que deux arguments, toutes le sont sauf la dernière. Ailleurs, le doute reste."""
+    pile: list[tuple[str, list[int]]] = []
+    decimales: set[int] = set()
+    position = 0
+    for texte, est_code in _segments(formule):
+        for i, c in enumerate(texte):
+            rang = position + i
+            if not est_code:
+                continue
+            if c == "(":
+                appel = _JUSTE_AVANT_UN_APPEL_RE.search(formule[:rang])
+                pile.append((appel[1].upper() if appel else "", []))
+            elif c == "," and pile:
+                pile[-1][1].append(rang)
+            elif c == ")" and pile:
+                nom, virgules = pile.pop()
+                entre_chiffres = [v for v in virgules if formule[v - 1].isdigit() and formule[v + 1:v + 2].isdigit()]
+                if not nom and len(entre_chiffres) == len(virgules):
+                    decimales.update(virgules)
+                elif nom in ("ROUND", "ROUNDUP", "ROUNDDOWN") and len(virgules) > 1 and set(virgules[:-1]) <= set(entre_chiffres):
+                    decimales.update(virgules[:-1])
+        position += len(texte)
+    return "".join("." if i in decimales else c for i, c in enumerate(formule)) if decimales else formule
 
 
 # ROUND(x*0,2,2) : un premier argument sans parenthèse ni virgule qui finit
@@ -1138,6 +1170,15 @@ def _noms_inconnus(formule: str, noms_definis: set[str]) -> list[str]:
     return inconnus
 
 
+def formule_refusee(formule: str) -> str:
+    """Le nombre d'arguments qu'Excel n'accepte pas ; il refuserait d'ouvrir le fichier. Vide : rien à redire."""
+    code = _code(formule)
+    for appel in _ARRONDI.finditer(code):
+        if _arguments_de(code, appel.end() - 1) != 2:
+            return f"{appel.group(1).upper()} attend deux arguments (nombre, décimales)"
+    return ""
+
+
 def _erreurs_statiques(formule: str, noms_definis: set[str] | None = None) -> list[str]:
     erreurs: list[str] = []
     danger = formule_dangereuse(formule)
@@ -1150,10 +1191,8 @@ def _erreurs_statiques(formule: str, noms_definis: set[str] | None = None) -> li
         erreurs.append(f"nom « {nom} » inconnu (#NOM?)")
     if ";" in re.sub(r"\{[^}]*\}", "", _code(formule)):
         erreurs.append("séparateur « ; » au lieu de la virgule")
-    code = _code(formule)
-    for appel in _ARRONDI.finditer(code):
-        if _arguments_de(code, appel.end() - 1) != 2:
-            erreurs.append(f"{appel.group(1).upper()} attend deux arguments (nombre, décimales)")
+    if motif := formule_refusee(formule):
+        erreurs.append(motif)
     for nom in _fonctions_de(formule):
         majuscules = nom.upper()
         if majuscules.startswith("_XLFN."):

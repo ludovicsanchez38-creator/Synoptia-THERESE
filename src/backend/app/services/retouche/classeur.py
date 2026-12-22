@@ -30,6 +30,7 @@ from app.services.retouche.affichage import (
 from app.services.retouche.calcul import valeurs_manquantes
 from app.services.retouche.commun import (
     Bilan,
+    Bloc,
     NonRetouchable,
     Permis,
     aligner,
@@ -47,7 +48,11 @@ from app.services.retouche.formules import (
     transformer,
 )
 from app.services.retouche.recapitulatif import calculer_les_totaux
-from app.services.skills.formules_tableur import FORMAT_EUROS_CENTIMES
+from app.services.skills.formules_tableur import (
+    FORMAT_EUROS_CENTIMES,
+    formule_refusee,
+    traduire_formule,
+)
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import PatternFill
@@ -115,6 +120,18 @@ class _Zone:
     colonnes_neuves: set[int] = field(default_factory=set)
 
 
+def _formules_lisibles(lus: list[Bloc]) -> list[Bloc]:
+    """`=ROUND(7,9*1,04,2)`, `=SOMME(B2:B6)` : la formule telle qu'Excel l'écrit dans le fichier. Une formule qu'il refuserait
+    ne s'écrit pas : le classeur ne s'ouvrirait plus, ou afficherait 7 € pour 8,22 €."""
+    for bloc in lus:
+        for rang in bloc.lignes:
+            for i, texte in enumerate(rang):
+                nue = texte.strip()
+                if nue.startswith("=") and len(nue) > 1 and (traduite := traduire_formule(nue)) != nue:
+                    rang[i] = traduite
+    return lus
+
+
 def _proposes(contenu: str, connues: frozenset[str] = frozenset()) -> tuple[list[_Propose], list[tuple[str, str]]]:
     """Les tableaux proposés, et les textes seuls (titre, note) avec leur feuille.
     `connues` : les feuilles du classeur. « ## Novembre », puis « Recettes de novembre 2026 » : c'est Novembre."""
@@ -122,7 +139,7 @@ def _proposes(contenu: str, connues: frozenset[str] = frozenset()) -> tuple[list
     seuls: list[tuple[str, str]] = []
     nom = annonce = ""
     titree = False
-    for bloc in blocs(contenu):
+    for bloc in _formules_lisibles(blocs(contenu)):
         if bloc.genre == "titre":
             nom, annonce = _FEUILLE_RE.sub("", sans_marques(bloc.texte)).strip(), ""
             titree = nom.casefold() in connues
@@ -1065,6 +1082,8 @@ class _Copie:
             cellule.value = None
             return
         formule = self._traduire(propose, zone, zones)
+        if motif := formule_refusee(formule):
+            raise NonRetouchable(f"formule qu'Excel refuserait : {motif}", 1.0)
         lignes = {*zone.lignes_de.values()} - {zone.entete}
         rang = next((r for r, x in zone.lignes_de.items() if x == cellule.row), None)
         # « Total après remise » lit les lignes de total au-dessus de lui.

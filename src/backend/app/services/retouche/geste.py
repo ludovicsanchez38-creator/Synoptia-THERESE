@@ -210,9 +210,11 @@ def _lignes_designees(arguments: dict[str, Any], message: str, contenu: str) -> 
 
 async def _poser_les_couleurs(
     arguments: dict[str, Any], session: AsyncSession, conversation_id: str, message: str, fmt: str, contenu: str, demande: DemandeDeCouleur,
+    annonce: str = "",
 ) -> str | None:
     """« Mets tout en vert » sur un fichier joint : une copie où seules les couleurs changent, ou la raison qui l'empêche.
     None : la demande ne vise pas un fichier de la personne, elle suit le chemin ordinaire."""
+    from app.services.retouche.annonce import a_revoir, avis_des_montants, montants_absents
     from app.services.skills.demande_de_document import ASPECT_INCHANGE
 
     sources = [s for s in await _fichiers_du_fil(session, conversation_id, fmt) if s.chemin.suffix.lower() not in (".csv", ".tsv")]
@@ -252,6 +254,14 @@ async def _poser_les_couleurs(
                                "passages": [], CLE_COULEURS: a_poser(demande, texte=texte)}
     arguments[CLE_ECRAN] = pour_l_ecran(source.nom, demande, rendu, bilan, fmt)
     arguments.pop(ASPECT_INCHANGE, None)
+    if bilan is not None:
+        # « En vert, et augmente les prix de 4 % » : les montants annoncés se comparent au fichier, comme sans couleur.
+        absents = montants_absents(annonce, message, bilan)
+        if revoir := a_revoir(absents, bilan, source.nom):
+            arguments[CLE_A_REVOIR] = revoir
+        if a_lire := [x for x in (avis_des_montants(absents, bilan), bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
+            arguments[CLE_ECRAN]["avis"] = a_lire
+            arguments[CLE_RETOUCHE]["avis"] = " ".join(a_lire)
     return (f" Le fichier « {source.nom} » de l'utilisateur est repris tel quel, avec : {en_clair(demande, rendu, bilan, fmt)}. "
             f"Texte, chiffres{', formules, graphiques' if fmt == 'xlsx' else ''} et mise en page sont gardés, l'original n'est pas touché. {' '.join(reserves(rendu, fmt))} N'annonce que cela.")
 
@@ -275,7 +285,7 @@ async def poser_la_retouche(
     noms = [s.nom for s in siens]
     demande = demande_de_couleur(message, arguments.get("_style_demande"), noms) or (
         await _couleur_en_attente(session, conversation_id, message, noms) if siens else None)
-    if demande is not None and (note := await _poser_les_couleurs(arguments, session, conversation_id, message, fmt, contenu, demande)) is not None:
+    if demande is not None and (note := await _poser_les_couleurs(arguments, session, conversation_id, message, fmt, contenu, demande, annonce)) is not None:
         return note
     couleurs_refusees = arguments.pop(CLE_REFUS, None)
     if _AUTRE_PRESENTATION_RE.search(message) and not _GARDER_RE.search(message):
@@ -423,7 +433,8 @@ async def _deposer_les_couleurs(
         rendu, bilan = ecrire_les_couleurs(fmt, source, sortie, demande, retoucher, contenu=str(pose.get("contenu") or "") if couleurs.get("texte") else "",
                                            titre=requete.title, message=str(pose.get("message") or ""))
         marquer_document(sortie, requete.context.get("_ai_provenance"))
-        return str(recu_des_couleurs(nom, demande, rendu, bilan, fmt))
+        avis = str(pose.get("avis") or "").replace("À vérifier avant d'accepter : ", "À vérifier : ")
+        return f"{recu_des_couleurs(nom, demande, rendu, bilan, fmt)} {avis}".strip()
 
     try:
         dit = await asyncio.to_thread(ecrire)
