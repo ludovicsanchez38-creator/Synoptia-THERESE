@@ -19,7 +19,7 @@ async def _carnet(session):
 async def test_une_commune_rend_les_fiches_de_cette_adresse(db_session):
     await _carnet(db_session)
     lu = json.loads(await execute_read_contact({"query": "Banon"}, db_session, "global"))
-    assert lu["count"] == 1 and lu["nombre_de_fiches"] == 2
+    assert lu["count"] == 1 and lu["nombre_de_fiches"] == 2 and lu["dont_clients"] == 1
     assert [f["nom"] for f in lu["fiches_a_cette_adresse"]] == ["Paul Aubin", "Léa Morel"], "les clients d'abord"
     seule = json.loads(await execute_read_contact({"query": "clients à Mane"}, db_session, "global"))
     assert seule["found"] and [f["nom"] for f in seule["fiches_a_cette_adresse"]] == ["Jean Roux"]

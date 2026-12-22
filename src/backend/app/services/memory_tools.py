@@ -1146,13 +1146,18 @@ _TOUT_LE_CARNET_RE = re.compile(
 _FICHES_LISTEES = 200
 
 
+async def _deja_factures(session: AsyncSession) -> set[str]:
+    from app.models.entities import Invoice
+
+    return set((await session.execute(
+        select(Invoice.contact_id).where(col(Invoice.document_type) == "facture", col(Invoice.status) != "draft").distinct())).scalars().all())
+
+
 async def _tout_le_carnet(contacts: list[Contact], session: AsyncSession, conversation_id: str | None = None) -> str:
     """Chaque fiche en une ligne. L'outil ne cherchait qu'une personne : le modèle devinait des noms, et deux clients sur six manquaient."""
-    from app.models.entities import Invoice
     from app.services import carnet
 
-    factures = set((await session.execute(
-        select(Invoice.contact_id).where(col(Invoice.document_type) == "facture", col(Invoice.status) != "draft").distinct())).scalars().all())
+    factures = await _deja_factures(session)
     # Les clients d'abord : passé deux cents fiches, ce sont eux qui doivent rester dans la liste.
     rangees = sorted(contacts, key=lambda c: (not carnet.est_client(c, factures), _fold(c.company or c.last_name or c.first_name or "")))
     noter_lecture("contact", [c.id for c in rangees[:_FICHES_LISTEES]])
@@ -1242,10 +1247,12 @@ async def execute_read_contact(
 
     # 0.93 (Plateau, passe 7) : « Quels clients j'ai à Banon ? » finissait par « joins un export du carnet », alors que chaque
     # fiche porte son adresse.
-    autour = carnet.autour(contacts, q, {c.id for c in matches})
+    factures: set[str] = set()
+    if autour := carnet.autour(contacts, q, {c.id for c in matches}):
+        factures = await _deja_factures(session)
     if not matches and autour:
         noter_lecture("contact", [c.id for c in autour[:carnet.AUTOUR]])
-        return json.dumps({"found": True, "count": 0, **carnet.lignes_autour(autour), "consigne": carnet.CONSIGNE_AUTOUR}, ensure_ascii=False)
+        return json.dumps({"found": True, "count": 0, **carnet.lignes_autour(autour, factures), "consigne": carnet.CONSIGNE_AUTOUR}, ensure_ascii=False)
 
     if not matches:
         # BUG-146 : zéro résultat exact -> proposer les orthographes PROCHES
@@ -1311,7 +1318,7 @@ async def execute_read_contact(
             "found": True,
             "count": len(contacts_out),
             "contacts": contacts_out,
-            **(carnet.lignes_autour(autour) if autour else {}),
+            **(carnet.lignes_autour(autour, factures) if autour else {}),
             "consigne": consigne + (" " + carnet.CONSIGNE_AUTOUR if autour else ""),
         },
         ensure_ascii=False,
