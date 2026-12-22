@@ -25,6 +25,7 @@ réenregistre jamais un classeur contenant un graphique ou une image
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import logging
 import math
@@ -33,7 +34,7 @@ import unicodedata
 import zipfile
 from copy import copy
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -574,6 +575,10 @@ def _texte_de(valeur: Any) -> str:
         return ""
     if isinstance(valeur, bool):
         return "TRUE" if valeur else "FALSE"
+    if isinstance(valeur, date):
+        # 0.93 : « ">="&A4 » colle le numéro de série de la date, comme le tableur. Écrite en toutes lettres,
+        # elle ne correspondait à aucune ligne et le compte tombait à zéro.
+        valeur = _serie_de_date(valeur)
     if isinstance(valeur, float) and valeur.is_integer():
         return str(int(valeur))
     return str(valeur)
@@ -980,21 +985,35 @@ class _Evaluateur:
                 "LEN": float(len(texte)), "UPPER": texte.upper(),
                 "LOWER": texte.lower(), "TRIM": " ".join(texte.split()),
             }[nom]
-        if nom == "EDATE" and len(arguments) == 2:
-            # Même sans calculer la date finale, détecter les erreurs de
-            # la durée (division par zéro, référence circulaire…).
-            try:
-                self.evaluer(arguments[1], feuille)
-            except _NonEvaluable:
-                pass  # Une durée inconnue laisse le contrôle de la date possible.
-            date = _scalaire(self.evaluer(arguments[0], feuille))
-            if texte_incompatible_avec_une_date(date):
+        if nom in ("EDATE", "EOMONTH") and len(arguments) == 2:
+            # Même quand la durée reste inconnue, détecter les erreurs de
+            # la durée (division par zéro, référence circulaire…) et de la date.
+            duree = None
+            with contextlib.suppress(_NonEvaluable):
+                duree = _comme_nombre(_scalaire(self.evaluer(arguments[1], feuille)))
+            depart = _scalaire(self.evaluer(arguments[0], feuille))
+            if texte_incompatible_avec_une_date(depart):
                 raise _ErreurExcel("#VALUE!")
+            serie = _comme_nombre(depart)
+            if duree is not None and serie is not None:
+                return self._mois_decale(serie, int(duree), fin=nom == "EOMONTH")
         if nom in ("TODAY", "NOW"):
             return 46000.0
         if nom in ("TRUE", "FALSE"):
             return nom == "TRUE"
         raise _NonEvaluable(nom)
+
+    @staticmethod
+    def _mois_decale(serie: float, mois: int, *, fin: bool) -> float:
+        """MOIS.DECALER et FIN.MOIS : le 31 janvier plus un mois donne le dernier jour de février."""
+        try:
+            depart = _ORIGINE_DES_DATES + timedelta(days=int(serie))
+            rang = depart.year * 12 + depart.month - 1 + mois
+            premier = date(rang // 12, rang % 12 + 1, 1)
+            dernier = (premier + timedelta(days=31)).replace(day=1) - timedelta(days=1)
+        except (OverflowError, ValueError) as erreur:
+            raise _ErreurExcel("#NUM!") from erreur
+        return _serie_de_date(dernier if fin else premier.replace(day=min(depart.day, dernier.day)))
 
     # 0.92 (vague de personas du 16/12, D-04) : les recherches de dates.
     @staticmethod

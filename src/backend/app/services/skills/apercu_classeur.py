@@ -72,6 +72,9 @@ def valeur_affichee(valeur: Any, format_: str | None) -> str:
     section = (format_ or "General").split(";", 1)[0]
     litteraux = "".join(_LITTERAL.findall(section))
     nu = _LITTERAL.sub("", section)
+    if re.search(r"[yYjJdD]", nu) and not re.search(r"[0#]", nu) and 1 <= valeur < 2_958_466:
+        # Une date calculée (« =EDATE(B2,1) ») est un nombre de jours : elle se lit en date.
+        return (datetime.date(1899, 12, 30) + datetime.timedelta(days=int(valeur))).strftime("%d/%m/%Y")
     if nu.strip().lower() == "general" or not re.search(r"[0#]", nu):
         if float(valeur).is_integer():
             return str(int(valeur)) + litteraux

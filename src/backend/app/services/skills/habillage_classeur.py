@@ -228,6 +228,9 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
                     affiches[(ligne, cellule.column)] = str(valeur_affichee(valeur, cellule.number_format))
                 except Exception:  # noqa: BLE001 - une valeur inattendue garde une largeur moyenne
                     affiches[(ligne, cellule.column)] = str(valeur or "")[:14]
+                if valeur is None and _est_formule(cellule.value):
+                    # Un résultat que THÉRÈSE ne sait pas calculer garde la place d'un montant : « ### » à la place du total, sinon.
+                    affiches[(ligne, cellule.column)] = "1 234 567,00 €"
                 saisie = (ws.title, ligne, cellule.column) in saisies
                 cellule.font = Font(
                     name=corps, size=11, bold=bool(cellule.font.bold) or total, italic=bool(cellule.font.italic),
