@@ -1,0 +1,149 @@
+"""0.93 (Plateau, passe 7) : « Écris à tous mes clients », avec trois cents fiches et des doublons.
+
+L'outil rendait les deux cents premières fiches dans l'ordre alphabétique : THÉRÈSE récitait 163 noms, en laissait 97 de côté,
+et demandait à la personne de fournir une liste qu'elle a déjà. Les comptes et les doublons se font ici, sur tout le carnet ;
+la liste entière se pose dans un classeur sans que le modèle en recopie une ligne."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Sequence
+from itertools import combinations
+from typing import Any
+
+from app.services.crm_utils import libelle_d_etape
+from app.services.telechargement_web import cellule_pour_classeur
+
+#: Au-delà, les noms ne se récitent plus : le nombre, les doublons, et un fichier.
+SE_LIT_D_UN_COUP = 40
+_NOMMEES = 20
+
+
+def _plat(texte: Any) -> str:
+    sans = "".join(c for c in unicodedata.normalize("NFD", str(texte or "").casefold()) if unicodedata.category(c) != "Mn")
+    return " ".join(re.findall(r"[a-z0-9]+", sans))
+
+
+def _telephone(brut: Any) -> str:
+    chiffres = re.sub(r"\D", "", str(brut or ""))
+    chiffres = re.sub(r"^(?:0033|33)(?=[1-9]\d{8}$)", "0", chiffres)
+    return chiffres if len(chiffres) >= 9 else ""
+
+
+def _courriel(contact: Any) -> str:
+    return str(contact.email or "").strip().casefold()
+
+
+def _mots_du_nom(contact: Any) -> frozenset[str]:
+    """Le nom sans sa civilité, dans n'importe quel ordre : « LANTELME Hugues », « Mme Faucher »."""
+    from app.services.civilite_contact import est_civilite
+
+    return frozenset(m for m in _plat(f"{contact.first_name or ''} {contact.last_name or ''}").split() if not est_civilite(m))
+
+
+def nom(contact: Any) -> str:
+    personne = " ".join(x for x in (contact.first_name, contact.last_name) if x)
+    return f"{personne} ({contact.company})" if personne and contact.company else personne or contact.company or contact.email or "fiche sans nom"
+
+
+def meme_personne(a: Any, b: Any) -> bool:
+    """La même personne saisie deux fois : même adresse, même téléphone sous un nom commun, ou même nom entier sans rien qui le contredise."""
+    noms_a, noms_b = _mots_du_nom(a), _mots_du_nom(b)
+    societe_a, societe_b = _plat(a.company), _plat(b.company)
+    if societe_a and societe_b and societe_a != societe_b:
+        return False
+    if (mail := _courriel(a)) and mail == _courriel(b):
+        return not (noms_a and noms_b) or bool(noms_a & noms_b)
+    mots_a, mots_b = noms_a or frozenset(societe_a.split()), noms_b or frozenset(societe_b.split())
+    if (tel := _telephone(a.phone)) and tel == _telephone(b.phone):
+        return bool(mots_a & mots_b)
+    if (_courriel(a) and _courriel(b)) or (_telephone(a.phone) and _telephone(b.phone)):
+        return False  # Deux homonymes, ou une personne à deux adresses : le nom seul ne tranche pas.
+    return len(noms_a) >= 2 and noms_a == noms_b
+
+
+def doublons(contacts: Sequence[Any]) -> list[list[Any]]:
+    """Les groupes de fiches d'une même personne, repérées par ce qu'elles partagent (jamais deux à deux sur tout le carnet)."""
+    par_cle: dict[tuple[str, str], list[Any]] = {}
+    for c in contacts:
+        for cle in (("mail", _courriel(c)), ("tel", _telephone(c.phone)), ("nom", " ".join(sorted(_mots_du_nom(c))))):
+            if cle[1]:
+                par_cle.setdefault(cle, []).append(c)
+    groupe = {c.id: c.id for c in contacts}
+
+    def chef(i: str) -> str:
+        while groupe[i] != i:
+            i = groupe[i]
+        return i
+
+    for lot in par_cle.values():
+        for a, b in combinations(lot[:30], 2):
+            if meme_personne(a, b):
+                groupe[chef(b.id)] = chef(a.id)
+    lots: dict[str, list[Any]] = {}
+    for c in contacts:
+        lots.setdefault(chef(c.id), []).append(c)
+    return [lot for lot in lots.values() if len(lot) > 1]
+
+
+def est_client(contact: Any, factures: set[str]) -> bool:
+    return contact.stage == "active" or contact.id in factures
+
+
+def comptes(contacts: Sequence[Any], factures: set[str]) -> dict[str, Any]:
+    """Ce que le modèle n'a plus à compter sur une liste."""
+    clients = [c for c in contacts if est_client(c, factures)]
+    lots = doublons(clients)
+    sans = [c for c in clients if not _courriel(c)]
+    # Une personne sans adresse sur une fiche, avec sur l'autre : elle recevra le message.
+    joignables = {c.id for lot in lots if any(_courriel(c) for c in lot) for c in lot}
+    sans = [c for c in sans if c.id not in joignables]
+    return {
+        "clients_differents": len(clients) - sum(len(lot) - 1 for lot in lots),
+        "fiches_clients": len(clients),
+        "adresses_differentes": len({_courriel(c) for c in clients if _courriel(c)}),
+        "clients_sans_email": len(sans),
+        "noms_sans_email": [nom(c) for c in sans[:_NOMMEES]],
+        "doublons_probables": [" / ".join(nom(c) for c in lot) for lot in lots[:_NOMMEES]],
+    }
+
+
+def tableau(contacts: Sequence[Any], factures: set[str]) -> str:
+    """Une ligne par fiche, clients d'abord ; la seconde fiche d'une même personne le dit, et ne répète pas son adresse."""
+    premiers = {c.id: lot[0] for lot in doublons(contacts) for c in lot[1:]}
+    vues: set[str] = set()
+    rendu = [["Nom", "Prénom", "Entreprise", "E-mail", "Téléphone", "Adresse", "Client", "Remarque"], ["---"] * 8]
+    for c in contacts:
+        repete = bool(_courriel(c)) and _courriel(c) in vues
+        vues.add(_courriel(c))
+        remarque = f"Doublon probable de {nom(premiers[c.id])}" if c.id in premiers else "Même e-mail qu'une autre fiche" if repete else ""
+        rendu.append([cellule_pour_classeur(" ".join(str(x or "").split())) for x in (
+            c.last_name, c.first_name, c.company, "" if repete else c.email, c.phone, c.address,
+            "oui" if est_client(c, factures) else libelle_d_etape(c.stage), remarque)])
+    return "\n".join("| " + " | ".join(ligne) + " |" for ligne in rendu)
+
+
+def tableau_a_lire(contacts: Sequence[Any]) -> str:
+    """Hors d'un classeur : quatre colonnes, qui tiennent sur une page."""
+    rendu = [["Nom", "Entreprise", "E-mail", "Téléphone"], ["---"] * 4]
+    for c in contacts:
+        rendu.append([cellule_pour_classeur(" ".join(str(x or "").split())) for x in (
+            " ".join(x for x in (c.last_name, c.first_name) if x), c.company, c.email, c.phone)])
+    return "\n".join("| " + " | ".join(ligne) + " |" for ligne in rendu)
+
+
+def deposer(conversation_id: str | None, contacts: Sequence[Any], factures: set[str]) -> str:
+    """La liste attend son fichier. Rend la phrase qui dit au modèle comment la poser."""
+    from app.services.releve_facturation import ranger
+
+    if not conversation_id or len(contacts) < 2:
+        return ""
+    clients = [c for c in contacts if est_client(c, factures)] or list(contacts)
+    cle = ranger(conversation_id, (tableau(clients, factures), tableau_a_lire(clients)))
+    quoi = "clients" if len(clients) < len(contacts) or est_client(clients[0], factures) else "contacts"
+    entier = ""
+    if len(clients) < len(contacts):
+        entier = f" ; [[pieces:{ranger(conversation_id, (tableau(contacts, factures), tableau_a_lire(contacts)))}]] pose les {len(contacts)} fiches du carnet, si on demande tous les contacts"
+    return (f"Pour un fichier (liste, adresses, export) : écris la ligne [[pieces:{cle}]] seule dans content de generate_document, sans recopier de nom. "
+            f"L'application y place les {len(clients)} fiches de {quoi}, avec e-mail, téléphone, adresse et doublons signalés{entier}. ")

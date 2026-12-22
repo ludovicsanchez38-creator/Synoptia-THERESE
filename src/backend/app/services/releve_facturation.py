@@ -314,7 +314,7 @@ def deposer(conversation_id: str | None, pieces: Sequence[Any], noms: dict[str, 
     # Un brouillon ou un devis additionné aux factures émises fausse le total remis à la comptable.
     emises = [p for p in pieces if p.document_type in ("facture", "avoir") and p.status in EMISES]
     autres = [p for p in pieces if p not in emises]
-    reperes = [(lot, _ranger(conversation_id, (tableau(lot, noms), tableau_a_lire(lot, noms)))) for lot in (emises, autres) if lot]
+    reperes = [(lot, ranger(conversation_id, (tableau(lot, noms), tableau_a_lire(lot, noms)))) for lot in (emises, autres) if lot]
     premier, cle = reperes[0]
     quoi = "factures et avoirs émis" if premier is emises else "pièces"
     return (
@@ -325,7 +325,7 @@ def deposer(conversation_id: str | None, pieces: Sequence[Any], noms: dict[str, 
     )
 
 
-def _ranger(conversation_id: str, contenu: tuple[str, str]) -> str:
+def ranger(conversation_id: str, contenu: tuple[str, str]) -> str:
     fil = _releves.setdefault(conversation_id, {})
     cle = str(max((int(c) for c in fil), default=0) + 1)
     fil[cle] = contenu
@@ -342,7 +342,7 @@ def refus_de_reference(contenu: Any, conversation_id: str | None) -> str | None:
     fil = _releves.get(conversation_id or "", {})
     if all(m[1] in fil for m in MARQUEUR.finditer(contenu)):
         return None
-    return "le tableau des pièces n'est plus disponible : appelle d'abord search_invoices, puis reprends le repère qu'il donne"
+    return "ce tableau n'est plus disponible : appelle d'abord search_invoices (factures, devis) ou read_contact avec « tous » (clients), puis reprends le repère donné"
 
 
 def inserer(contenu: str, conversation_id: str | None, *, classeur: bool) -> str:
