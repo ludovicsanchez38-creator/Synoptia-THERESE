@@ -117,6 +117,22 @@ async def test_le_total_en_rouge_colore_le_montant(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_le_total_en_rouge_ne_rougit_pas_le_classeur(tmp_path: Path):
+    """Relevé chez Mistral : l'argument `style` citait deux passages ; tout le classeur virait au rouge,
+    et l'en-tête « Total (h) », rouge sur rouge, disparaissait."""
+    contenu = "## Heures\n| Salarié | Lundi (h) | Mardi (h) | Total (h) |\n| --- | --- | --- | --- |\n| Karim | 8 | 8 | =SUM(B2:C2) |\n| Joël | 7 | 7 | =SUM(B3:C3) |\n| Total | =SUM(B2:B3) | =SUM(C2:C3) | =SUM(D2:D3) |\n"
+    proposition = "Les passages « Total (h) » et « Total » en rouge, ainsi que les valeurs de la colonne « Total (h) » et de la ligne « Total »."
+    metadata = demande_lue(["Mets le total en rouge et enlève Franck."], "xlsx", proposition)
+    assert "accents" not in metadata["_style_demande"]
+    resultat = await XlsxSkill(output_dir=tmp_path).execute(SkillParams(title="Heures", content=contenu, metadata=metadata))
+    lignes = {str(r[0].value): r for r in load_workbook(str(resultat.file_path)).active.iter_rows() if r[0].value}
+    assert lignes["Total"][1].font.color.rgb.endswith(ROUGE) and lignes["Karim"][3].font.color.rgb.endswith(ROUGE)
+    assert not lignes["Karim"][1].font.color.rgb.endswith(ROUGE)
+    entete = lignes["Salarié"][3]
+    assert entete.value == "Total (h)" and style.contraste(entete.font.color.rgb[-6:], entete.fill.fgColor.rgb[-6:]) >= 4.5
+
+
+@pytest.mark.asyncio
 async def test_un_passage_de_diapositive_se_colore(tmp_path: Path):
     contenu = "# Réunion\nVolpi Plomberie\n\n---\n\n## Sécurité\n- Casque obligatoire sur le chantier\n- Harnais en hauteur\n"
     prs = Presentation(await _produire(PptxSkill(output_dir=tmp_path), contenu, ["Mets « Casque obligatoire » en rouge, fond blanc"], "pptx"))

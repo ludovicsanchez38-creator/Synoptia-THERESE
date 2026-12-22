@@ -246,7 +246,11 @@ def phrase_du_vide(bilan: Bilan) -> str | None:
         return None
     formules = "formule" if n == 1 else "formules"
     lisent = "ne lit" if n == 1 else "ne lisent"
-    detail = "; ".join(bilan.colonnes_creuses) if bilan.colonnes_creuses else _plage_lisible(bilan.sur_du_vide)
+    creuses = bilan.colonnes_creuses
+    if len(creuses) > 2:
+        # Un tableau à remplir en compte une par jour : la première suffit à comprendre.
+        creuses = [creuses[0], f"et {len(creuses) - 1} autres colonnes à remplir"]
+    detail = "; ".join(creuses) if creuses else _plage_lisible(bilan.sur_du_vide)
     return (
         f"{n} {formules} sur {bilan.formules} {lisent} que des cellules vides ({detail}) : "
         "ces calculs restent vides tant que les données manquantes ne sont pas saisies"

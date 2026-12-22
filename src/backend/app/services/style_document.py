@@ -141,7 +141,9 @@ _RETOUCHE_RE = re.compile(
 )
 #: « Mets « Volpi Plomberie » en vert », « mets le total en rouge » : un
 #: passage du document, pas le document.
-_ENTRE_GUILLEMETS_RE = re.compile(r"[«“\"]\s*(?P<t>[^«»“”\"\n]{2,120}?)\s*[»”\"](?P<suite>[^\n]{0,60})")
+_ENTRE_GUILLEMETS_RE = re.compile(r"[«“\"]\s*(?P<t>[^«»“”\"\n]{2,120}?)\s*[»”\"](?=(?P<suite>[^\n]{0,160}))")
+#: « « Total (h) » et « Total » en rouge » : la couleur vaut pour toute la liste.
+_AUTRES_CITES_RE = re.compile(r"^(?:\s*(?:,|et|ou)\s*[«“\"][^«»“”\"\n]{2,60}[»”\"])+")
 _EN_COULEUR_RE = re.compile(rf"\s*,?\s*(?:(?:soit|est|sera|ecrit|en gras|bien|plutot|et|aussi)\s+){{0,3}}en\s+(?P<c>{_COULEUR})")
 _PASSAGE_RE = re.compile(
     rf"(?:^|[.;,!?\n]\s*|\b(?:et|puis|mais)\s+)(?:mets|mettez|ecris|affiche|colore)\s+(?P<t>[^.;,:!?\n«»\"]{{2,60}}?)\s+(?:en gras et\s+)?en\s+(?P<c>{_COULEUR})"
@@ -323,7 +325,7 @@ def _passages_colores(message: str) -> list[dict[str, str]]:
     """Les passages dont la personne donne la couleur, avec ses mots."""
     lus: dict[str, str] = {}
     for cite in _ENTRE_GUILLEMETS_RE.finditer(message):
-        if (dit := _EN_COULEUR_RE.match(_plat(cite["suite"]))) and (couleur := _couleur_lue(dit["c"])):
+        if (dit := _EN_COULEUR_RE.match(_plat(_AUTRES_CITES_RE.sub("", cite["suite"])))) and (couleur := _couleur_lue(dit["c"])):
             lus.setdefault(cite["t"].strip(), couleur)
     plat = _plat(message)
     nommes = []
@@ -448,6 +450,9 @@ def style_demande(messages: Iterable[str], proposition_du_modele: str | None = N
         siennes |= _familles(message or "")
     if proposition_du_modele and (parle_de_style or _reprend_ses_couleurs(proposition_du_modele, siennes)):
         propose = _style_propose(proposition_du_modele)
+        if "mots" in partiel:
+            # La personne a coloré un passage : le reste du document ne change pas.
+            propose = {cle: valeur for cle, valeur in propose.items() if cle in ("mots", "grand", "police")}
         if "mots" in partiel and "mots" in propose:
             # « Mets mon nom en bleu » : le modèle sait quel nom.
             partiel = {**partiel, "mots": [*propose["mots"], *partiel["mots"]]}

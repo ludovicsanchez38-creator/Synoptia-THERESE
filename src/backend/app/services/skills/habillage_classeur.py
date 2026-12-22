@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import datetime
+import itertools
 import logging
 import math
 import re
@@ -296,10 +297,13 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
             ws.freeze_panes = f"{'B' if large else 'A'}{entetes[0] + 1}"
 
 
-def retoucher_l_aspect(wb: Any, demande: dict[str, Any] | None) -> None:
+def retoucher_l_aspect(wb: Any, poses: list[Any], demande: dict[str, Any] | None) -> None:
     """Les passages colorés et les gros caractères demandés. Un libellé de
-    ligne colore sa ligne, un en-tête sa colonne : « mets le total en rouge »
-    vise le montant autant que le mot."""
+    ligne colore sa ligne, un en-tête les valeurs de sa colonne : « mets le
+    total en rouge » vise le montant autant que le mot. L'en-tête garde son
+    encre, faite pour son bandeau."""
+    entetes = {(p.feuille, p.ligne) for p in poses if p.genre == "entete"}
+    donnees = {(p.feuille, p.ligne) for p in poses if p.genre == "donnee"}
     for ws in wb.worksheets:
         a_colorer: dict[tuple[int, int], str] = {}
         for rangee in ws.iter_rows():
@@ -309,13 +313,12 @@ def retoucher_l_aspect(wb: Any, demande: dict[str, Any] | None) -> None:
                 for debut, fin, couleur in portions_colorees(cellule.value, demande):
                     cases = {(cellule.row, cellule.column)}
                     libelle = re.sub(r"\s*\([^)]*\)\s*$", "", cellule.value).strip()
-                    if fin - debut >= len(libelle) and cellule.row > 1:
-                        entete = bool(cellule.fill.fill_type) and cellule.font.bold and not _TOTAL_RE.match(cellule.value)
-                        if entete:
-                            cases = {(r, cellule.column) for r in range(cellule.row + 1, ws.max_row + 1)
-                                     if ws.cell(row=r, column=1).fill.fill_type or ws.cell(row=r, column=cellule.column).border.bottom.style}
-                        elif cellule.column == 1:
-                            cases = {(cellule.row, c) for c in range(1, ws.max_column + 1)}
+                    entier = fin - debut >= len(libelle)
+                    if (ws.title, cellule.row) in entetes:
+                        suite = itertools.takewhile(lambda r, titre=ws.title: (titre, r) in donnees, range(cellule.row + 1, ws.max_row + 1))
+                        cases = {(r, cellule.column) for r in suite} if entier else set()
+                    elif entier and cellule.column == 1 and (ws.title, cellule.row) in donnees:
+                        cases = {(cellule.row, c) for c in range(1, ws.max_column + 1)}
                     for case in cases:
                         a_colorer.setdefault(case, lisible_sur(couleur, "FFFFFF", 3.0))
         for (ligne, colonne), couleur in a_colorer.items():

@@ -285,7 +285,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         palette = palette_des_pages(params.metadata.get("_style_demande"))
         try:
             habiller(wb, poses, palette)
-            retoucher_l_aspect(wb, params.metadata.get("_style_demande"))
+            retoucher_l_aspect(wb, poses, params.metadata.get("_style_demande"))
         except Exception:  # noqa: BLE001 - un classeur juste part même sans habillage
             logger.exception("[xlsx-pro] habillage du classeur impossible")
         constats = poser_graphiques(
