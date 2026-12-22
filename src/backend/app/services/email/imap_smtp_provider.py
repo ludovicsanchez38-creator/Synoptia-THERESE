@@ -385,7 +385,7 @@ class ImapSmtpProvider(EmailProvider):
         mots = [mot for mot in re.findall(r"[\w@.-]+", query) if len(mot) > 2][:6]
         if not mots:
             return None
-        conditions = {**({"seen": False} if unread_only else {}), **({"flagged": True} if flagged_only else {})}
+        conditions: dict[str, Any] = {**({"seen": False} if unread_only else {}), **({"flagged": True} if flagged_only else {})}
         return AND(*(OR(subject=mot, body=mot, from_=mot, to=mot) for mot in mots), **conditions)
 
     def _connect_mailbox(
