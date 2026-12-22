@@ -77,6 +77,9 @@ def _noeuds(paragraphe: Any) -> list[tuple[Any, str]]:
 def _texte(paragraphe: Any) -> str:
     return "".join(t for _, t in _noeuds(paragraphe))
 
+#: Puces, tirets et dièses en tête de ligne : une façon de présenter, pas du texte à corriger.
+_MARQUES_EN_TETE_RE = re.compile(r"^(?:[•·▪◦‣*#>–—-]\s*)+")
+
 
 @dataclass
 class _Ligne:
@@ -503,6 +506,8 @@ class _Copie:
     def _changer(self, ancienne: _Ligne, bloc: Bloc, *, dite: bool = True) -> None:
         if cle(ancienne.texte) == cle(bloc.texte) or (ancienne.mobilier and ancienne.element.find(qn("a:fld")) is not None):
             return  # Le numéro de la diapositive suit tout seul.
+        if _MARQUES_EN_TETE_RE.sub("", cle(ancienne.texte)) == _MARQUES_EN_TETE_RE.sub("", cle(bloc.texte)):
+            return  # « •   - Noms, dates », tapé à la main : les tirets et les puces de la personne restent (0.93, passe 8).
         if not ancienne.tableau:
             lignes = _texte(ancienne.element).split("\n")
             lignes[ancienne.rang] = sans_marques(bloc.texte)
