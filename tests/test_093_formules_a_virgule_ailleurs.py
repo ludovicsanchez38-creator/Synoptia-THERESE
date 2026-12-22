@@ -19,7 +19,7 @@ def test_une_virgule_du_francais_dans_une_autre_fonction(ecrite, lue):
     assert traduire_formule(ecrite) == lue and not formule_refusee(lue)
 
 
-@pytest.mark.parametrize("juste", ["=MAX(D5,2,10)", "=SUM(1,5,2,5)", "=IF(D5>0,1,2)", "=IF(D5=1,2,0)", "=IFERROR(D5,0)", "=VLOOKUP(A2,B2:D9,3,0)", "=DATE(2027,1,15)", "=SUM(D2:D5,10,20)"])
+@pytest.mark.parametrize("juste", ["=MAX(D5,2,10)", "=SUM(1,5,2,5)", "=IF(D5>0,1,2)", "=IF(D5=1,2,0)", "=IFERROR(D5,0)", "=VLOOKUP(A2,B2:D9,3,0)", "=DATE(2027,1,15)", "=SUM(D2:D5,10,20)", "=IF(C4=0,C4/0,24)"])
 def test_une_formule_juste_ne_bouge_pas(juste):
     assert traduire_formule(juste) == juste and not formule_refusee(juste)
 

@@ -340,8 +340,9 @@ _ARITE: dict[str, tuple[int, int]] = {
     **dict.fromkeys(("IF", "SUMIF", "AVERAGEIF"), (2, 3)),
     "TRUNC": (1, 2), "VLOOKUP": (3, 4), "HLOOKUP": (3, 4), "DATE": (3, 3), "PMT": (3, 5),
 }
-#: « D5*1,2 », « D5/1,2 », « D5*0,2 » : multiplier ou diviser par 1 ou par 0 ne sert à rien, la virgule est décimale.
-_FACTEUR_SANS_EFFET_RE = re.compile(r"[*/]\s*[01]$")
+#: « D5*1,2 », « D5/1,2 », « D5*0,2 » : multiplier par 1 ou par 0, diviser par 1 ne sert à rien, la virgule est décimale.
+#: « IF(C4=0,C4/0,24) » divise bien par zéro : on n'y touche pas.
+_FACTEUR_SANS_EFFET_RE = re.compile(r"(?:[*/]\s*1|\*\s*0)$")
 
 
 def _virgules_decimales(formule: str) -> str:
