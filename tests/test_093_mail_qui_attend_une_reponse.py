@@ -50,9 +50,9 @@ async def test_le_message_sans_reponse_revient_au_modele(monkeypatch):
     ([], [], RELANCE),
 ], ids=["deja-repondu", "trop-ancien", "autre-personne", "plusieurs", "rien-recu"])
 async def test_sinon_la_carte_se_pose_sans_rien_dire(monkeypatch, recus, envoyes, arguments):
-    if "," in arguments["to"]:
-        arguments = {**arguments, "to": arguments["to"].split(", ")}
     assert await _attend(monkeypatch, recus, envoyes, arguments) is None
+    if "," in arguments["to"]:
+        assert await _attend(monkeypatch, recus, envoyes, {**arguments, "to": arguments["to"].split(", ")}) is None
 
 
 async def test_un_mail_sur_un_autre_sujet_ne_repond_pas_a_la_question(monkeypatch):

@@ -2001,8 +2001,8 @@ async def message_laisse_sans_reponse(arguments: dict[str, Any], courrier: _Cour
     """0.93 (Plateau, passe 5) : « Prépare la relance de l'imprimerie » partait comme si le client n'avait rien
     dit, alors qu'il demandait la veille de payer en deux fois. « Dis à la syndic que c'est ok » ouvrait une
     conversation neuve à côté de sa question."""
-    if courrier is None:
-        return None
+    if courrier is None or str(arguments.get("to") or "").count("@") > 1:
+        return None  # un mail à plusieurs n'est la réponse de personne en particulier
     siens = [m for m in courrier.recus if (m.from_email or "").strip().casefold() == courrier.adresse and m.date]
     if not siens:
         return None
