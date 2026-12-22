@@ -144,8 +144,15 @@ _RETOUCHE_RE = re.compile(
 _ENTRE_GUILLEMETS_RE = re.compile(r"[«“\"]\s*(?P<t>[^«»“”\"\n]{2,120}?)\s*[»”\"](?=(?P<suite>[^\n]{0,160}))")
 #: « « Total (h) » et « Total » en rouge » : la couleur vaut pour toute la liste.
 _AUTRES_CITES_RE = re.compile(r"^(?:\s*(?:,|et|ou)\s*[«“\"][^«»“”\"\n]{2,60}[»”\"])+")
-_EN_COULEUR_RE = re.compile(rf"\s*,?\s*(?:(?:soit|est|sera|ecrit|en gras|bien|plutot|et|aussi)\s+){{0,3}}en\s+(?P<c>{_COULEUR})")
-_EN_GRAS_RE = re.compile(rf"\s*,?\s*(?:(?:soit|est|sera|ecrit|bien|plutot|et|aussi|en\s+{_COULEUR})\s+){{0,3}}en\s+gras\b")
+#: « en rouge », « en gras et en rouge », « souligné » : l'aspect d'un passage.
+_ASPECT = rf"(?:en\s+(?:{_COULEUR}|gras|italiques?)|gras\b|italiques?\b|soulignee?s?\b)"
+_ASPECTS = rf"{_ASPECT}(?:\s*(?:,|et|\+)\s*(?:aussi\s+)?{_ASPECT})*"
+_ASPECT_APRES_RE = re.compile(rf"\s*\)?\s*,?\s*(?:(?:soit|est|sera|ecrit|bien|plutot|et|aussi)\s+){{0,3}}(?P<a>{_ASPECTS})")
+#: « En rouge foncé : « Foie gras », « Bûche » » : la liste suit son aspect.
+_ASPECT_AVANT_RE = re.compile(
+    rf"(?:^|[\s(])(?P<a>{_ASPECTS}|{_COULEUR})\s*(?:(?:pour|sur)\s+)?(?:(?:les?|la|l'|ces|chaque|chacun des?)\s*[a-z' ]{{0,40}}?)?\s*[:=(-]?\s*$")
+_CITES_AVANT_RE = re.compile(r"(?:[«“\"][^«»“”\"\n]{2,120}[»”\"]\s*(?:,\s*et|,|et|ou|puis|ainsi que|/|-)?\s*)+$")
+_FIN_DE_CONSIGNE_RE = re.compile(r"[.;!?\n](?=[^«»“”]*$)")
 _PASSAGE_RE = re.compile(
     rf"(?:^|[.;,!?\n]\s*|\b(?:et|puis|mais)\s+)(?:mets|mettez|ecris|affiche|colore)\s+(?P<t>[^.;,:!?\n«»\"]{{2,60}}?)\s+(?:en (?P<g>gras) et\s+)?en\s+(?P<c>{_COULEUR}|gras\b)"
 )
@@ -175,12 +182,24 @@ _PETIT_RE = re.compile(
     r"\btaille\s+(?:normale|habituelle|standard)\b|\b(?:texte|police|ecriture|caracteres|lettres|c'est|est)\s+(?:(?:est|sont|un peu|beaucoup|vraiment)\s+){0,2}trop\s+(?:gros(?:se)?s?|grande?s?)\b"
     r"|\b(?:ecri(?:s|t|re|te|vez)|texte|police|ecriture|caracteres|lettres)\s+(?:(?:en|un peu|beaucoup|encore)\s+){0,2}plus\s+petite?s?\b"
 )
+#: « Centre tout », « le texte centré », « au milieu de la page ». « Le centre de
+#: formation », « centre-ville » ou « centre la réunion sur le budget » n'en sont pas.
+_A_CENTRER = r"(?:tout|toutes?\s+les\s+lignes|le\s+tout|l'ensemble|le\s+texte|les\s+textes|le\s+contenu|la\s+page|le\s+document|le\s+menu|la\s+lettre|l'affiche)"
+_CENTRER_RE = re.compile(
+    rf"\bcentre[rz]?(?:[-\s]moi)?\s+{_A_CENTRER}\b|(?:^|[.;,!?\n]\s*|\bet\s+)centre[rz]?-(?:le|la|les)\b"
+    rf"|\b(?:{_A_CENTRER}|texte|contenu|mise\s+en\s+page|document|menu)\s+(?:soit\s+|bien\s+|entierement\s+)?centree?s?\b(?!-|\s+(?:de|du|d'|commercial|sur|social))"
+    r"|\bau\s+(?:centre|milieu)\s+de\s+la\s+(?:page|feuille)\b"
+)
+_CENTRER_LE_TITRE_RE = re.compile(r"\bcentre[rz]?(?:[-\s]moi)?\s+(?:le|les|mon)\s+(?:grand\s+)?titres?\b|\btitres?\s+(?:soit\s+|bien\s+)?centree?s?\b(?!-|\s+(?:de|du|d'|sur))")
+_ALIGNER_RE = re.compile(r"\b(?:aligne\w*|remets?|remettre|cale\w*)\b[^.;\n]{0,30}?\ba\s+gauche\b|\b(?:enleve|retire|annule)\w*\s+le\s+centrage\b|\b(?:pas|plus|ne\s+\w+\s+plus)\s+centree?s?\b")
 _UNE_COULEUR_RE = re.compile(_COULEUR)
 _RETRAIT_RE = re.compile(r"\b(?:enleve[rz]?|retire[rz]?|supprime[rz]?|vire[rz]?|change[rz]?|remplace[rz]?|ote[rz]?)\s+(?:[^.;\n]{0,60}\b(?:et|,)\s+)?(?:moi\s+)?(?:ce |le |la |les |ces )?$")
 _NEGATION_RE = re.compile(r"(?:\bpas de|\bpas d'|\bpas en|\bsans|\bevite[rsz]?|\bni|\bjamais de|\bplus de|\bnon,?|\bau lieu d[eu])\s+(?:\w+\s+){0,2}$")
 _POLICE_RE = re.compile(r"\b(?:police|typo(?:graphie)?|font)\s+(?:de caracteres?\s+)?(?:en\s+|:\s*|=\s*)?(?P<p>arial|calibri|cambria|garamond|georgia|helvetica|verdana|trebuchet(?: ms)?|times(?: new roman)?|tahoma|century gothic|segoe ui|aptos|candara|corbel|constantia|palatino(?: linotype)?|book antiqua|rockwell|futura|gill sans(?: mt)?|didot|optima)\b")
 #: « Reprends ma charte » : la demande précédente ne vaut plus.
 _RETOUR_CHARTE_RE = re.compile(r"\b(?:ma|notre|la)\s+charte\b(?![^.\n]{0,60}#)|\bmes couleurs habituelles\b|\bstyle habituel\b|\bstyle par defaut\b")
+#: Le gras, l'italique ou le souligné demandés : le modèle dit quels mots, sans toucher aux couleurs.
+_MISE_EN_VALEUR_RE = re.compile(r"\ben\s+(?:gras|italiques?)\b|\bsoulignee?s?\b|\bsouligne[rz]?\s+(?:«|\"|(?:le|la|les|mon|ma|mes)\s+(?:mots?|titres?|prix|total|totaux|dates?|noms?|montants?|lignes?|phrases?|adresses?|numeros?|telephone|plats?)\b)")
 #: Mots qui montrent que la personne parle d'aspect : sans eux, le style que
 #: propose le modèle n'est pas celui de la personne.
 _PARLE_DE_STYLE_RE = re.compile(
@@ -312,7 +331,7 @@ def _trouver(motif: re.Pattern[str], texte: str) -> str | None:
     for trouve in motif.finditer(texte):
         if _NEGATION_RE.search(texte[: trouve.start()]) or _RETRAIT_RE.search(texte[: trouve.start()]):
             continue
-        return next((g for g in trouve.groups() if g), None)
+        return next((g for g in trouve.groups() if g), None) or trouve[0]
     return None
 
 
@@ -328,14 +347,20 @@ def _passages_colores(message: str) -> list[dict[str, Any]]:
     """Les passages dont la personne donne la couleur ou le gras, avec ses mots."""
     lus: dict[str, dict[str, Any]] = {}
 
-    def noter(passage: str, couleur: str | None, gras: bool) -> None:
-        if couleur or gras:
-            lus.setdefault(passage, {"texte": passage, **({"couleur": couleur} if couleur else {}), **({"gras": True} if gras else {})})
+    def noter(passage: str, couleur: str | None, gras: bool = False, *, italique: bool = False, souligne: bool = False) -> None:
+        if couleur or gras or italique or souligne:
+            lus.setdefault(passage, {"texte": passage, **({"couleur": couleur} if couleur else {}), **({"gras": True} if gras else {}),
+                                     **({"italique": True} if italique else {}), **({"souligne": True} if souligne else {})})
 
     for cite in _ENTRE_GUILLEMETS_RE.finditer(message):
-        suite = _plat(_AUTRES_CITES_RE.sub("", cite["suite"]))
-        dit = _EN_COULEUR_RE.match(suite)
-        noter(cite["t"].strip(), _couleur_lue(dit["c"]) if dit else None, bool(_EN_GRAS_RE.match(suite)))
+        apres = _ASPECT_APRES_RE.match(_plat(_AUTRES_CITES_RE.sub("", cite["suite"])))
+        avant = _CITES_AVANT_RE.sub("", message[: cite.start()])
+        if borne := _FIN_DE_CONSIGNE_RE.search(avant):
+            avant = avant[borne.end():]
+        if dit := apres or _ASPECT_AVANT_RE.search(_plat(avant)):
+            couleur = _UNE_COULEUR_RE.search(dit["a"])
+            noter(cite["t"].strip(), _couleur_lue(couleur[0]) if couleur else None, bool(re.search(r"\bgras\b", dit["a"])),
+                  italique="italique" in dit["a"], souligne="soulign" in dit["a"])
     plat = _plat(message)
     nommes = []
     for premier in _PASSAGE_RE.finditer(plat):
@@ -357,7 +382,8 @@ def style_dans(message: str) -> dict[str, Any] | None:
     """Le style que dit un message, ou None. Clés possibles : fond, accents
     (liste), titres, police, theme, discret (thème qui cède à la charte),
     grand (gros caractères, à lire de loin ; faux quand la personne revient à
-    la taille normale), mots (passages colorés)."""
+    la taille normale), centre (« tout », « titre », vide pour revenir à
+    gauche), mots (passages colorés, en gras, en italique ou soulignés)."""
     if not message:
         return None
     texte = _plat(message)
@@ -394,7 +420,13 @@ def style_dans(message: str) -> dict[str, Any] | None:
         lu["grand"] = False
     elif _GRAND_RE.search(texte):
         lu["grand"] = True
-    lu = {cle: valeur for cle, valeur in lu.items() if valeur or cle == "grand"}
+    if _ALIGNER_RE.search(texte):
+        lu["centre"] = ""
+    elif _trouver(_CENTRER_RE, texte):
+        lu["centre"] = "tout"
+    elif _trouver(_CENTRER_LE_TITRE_RE, texte):
+        lu["centre"] = "titre"
+    lu = {cle: valeur for cle, valeur in lu.items() if valeur or cle in ("grand", "centre")}
     return lu or None
 
 
@@ -411,16 +443,41 @@ _NEUTRES = _familles("blanc, noir, gris, anthracite, crème, ivoire, écru, beig
 def _reprend_ses_couleurs(proposition: str, siennes: set[str]) -> bool:
     """Le modèle ne propose que des couleurs écrites par la personne : « 5
     diapositives, en vert et blanc » devient « fond blanc, accents vert foncé »."""
-    proposees = _familles(proposition)
+    # « Bûche au chocolat », cité, est un passage : son chocolat n'est pas une couleur choisie.
+    proposees = _familles(_ENTRE_GUILLEMETS_RE.sub(" ", proposition))
     vives = proposees - _NEUTRES
     return vives <= siennes and (bool(vives) or len(proposees & siennes) >= 2)
+
+
+#: Ce que THÉRÈSE ne sait pas faire dans un fichier, à dire plutôt qu'à promettre.
+_HORS_DE_PORTEE: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("l'orientation paysage", re.compile(r"\b(?:en|format|mode|orientation)\s+(?:format\s+)?paysage\b")),
+    ("les images et les logos", re.compile(
+        r"\b(?:ajoute|mets|mettre|insere|place|colle|integre)\w*\s+[^.;\n]{0,24}?\b(?:logos?|photos?|images?|illustrations?)\b(?!\s+de\s+marque)")),
+    ("les marges et l'interligne", re.compile(r"\b(?:reduis|reduire|augmente|elargis|agrandi|change|diminue)\w*\s+[^.;\n]{0,16}?\b(?:marges|interlignes?)\b")),
+    ("les cadres et les bordures", re.compile(r"\bencadre[rz]?\s+(?:le|la|les|«|\")|\b(?:ajoute|mets|mettre)\w*\s+(?:un|une|des)\s+(?:cadres?|bordures?|filigranes?)\b")),
+    ("le texte en colonnes", re.compile(r"\b(?:texte|menu|page|le|tout|ca)\s+(?:en|sur)\s+(?:deux|trois|2|3)\s+colonnes\b")),
+)
+
+
+def aspects_hors_de_portee(message: str) -> list[str]:
+    """Les retouches demandées qu'aucun document de THÉRÈSE ne sait porter."""
+    plat = _plat(message or "")
+    return [nom for nom, motif in _HORS_DE_PORTEE if motif.search(plat)]
+
+
+def mise_en_valeur_demandee(message: str) -> bool:
+    """« Mets les prix en rouge », « souligne le total » : une retouche, pas un sujet."""
+    plat = _plat(message or "")
+    return bool(_MISE_EN_VALEUR_RE.search(plat)) or bool(
+        re.search(rf"\ben\s+(?:{_COULEUR}|gras\b)", plat) and re.search(r"\bmet(?:s|tre|tez)\b", plat))
 
 
 def parle_d_aspect(message: str) -> bool:
     """Le message demande un aspect : couleur, taille, police, fond."""
     plat = _plat(message or "")
-    return bool(style_dans(message)) or bool(_PARLE_DE_STYLE_RE.search(plat)) or bool(
-        re.search(rf"\ben\s+(?:{_COULEUR}|gras\b)", plat) and re.search(r"\bmet(?:s|tre|tez)\b", plat))
+    return bool(style_dans(message)) or bool(_PARLE_DE_STYLE_RE.search(plat)) or mise_en_valeur_demandee(message) or bool(
+        aspects_hors_de_portee(message))
 
 
 def _style_propose(proposition: str) -> dict[str, Any]:
@@ -457,14 +514,14 @@ def style_demande(messages: Iterable[str], proposition_du_modele: str | None = N
         if _RETOUR_CHARTE_RE.search(plat):
             return partiel or None
         parle_de_style = parle_de_style or bool(_PARLE_DE_STYLE_RE.search(plat))
-        parle_de_gras = parle_de_gras or bool(re.search(r"\ben gras\b", plat))
+        parle_de_gras = parle_de_gras or bool(_MISE_EN_VALEUR_RE.search(plat))
         siennes |= _familles(message or "")
     couleurs_admises = bool(proposition_du_modele) and (parle_de_style or _reprend_ses_couleurs(proposition_du_modele or "", siennes))
     if proposition_du_modele and (couleurs_admises or parle_de_gras):
         propose = _style_propose(proposition_du_modele)
         if "mots" in partiel or (parle_de_gras and "mots" in propose) or not couleurs_admises:
             # La personne a coloré un passage : le reste du document ne change pas.
-            propose = {cle: valeur for cle, valeur in propose.items() if cle in ("mots", "grand", "police")}
+            propose = {cle: valeur for cle, valeur in propose.items() if cle in ("mots", "grand", "police", "centre")}
         if "mots" in partiel and "mots" in propose:
             # « Mets mon nom en bleu » : le modèle sait quel nom.
             partiel = {**partiel, "mots": [*propose["mots"], *partiel["mots"]]}
@@ -529,6 +586,10 @@ def colorer_les_passages(paragraphe: Any, demande: dict[str, Any] | None, fond: 
                     poser(run, lisible_sur(mot["couleur"], fond, 3.0))
                 if mot.get("gras"):
                     run.font.bold = True
+                if mot.get("italique"):
+                    run.font.italic = True
+                if mot.get("souligne"):
+                    run.font.underline = True
             position += len(run.text)
     return True
 

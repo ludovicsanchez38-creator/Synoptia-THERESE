@@ -31,6 +31,7 @@ from app.services.style_document import (
     palette_des_pages,
 )
 from docx import Document
+from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.shared import Cm, Mm, Pt, RGBColor
@@ -176,6 +177,8 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
 
         if (style or {}).get("mots"):
             self._colorer_les_passages(doc, style, palette)
+        if centre := (style or {}).get("centre"):
+            self._centrer(doc, centre)
 
         # Ajouter le footer Synoptia
         self._add_footer(doc, palette)
@@ -206,6 +209,19 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         cellules = [c for table in doc.tables for ligne in table.rows for c in ligne.cells]
         for paragraphe in [*doc.paragraphs, *(p for cellule in cellules for p in cellule.paragraphs)]:
             colorer_les_passages(paragraphe, style, palette.fond, poser)
+
+    @staticmethod
+    def _centrer(doc: Any, centre: str) -> None:
+        """« Centre tout » : le texte, les titres et les tableaux ; « centre le titre » : lui seul."""
+        paragraphes = [p for p in doc.paragraphs if centre == "tout" or p.style.name in ("Title", "Heading 1")]
+        if centre == "titre":
+            paragraphes = paragraphes[:1]
+        else:
+            for table in doc.tables:
+                table.alignment = WD_TABLE_ALIGNMENT.CENTER
+                paragraphes += [p for ligne in table.rows for cellule in ligne.cells for p in cellule.paragraphs]
+        for paragraphe in paragraphes:
+            paragraphe.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
     def _setup_styles(self, doc: Any, palette: Palette | None = None, corps: float | None = None) -> None:
         """Page A4, polices et couleurs du document, dans les styles : ce que

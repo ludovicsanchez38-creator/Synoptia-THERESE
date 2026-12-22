@@ -11,7 +11,13 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
-from app.services.style_document import parle_d_aspect, passages_presents, style_demande
+from app.services.style_document import (
+    aspects_hors_de_portee,
+    mise_en_valeur_demandee,
+    parle_d_aspect,
+    passages_presents,
+    style_demande,
+)
 
 _EN_LETTRES = {
     "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "six": 6, "sept": 7, "huit": 8, "neuf": 9, "dix": 10,
@@ -71,7 +77,10 @@ def demande_lue(messages: Sequence[str], fmt: str, style_du_modele: str | None =
     return lues
 
 
-CLES_DE_LA_DEMANDE = ("_style_demande", "_nb_diapositives")
+#: Ce que le fichier n'aura pas, dit à la personne sur le reçu : le modèle,
+#: prévenu, annonçait parfois quand même « tout est centré, les plats en rouge ».
+ASPECT_INCHANGE = "_aspect_inchange"
+CLES_DE_LA_DEMANDE = ("_style_demande", "_nb_diapositives", ASPECT_INCHANGE)
 #: Posée quand le moteur a lu les messages de la personne : le registre ne
 #: relit pas la demande dans le titre du document.
 DEMANDE_LUE = "_demande_lue"
@@ -85,6 +94,7 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
     fmt = str(arguments.get("format") or "").strip().lower()
     style = arguments.get("_style_demande") or {}
     if fmt == "pdf":
+        arguments[ASPECT_INCHANGE] = "ce PDF garde la mise en page standard, sans l'aspect demandé. Un Word peut le porter."
         return (" Aspect : ce PDF garde la mise en page standard, sans la couleur ni la taille demandées. "
                 "Dis-le, et propose un Word si l'aspect compte.")
     appliques, absents = [], []
@@ -97,17 +107,32 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
             absents.append("la taille du texte ne change pas dans un PowerPoint, chaque diapositive l'ajuste")
         else:
             appliques.append("un texte plus gros")
+    if centre := style.get("centre"):
+        if fmt == "docx":
+            appliques.append("tout le texte centré" if centre == "tout" else "le titre centré")
+        else:
+            absents.append(f"le centrage ne change pas dans un {'PowerPoint' if fmt == 'pptx' else 'Excel'}")
+    absents += [f"{retouche} : THÉRÈSE ne sait pas encore le faire, c'est à régler dans le fichier"
+                for retouche in aspects_hors_de_portee(dernier_message)]
     presents, manquants = passages_presents(style, str(arguments.get("content") or ""))
-    aspects = {m["texte"]: " et ".join([*(["en couleur"] if m.get("couleur") else []), *(["en gras"] if m.get("gras") else [])])
+    aspects = {m["texte"]: " et ".join(dit for cle, dit in (("couleur", "en couleur"), ("gras", "en gras"), ("italique", "en italique"),
+                                                            ("souligne", "souligné")) if m.get(cle))
                for m in style.get("mots") or []}
     appliques += [f"« {passage} » {aspects[passage]}" for passage in presents]
     if not presents:
         # Un passage trouvé suffit : « mon nom », que le modèle a traduit, n'est pas à signaler.
         absents += [f"« {passage} » n'est pas écrit ainsi dans le document, son aspect ne change pas" for passage in manquants]
+    if absents:
+        arguments[ASPECT_INCHANGE] = f"{' ; '.join(absents)}."
+    elif not appliques and mise_en_valeur_demandee(dernier_message):
+        arguments[ASPECT_INCHANGE] = "la mise en forme demandée n'a pas été comprise, le document garde la sienne."
     note = f" Aspect que le fichier aura : {', '.join(appliques)}." if appliques else (
         " Aspect : le fichier garde sa mise en page, aucune des retouches d'aspect du message n'a été comprise.")
     if absents:
         note += f" À dire à l'utilisateur : {' ; '.join(absents)}."
+    if manquants and not presents:
+        note += (" Si ces mots désignent plusieurs lignes du document, rappelle l'outil avec, dans style, chaque ligne citée "
+                 "telle qu'elle est écrite dans content.")
     return note + " N'annonce aucun autre changement d'aspect."
 
 

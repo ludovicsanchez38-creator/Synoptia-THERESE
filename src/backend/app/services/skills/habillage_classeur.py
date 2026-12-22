@@ -330,6 +330,10 @@ def retoucher_l_aspect(wb: Any, poses: list[Any], demande: dict[str, Any] | None
                 police.color = lisible_sur(mot["couleur"], "FFFFFF", 3.0)
             if mot.get("gras"):
                 police.b = True
+            if mot.get("italique"):
+                police.i = True
+            if mot.get("souligne"):
+                police.u = "single"
             case.font = police
         if (demande or {}).get("grand"):
             for rangee in ws.iter_rows():

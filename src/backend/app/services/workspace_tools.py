@@ -290,7 +290,8 @@ GENERATE_DOCUMENT_TOOL = {
                     "description": (
                         "Seulement si l'utilisateur demande un aspect : fond, couleurs, police, avec ses mots "
                         "(« fond blanc, accent terracotta »). Un passage à colorer se cite tel qu'écrit dans content : "
-                        "« Marie Durand » en vert. Jamais de consigne graphique dans content."
+                        "« Marie Durand » en vert ; « les prix en rouge » cite chaque prix. À redonner à chaque nouvelle "
+                        "version. Jamais de consigne graphique dans content."
                     ),
                 },
                 "content": {
@@ -1181,7 +1182,7 @@ async def _generate_document(
                     nom_affiche = f"{resp.file_name} ({repere})"
         return _texte_de_retour_document(
             nom_affiche, fmt, collecte=collecte,
-            avertissement=getattr(resp, "avertissement", None),
+            avertissement=" ".join(p for p in (args.get("_aspect_inchange"), getattr(resp, "avertissement", None)) if p) or None,
         )
     except asyncio.CancelledError:
         raise
