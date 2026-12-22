@@ -8,6 +8,7 @@ import copy
 import re
 from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import openpyxl
 import pytest
@@ -17,6 +18,8 @@ from app.services.retouche.presentation import retoucher_presentation
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.enum.chart import XL_CHART_TYPE
+from pptx.opc.package import Part
+from pptx.opc.packuri import PackURI
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import qn
 from pptx.util import Inches
@@ -219,3 +222,74 @@ def test_une_ligne_de_plus_sans_cartes_reste_dans_sa_zone(presentation, tmp_path
     texte = _markdown(extract_text(presentation) or "").replace("Garantie de dix ans", "Garantie de dix ans\nPose comprise")
     bilan = retoucher_presentation(presentation, texte, tmp_path / "s.pptx", permis=permis("Ajoute que la pose est comprise"))
     assert bilan.ajoutes == ["Pose comprise"] and len(list(Presentation(str(tmp_path / "s.pptx")).slides[0].shapes)) == 4
+
+
+def test_une_traduction_qui_joint_le_chiffre_et_sa_legende_garde_la_presentation(tmp_path):
+    """« ## 42 doors installed » pour « 42 », en grand, et « portes posées » : tout était refait au gabarit de THÉRÈSE."""
+    p = Presentation()
+    s = p.slides.add_slide(p.slide_layouts[5])
+    s.shapes.title.text = "Notre atelier"
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for rang, (haut, bas) in enumerate((("42", "portes posées"), ("98 %", "de clients satisfaits"), ("15 ans", "d’expérience"))):
+        for k, texte in enumerate((haut, bas)):
+            s.shapes.add_textbox(Inches(1 + 3 * rang), Inches(2 + k), Inches(2.5), Inches(1)).text_frame.text = texte
+    p.save(tmp_path / "chiffres.pptx")
+    texte = "## Our workshop\n\n---\n## 42 doors installed\n98 %\nof satisfied customers\n15 years\nof experience"
+    bilan = retoucher_presentation(tmp_path / "chiffres.pptx", texte, tmp_path / "s.pptx", permis=permis("Traduis cette présentation en anglais"))
+    lus = [f.text_frame.text for f in Presentation(str(tmp_path / "s.pptx")).slides[1].shapes]
+    assert lus == ["42", "doors installed", "98 %", "of satisfied customers", "15 years", "of experience"] and not bilan.ajoutes and not bilan.gardes
+
+
+_DGM = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
+_DSP = "http://schemas.microsoft.com/office/drawing/2008/diagram"
+_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+_LIEN = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+
+@pytest.fixture
+def organigramme(tmp_path: Path) -> Path:
+    """Un SmartArt : ses données et son dessin tout prêt, chacun dans sa pièce."""
+    p = Presentation()
+    s = p.slides.add_slide(p.slide_layouts[5])
+    s.shapes.title.text = "Notre organisation"
+    cases = ("Luc Inventé, gérant", "Tom, atelier")
+    texte = '<{0}><a:bodyPr/><a:p><a:r><a:t>{1}</a:t></a:r></a:p></{0}>'
+    dessin = f'<dsp:drawing xmlns:dsp="{_DSP}" xmlns:a="{_A}"><dsp:spTree>' + "".join(f"<dsp:sp>{texte.format('dsp:txBody', x)}</dsp:sp>" for x in cases) + "</dsp:spTree></dsp:drawing>"
+    lien = s.part.relate_to(Part(PackURI("/ppt/diagrams/drawing1.xml"), "application/vnd.ms-office.drawingml.diagramDrawing+xml", p.part.package, dessin.encode()),
+                            "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing")
+    donnees = (f'<dgm:dataModel xmlns:dgm="{_DGM}" xmlns:a="{_A}"><dgm:ptLst><dgm:pt modelId="0" type="doc"><dgm:t><a:bodyPr/><a:p/></dgm:t></dgm:pt>'
+               + "".join(f'<dgm:pt modelId="{r}">{texte.format("dgm:t", x)}</dgm:pt>' for r, x in enumerate(cases, 1))
+               + f'</dgm:ptLst><dgm:cxnLst/><dgm:bg/><dgm:whole/><dgm:extLst><a:ext uri="x"><dsp:dataModelExt xmlns:dsp="{_DSP}" relId="{lien}"/></a:ext></dgm:extLst></dgm:dataModel>')
+    lien = s.part.relate_to(Part(PackURI("/ppt/diagrams/data1.xml"), "application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml", p.part.package, donnees.encode()), f"{_LIEN}/diagramData")
+    s.shapes._spTree.append(parse_xml(
+        f'<p:graphicFrame xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="{_A}"><p:nvGraphicFramePr><p:cNvPr id="9" name="Schéma"/><p:cNvGraphicFramePr/><p:nvPr/>'
+        f'</p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="9000" cy="9000"/></p:xfrm><a:graphic><a:graphicData uri="{_DGM}"><dgm:relIds xmlns:dgm="{_DGM}" xmlns:r="{_LIEN}" r:dm="{lien}"/>'
+        '</a:graphicData></a:graphic></p:graphicFrame>'))
+    s = p.slides.add_slide(p.slide_layouts[1])
+    s.shapes.title.text, s.placeholders[1].text_frame.text = "Horaires", "Du lundi au jeudi, de 8 h à 17 h"
+    p.save(tmp_path / "organisation.pptx")
+    return tmp_path / "organisation.pptx"
+
+
+def _schema(chemin: Path) -> dict[str, str]:
+    with ZipFile(chemin) as z:
+        return {n.rpartition("/")[2]: z.read(n).decode() for n in z.namelist() if "diagrams" in n}
+
+
+def test_un_organigramme_se_lit_et_se_retouche(organigramme, tmp_path):
+    """« Je ne vois pas de responsable d'atelier » : THÉRÈSE ne lisait pas les schémas de PowerPoint."""
+    texte = extract_text(organigramme)
+    assert "Luc Inventé, gérant\nTom, atelier" in texte
+    bilan = retoucher_presentation(organigramme, texte, tmp_path / "s.pptx", permis=permis("Relis"))
+    assert not bilan.change() and _schema(tmp_path / "s.pptx") == _schema(organigramme)
+    bilan = retoucher_presentation(organigramme, texte.replace("Tom", "Nadia"), tmp_path / "s.pptx", permis=permis("Nadia remplace Tom à l'atelier"))
+    pieces = _schema(tmp_path / "s.pptx")
+    assert bilan.modifies == [("Tom, atelier", "Nadia, atelier")] and all("Nadia, atelier" in x and "Tom" not in x for x in pieces.values()) and len(pieces) == 2
+    assert "dataModel" not in (Presentation(str(tmp_path / "s.pptx")).slides[0].shapes._spTree.xml)
+
+
+def test_une_personne_de_plus_dans_l_organigramme_fait_refaire_le_dessin(organigramme, tmp_path):
+    texte = extract_text(organigramme).replace("Tom, atelier", "Tom, atelier\nZoé, bureau")
+    bilan = retoucher_presentation(organigramme, texte, tmp_path / "s.pptx", permis=permis("Ajoute Zoé au bureau"))
+    pieces = _schema(tmp_path / "s.pptx")
+    assert bilan.ajoutes == ["Zoé, bureau"] and list(pieces) == ["data1.xml"] and "dataModelExt" not in pieces["data1.xml"] and "Zoé, bureau" in extract_text(tmp_path / "s.pptx")

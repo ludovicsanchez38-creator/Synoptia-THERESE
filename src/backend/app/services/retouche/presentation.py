@@ -31,6 +31,7 @@ from app.services.retouche.graphique import (
     grille_du_graphique,
     lire_un_graphique,
 )
+from app.services.retouche.schema import fermer, ouvrir, paragraphes
 from app.services.retouche.texte_xml import poser_le_texte
 from app.services.style_document import colorer_les_passages
 from pptx import Presentation
@@ -105,6 +106,8 @@ def _lignes(arbre: Any) -> Iterator[_Ligne]:
                 textes = [_texte_de_case(tc) for tc in rang.iterchildren(qn("a:tc"))]
                 if any(textes):
                     yield _Ligne(rang, " | ".join(textes), True)
+            for paragraphe in paragraphes(forme):
+                yield from _du_paragraphe(paragraphe)
 
 
 def _noeuds_de_case(case: Any) -> list[tuple[Any, str]]:
@@ -177,6 +180,7 @@ class _Copie:
 
     def reporter(self, contenu: str) -> Bilan:
         diapos = list(self.presentation.slides)
+        self.schemas = ouvrir(diapos)
         lues = [list(_lignes(d.shapes._spTree)) for d in diapos]
         proposees = _proposees(contenu)
         if not proposees or not any(lues):
@@ -207,6 +211,7 @@ class _Copie:
                 ordre.append(self._diapo_neuve(diapos[modele], lues[modele], proposee))
         self._ranger(diapos, lues, ids, paires, ordre)
         self._mettre_en_valeur(contenu)
+        fermer(self.schemas)
         return self.bilan
 
     def _mettre_en_valeur(self, contenu: str) -> None:
@@ -220,7 +225,7 @@ class _Copie:
 
     def _rapprocher(self, lues: list[list[_Ligne]], proposees: list[_Proposee]) -> dict[int, int]:
         lignes = [p.lignes() for p in proposees]
-        if self.permis.traduction and [len(x) for x in lues] == [len(x) for x in lignes]:
+        if self.permis.traduction and len(lues) == len(lignes) and all(abs(len(x) - len(y)) <= max(0, len(x) // 6) for x, y in zip(lues, lignes, strict=True)):
             return {r: r for r in range(len(lues))}
         notes = []
         for i, ancienne in enumerate(lues):
@@ -368,7 +373,8 @@ class _Copie:
                 self.bilan.ajoutes.append(f"note : {sans_marques(nouvelle.texte)}")
 
     def _reporter_dans(self, anciennes: list[_Ligne], proposee: _Proposee) -> None:
-        nouvelles = _separer_les_lignes_jointes(anciennes, proposee.lignes())
+        nouvelles = proposee.lignes()
+        nouvelles = _separer_les_lignes_jointes(anciennes, nouvelles, traduites=self.permis.traduction and len(nouvelles) < len(anciennes))
         couples = [(r, r) for r in range(len(anciennes))] if (
             self.permis.traduction and len(anciennes) == len(nouvelles)) else _couples(anciennes, nouvelles)
         bornes = [(-1, -1), *couples, (len(anciennes), len(nouvelles))]
@@ -612,7 +618,7 @@ def _deplier_les_colonnes(anciennes: list[_Ligne], corps: list[Bloc]) -> list[Bl
     return rendus
 
 
-def _separer_les_lignes_jointes(anciennes: list[_Ligne], nouvelles: list[Bloc]) -> list[Bloc]:
+def _separer_les_lignes_jointes(anciennes: list[_Ligne], nouvelles: list[Bloc], *, traduites: bool = False) -> list[Bloc]:
     """« 42 » en grand, « portes posées » dessous : le modèle écrit « 45 portes posées », et l'ancien
     chiffre restait à côté du neuf. Chaque morceau retrouve sa zone."""
     lues = [cle(x.texte) for x in anciennes]
@@ -630,6 +636,8 @@ def _separer_les_lignes_jointes(anciennes: list[_Ligne], nouvelles: list[Bloc]) 
                     couple = (texte[:-len(b)].strip(" :-–—"), b)
                 elif texte.casefold().startswith(a.casefold() + " ") and ressemblance(f"{a} {b}", texte) > max(seule, 0.75):
                     couple = (a, texte[len(a):].strip(" :-–—"))
+                elif traduites and lire_un_nombre(a) is not None and texte.startswith(a + " "):
+                    couple = (a, texte[len(a):].strip())  # « 42 doors installed » : le chiffre, puis sa légende traduite.
                 if couple is not None:
                     break
         rendues += [Bloc(bloc.genre, x, bloc.niveau) for x in couple] if couple is not None else [bloc]

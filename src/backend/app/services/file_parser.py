@@ -482,6 +482,7 @@ def _extract_pptx(file_path: Path) -> str:
     les tableaux et les notes du présentateur sont inclus.
     """
     from app.services.retouche.graphique import lire_un_graphique
+    from app.services.retouche.schema import lire as lire_un_schema
     from pptx import Presentation
     from pptx.shapes.autoshape import Shape
     from pptx.shapes.base import BaseShape
@@ -517,6 +518,8 @@ def _extract_pptx(file_path: Path) -> str:
             elif isinstance(forme, GraphicFrame) and forme.has_chart:
                 # Les valeurs d'un graphique, écrites comme THÉRÈSE les demande au modèle.
                 lignes += lire_un_graphique(forme.chart)
+            elif isinstance(forme, GraphicFrame):
+                lignes += lire_un_schema(forme._element, diapositive)  # Organigramme, étapes : un SmartArt.
         notes = ""
         if diapositive.has_notes_slide:
             zone_de_notes = diapositive.notes_slide.notes_text_frame
