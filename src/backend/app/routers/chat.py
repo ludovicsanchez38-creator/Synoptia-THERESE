@@ -6206,9 +6206,15 @@ async def _executer_outils_et_continuer(
         tache: dict[str, Any] | None = None,
     ) -> str:
         origines_documentaires.poser_les_champs(nom, arguments, documents_d_origine)
+        if nom == "create_contact" and tache is None and len(appels_tache_liee) == 1 and origine_contexte(context) == "sans_document":
+            # 0.93 : la limite du jour ou une panne arrête la réponse ici ; la
+            # tâche déjà préparée suit quand même la fiche.
+            tache = arguments_tache_apres_contact(appels_tache_liee[0].arguments)
         identifiant = register_pending(
             nom, arguments, conversation_id, public_arguments=arguments_publics, tache_apres_contact=tache,
         )
+        if nom == "create_contact" and devis_lie is not None and devis_du_contact.joindre(conversation_id, devis_lie):
+            phrases_moteur.append(devis_du_contact.phrase(devis_lie))
         pour_l_ecran = arguments_de_page_pour_l_ecran(arguments) or arguments
         carte = StreamChunk(type="confirmation_required", conversation_id=conversation_id, tool_name=nom,
                             confirmation={"confirmation_id": identifiant, "tool_name": nom, "arguments": pour_l_ecran}
@@ -6353,12 +6359,13 @@ async def _executer_outils_et_continuer(
         if tc.name == "create_invoice" and "create_contact" in noms_offerts and (
                 not tc.arguments.get("contact_id") or tc.arguments.get("lier_au_contact_en_attente") is True):
             sans_client = devis_du_contact.brouillon(tc.arguments)
-            attend_la_fiche = sans_client is not None and devis_lie is None and (
-                "create_contact" in tool_names or devis_du_contact.joindre(conversation_id, sans_client))
+            # La carte de la fiche existe déjà, ou naît plus loin dans ce tour.
+            deja_jointe = sans_client is not None and devis_lie is None and devis_du_contact.joindre(conversation_id, sans_client)
+            attend_la_fiche = deja_jointe or (sans_client is not None and devis_lie is None and "create_contact" in tool_names)
             if attend_la_fiche:
                 devis_lie = sans_client
-                if "create_contact" not in tool_names:
-                    phrases_moteur.append(devis_du_contact.phrase(tc.arguments))
+            if deja_jointe:
+                phrases_moteur.append(devis_du_contact.phrase(tc.arguments))
             logger.info("Brouillon sans client : %s", "joint à la fiche en attente" if attend_la_fiche else "refusé")
             tool_results.append(ToolResult(
                 tool_call_id=tc.id, is_error=not attend_la_fiche,
@@ -7337,10 +7344,9 @@ async def _executer_outils_et_continuer(
                 # 0.93 : « fais un devis pour Mme Rolland », sans fiche. Le brouillon
                 # du même tour, de la suite du modèle ou d'une seule relance attend
                 # avec la fiche ; sinon, la phrase vraie.
-                if devis_lie is None:
-                    devis_lie = next((lu for a in new_tool_calls if a.name == "create_invoice"
-                                      and (lu := devis_du_contact.brouillon(a.arguments)) is not None), None)
-                if (devis_lie is None and "create_invoice" in noms_offerts and "create_invoice" not in tool_names
+                devis_tardif = next((lu for a in new_tool_calls if devis_lie is None and a.name == "create_invoice"
+                                     and (lu := devis_du_contact.brouillon(a.arguments)) is not None), None)
+                if (devis_lie is None and devis_tardif is None and "create_invoice" in noms_offerts and "create_invoice" not in tool_names
                         and _demande_de_devis(context) and origine_contexte(context) == "sans_document"):
                     relance_devis = await _reprendre_tache_liee(
                         llm_service, context, assistant_content, tool_calls, tool_results, tools,
@@ -7352,11 +7358,12 @@ async def _executer_outils_et_continuer(
                     logger.info("Devis du nouveau client redemandé une fois au modèle : %s",
                                 "obtenu" if relance_devis is not None else "absent")
                     if relance_devis is not None:
-                        devis_lie = devis_du_contact.brouillon(relance_devis.arguments)
+                        devis_tardif = devis_du_contact.brouillon(relance_devis.arguments)
                     else:
                         phrases_moteur.append(devis_du_contact.PHRASE_NON_PREPARE)
-                if devis_lie is not None and devis_du_contact.joindre(conversation_id, devis_lie):
-                    phrases_moteur.append(devis_du_contact.phrase(devis_lie))
+                if devis_tardif is not None and devis_du_contact.joindre(conversation_id, devis_tardif):
+                    devis_lie = devis_tardif
+                    phrases_moteur.append(devis_du_contact.phrase(devis_tardif))
                 fiche_en_carte = False
             texte_en_attente += filtre_redite.pousser(filtre_notes.vider()) + filtre_redite.vider()
             if texte_en_attente:

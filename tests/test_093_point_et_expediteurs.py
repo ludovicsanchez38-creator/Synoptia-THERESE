@@ -6,9 +6,11 @@ perdait le nom de l'expéditeur. Adresses inventées.
 """
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from app.models.entities import EmailAccount
+from app.services import workspace_tools
 from app.services.courrier_en_attente import _courriers
 from app.services.email.base_provider import EmailMessageDTO
 from app.services.email.imap_smtp_provider import ImapSmtpProvider
@@ -52,3 +54,13 @@ def test_la_boite_imap_garde_le_nom_de_l_expediteur(de, attendu):
     message = MailMessage.from_bytes(f"From: {de}\r\nTo: moi@exemple.test\r\nSubject: Essai\r\n\r\nBonjour".encode())
     fournisseur = ImapSmtpProvider.__new__(ImapSmtpProvider)
     assert fournisseur._imap_to_dto(message).from_name == attendu
+
+
+@pytest.mark.parametrize("outil", ["read_emails", "search_emails"])
+async def test_le_modele_garde_l_adresse_a_qui_repondre(db_session, monkeypatch, outil):
+    """Avec le nom seul, « envoie-le à Mme Rolland » répondait « je n'ai pas son adresse »."""
+    fournisseur = AsyncMock()
+    fournisseur.list_messages.return_value = ([_dto(), _dto(id="2", from_name=None, from_email="x@clients.test")], None)
+    monkeypatch.setattr(workspace_tools, "_get_email_provider", AsyncMock(return_value=(fournisseur, None)))
+    lu = await workspace_tools.execute_workspace_tool(outil, {"query": "Rolland"}, db_session)
+    assert "Mme Rolland, c.rolland@clients.test" in lu and "x@clients.test, x@" not in lu

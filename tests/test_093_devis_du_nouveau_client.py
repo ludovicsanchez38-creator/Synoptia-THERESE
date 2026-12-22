@@ -6,6 +6,7 @@ brouillon attend maintenant avec la fiche. Données inventées.
 """
 
 import pytest
+from app.routers import chat
 from app.services import devis_du_contact
 from app.services.providers.base import LLMProvider
 
@@ -51,6 +52,26 @@ async def test_le_devis_suit_la_fiche(client, monkeypatch, tours):
     contact, = (await client.get("/api/memory/contacts")).json()
     assert (devis["document_type"], devis["contact_id"], devis["status"]) == ("devis", contact["id"], "draft")
     assert devis["total_ttc"] == pytest.approx(1045.0)
+
+
+async def test_la_limite_du_jour_ne_perd_ni_le_devis_ni_le_rappel(client, monkeypatch):
+    """Fiche, devis et rappel préparés d'un coup, puis la limite de jetons : les trois cartes arrivent quand même."""
+    controle = chat._controle_du_prompt
+    passages = []
+
+    def limite(*args, **kwargs):
+        passages.append(1)
+        verdict = controle(*args, **kwargs)
+        return verdict if len(passages) == 1 else {**verdict, "allowed": False, "errors": ["La limite quotidienne est atteinte."]}
+
+    monkeypatch.setattr(chat, "_controle_du_prompt", limite)
+    tache = {"title": "Relancer Mme Rolland", "due_date": "2027-01-04", "lier_au_contact_en_attente": True}
+    appels, cartes, _ = await _jouer(client, monkeypatch, DEMANDE + " Et rappelle-moi de la relancer lundi 4 janvier.", [
+        _outils(("create_contact", FICHE), ("create_invoice", DEVIS), ("create_task", tache))])
+    assert len(appels) == 1 and set(cartes) == {"create_contact"}
+    oui = await _confirmer(client, cartes["create_contact"]["confirmation"], cartes["create_contact"]["conversation_id"])
+    assert oui["confirmation"]["tool_name"] == "create_task"
+    assert [c["tool_name"] for c in oui["confirmations"]] == ["create_invoice"]
 
 
 async def test_sans_brouillon_obtenu_la_reponse_ne_promet_rien(client, monkeypatch):

@@ -1548,6 +1548,12 @@ async def get_calendar_confirmation_destination(
     }
 
 
+def _nom_et_adresse(message: Any) -> str:
+    """« Mme Rolland, c.rolland@… » : le nom pour en parler, l'adresse pour lui répondre."""
+    nom, adresse = str(message.from_name or "").strip(), str(message.from_email or "").strip()
+    return f"{nom}, {adresse}" if nom and adresse and nom.casefold() != adresse.casefold() else nom or adresse or "?"
+
+
 async def _read_emails(args: dict, session: AsyncSession) -> str:
     """Read recent emails."""
     cible = _id_compte_demande(args=args)
@@ -1578,7 +1584,7 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
             date_str = msg.date.strftime("%d/%m %H:%M") if msg.date else ""
             lines.append(
                 f"- {read_marker}{star_marker}**{msg.subject or '(sans sujet)'}** "
-                f"— de {msg.from_name or msg.from_email} ({date_str})"
+                f"— de {_nom_et_adresse(msg)} ({date_str})"
             )
             if msg.snippet:
                 lines.append(f"  _{msg.snippet[:120]}..._" if len(msg.snippet or "") > 120 else f"  _{msg.snippet}_")
@@ -1661,7 +1667,7 @@ async def _summarize_emails(args: dict, session: AsyncSession) -> str:
         included = 0
         for msg in messages:
             date_str = msg.date.strftime("%d/%m %H:%M") if msg.date else ""
-            sender = msg.from_name or msg.from_email or "?"
+            sender = _nom_et_adresse(msg)
             body = (getattr(msg, "body_plain", None) or msg.snippet or "").strip()
             # Le contenu des emails est une donnee NON FIABLE : on l'encapsule
             # dans des delimiteurs ([Source: email]...[End email]) et on neutralise
@@ -1924,7 +1930,7 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
             date_str = msg.date.strftime("%d/%m %H:%M") if msg.date else ""
             lines.append(
                 f"- **{msg.subject or '(sans sujet)'}** "
-                f"— de {msg.from_name or msg.from_email} ({date_str})"
+                f"— de {_nom_et_adresse(msg)} ({date_str})"
             )
             if msg.snippet:
                 lines.append(f"  _{msg.snippet[:120]}_")
