@@ -11,8 +11,10 @@ import re
 from pathlib import Path
 from typing import Any
 
+from app.services.notes_du_logiciel import retirer_notes_du_logiciel
 from app.services.skills.base import FileFormat, SkillParams, SkillResult
 from app.services.skills.code_executor import CodeGenSkill, LivrableInexploitable
+from app.services.skills.demande_de_document import nombre_de_diapositives
 from app.services.skills.guides_de_format import GUIDE_POWERPOINT
 from app.services.skills.marques_document import est_un_saut_de_page
 from app.services.skills.pptx_composition import (
@@ -1469,6 +1471,17 @@ _DEMANDE_DE_RESUME_RE = re.compile(
     r"|allég|alleg|condens|une (?:seule )?diapo|1 diapo)",
     re.IGNORECASE,
 )
+#: « Enlève la diapo 3 » : un plan plus court est alors le bon.
+_DEMANDE_DE_RETRAIT_RE = re.compile(
+    r"\b(?:enl[eè]v|supprim|retir|efface|ôte|vire(?:r|z)?\b|fusionn|regroup)|\bsans\s+(?:la|le|les)\b", re.IGNORECASE
+)
+_SANS_LES_SOURCES_RE = re.compile(
+    r"\b(?:enl[eè]v|supprim|retir|efface|ôte|vire(?:r|z)?\b|sans\b|pas de\b)[^.;\n]{0,40}\b(?:sources|liens)\b", re.IGNORECASE
+)
+_NOMBRE_ECRIT_RE = re.compile(r"\d+(?:[\s\u00a0\u202f.,]\d+)*")
+#: Début d'un reçu tel que le modèle le relit (`routers/chat.py`,
+#: `_contenu_rejoue`) : le fichier déjà créé, pas un plan montré à la personne.
+_DEBUT_D_UN_RECU = "[Trace du logiciel, pas une réponse rédigée"
 _MOT_SIGNIFIANT_RE = re.compile(r"[^\W\d_]{5,}", re.UNICODE)
 
 
@@ -1483,6 +1496,18 @@ def _volume(slides: list[dict[str, Any]]) -> int:
 
 def _mots(texte: str) -> set[str]:
     return {mot.casefold() for mot in _MOT_SIGNIFIANT_RE.findall(texte)}
+
+
+def _nombres(texte: str) -> set[str]:
+    return {re.sub(r"\D", "", nombre) for nombre in _NOMBRE_ECRIT_RE.findall(texte)}
+
+
+def _corrige_le_plan(demande: str, contenu: str, plan: str, diapositives: int) -> bool:
+    """La demande change le plan vu, et le contenu passé en tient compte : une
+    diapositive retirée, le nombre demandé, un chiffre donné dans ce message."""
+    if _DEMANDE_DE_RETRAIT_RE.search(demande) or nombre_de_diapositives([demande]) == diapositives:
+        return True
+    return bool(_nombres(demande) & (_nombres(contenu) - _nombres(plan)))
 
 
 def _sans_question_finale(texte: str) -> str:
@@ -1516,6 +1541,10 @@ def reprendre_plan_vu(
     de texte, sur le même sujet, c'est lui qui part dans le fichier. Rien ne
     change pour une version courte demandée, un autre sujet, un autre format
     ou du code python-pptx.
+
+    0.93 : ni pour une retouche. Le reçu d'un fichier déjà créé, relu par le
+    modèle avec son contenu, passait pour un plan montré : « enlève la diapo 3 »
+    rendait l'ancienne présentation, la trace du logiciel sur sa couverture.
     """
     if str(arguments.get("format") or "").lower() != "pptx":
         return arguments
@@ -1525,7 +1554,7 @@ def reprendre_plan_vu(
     if not contenu.strip() or contenu_ressemble_a_du_python(contenu):
         return arguments
     plan = _plan_le_plus_riche(contenu, texte_du_tour, messages_vus, demande)
-    final = _avec_sources_vues(plan, [texte_du_tour, *messages_vus])
+    final = plan if _SANS_LES_SOURCES_RE.search(demande or "") else _avec_sources_vues(plan, [texte_du_tour, *messages_vus])
     if final == contenu:
         return arguments
     return {**arguments, "content": final}
@@ -1541,12 +1570,19 @@ def _plan_le_plus_riche(
     for texte in [texte_du_tour, *messages_vus]:
         if not texte or not texte.strip():
             continue
+        if texte.startswith(_DEBUT_D_UN_RECU):
+            # Un fichier est déjà sorti de ce qui précède : la version que le
+            # modèle vient d'écrire est la bonne.
+            return contenu
+        texte = retirer_notes_du_logiciel(texte)
         vu = _diapositives_de(texte)
         if len([s for s in vu if s["title"]]) < 3:
             continue
         # Le plan le plus récent décide seul : s'il n'est pas plus riche,
         # le contenu passé est le bon.
         if len(vu) <= len(passe) or _volume(vu) <= _volume(passe):
+            return contenu
+        if _corrige_le_plan(demande or "", contenu, texte, len(passe)):
             return contenu
         communs = mots_passes & _mots(texte)
         if not mots_passes or len(communs) < 0.5 * len(mots_passes):
