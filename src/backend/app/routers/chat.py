@@ -4875,6 +4875,7 @@ async def _do_stream_response(
     # la personne chercher une carte qui n'existe pas. Une relance, une seule,
     # et seulement sur détection ; sinon une phrase vraie à la suite.
     outils_relance: list[dict[str, Any]] = []
+    consigne_relance = _RELANCE_ANNONCE_SANS_OUTIL
     carte_absente = False
     if (reponse_complete and not tool_calls_collected and not tool_outcomes
             and not tableur_a_confirmer and not _annulation_observee()):
@@ -4895,6 +4896,9 @@ async def _do_stream_response(
                     " Aucun fichier n’a été créé. Pour réessayer, relance « Analyser le dossier du projet » "
                     "avec ta demande de fichier."
                 )
+        elif (tools and dossier is None and "generate_document" in noms_offerts and not en_attente_du_fil(conversation_id)
+              and _OUTIL_DE_FICHIER_DIT_ABSENT.search(contenu_modele.replace("’", "'"))):
+            outils_relance, consigne_relance = tools, _RELANCE_OUTIL_DIT_ABSENT
         elif tools and dossier is None and _annonce_sans_outil(contenu_modele):
             outils_relance = _outils_pour_relancer_l_annonce(
                 tools, en_attente_du_fil(conversation_id), contenu_modele, user_message,
@@ -4918,9 +4922,9 @@ async def _do_stream_response(
         # La relecture des fiches reconstruit le système à partir de cette
         # base. La consigne ne vaut que pour la relance, jamais pour la suite.
         base_sauvee = context.memory_base_system
-        context.system_prompt = (consigne_sauvee or "") + _RELANCE_ANNONCE_SANS_OUTIL
+        context.system_prompt = (consigne_sauvee or "") + consigne_relance
         if base_sauvee is not None:
-            context.memory_base_system = base_sauvee + _RELANCE_ANNONCE_SANS_OUTIL
+            context.memory_base_system = base_sauvee + consigne_relance
         texte_relance, appels_relance, brut_relance = "", [], None
         motif_relance: str | None = None
         try:
@@ -5432,6 +5436,21 @@ _RETOUCHE_ANNONCEE = re.compile(
     r"(?:^|[.!?:]\s+|\n)[\W_]*je (?:vais (?:reprendre|pr[ée]parer|modifier|remplacer|mettre|changer|ajouter|corriger|supprimer|retirer|refaire|g[ée]n[ée]rer|"
     r"cr[ée]er|appliquer|passer|recalculer|trier|traduire|adapter)|reprends|pr[ée]pare|modifie|remplace|mets|change|ajoute|corrige|supprime|retire|refais|"
     r"g[ée]n[èe]re|cr[ée]e|applique|passe|recalcule|trie|traduis|adapte)\b", re.IGNORECASE)
+
+
+#: 0.93 (Plateau, passe 5) : « change le décapage à 5 € », Word à peine créé : « Je ne peux pas régénérer le fichier
+#: dans cette session, l'outil de document n'étant pas disponible », une fois sur sept. L'outil lui était proposé.
+_MOT_DE_FICHIER = r"(?:document|fichier|word|excel|classeur|tableur|powerpoint|pr[ée]sentation|diaporama|pdf|generate_document)"
+_OUTIL_DE_FICHIER_DIT_ABSENT = re.compile(
+    rf"\b(?:outil|fonction|g[ée]n[ée]ration|cr[ée]ation)\b[^.!?\n]{{0,40}}\b{_MOT_DE_FICHIER}s?\b[^.!?\n]{{0,20}}\bn'(?:est|[ée]tant|[ée]tait) (?:pas|plus|actuellement pas) "
+    r"(?:disponible|propos[ée]|accessible|activ[ée])"
+    rf"|\bje ne (?:peux|suis) (?:pas|plus) (?:en mesure de |encore )?(?:re)?(?:g[ée]n[ée]rer|cr[ée]er|produire|modifier|refaire|faire|r[ée]g[ée]n[ée]rer)\b"
+    rf"[^.!?\n]{{0,30}}\b{_MOT_DE_FICHIER}s?\b[^.!?\n]{{0,40}}\b(?:dans cette (?:session|conversation|discussion)|[àa] ce tour|pour (?:le moment|l'instant)|ici)\b",
+    re.IGNORECASE)
+_RELANCE_OUTIL_DIT_ABSENT = (
+    "\nTa réponse précédente disait ne pas pouvoir produire le fichier : c'est faux, generate_document t'est proposé à ce tour. "
+    "Commence par « Je me reprends : », puis appelle generate_document avec tout le contenu et le changement demandé.\n"
+)
 
 
 def _retouche_annoncee(texte: str, demande: str) -> bool:
