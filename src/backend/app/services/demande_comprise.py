@@ -41,8 +41,8 @@ CHAMPS_DU_DOCUMENT: dict[str, dict[str, Any]] = {
     "a_colorer": {
         "type": "array",
         "items": {"type": "object", "properties": {"texte": {"type": "string"}, "colonne": {"type": "string"}, "valeur": {"type": "string"},
-                                                   "couleur": {"type": "string"}, "surligner": {"type": "boolean"}}, "required": ["couleur"]},
-        "description": ("Ce qu'il veut en couleur, sans changer tout le document. Lignes d'un Excel : colonne et valeur, « Payé » et « non » "
+                                                   "couleur": {"type": "string"}, "surligner": {"type": "boolean"}, "plus_grand": {"type": "boolean"}}},
+        "description": ("Ce qu'il veut en couleur ou en plus grand, sans changer tout le document. Lignes d'un Excel : colonne et valeur, « Payé » et « non » "
                         "(valeur vide pour les cases vides), et THÉRÈSE les trouve toutes. Sinon texte, tel qu'écrit dans content. "
                         "surligner : le fond, pas les lettres."),
     },
@@ -92,8 +92,9 @@ def _a_colorer(brut: Any) -> list[dict[str, Any]]:
         if not isinstance(element, dict):
             continue
         dit = {c: " ".join(str(v).split()) for c in ("texte", "colonne", "valeur", "couleur") if (v := element.get(c)) is not None and not isinstance(v, (dict, list))}
-        if dit.get("couleur") and (dit.get("colonne") or dit.get("texte")):
-            lus.append({**dit, **({"surligner": True} if str(element.get("surligner")).strip().lower() == "true" else {})})
+        coches = {c: True for c in ("surligner", "plus_grand") if str(element.get(c)).strip().lower() == "true"}
+        if (dit.get("couleur") or "plus_grand" in coches) and (dit.get("colonne") or dit.get("texte")):
+            lus.append({**dit, **coches})
     return lus
 
 

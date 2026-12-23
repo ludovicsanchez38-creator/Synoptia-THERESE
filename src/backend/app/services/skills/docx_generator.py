@@ -25,7 +25,7 @@ from app.services.skills.lettre_docx import est_une_lettre, rendre_la_lettre
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
 from app.services.skills.marques_document import SEPARATEUR, meme_titre, montants_insecables
 from app.services.skills.prompts_de_code import PROMPTS
-from app.services.skills.une_page import remplir_la_page, tenir_sur_une_page
+from app.services.skills.une_page import mettre_en_paysage, remplir_la_page, tenir_sur_une_page
 from app.services.style_document import (
     Palette,
     charte_enregistree,
@@ -165,6 +165,9 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             style = {"grand": True, "centre": "tout", **(style or {})}
         doc = Document()
         self._setup_styles(doc, palette, corps=_corps_a_lire_de_loin(params.content) if (style or {}).get("grand") else None)
+
+        if (style or {}).get("paysage"):
+            mettre_en_paysage(doc)
 
         # 0.91 : un Markdown qui commence par « # Titre » porte son propre
         # titre. Le poser en plus du titre demandé l'affichait deux fois

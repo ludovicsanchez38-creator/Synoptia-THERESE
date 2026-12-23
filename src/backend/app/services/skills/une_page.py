@@ -12,6 +12,7 @@ import math
 import re
 from typing import Any
 
+from docx.enum.section import WD_ORIENT
 from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml.ns import qn
 from docx.shared import Cm, Length, Pt
@@ -189,6 +190,17 @@ def _mesures(document: Any) -> list[tuple[Any, str, int]]:
     return trouvees
 
 
+def mettre_en_paysage(document: Any) -> bool:
+    """« En paysage plutôt » : la feuille se couche. Faux si elle l'était déjà."""
+    droites = [s for s in document.sections if (s.page_width or 0) < (s.page_height or 0)]
+    for section in droites:
+        section.orientation = WD_ORIENT.LANDSCAPE
+        section.page_width, section.page_height = section.page_height, section.page_width
+    if droites:
+        _elargir_les_tableaux(document, etire=True)
+    return bool(droites)
+
+
 def tenir_sur_une_page(document: Any, *, echelle: float = 1.0) -> str | None:
     """Resserre le document. Rend l'avis à montrer si rien n'y fait. `echelle` : ce que le calcul ne voit pas (une image, un en-tête haut)."""
     sauts = [n for n in document.element.body.iter(qn("w:br")) if n.get(qn("w:type")) == "page"]
@@ -246,14 +258,14 @@ def remplir_la_page(document: Any) -> None:
             run.font.size = taille
 
 
-def _elargir_les_tableaux(document: Any) -> None:
-    """Un tableau occupe la largeur gagnée sur les marges, colonnes en proportion."""
+def _elargir_les_tableaux(document: Any, *, etire: bool = False) -> None:
+    """Un tableau occupe la largeur gagnée sur les marges, ou en couchant la feuille (`etire`), colonnes en proportion."""
     section = document.sections[0]
     utile = (section.page_width - section.left_margin - section.right_margin) / 635
     for tableau in document.tables:
         colonnes = list(tableau._tbl.tblGrid.iterchildren(qn("w:gridCol")))
         actuelle = sum(int(c.get(qn("w:w")) or 0) for c in colonnes)
-        if not actuelle or not 0.7 * utile < actuelle < utile:
+        if not actuelle or not (0.4 if etire else 0.7) * utile < actuelle < utile:
             continue
         for noeud in [*colonnes, *tableau._tbl.iter(qn("w:tcW"))]:
             if (valeur := noeud.get(qn("w:w")) or "").isdigit():

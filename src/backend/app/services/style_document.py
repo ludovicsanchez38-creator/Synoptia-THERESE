@@ -490,6 +490,9 @@ def _passages_colores(message: str) -> list[dict[str, Any]]:
     return list(lus.values())
 
 
+_PAYSAGE_RE = re.compile(r"\b(?:en|format|mode|orientation)\s+(?:format\s+)?paysage\b|\ba l['’]horizontale\b")
+
+
 def style_dans(message: str) -> dict[str, Any] | None:
     """Le style que dit un message, ou None. Clés possibles : fond, accents
     (liste), titres, police, theme, discret (thème qui cède à la charte),
@@ -533,6 +536,8 @@ def style_dans(message: str) -> dict[str, Any] | None:
         lu["grand"] = False
     elif _GRAND_RE.search(texte):
         lu["grand"] = True
+    if _PAYSAGE_RE.search(texte):
+        lu["paysage"] = True
     if _ALIGNER_RE.search(texte):
         lu["centre"] = ""
     elif _trouver(_CENTRER_RE, texte):
@@ -562,9 +567,10 @@ def _reprend_ses_couleurs(proposition: str, siennes: set[str]) -> bool:
     return vives <= siennes and (bool(vives) or len(proposees & siennes) >= 2)
 
 
+_PAYSAGE_AILLEURS = "l'orientation paysage se règle dans le fichier, THÉRÈSE ne sait pas encore la changer"
 #: Ce que THÉRÈSE ne sait pas faire dans un fichier, à dire plutôt qu'à promettre.
 _HORS_DE_PORTEE: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("l'orientation paysage se règle dans le fichier, THÉRÈSE ne sait pas encore la changer", re.compile(r"\b(?:en|format|mode|orientation)\s+(?:format\s+)?paysage\b")),
+    (_PAYSAGE_AILLEURS, _PAYSAGE_RE),
     ("les images et les logos s'ajoutent dans le fichier, THÉRÈSE ne sait pas encore les y mettre", re.compile(
         r"\b(?:ajoute|mets|mettre|insere|place|colle|integre)\w*\s+[^.;\n]{0,24}?\b(?:logos?|photos?|images?|illustrations?)\b(?!\s+de\s+marque)")),
     ("les marges et l'interligne se règlent dans le fichier", re.compile(r"\b(?:reduis|reduire|augmente|elargis|agrandi|change|diminue)\w*\s+[^.;\n]{0,16}?\b(?:marges|interlignes?)\b")),
@@ -573,10 +579,10 @@ _HORS_DE_PORTEE: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
-def aspects_hors_de_portee(message: str) -> list[str]:
-    """Les retouches demandées qu'aucun document de THÉRÈSE ne sait porter."""
+def aspects_hors_de_portee(message: str, fmt: str = "") -> list[str]:
+    """Les retouches demandées qu'aucun document de THÉRÈSE ne sait porter. Un Word, lui, passe en paysage."""
     plat = _plat(message or "")
-    return [nom for nom, motif in _HORS_DE_PORTEE if motif.search(plat)]
+    return [nom for nom, motif in _HORS_DE_PORTEE if motif.search(plat) and not (fmt == "docx" and nom == _PAYSAGE_AILLEURS)]
 
 
 def mise_en_valeur_demandee(message: str) -> bool:
@@ -622,16 +628,18 @@ def mots_a_colorer(liste: Sequence[dict[str, Any]], fmt: str) -> list[dict[str, 
     """Le champ `a_colorer`, comme le reste du moteur attend ses passages. Dans un Excel, « Payé » et « non » visent chaque ligne où c'est le cas."""
     mots: list[dict[str, Any]] = []
     for element in liste:
-        dite = _plat(_couleurs_bien_ecrites(f"en {element['couleur']}"))[3:]
+        dite = _plat(_couleurs_bien_ecrites(f"en {element.get('couleur') or ''}"))[3:]
         couleur = next(iter(_couleurs_lues(dite)), None) or _couleur_lue(dite)
+        grand = {"grand": True} if element.get("plus_grand") else {}
         colonne, valeur, texte = (str(element.get(c) or "").strip(" «»") for c in ("colonne", "valeur", "texte"))
-        if couleur is None:
+        if couleur is None and not grand:
             continue
+        encre = {"couleur": couleur} if couleur else {}
         if fmt == "xlsx" and colonne and (valeur or not texte):
-            mots.append({"texte": f"{colonne} : {valeur or 'vide'}", "couleur": couleur, "colonne": colonne, "critere": valeur,
+            mots.append({"texte": f"{colonne} : {valeur or 'vide'}", **encre, **grand, "colonne": colonne, "critere": valeur,
                          **({"case": True} if element.get("surligner") else {})})
-        elif len(dit := texte or valeur) >= 2:
-            mots.append({"texte": dit, "couleur": couleur, **({"case": True, "ligne": True} if element.get("surligner") and fmt == "xlsx" else {})})
+        elif len(dit := texte or valeur) >= (2 if couleur else 1):
+            mots.append({"texte": dit, **encre, **grand, **({"case": True, "ligne": True} if element.get("surligner") and fmt == "xlsx" else {})})
     return mots
 
 
@@ -733,7 +741,7 @@ def style_demande(messages: Iterable[str], proposition_du_modele: str | None = N
         propose = _style_propose(proposition_du_modele)
         if "mots" in partiel or (parle_de_gras and "mots" in propose) or not couleurs_admises:
             # La personne a coloré un passage : le reste du document ne change pas.
-            propose = {cle: valeur for cle, valeur in propose.items() if cle in ("mots", "grand", "police", "centre")}
+            propose = {cle: valeur for cle, valeur in propose.items() if cle in ("mots", "grand", "police", "centre", "paysage")}
         if "mots" in partiel and "mots" in propose:
             # « Mets mon nom en bleu » : le modèle sait quel nom.
             partiel = {**partiel, "mots": [*propose["mots"], *partiel["mots"]]}
@@ -775,6 +783,15 @@ def portions_colorees(texte: str, demande: dict[str, Any] | None) -> list[tuple[
     return sorted(prises, key=lambda prise: prise[:2])
 
 
+def _agrandir(run: Any, paragraphe: Any) -> None:
+    """« Plus gros, la flèche » : ce passage-là, une fois et demie, le reste garde sa taille."""
+    taille, style = run.font.size, getattr(paragraphe, "style", None)
+    while taille is None and style is not None and hasattr(style, "font"):
+        taille, style = style.font.size, style.base_style
+    if taille is not None:
+        run.font.size = type(taille)(int(taille * 1.6))
+
+
 def colorer_les_passages(paragraphe: Any, demande: dict[str, Any] | None, fond: str, poser: Any) -> bool:
     """Colore dans un paragraphe Word ou PowerPoint les passages demandés :
     les fragments se coupent aux bornes, le reste garde sa mise en forme. Une
@@ -806,6 +823,8 @@ def colorer_les_passages(paragraphe: Any, demande: dict[str, Any] | None, fond: 
                     run.font.italic = True
                 if mot.get("souligne"):
                     run.font.underline = True
+                if mot.get("grand"):
+                    _agrandir(run, paragraphe)
             position += len(run.text)
     return True
 

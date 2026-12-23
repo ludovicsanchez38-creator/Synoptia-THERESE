@@ -158,7 +158,7 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
     agrandi, nom en vert » s'écrivait pour un fichier resté identique."""
     fmt = str(arguments.get("format") or "").strip().lower()
     style = arguments.get("_style_demande") or {}
-    if not parle_d_aspect(dernier_message) and not (style and arguments.get("style")):
+    if not parle_d_aspect(dernier_message) and not (style and (arguments.get("style") or (arguments.get(CLE_COMPRISE) or {}).get("a_colorer"))):
         return ""
     if (arguments.get(CLE_COMPRISE) or {}).get("reprise") == REFAIRE and not style.get("mots"):
         return ""  # « Plus joli » : ce que le fichier devient se dit avec la retouche, une fois ses couleurs lues.
@@ -181,14 +181,16 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
             appliques.append("tout le texte centré" if centre == "tout" else "le titre centré")
         else:
             absents.append(f"le centrage ne change pas dans un {'PowerPoint' if fmt == 'pptx' else 'Excel'}")
-    absents += aspects_hors_de_portee(dernier_message)
+    absents += aspects_hors_de_portee(dernier_message, fmt)
+    if style.get("paysage") and fmt == "docx":
+        appliques.append("la page en paysage")
     presents, manquants = passages_presents(style, str(arguments.get("content") or ""))
     if fmt == "xlsx":
         titres = entetes_du_contenu(str(arguments.get("content") or ""))
         regles = [p for p in manquants if any(etat_vise(p, ligne) for ligne in titres)]
         appliques += [f"une règle qui colore toute ligne « {p} », même remplie plus tard" for p in regles]
         manquants = [p for p in manquants if p not in regles]
-    aspects: dict[str, str] = {m["texte"]: " et ".join(dit for cle, dit in (("couleur", "en couleur"), ("gras", "en gras"), ("italique", "en italique"),
+    aspects: dict[str, str] = {m["texte"]: " et ".join(dit for cle, dit in (("couleur", "en couleur"), ("gras", "en gras"), ("italique", "en italique"), ("grand", "en plus grand"),
                                                             ("souligne", "souligné")) if m.get(cle))
                for m in style.get("mots") or []}
     appliques += [f"« {passage} » {aspects[passage]}" for passage in presents]
@@ -244,10 +246,14 @@ def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str], *, deja
             del lues["_style_demande"]
     if siens := mots_a_colorer(comprise.get("a_colorer") or [], fmt):
         demande = dict(lues.get("_style_demande") or {})
-        if set(demande.get("accents") or []) <= {m["couleur"] for m in siens}:
+        if set(demande.get("accents") or []) <= {m.get("couleur") for m in siens}:
             demande.pop("accents", None)  # « Les impayés en rouge » : le rouge est à ces lignes, pas au document.
         # Le champ nomme ce qui se colore ; ce que la phrase laissait deviner (« lé movais payeur ») n'ajoute rien.
+        if any(m.get("grand") for m in siens) and not comprise.get("texte_plus_grand") and not lues.get("_affiche"):
+            demande.pop("grand", None)  # « Plus gros, la date » : la date, pas la page.
         lues["_style_demande"] = {**demande, "mots": [*siens, *(m for m in demande.get("mots") or [] if not m.get("couleur"))]}
+    if fmt == "docx" and (style_dans(messages[0] if messages else "") or {}).get("paysage"):
+        comprise["paysage"] = True
     if comprise:
         lues[CLE_COMPRISE] = comprise
     arguments.update(lues)

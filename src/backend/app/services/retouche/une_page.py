@@ -56,6 +56,17 @@ def tenir(fmt: str, sortie: Path, bilan: Bilan) -> None:
         _le_classeur(sortie, bilan)
 
 
+def coucher(sortie: Path, bilan: Bilan) -> None:
+    """« Mets-le en paysage » : la feuille se couche, le texte ne change pas."""
+    from app.services.skills.une_page import mettre_en_paysage
+    from docx import Document
+
+    document = Document(str(sortie))
+    if mettre_en_paysage(document):
+        document.save(str(sortie))
+        bilan.habit = "la page en paysage"
+
+
 def _le_word(sortie: Path, bilan: Bilan) -> None:
     from app.services.skills.une_page import pages_estimees, tenir_sur_une_page
     from docx import Document

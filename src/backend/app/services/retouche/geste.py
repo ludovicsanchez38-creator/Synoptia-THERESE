@@ -146,6 +146,10 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
     verifier(fmt, avant, contenu, sortie, bilan, droits)
     if fmt == "xlsx" and (comprise or {}).get("reprise") == REFAIRE and se_rhabille(sortie):
         rhabiller(sortie, bilan, (comprise or {}).get("habit"))
+    if fmt == "docx" and (comprise or {}).get("paysage"):
+        from app.services.retouche.une_page import coucher
+
+        coucher(sortie, bilan)
     if (comprise or {}).get("une_page"):
         from app.services.retouche.une_page import tenir
 

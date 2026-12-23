@@ -368,12 +368,23 @@ def _largeurs_de_colonnes(lignes: list[list[str]], utile: int, taille: float) ->
     return [m + reste * manque // sum(manques) for m, manque in zip(minimums, manques, strict=True)]
 
 
+#: « | Pour l'atelier | Pour la boutique | », sans rien dessous : la place de deux signatures, pas l'en-tête d'un tableau vide.
+_SIGNATAIRE = re.compile(r"^\W*(?:pour\s|signatures?\b|cachet\b|l[ea]\s+\w+$|l['’]\w+$)", re.IGNORECASE)
+
+
+def _place_des_signatures(lignes: list[list[str]]) -> bool:
+    return 2 <= len(lignes[0]) <= 3 and all(_SIGNATAIRE.match(c.strip("*_ ")) for c in lignes[0]) and not any(c.strip() for ligne in lignes[1:] for c in ligne)
+
+
 def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: bool, palette: Palette) -> None:
     """0.93 : un tableau qu'on peut envoyer. Colonnes à la largeur de leur
     texte, chiffres à droite, en-tête à la couleur du document et répété à
     chaque page, totaux relevés, aucune ligne coupée entre deux pages."""
     ncols = max(len(c) for c in lignes)
     lignes = [c + [""] * (ncols - len(c)) for c in lignes]
+    signatures = avec_entete and _place_des_signatures(lignes)
+    if signatures:
+        lignes, avec_entete = lignes[:1], False
     corps = lignes[1:] if avec_entete else lignes
     section = doc.sections[-1]
     utile = int(section.page_width or 0) - int(section.left_margin or 0) - int(section.right_margin or 0)
@@ -399,7 +410,7 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
         proprietes.append(OxmlElement("w:cantSplit"))
         entete = avec_entete and i == 0
         total = not entete and any(_LIGNE_DE_TOTAL.match(c) for c in cellules)
-        a_signer = not entete and any(_LIGNE_A_SIGNER.match(c) for c in cellules)
+        a_signer = signatures or (not entete and any(_LIGNE_A_SIGNER.match(c) for c in cellules))
         if a_signer:
             # 0.93 (Plateau, passe 4) : on signe à la main, dans une ligne haute.
             rangee.height, rangee.height_rule = Cm(2), WD_ROW_HEIGHT_RULE.AT_LEAST
