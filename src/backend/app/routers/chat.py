@@ -6889,6 +6889,7 @@ async def _executer_outils_et_continuer(
                     poser_la_retouche,
                 )
                 from app.services.retouche.annonce import MARQUE_A_REVOIR
+                from app.services.retouche.rang import rang_a_revoir
                 from app.services.skills.apercu_classeur import (
                     CLE_APERCU,
                     CLE_GRILLE,
@@ -6913,7 +6914,8 @@ async def _executer_outils_et_continuer(
                     exec_records.append((tc.name, "couleurs inchangées", True))
                     continue
                 formule_a_revoir = pending_arguments.pop(CLE_A_REVOIR, None) or affiche_en_pdf(pending_arguments, demande_document) or document_a_revoir(
-                    demande_document, str(pending_arguments.get("title") or ""), str(pending_arguments.get("content") or ""))
+                    demande_document, str(pending_arguments.get("title") or ""), str(pending_arguments.get("content") or "")
+                ) or await rang_a_revoir(pending_arguments, session, conversation_id, demande_document)
                 deja_rendus = [r.result for tour in prior_turns or [] for r in tour.tool_results
                                if isinstance(r.result, str) and r.result.startswith(MARQUE_A_REVOIR)]
                 if formule_a_revoir and remaining_iterations > 1 and len(deja_rendus) < 2 and formule_a_revoir not in deja_rendus:
