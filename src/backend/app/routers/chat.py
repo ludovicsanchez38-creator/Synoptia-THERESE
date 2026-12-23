@@ -6481,6 +6481,14 @@ async def _executer_outils_et_continuer(
                 exec_records.append((tc.name, question, True))
                 continue
 
+        if tc.name == "programmer" and session is not None:
+            from app.services.programmations import rappel_deja_pose
+
+            if deja := await rappel_deja_pose(session, tc.arguments):
+                tool_results.append(ToolResult(tool_call_id=tc.id, result=deja, is_error=True))
+                exec_records.append((tc.name, "rappel déjà posé", True))
+                continue
+
         if ((tc.name in ECRITURES_SANS_DOCUMENT or (tc.name == changements.OUTIL and changements.texte_venu_d_ailleurs(
                 tc.arguments, "\n".join(_messages_de_la_personne(context, 2)))))
                 and (origine_ecriture := origine_contexte(context)) != "sans_document"

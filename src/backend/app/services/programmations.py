@@ -11,6 +11,7 @@ changement d'heure.
 
 import json
 import logging
+import re
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -119,6 +120,25 @@ async def rappels_a_venir(
          and (depuis is None or e.date() >= depuis) and (jusqu_a is None or e < jusqu_a)), key=lambda x: x[0])
     noter_lecture('programmation', [p.id for _, p in trouves])
     return [{'quand': quand_en_clair(e, local), 'quoi': p.texte or 'Rappel'} for e, p in trouves]
+
+
+async def rappel_deja_pose(session: AsyncSession, arguments: dict[str, Any]) -> str | None:
+    """« Lundi 8 h 15 », puis « non, 9 h 15 » : le modèle en posait un second, et les deux sonnaient (passe 10). Pour lui, à la place de la carte."""
+    if arguments.get('type') != RAPPEL:
+        return None
+
+    def mots(texte: object) -> frozenset[str]:
+        return frozenset(re.findall(r'\w{3,}', str(texte or '').casefold()))
+
+    depuis = datetime.now(UTC) - timedelta(hours=1)
+    voulus = mots(arguments.get('texte'))
+    for prog in await programmations_actives(session):
+        pose_le = prog.created_at if prog.created_at.tzinfo else prog.created_at.replace(tzinfo=UTC)
+        if prog.genre == RAPPEL and voulus and mots(prog.texte) == voulus and pose_le >= depuis:
+            quand = resume(prog, datetime.now())['prochaine_en_clair']
+            return (f"Ce rappel est déjà posé {quand} : « {prog.texte} ». Aucune carte n'est posée. Si l'utilisateur change l'heure ou le jour, appelle "
+                    "modifier_ou_annuler avec geste=modifier pour ce rappel. S'il veut vraiment les deux, rappelle programmer avec un texte qui les distingue.")
+    return None
 
 
 def _carte_du_message(message: Message) -> dict[str, Any] | None:
