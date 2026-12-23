@@ -52,7 +52,7 @@ async def test_un_seul_passage_grandit():
     tailles = {p.text: max((r.font.size or p.style.font.size) for r in p.runs) for p in d.paragraphs if p.runs}
     temoin, _ = await _word(["fo une pankarte"], AFFICHE, affiche=True)
     avant = {p.text: max((r.font.size or p.style.font.size) for r in p.runs) for p in temoin.paragraphs if p.runs}
-    assert tailles["→"] / tailles["AUX CLIENTS"] > 1.4 * avant["→"] / avant["AUX CLIENTS"]
+    assert 1.4 < (tailles["→"] / tailles["AUX CLIENTS"]) / (avant["→"] / avant["AUX CLIENTS"]) < 1.8 and tailles["AUX CLIENTS"].pt > 30, "elle grandit, et l'affiche se lit encore"
     assert "en plus grand" in note_sur_l_aspect(arguments, "plu gro la fleche")
 
 

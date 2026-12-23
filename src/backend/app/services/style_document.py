@@ -789,7 +789,9 @@ def _agrandir(run: Any, paragraphe: Any) -> None:
     while taille is None and style is not None and hasattr(style, "font"):
         taille, style = style.font.size, style.base_style
     if taille is not None:
-        run.font.size = type(taille)(int(taille * 1.6))
+        from docx.shared import Emu
+
+        run.font.size = Emu(int(taille * 1.6))
 
 
 def colorer_les_passages(paragraphe: Any, demande: dict[str, Any] | None, fond: str, poser: Any) -> bool:
