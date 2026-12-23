@@ -507,7 +507,8 @@ _LIGNE_DE_TOTAL_RE = re.compile(r"^\W*(?:sous-)?(?:total|montant total|net)\b", 
 
 def _sortie_du_total(avant: list[list[str]], apres: list[list[str]], rang: int) -> bool:
     """« Refaire pour l'agence : 48 mugs » : les bols du premier client restaient au-dessus d'un total qui ne les compte plus. Le calcul le prouve :
-    l'ancien total additionnait cette ligne, le nouveau est la somme exacte des autres (passe 10)."""
+    l'ancien total additionnait cette ligne, le nouveau est la somme exacte des autres. Si un autre article du tableau est resté, le modèle a pu
+    oublier celui-ci : il reste, et la réponse le dit (passe 10)."""
     from app.services.retouche.classeur import lire_un_nombre
 
     def somme(grille: list[list[str]], c: int) -> tuple[float, float, set[int]] | None:
@@ -520,7 +521,8 @@ def _sortie_du_total(avant: list[list[str]], apres: list[list[str]], rang: int) 
     for c in range(len(avant[0]) - 1, 0, -1):
         a, b = somme(avant, c), somme(apres, c)
         if a and b and rang in a[2] and b[2]:
-            return abs(a[0] - a[1]) < 0.011 and abs(b[0] - b[1]) < 0.011 and abs(a[0] - b[0]) > 0.011
+            restes = {cle(sans_marques(avant[r][0])) for r in a[2]} & {cle(sans_marques(apres[r][0])) for r in b[2]}
+            return not restes and abs(a[0] - a[1]) < 0.011 and abs(b[0] - b[1]) < 0.011 and abs(a[0] - b[0]) > 0.011
     return False
 
 
