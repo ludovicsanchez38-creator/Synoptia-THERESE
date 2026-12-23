@@ -88,6 +88,7 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
             # de quelle consultation il s'agissait ; le message de la mairie, reçu l'avant-veille, le disait.
             capabilities += ("  Si le sujet peut venir d'un échange passé, lis d'abord le dernier message de cette personne. "
                              "Ne demande que ce que ni ses mails, ni sa fiche, ni l'agenda ne disent."
+                             " Il attend aussi une réponse sur autre chose ? Prépare quand même ce mail-ci, et signale le reste dessous, sans question."
                              + ("" if dossier else " « Untel ok pour jeudi 9 h » : un nom suivi d'une réponse, réponds à son dernier message.") + "\n")
     if "search_emails" in tool_names:
         capabilities += "- **search_emails** : Chercher dans les emails de l'utilisateur.\n"
