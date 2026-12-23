@@ -2670,17 +2670,23 @@ async def _agenda_de_la_periode(
         )
 
 
-def _heure_outil_agenda(texte: str, maintenant: datetime) -> datetime:
-    """Relit le décalage courant recopié sur une autre saison comme heure murale du poste."""
-    from app.services.civil_time import PARIS
+def _instant_dit(texte: str, maintenant: datetime) -> datetime:
+    """L'instant que désigne une heure écrite par le modèle ; sans décalage, c'est l'heure du poste.
 
+    Relit le décalage courant recopié sur une autre saison comme heure murale du poste."""
     heure = datetime.fromisoformat(texte)
     heure_poste = a_l_heure_du_poste(heure.replace(tzinfo=None))
-    if (not texte.endswith("Z") and heure.tzinfo is not None
+    if heure.tzinfo is None or (
+            not texte.endswith("Z")
             and heure.utcoffset() == maintenant.utcoffset()
             and heure.utcoffset() != heure_poste.utcoffset()):
-        heure = heure_poste
-    return heure.astimezone(PARIS).replace(tzinfo=None)
+        return heure_poste
+    return heure
+
+
+def _heure_outil_agenda(texte: str, maintenant: datetime) -> datetime:
+    """L'heure murale de Paris où l'agenda local range cet instant (B-275)."""
+    return _instant_dit(texte, maintenant).astimezone(PARIS).replace(tzinfo=None)
 
 
 def normaliser_arguments_agenda(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -2754,7 +2760,10 @@ async def _create_calendar_event(
     except ValueError as e:
         return f"Erreur de format de date : {e}. Utilise le format ISO 8601 (ex: 2026-03-26T14:00:00)."
 
-    journees = _journees_entieres(start, end)
+    # Minuit se lit à l'horloge de la personne, pas à celle de Paris où l'agenda range ses heures :
+    # à La Réunion, « en congés du 26 décembre au 3 janvier » posait un rendez-vous le 25 à 21 h.
+    journees = _journees_entieres(*(
+        a_l_heure_du_poste(_instant_dit(texte, maintenant)).replace(tzinfo=None) for texte in (start_str, end_str)))
     if end <= start and journees is None:
         return "Erreur : la fin du rendez-vous doit être postérieure au début."
 

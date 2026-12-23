@@ -1,6 +1,8 @@
 """0.93 : « je suis en congés du 26 décembre au 3 janvier, bloque mon agenda » posait un rendez-vous
 de minuit à minuit, et le reçu disait « le 26/12/2026 00:00 ». Ce sont des journées entières."""
 import json
+import os
+import time
 
 import pytest
 from app.models.database import get_session_context
@@ -47,3 +49,30 @@ async def test_des_conges_se_relisent_avec_leur_fin(client, debut, fin, jour, su
         await execute_workspace_tool("create_calendar_event", {"summary": "Congés", "start": debut, "end": fin}, session)
         lu = await execute_workspace_tool("list_calendar_events", {"time_min": jour, "time_max": suivant}, session)
     assert "Congés" in lu and "03/01/2027" in lu
+
+
+@pytest.fixture(params=["Europe/Paris", "UTC", "Indian/Reunion", "America/Martinique", "Pacific/Noumea"])
+def ailleurs(request):
+    if not hasattr(time, "tzset"):
+        pytest.skip("le fuseau du processus ne se change pas sous Windows ; ses machines d'essai sont en UTC et jouent les essais du dessus")
+    avant = os.environ.get("TZ")
+    os.environ["TZ"] = request.param
+    time.tzset()
+    yield request.param
+    if avant is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = avant
+    time.tzset()
+
+
+@pytest.mark.parametrize("fige", [True, False], ids=["apres-la-carte", "tel-que-le-modele"])
+async def test_les_conges_tombent_les_memes_jours_partout(client, ailleurs, fige):
+    """À La Réunion, « du 26 décembre au 3 janvier » posait un rendez-vous le 25 à 21 h ; en Martinique, le 26 à 5 h."""
+    arguments = {"summary": "Congés", "start": "2026-12-26T00:00:00", "end": "2027-01-04T00:00:00"}
+    async with get_session_context() as session:
+        recu = await execute_workspace_tool(
+            "create_calendar_event", normaliser_arguments_agenda(arguments) if fige else arguments, session)
+        pose, = (await session.execute(select(CalendarEvent))).scalars().all()
+    assert "du samedi 26 décembre au dimanche 3 janvier, journées entières" in recu, ailleurs
+    assert pose.all_day and (pose.start_date, pose.end_date) == ("2026-12-26", "2027-01-03")
