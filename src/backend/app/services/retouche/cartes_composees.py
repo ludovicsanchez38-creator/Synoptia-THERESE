@@ -386,6 +386,23 @@ def decouper(lignes: list[str], modele: list[str]) -> list[list[str]]:
     return [lignes[r:r + len(modele)] for r in range(0, len(lignes), len(modele))]
 
 
+_NUMERO_RE = re.compile(r"^\W*\d{1,2}\W*$")
+
+
+def glisser_les_numeros(lues: list[tuple[str, int | None]], couples: dict[int, int], nouvelles: list[str]) -> dict[int, int]:
+    """« 3, Prestige… 35 €, 4, Grand soir » entre la carte 2 et la carte 3 : le « 3 » d'avant se reconnaissait dans celui de Prestige, dont le reste
+    tombait au milieu de Grand soir, dans la pastille du numéro (passe 9). Le « 3 » d'avant est le « 4 » d'après : la carte neuve commence à son numéro."""
+    rendus = dict(couples)
+    for i in sorted(couples):
+        suivante = i + 1
+        if suivante not in rendus or lues[i][1] is None or lues[i][1] != lues[suivante][1] or (i and lues[i - 1][1] == lues[i][1]):
+            continue
+        j, fin = rendus[i], rendus[suivante]
+        if fin - j >= 3 and _NUMERO_RE.match(lues[i][0]) and _NUMERO_RE.match(nouvelles[j]) and _NUMERO_RE.match(nouvelles[fin - 1]):
+            rendus[i] = fin - 1
+    return rendus
+
+
 def cartes_neuves(lues: list[tuple[str, int | None]], couples: dict[int, int], nouvelles: list[str], nombre: int, par_rangee: bool) -> list[tuple[int, list[str]]]:
     """(carte précédente, ses lignes) pour chaque suite de lignes que le texte ajoute entre deux cartes.
 

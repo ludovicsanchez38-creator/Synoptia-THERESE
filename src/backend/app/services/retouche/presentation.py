@@ -11,12 +11,14 @@ from typing import Any
 
 from app.services.retouche.cartes import ajouter, deplier, deplier_les_paires, rangees
 from app.services.retouche.cartes_composees import (
+    _NUMERO_RE,
     Grille,
     ajouter_une_carte,
     cadres_a_part,
     cartes_neuves,
     decouper,
     garder_les_mots_entiers,
+    glisser_les_numeros,
     grille,
     repartir,
     retirer_une_carte,
@@ -408,6 +410,7 @@ class _Copie:
         modeles = {c: [t for t, porte in portees if porte == c] for c in range(cartes.nombre)}
         parties = [c for c, textes in modeles.items() if textes and all(self.permis.retire(t) for t in textes[:1])
                    and not any(r in couples and not self._sur(lues[r].element, cadres_a_part(cartes, c)) for r, (_, porte) in enumerate(portees) if porte == c)]
+        couples = glisser_les_numeros(portees, couples, [b.texte for b in nouvelles])
         neuves = cartes_neuves(portees, couples, [b.texte for b in nouvelles], cartes.nombre, cartes.par_rangee(arbre))
         taille = (self.presentation.slide_width or 0, self.presentation.slide_height or 0)
         for apres, suite in sorted(neuves, key=lambda x: -x[0]):
@@ -538,6 +541,9 @@ class _Copie:
             voisine = next((anciennes[inverses[k]] for k in sorted(inverses) if k > j), None)
         if voisine is None or voisine.tableau != (bloc.genre == "rang") or (len(anciennes) == 1 and not voisine.tableau):
             raise NonRetouchable("ligne sans voisine du même genre")
+        if not voisine.tableau and _NUMERO_RE.match(voisine.texte) and not _NUMERO_RE.match(bloc.texte):
+            # Une phrase de plus dans la pastille « 3 » s'imprime lettre sous lettre, en travers de la carte.
+            raise NonRetouchable("texte à placer dans un numéro", 1.0)
         copie = copy.deepcopy(voisine.element)
         if voisine.tableau:
             cases, textes = list(copie.iterchildren(qn("a:tc"))), _cases_ecrites(bloc)
