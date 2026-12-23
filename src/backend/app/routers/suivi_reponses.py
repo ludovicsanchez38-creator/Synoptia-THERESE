@@ -127,21 +127,21 @@ async def verifier_un_envoi(
     return {'etat': constat.etat, 'message': _resume_envoi(constat.message, compte)}
 
 
-async def _derniers_envois(session: AsyncSession) -> tuple[list[tuple[EmailMessageDTO, EmailAccount]], list[EmailAccount], list[str]]:
+async def _derniers_envois(session: AsyncSession, au_plus: int = 8) -> tuple[list[tuple[EmailMessageDTO, EmailAccount]], list[EmailAccount], list[str]]:
     comptes = list((await session.execute(select(EmailAccount).order_by(col(EmailAccount.email)))).scalars().all())
     envois: list[tuple[EmailMessageDTO, EmailAccount]] = []
     indisponibles: list[str] = []
     for compte in comptes:
         try:
             provider = await _ouvrir()(compte.id, session)
-            _, envoyes, _ = await provider.lire_en_tetes_suivi(8, datetime.now(UTC) - timedelta(days=30))
+            _, envoyes, _ = await provider.lire_en_tetes_suivi(au_plus, datetime.now(UTC) - timedelta(days=30))
         except Exception as exc:
             logger.info('Derniers envois illisibles (%s, %s)', compte.provider, type(exc).__name__)
             indisponibles.append(compte.email)
             continue
         envois += [(dto, compte) for dto in envoyes if dto.to_emails and dto.date and not dto.automatique]
     envois.sort(key=lambda envoi: envoi[0].date.isoformat() if envoi[0].date else '', reverse=True)
-    return envois[:8], comptes, indisponibles
+    return envois[:au_plus], comptes, indisponibles
 
 
 @router.get('/envois/recents')
@@ -280,7 +280,11 @@ async def preparer_la_relance(
 
 
 async def dernier_envoi_a(session: AsyncSession, destinataire: str) -> dict[str, Any] | None:
-    """Le dernier mail envoyé à cette personne, reconnue à son adresse ou au nom de sa fiche."""
+    """Le dernier mail envoyé à cette personne, reconnue à son adresse ou au nom de sa fiche.
+
+    Cent envois relus, pas huit : après un mot à tous ses clients, la question posée la veille passait pour jamais envoyée (passe 10).
+    Une boîte illisible se dit, elle ne vaut pas « aucun mail ».
+    """
     from app.models.entities import Contact
 
     voulu = destinataire.strip().casefold()
@@ -293,9 +297,12 @@ async def dernier_envoi_a(session: AsyncSession, destinataire: str) -> dict[str,
             nom = suivi_reponses.mots_du_nom(f'{fiche.first_name or ""} {fiche.last_name or ""} {fiche.company or ""}')
             if all(mot in nom for mot in mots):
                 adresses.add((fiche.email or '').strip().casefold())
-    for dto, compte in (await _derniers_envois(session))[0]:
+    envois, _, indisponibles = await _derniers_envois(session, 100)
+    for dto, compte in envois:
         cibles = {adresse.casefold() for adresse in dto.to_emails}
         if cibles & adresses or (not adresses and any(suivi_reponses.nomme(cible, mots) for cible in cibles)):
             await _garder_en_cache(session, dto, compte.id)
             return _resume_envoi(dto, compte)
+    if indisponibles:
+        raise HTTPException(503, f"Je n'ai pas pu lire {', '.join(indisponibles)} : je ne sais pas si ce mail est parti. Rien n'est surveillé.")
     return None
