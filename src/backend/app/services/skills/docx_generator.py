@@ -25,7 +25,7 @@ from app.services.skills.lettre_docx import est_une_lettre, rendre_la_lettre
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
 from app.services.skills.marques_document import SEPARATEUR, montants_insecables
 from app.services.skills.prompts_de_code import PROMPTS
-from app.services.skills.une_page import tenir_sur_une_page
+from app.services.skills.une_page import remplir_la_page, tenir_sur_une_page
 from app.services.style_document import (
     Palette,
     charte_enregistree,
@@ -170,10 +170,15 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         # titre. Le poser en plus du titre demandé l'affichait deux fois
         # (Title puis Heading 1, proposition de Karim du 06/12).
         contenu = retirer_code_python(params.content)
+        if affiche:
+            contenu = re.sub(r"(?<=\d) (?=[hH]\b)", "\u00a0", contenu)  # « à 10 », puis « h » seul sur sa ligne, en très grand.
         if est_une_lettre(contenu):
             rendre_la_lettre(doc, contenu, accent=palette.accent_texte if palette.origine == "demande" else None)
         else:
             titre_du_contenu = self._titre_en_tete(contenu) or self._titre_sous_une_adresse(contenu, params.title)
+            if titre_du_contenu is None and affiche and re.search(r"(?m)^\s*#{1,3}\s+\S", contenu):
+                # « DOMAINE SAUVAIRE », puis « # FERMÉ POUR LES FÊTES » : l'affiche dit déjà tout, le nom du fichier s'y imprimait en plus grand.
+                titre_du_contenu = params.title
             if titre_du_contenu is None:
                 doc.add_heading(montants_insecables(params.title), level=0)
             self._add_content(
@@ -195,6 +200,8 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         self._add_footer(doc, palette)
 
         avis = tenir_sur_une_page(doc) if affiche or params.metadata.get("_une_page") else None
+        if affiche and avis is None and (style or {}).get("grand"):
+            remplir_la_page(doc)
 
         # Sauvegarder
         doc.save(str(output_path))

@@ -7,7 +7,9 @@ et rend la main au modèle une fois, avant que la carte ne se pose."""
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from typing import Any
 
+from app.services.demande_comprise import CLE_COMPRISE
 from app.services.retouche.annonce import MARQUE_A_REVOIR
 
 #: Traduire change les noms de lieux : « Éthiopie » devient « Ethiopia » sans que ce soit une faute.
@@ -56,6 +58,15 @@ def _le_sien_ecorche(contenu: str) -> tuple[str, str] | None:
     noms = " ; ".join(str(n) for n in (getattr(profil, "company", None), getattr(profil, "name", None)) if n)
     # Son adresse e-mail porte souvent le nom, bien écrit : elle ne prouve rien du titre.
     return nom_ecorche(f"Pour {noms}", _ADRESSES_RE.sub(" ", contenu)) if noms else None
+
+
+def affiche_en_pdf(arguments: dict[str, Any], demande: str) -> str | None:
+    """« Quelque chose à accrocher au portail » : le modèle choisissait un PDF, que THÉRÈSE ne sait ni agrandir ni colorer (passe 9)."""
+    fmt = str(arguments.get("format") or "").strip().lower()
+    if fmt != "pdf" or not (arguments.get(CLE_COMPRISE) or {}).get("affiche") or re.search(r"\bpdf\b", demande, re.IGNORECASE):
+        return None
+    return (f"{MARQUE_A_REVOIR} : une affiche se fait en Word, que THÉRÈSE sait écrire en très grand et en couleur, pas en PDF. Aucune carte n'est posée. "
+            "Rappelle generate_document avec format=docx, le même contenu et affiche=true, et dis que c'est un Word à imprimer.")
 
 
 def document_a_revoir(demande: str, titre: str, contenu: str) -> str | None:

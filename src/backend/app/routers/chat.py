@@ -6865,7 +6865,7 @@ async def _executer_outils_et_continuer(
                         consigne_suite += f" Sur la carte : {attend.sans_le_texte()} Dis-le à l’utilisateur."
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
-                from app.services.noms_ecorches import document_a_revoir
+                from app.services.noms_ecorches import affiche_en_pdf, document_a_revoir
                 from app.services.retouche import (
                     CLE_A_REVOIR,
                     CLE_REFUS,
@@ -6897,7 +6897,7 @@ async def _executer_outils_et_continuer(
                     tool_results.append(ToolResult(tool_call_id=tc.id, result=couleurs_refusees, is_error=True))
                     exec_records.append((tc.name, "couleurs inchangées", True))
                     continue
-                formule_a_revoir = pending_arguments.pop(CLE_A_REVOIR, None) or document_a_revoir(
+                formule_a_revoir = pending_arguments.pop(CLE_A_REVOIR, None) or affiche_en_pdf(pending_arguments, demande_document) or document_a_revoir(
                     demande_document, str(pending_arguments.get("title") or ""), str(pending_arguments.get("content") or ""))
                 deja_rendus = [r.result for tour in prior_turns or [] for r in tour.tool_results
                                if isinstance(r.result, str) and r.result.startswith(MARQUE_A_REVOIR)]

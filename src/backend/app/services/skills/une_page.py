@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from docx.oxml.ns import qn
-from docx.shared import Cm, Length
+from docx.shared import Cm, Length, Pt
 from docx.table import Table, _Cell
 from docx.text.paragraph import Paragraph
 from reportlab.pdfbase.pdfmetrics import stringWidth
@@ -168,6 +168,36 @@ def tenir_sur_une_page(document: Any) -> str | None:
         if (pages := pages_estimees(document)) <= 0.95:
             return None
     return TROP_LONG.format(pages=max(2, math.ceil(pages)))
+
+
+def _garder_les_mots_entiers(document: Any, largeur: float) -> list[tuple[Any, Any]]:
+    """Une adresse e-mail plus large que la feuille baisse seule, pas toute l'affiche. Rend ce qui a changé, pour pouvoir revenir."""
+    changes = []
+    for paragraphe in document.paragraphs:
+        for run in paragraphe.runs:
+            taille = _taille(run, paragraphe)
+            long = max((stringWidth(mot, "Helvetica-Bold", taille) * 0.95 for mot in re.split(r"[ \n\t]+", run.text)), default=0.0)
+            if long > largeur:
+                changes.append((run, run.font.size))
+                run.font.size = Pt(max(_PLUS_PETIT, math.floor(taille * largeur / long)))
+    return changes
+
+
+def remplir_la_page(document: Any) -> None:
+    """Une affiche prend toute sa feuille : « trop petit » revenait devant une page à moitié vide, et « plus gros » n'y changeait rien (passe 9)."""
+    for section in document.sections:
+        section.left_margin = section.right_margin = Cm(1.6)
+        section.top_margin = section.bottom_margin = Cm(1.6)
+    largeur = (document.sections[0].page_width - document.sections[0].left_margin * 2) / Length._EMUS_PER_PT
+    mesures = _mesures(document)
+    for centieme in range(300, 95, -5):
+        for noeud, attribut, valeur in mesures:
+            noeud.set(attribut, str(round(valeur * centieme / 100)))
+        baisses = _garder_les_mots_entiers(document, largeur)
+        if pages_estimees(document) <= 0.82 or centieme == 100:
+            return
+        for run, taille in baisses:
+            run.font.size = taille
 
 
 def _elargir_les_tableaux(document: Any) -> None:
