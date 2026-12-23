@@ -2675,7 +2675,7 @@ def _instant_dit(texte: str, maintenant: datetime) -> datetime:
 
     Relit le décalage courant recopié sur une autre saison comme heure murale du poste."""
     heure = datetime.fromisoformat(texte)
-    heure_poste = a_l_heure_du_poste(heure.replace(tzinfo=None))
+    heure_poste: datetime = a_l_heure_du_poste(heure.replace(tzinfo=None))
     if heure.tzinfo is None or (
             not texte.endswith("Z")
             and heure.utcoffset() == maintenant.utcoffset()
