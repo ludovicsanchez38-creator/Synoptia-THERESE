@@ -358,10 +358,24 @@ def _genre(texte: str) -> bool:
     return _MONTANT_RE.search(texte) is not None
 
 
+_PRIX_RE = re.compile(r"\d\s*(?:€|euros?\b)", re.IGNORECASE)
+
+
+def _prix_a_sa_place(lignes: list[str], modele: list[str]) -> list[str]:
+    """« Quatre vins, 15 € par personne, dès 10 personnes », dans des cartes qui finissent par leur prix : le bandeau du prix restait vide (passe 10)."""
+    prix = [r for r, x in enumerate(lignes) if _PRIX_RE.search(x)]
+    places = [r for r, x in enumerate(modele) if _PRIX_RE.search(x)]
+    if len(prix) != 1 or len(places) != 1 or places[0] not in (0, len(modele) - 1):
+        return lignes
+    autres = [x for r, x in enumerate(lignes) if r != prix[0]]
+    return [*autres, lignes[prix[0]]] if places[0] else [lignes[prix[0]], *autres]
+
+
 def repartir(lignes: list[str], modele: list[str]) -> list[str] | None:
     """« Climatisation », « 89 € » dans une carte à nom, description et prix : le nom, rien, puis le prix. None : trop de lignes."""
     if len(lignes) > len(modele) or not lignes or len(modele) > 10:
         return None
+    lignes = _prix_a_sa_place(lignes, modele)
     if len(lignes) == len(modele):
         return lignes
     choix = max(combinations(range(len(modele)), len(lignes)),

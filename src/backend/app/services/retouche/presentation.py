@@ -5,11 +5,17 @@ from __future__ import annotations
 import copy
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from app.services.retouche.cartes import ajouter, deplier, deplier_les_paires, rangees
+from app.services.retouche.cartes import (
+    _mesures,
+    ajouter,
+    deplier,
+    deplier_les_paires,
+    rangees,
+)
 from app.services.retouche.cartes_composees import (
     _NUMERO_RE,
     Grille,
@@ -580,8 +586,9 @@ class _Copie:
         """Une diapositive simple à imiter : la plus proche avant, jamais la première si une autre convient."""
         def simple(i: int) -> bool:
             arbre, utiles = diapos[i].shapes._spTree, [x for x in lues[i] if not x.mobilier]
-            corps = {id(x.element.getparent()) for x in utiles[1:]}
-            return (len(utiles) >= 2 and len(corps) == 1 and not any(x.tableau for x in utiles)
+            # Les zones restent tenues : libérées, elles se partageraient le même numéro, et trois cartes passeraient pour un seul texte (passe 10).
+            corps = [x.element.getparent() for x in utiles[1:]]
+            return (len(utiles) >= 2 and len({id(c) for c in corps}) == 1 and not any(x.tableau for x in utiles)
                     and not list(arbre.iter(qn("p:pic"))) and not list(arbre.iter(qn("p:graphicFrame"))))
 
         def en_place(i: int) -> bool:
@@ -591,9 +598,43 @@ class _Copie:
 
         avant = next((inverses[k] for k in range(j - 1, -1, -1) if k in inverses), 0)
         ordre = sorted((i for i in range(len(diapos)) if simple(i)), key=lambda i: (i == 0, not en_place(i), abs(i - avant), i > avant))
-        if not ordre:
+        # Que des cartes et des graphiques : le titre de l'une d'elles et un texte dessous, plutôt qu'une seconde couverture.
+        titrees = [i for i in range(1, len(diapos)) if any(not x.mobilier and not x.tableau for x in lues[i][:1]) and len(lues[i]) >= 2]
+        if ordre and (ordre[0] or not titrees):
+            return ordre[0]
+        if not titrees:
             raise NonRetouchable("aucune diapositive simple à imiter")
-        return ordre[0]
+        return min(titrees, key=lambda i: (abs(i - avant), i > avant))
+
+    def _ne_garder_que_le_titre(self, arbre: Any, lues: list[_Ligne]) -> None:
+        """Une diapositive à cartes, imitée pour un texte simple, gardait deux cartes vides."""
+        titre = next(lues[0].element.iterancestors(qn("p:sp")))
+        meubles = [c for x in lues if x.mobilier and (c := next(x.element.iterancestors(qn("p:sp")), None)) is not None]
+        exemple = max((x for x in lues[1:] if not x.mobilier and not x.tableau), key=lambda x: len(x.texte), default=lues[0]).element
+        zone = copy.deepcopy(titre)
+        for forme in list(arbre.iterchildren(*(qn(x) for x in ("p:sp", "p:grpSp", "p:pic", "p:cxnSp", "p:graphicFrame")))):
+            if forme is not titre and not any(forme is m for m in meubles):
+                arbre.remove(forme)
+        titre.addnext(zone)
+        for lieu in zone.findall(f".//{qn('p:nvPr')}/{qn('p:ph')}"):
+            lieu.getparent().remove(lieu)
+        zone.find(f".//{qn('p:cNvPr')}").set("id", str(max(int(x.get("id")) for x in arbre.iter(qn("p:cNvPr")) if (x.get("id") or "").isdigit()) + 1))
+        mesure = _mesures(titre)
+        large, haut = self.presentation.slide_width or 0, self.presentation.slide_height or 0
+        gauche, dessous = (mesure[0], mesure[1] + mesure[3]) if mesure else (large // 15, haut // 5)
+        proprietes = zone.find(qn("p:spPr"))
+        for ancienne in proprietes.findall(qn("a:xfrm")):
+            proprietes.remove(ancienne)
+        cadre = proprietes.makeelement(qn("a:xfrm"), {})
+        for nom, valeurs in (("a:off", {"x": str(gauche), "y": str(dessous + haut // 40)}), ("a:ext", {"cx": str(large - 2 * gauche), "cy": str(max(haut // 5, haut - dessous - haut // 8))})):
+            cadre.append(cadre.makeelement(qn(nom), valeurs))
+        proprietes.insert(0, cadre)
+        corps = zone.find(qn("p:txBody"))
+        for ancien in corps.findall(qn("a:p")):
+            corps.remove(ancien)
+        corps.append(copy.deepcopy(exemple))
+        for marque in corps.iter(qn("a:rPr"), qn("a:endParaRPr")):
+            marque.set("sz", str(max(1800, int(marque.get("sz") or 1800))))
 
     def _diapo_neuve(self, modele: Any, lues: list[_Ligne], proposee: _Proposee) -> Any:
         tableaux = [b for b in proposee.corps if b.genre == "tableau"]
@@ -615,6 +656,13 @@ class _Copie:
             arbre.append(copie)
             for avant, apres in zip(forme.iter(qn("a:p")), copie.iter(qn("a:p")), strict=True):
                 correspondances[id(avant)] = apres
+        seule = {id(c) for c in [x.element.getparent() for x in lues[1:] if not x.mobilier]}
+        if len(seule) > 1 or any(x.tableau for x in lues) or list(arbre.iter(qn("p:graphicFrame"))):
+            copies = [replace(x, element=correspondances[id(x.element)]) for x in lues if id(x.element) in correspondances]
+            self._ne_garder_que_le_titre(arbre, copies)
+            zone = correspondances[id(lues[0].element)].getparent().getparent().getnext()
+            lues = [lues[0], *(x for x in lues[1:] if x.mobilier), replace(next((x for x in lues[1:] if not x.mobilier), lues[0]), rang=0, tableau=False)]
+            correspondances[id(lues[-1].element)] = next(zone.iter(qn("a:p")))
         fond = modele._element.cSld.find(qn("p:bg"))
         if fond is not None and not list(fond.iter(qn("a:blip"))):
             neuve._element.cSld.insert(0, copy.deepcopy(fond))
