@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from app.services import workspace_tools
+from app.services import civil_time, workspace_tools
 from app.services.email.base_provider import EmailMessageDTO
 from app.services.email.imap_smtp_provider import ImapSmtpProvider
 from app.services.workspace_tools import _message_auquel_repondre
@@ -72,16 +72,13 @@ def test_la_recherche_elargie_regarde_les_personnes_mot_a_mot():
 @pytest.mark.parametrize("outil", ["read_emails", "search_emails"])
 async def test_l_heure_d_un_mail_est_celle_de_la_personne(boite, monkeypatch, outil):
     """« Paul t'a écrit à 00 h 33 » pour un mail reçu à 1 h 33 : l'en-tête était en temps universel."""
-    import time
-
-    monkeypatch.setenv("TZ", "Europe/Paris")
-    time.tzset()
-    try:
-        message = _dto("p", "Annulation", de="paul@clients.test", a="moi@exemple.test")
-        message.date = datetime(2026, 12, 22, 0, 33, tzinfo=UTC)
-        boite.list_messages.return_value = ([message], None)
-        lu = await workspace_tools.execute_workspace_tool(outil, {"query": "Paul"}, None)
-    finally:
-        monkeypatch.undo()
-        time.tzset()
+    recu = datetime(2026, 12, 22, 0, 33, tzinfo=UTC)
+    # `time.tzset` n'existe pas sous Windows : l'horloge du poste se pose là où le moteur la demande,
+    # et cette horloge est bien celle de la machine qui joue l'essai.
+    assert civil_time.a_l_heure_du_poste(recu).utcoffset() == datetime.fromtimestamp(recu.timestamp()).astimezone().utcoffset()
+    monkeypatch.setattr(civil_time, "a_l_heure_du_poste", lambda instant: instant.astimezone(civil_time.PARIS))
+    message = _dto("p", "Annulation", de="paul@clients.test", a="moi@exemple.test")
+    message.date = recu
+    boite.list_messages.return_value = ([message], None)
+    lu = await workspace_tools.execute_workspace_tool(outil, {"query": "Paul"}, None)
     assert "22/12 01:33" in lu and "00:33" not in lu
