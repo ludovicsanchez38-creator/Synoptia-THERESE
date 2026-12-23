@@ -18,6 +18,10 @@ from sqlmodel import col, or_, select
 
 _LUES = 200
 _CITEES = 3
+#: « Jé eu lémailleur », « jé apelé dargile » : l'article ou le pronom collé au mot, sans apostrophe.
+_COLLE_RE = re.compile(r"^(?:qu|[ldjmnst])(?=[aeiouyh]\w{4,})")
+
+
 def _sons(texte: str) -> set[str]:
     return {c for m in mots(texte) if len(m) >= 5 and not m.isdigit() and m not in _FAIBLES and len(c := cle_sonore(m)) >= 3}
 
@@ -25,7 +29,8 @@ def _sons(texte: str) -> set[str]:
 def evoque(message: str, titre: str) -> bool:
     """Un mot du titre, hors son verbe (« Appeler… », « Envoyer… »), s'entend dans le message."""
     sujet = re.sub(r"^\s*\w+(?:er|ir|re)\b\s*", "", titre, count=1)
-    return bool(_sons(sujet) & _sons(message))
+    decolle = " ".join(_COLLE_RE.sub("", m) for m in mots(message))
+    return bool(_sons(sujet) & (_sons(message) | _sons(decolle)))
 
 
 async def note_des_taches(session: Any, message: str, project_id: str | None = None) -> str:
