@@ -51,3 +51,27 @@ async def test_d_une_couleur_qui_se_remarque_vise_ces_lignes(db_session, salon, 
     couleurs = {ligne[0].value: [c.font.color.rgb if c.font.color is not None and isinstance(c.font.color.rgb, str) else None for c in ligne] for ligne in feuille.iter_rows()}
     assert len(set(couleurs["M. Dol"])) == 1 and couleurs["M. Dol"] == couleurs["M. Imbert"] != couleurs["Mme Caire"], "la ligne entière, et elle seule"
     assert couleurs["Client"] == ["00FFFFFF"] * 3, "l'en-tête garde ses couleurs"
+
+
+@pytest.mark.parametrize("style", [
+    "En rouge vif et en gras : « M. Dol » ; « M. Imbert » ; « Mme Veran »",
+    "« M. Dol » : rouge vif, gras ; « M. Imbert » : rouge vif, gras ; « Mme Veran » : rouge vif, gras",
+    "Rouge vif et gras pour les noms « M. Dol » (207,36 €), « M. Imbert » (144,00 €) et « Mme Veran » (51,84 €)",
+    "« M. Dol » en rouge vif et gras ; idem pour « M. Imbert » et « Mme Veran »"])
+def test_les_trois_impayes_et_pas_le_premier_seulement(style):
+    """À l'écran, la carte n'annonçait que « M. Dol » : « ceux qui m'ont pas payée, mets-les-moi d'une couleur qui saute aux yeux »."""
+    from app.services.style_document import style_demande
+
+    lu = style_demande(["ceux qui m'ont pas payée, mets-les-moi d'une couleur qui saute aux yeux"], style)
+    assert [(m["texte"], m["gras"]) for m in lu["mots"]] == [("M. Dol", True), ("M. Imbert", True), ("Mme Veran", True)]
+    assert len({m["couleur"] for m in lu["mots"]}) == 1 and "accents" not in lu
+
+
+@pytest.mark.parametrize("style", [
+    "« M. Dol » en rouge ; « Total » reste comme il est, sans couleur",
+    "« M. Dol » en rouge, sauf « Mme Caire »",
+    "« M. Dol » en rouge ; les en-têtes « Client » sur fond vert clair"])
+def test_un_passage_cite_pour_autre_chose_reste_tranquille(style):
+    from app.services.style_document import style_demande
+
+    assert [m["texte"] for m in style_demande(["mets le en couleur"], style)["mots"]] == ["M. Dol"]
