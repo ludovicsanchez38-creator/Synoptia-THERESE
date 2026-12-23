@@ -83,6 +83,10 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
             "« Transfère ce mail », « fais suivre la facture de X » : send_email avec le message d'origine mot pour mot, son auteur et sa date ; ne renvoie vers Mail que s'il porte des « Pièces jointes ».\n")
     if "send_email" in tool_names:
         capabilities += "- **send_email** : Envoyer un email depuis le compte de l'utilisateur. « Écris à… », « dis à… », « préviens… » : c'est cet outil, pas un texte à recopier.\n"
+        if not dossier:
+            # 0.93 (Plateau, passe 11) : « Coste, rappel facture » notait une tâche, « Volonne, nombre d'agents ? » partait sur le web.
+            capabilities += ("  « Untel, rappel facture » : un mail de relance à Untel, qui tient compte de ce qu'il a promis ; ni tâche ni rappel. "
+                             "Ce que seul un contact sait et n'a pas écrit se demande par mail : prépare-le, plutôt qu'une recherche web.\n")
         if "read_emails" in tool_names:
             # 0.93 (Plateau, passe 5) : « Écris à la mairie pour avoir le cahier des charges » demandait
             # de quelle consultation il s'agissait ; le message de la mairie, reçu l'avant-veille, le disait.
@@ -96,7 +100,7 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
         capabilities += (
             "- **list_calendar_events** : Consulter les événements du calendrier. "
             "Appelle cet outil quand l’utilisateur veut consulter ses rendez-vous. "
-            + ("" if dossier else "Appelle-le aussi avant de lui demander une date qu'il a pu y noter : fermeture, congés, livraison. ") +
+            + ("" if dossier else "Appelle-le aussi avant de demander ou d'annoncer une date qu'il a pu y noter : fermeture, congés, livraison. ") +
             "S'il renvoie des événements, présente-les avec leurs dates et heures : "
             "ce sont les données lues dans l'agenda, aucune validation supplémentaire "
             "n'est requise pour les afficher. L'enveloppe [Source: agenda] indique "
