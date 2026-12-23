@@ -413,7 +413,7 @@ class OllamaProvider(BaseProvider):
             "role": "assistant",
             "content": assistant_content or "",
             "tool_calls": [
-                {"function": {"name": tc.name, "arguments": tc.arguments or {}}}
+                {"function": {"name": tc.name, "arguments": tc.arguments_relus}}
                 for tc in tool_calls
             ],
         })

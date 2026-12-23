@@ -85,7 +85,7 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
         # 0.93 (Plateau, passe 11) : « Coste, rappel facture » notait une tâche pour la personne.
         capabilities += (
             "- **send_email** : Envoyer un email depuis le compte de l'utilisateur. « Écris à… », « dis à… », « préviens… » : c'est cet outil, pas un texte à recopier.\n"
-            + ("" if dossier else "  « Untel, rappel facture » : un mail de relance à Untel, qui tient compte de ce qu'il a promis ; ni tâche ni rappel.\n"))
+            + ("" if dossier else "  « Untel, rappel facture » : un mail de relance à Untel, qui tient compte de ce qu'il a promis ; ni tâche ni rappel. « Ma comptable », « le plombier » : cherche-le avec read_contact avant de demander son adresse.\n"))
         if "read_emails" in tool_names:
             # 0.93 (Plateau, passe 5) : « Écris à la mairie pour avoir le cahier des charges » demandait
             # de quelle consultation il s'agissait ; le message de la mairie, reçu l'avant-veille, le disait.

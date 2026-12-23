@@ -16,7 +16,7 @@ from app.services.memory_cards import normaliser
 #: L'ordre des règles compte : un groupe de lettres passe avant ses lettres.
 _SONS = (
     (r"eaux?|aux?", "o"), (r"ph", "f"), (r"ch", "C"), (r"qu|q|ck", "k"), (r"c(?=[eiy])", "s"), (r"c", "k"), (r"gu(?=[eiy])", "G"), (r"g(?=[eiy])", "j"),
-    (r"m(?=[bp])", "n"), (r"h", ""), (r"y", "i"), (r"xs|ks", "x"), (r"ai|ei", "e"), (r"(?:er|ez|et|es|ee|ees)$", "e"), (r"(\w)\1+", r"\1"), (r"[stdxpz]+$", ""), (r"e$", ""),
+    (r"m(?=[bp])", "n"), (r"(?:ai|ei)n(?![aeiouyn])", "in"), (r"h", ""), (r"y", "i"), (r"xs|ks", "x"), (r"ai|ei", "e"), (r"(?:er|ez|et|es|ee|ees)$", "e"), (r"(\w)\1+", r"\1"), (r"[stdxpz]+$", ""), (r"e$", ""),
 )
 
 
@@ -47,7 +47,7 @@ NOTE_AU_SON = """
 ## Ce message est écrit au son
 Avant d'agir, relis-le à voix haute et récris-le pour toi en français correct, mot par mot, sans en laisser un de côté.
 - « lé », « dé », « mé » sont des pluriels : les, des, mes. « é » vaut et, est ou ai ; « on » vaut on ou ont ; « a » vaut a ou à. Une liaison se colle au mot : « dé zami » = des amis.
-- Un mot que tu ne reconnais pas a la bonne prononciation et la mauvaise orthographe : cherche tous les mots qui sonnent pareil (« kour » : cour, cours, court) et garde celui qui va avec la phrase et le métier de la personne, même s'il est rare. Vérifie-le en le prononçant : les mêmes sons, dans le même ordre (« ch » reste « ch », « k » reste « k »). Un mot qui sonne autrement est faux.
+- Un mot que tu ne reconnais pas a la bonne prononciation et la mauvaise orthographe : cherche tous les mots qui sonnent pareil (« kour » : cour, cours, court) et garde celui qui va avec la phrase et le métier de la personne, même s'il est rare. C'est presque toujours un mot courant ou un mot du métier, pas le nom de quelqu'un. Vérifie-le en le prononçant : les mêmes sons, dans le même ordre (« ch » reste « ch », « k » reste « k »). Un mot qui sonne autrement est faux.
 - Dans le mail, le rappel ou le document, écris le mot juste, et n'en remplace aucun par autre chose.
 - Encore un doute ? Agis avec la lecture la plus probable et dis-la en une phrase."""
 

@@ -390,7 +390,7 @@ class AnthropicProvider(BaseProvider):
                     "type": "tool_use",
                     "id": tc.id,
                     "name": tc.name,
-                    "input": tc.arguments,
+                    "input": tc.arguments_relus,
                 })
         messages.append({
             "role": "assistant",

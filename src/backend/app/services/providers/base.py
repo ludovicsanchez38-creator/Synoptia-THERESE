@@ -201,6 +201,12 @@ class ToolCall:
     signature_raisonnement: str | None = None
     arguments_invalides: bool = False
 
+    @property
+    def arguments_relus(self) -> dict[str, Any]:
+        """Ce que le modèle a écrit, sans les clés du moteur. Relisant « _ai_provenance » dans son propre appel, Mistral annonçait à la personne des
+        « instructions injectées » (0.93, Plateau, passe 11)."""
+        return {cle: valeur for cle, valeur in (self.arguments or {}).items() if not cle.startswith("_")}
+
     @classmethod
     def depuis_arguments_json(cls, id: str, nom: str, brut: Any) -> "ToolCall":
         arguments = lire_arguments_outil(brut)
@@ -480,7 +486,7 @@ class BaseProvider(ABC):
                     "type": "function",
                     "function": {
                         "name": tc.name,
-                        "arguments": "{}" if getattr(tc, "arguments_invalides", False) else json.dumps(tc.arguments),
+                        "arguments": "{}" if getattr(tc, "arguments_invalides", False) else json.dumps(tc.arguments_relus),
                     },
                 }
                 for tc in tool_calls

@@ -39,11 +39,26 @@ def issue_structuree(tool_name: str, resultat: str) -> dict[str, Any]:
     return {'outcome': 'reussie' if data.get('success') is True and not envoi else 'indeterminee'}
 
 
+async def _prendre_la_main(session: Any) -> None:
+    """La base occupée plus de cinq secondes (un gros document s'enregistre) : on attend encore, l'action n'a pas commencé. Deux envois sur huit finissaient
+    par « Une erreur inattendue s'est produite » (0.93, Plateau, passe 11)."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    for essai in range(3):
+        try:
+            await session.execute(text('BEGIN IMMEDIATE'))
+            return
+        except OperationalError as occupee:
+            if essai == 2 or 'locked' not in str(occupee).casefold():
+                raise
+            await session.rollback()
+
+
 async def commencer(execution_id: str, arguments: dict[str, Any], conversation_id: str | None,
                    approved: bool, tool_name: str = "") -> str:
     async with get_session_context() as session:
-        from sqlalchemy import text
-        await session.execute(text('BEGIN IMMEDIATE'))
+        await _prendre_la_main(session)
         precedente: Activity | None = (await session.execute(select(Activity).where(col(Activity.execution_id) == execution_id))).scalar_one_or_none()
         if precedente:
             return precedente.id
