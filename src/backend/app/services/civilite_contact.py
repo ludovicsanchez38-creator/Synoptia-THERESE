@@ -98,9 +98,11 @@ CLIENT = "client actif"
 
 
 def noter_l_etape(arguments: dict[str, Any], message: str) -> dict[str, Any]:
-    """L'étape dite par la personne, jamais celle qu'un modèle ajouterait de lui-même."""
-    ranges = {k: v for k, v in arguments.items() if k not in ("stage", "etape")}
-    if _EN_CLIENT_RE.search(message or "") and not _PAS_ENCORE_RE.search(message or ""):
+    """L'étape dite par la personne, jamais celle qu'un modèle ajouterait de lui-même. « Garde-les avec ma clientèle », « ils m'ont acheté
+    du vin au salon », « dan mes client » : le champ `deja_client` porte ce qu'il a compris, et la carte montre l'étape (passe 9)."""
+    ranges = {k: v for k, v in arguments.items() if k not in ("stage", "etape", "deja_client")}
+    compris = str(arguments.get("deja_client")).strip().lower() == "true"
+    if (compris or _EN_CLIENT_RE.search(message or "")) and not _PAS_ENCORE_RE.search(message or ""):
         ranges["etape"] = CLIENT
     return ranges
 

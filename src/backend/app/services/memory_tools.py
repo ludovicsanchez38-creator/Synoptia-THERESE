@@ -94,6 +94,10 @@ CREATE_CONTACT_TOOL = {
                     "type": "string",
                     "description": "Notes supplementaires sur le contact (optionnel)",
                 },
+                "deja_client": {
+                    "type": "boolean",
+                    "description": "true s'il lui a deja achete quelque chose, ou si l'utilisateur le range parmi ses clients, sa clientele.",
+                },
             },
             "required": [],
         },
