@@ -20,6 +20,7 @@ from app.services.retouche.commun import (
     Bilan,
     NonRetouchable,
     blocs,
+    cle,
     permis,
     sans_marques,
 )
@@ -124,6 +125,9 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
         bilan = retoucher_presentation(chemin, contenu, sortie, permis=droits)
     else:
         raise NonRetouchable(f"format {fmt}")
+    # « Total HT », que le modèle a seulement changé de case, n'est pas « gardé, faute de demande de retrait » (passe 9).
+    ecrit = " ".join(cle(sans_marques(contenu)).casefold().split())
+    bilan.gardes = [g for g in bilan.gardes if len(lu := " ".join(cle(g).casefold().split())) < 4 or lu not in ecrit]
     verifier(fmt, avant, contenu, sortie, bilan, droits)
     return bilan
 
@@ -394,8 +398,8 @@ async def poser_la_retouche(
     from app.services.retouche.annonce import a_revoir, avis_des_montants, montants_absents
     from app.services.skills.demande_de_document import ASPECT_INCHANGE
 
-    for cle in (CLE_RETOUCHE, CLE_ECRAN, CLE_A_REVOIR, CLE_REFUS):
-        arguments.pop(cle, None)
+    for posee in (CLE_RETOUCHE, CLE_ECRAN, CLE_A_REVOIR, CLE_REFUS):
+        arguments.pop(posee, None)
     fmt = str(arguments.get("format") or "").strip().lower()
     contenu = str(arguments.get("content") or "")
     if fmt not in FORMATS or not conversation_id or not contenu.strip() or not isinstance(session, AsyncSession):
@@ -409,6 +413,9 @@ async def poser_la_retouche(
     demande = (await _suite_des_couleurs(session, conversation_id, message, noms) if siens else None) or demande_de_couleur(
         message, arguments.get("_style_demande"), noms) or (
         await _couleur_en_attente(session, conversation_id, message, noms) if siens else None)
+    if demande is not None and demande.dites == "à ces couleurs" and not couleur_demandee(comprise) and (arguments.get("_style_demande") or {}).get("mots"):
+        # « Mets-les-moi d'une couleur qui se remarque, du rouge » : le modèle, qui sait dire « tout le document », a cité trois lignes (passe 9).
+        demande = None
     if demande is None and siens and (couleur := couleur_demandee(comprise)):
         # « Met sa dan les ton vert », « assorti à mes étiquettes » : le modèle a compris la couleur. Le texte qu'il écrit est essayé aussi.
         demande = suite_de_couleur(f"un {couleur}", [], noms) or demande_de_couleur(f"Mets tout en {couleur}", None, noms)
@@ -419,9 +426,12 @@ async def poser_la_retouche(
     if _AUTRE_PRESENTATION_RE.search(message) and not _GARDER_RE.search(message):
         return ""
     style = arguments.get("_style_demande") or {}
-    aspect = any(style.get(cle) for cle in _ASPECT_DU_DOCUMENT)
+    aspect = any(style.get(x) for x in _ASPECT_DU_DOCUMENT)
     passages = [m for m in style.get("mots") or [] if isinstance(m, dict)]
-    if couleurs_refusees or not any((style_dans(message) or {}).get(cle) for cle in _ASPECT_DU_DOCUMENT) and await _deja_retouche(session, conversation_id, fmt):
+    dit_par_elle = any((style_dans(message) or {}).get(x) for x in _ASPECT_DU_DOCUMENT)
+    if passages and comprise.get("reprise") and not couleur_demandee(comprise) and not dit_par_elle:
+        aspect = False  # « Fond rouge clair », dans la phrase qui cite trois lignes : l'aspect de ces lignes, pas celui du fichier.
+    if couleurs_refusees or not dit_par_elle and await _deja_retouche(session, conversation_id, fmt):
         # « Mets tout en vert », puis « enlève la diapo du graphique » : la copie est déjà verte, il ne reste que la diapositive.
         aspect = False
     if designees := _lignes_designees(arguments, message, contenu):
