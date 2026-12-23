@@ -19,18 +19,34 @@ def instant_pour_ecran(valeur: date | datetime | None) -> str | None:
     return valeur.isoformat()
 
 
+def a_l_heure_du_poste(instant: datetime) -> datetime:
+    """`instant.astimezone()`, qui répond aussi sous Windows pour une date d'avant 1970.
+
+    Windows refuse l'heure locale d'une date antérieure à 1970 (« [Errno 22] Invalid
+    argument »), là où Linux et macOS répondent. Le décalage du jour la remplace.
+    """
+    try:
+        return instant.astimezone()
+    except (OSError, OverflowError):
+        decalage = datetime.now().astimezone().tzinfo
+        return instant.replace(tzinfo=decalage) if instant.tzinfo is None else instant.astimezone(decalage)
+
+
 def heure_locale(instant: datetime | None) -> datetime | None:
     """0.91 (Hélène, Karim) : un instant enregistré par THÉRÈSE (UTC, rendu sans
     fuseau par la base) ramené à l'heure locale de la machine, fuseau compris.
 
     Donné tel quel, « 2026-12-07T23:02 » se lisait comme une heure locale : la
     création de 0 h 02 le 8 devenait « hier soir, le 7 à 23 h 02 ».
+
+    Ni THÉRÈSE ni une boîte mail ne datent rien d'avant 1970 : une telle valeur dit
+    « date inconnue » (1900 pour un mail sans date), donc pas d'heure à montrer.
     """
-    if not isinstance(instant, datetime):
+    if not isinstance(instant, datetime) or instant.year < 1970:
         return None
     if instant.tzinfo is None:
         instant = instant.replace(tzinfo=UTC)
-    return instant.astimezone()
+    return a_l_heure_du_poste(instant)
 
 
 _JOURS = ('lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche')

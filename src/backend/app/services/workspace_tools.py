@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
-from app.services.civil_time import PARIS, heure_locale
+from app.services.civil_time import PARIS, a_l_heure_du_poste, heure_locale
 from app.services.contexte_execution import ContexteExecution
 from app.services.demande_comprise import CHAMPS_DU_DOCUMENT
 from app.services.error_handler import ErreurPourEcran
@@ -1651,7 +1651,7 @@ async def get_calendar_confirmation_destination(
 def _heure_du_mail(instant: datetime | None) -> str:
     """À l'heure de la personne : un mail de 1 h 33, daté en temps universel, était annoncé « à 00 h 33 »."""
     locale = heure_locale(instant)
-    return f"{_date_et_jour(locale).partition(' ')[0]} {locale.strftime('%d/%m %H:%M')}" if locale else ""
+    return f"{_date_et_jour(locale).partition(' ')[0]} {locale.strftime('%d/%m %H:%M')}" if locale else "date inconnue"
 
 
 def _nom_et_adresse(message: Any) -> str:
@@ -1674,6 +1674,10 @@ async def _reponses_deja_faites(provider: Any, messages: list[Any]) -> dict[str,
 
 
 def _instant(quand: datetime | None) -> float:
+    """Pour trier des mails. Un mail sans date (1900 chez IMAP) passe après tous les autres.
+
+    Jamais `quand.timestamp()` : sans fuseau, Windows refuse une date d'avant 1970 et
+    un seul message sans date faisait échouer la lecture de toute la boîte."""
     return 0.0 if quand is None else (quand if quand.tzinfo else quand.replace(tzinfo=UTC)).timestamp()
 
 
@@ -1764,7 +1768,7 @@ async def _mails_envoyes(provider: Any, query: str | None) -> str | None:
     fin = conditions.get("date_lt")
     mots = [m for m in re.findall(r"[\w@.-]+", re.sub(r"\b(?:from|to|de|à|subject|sujet|objet)\s*:", " ", reste.casefold())) if len(m) > 2]
     async with asyncio.timeout(20):
-        _, envoyes, incomplet = await provider.lire_en_tetes_suivi(100, datetime.combine(premier, time.min).astimezone())
+        _, envoyes, incomplet = await provider.lire_en_tetes_suivi(100, a_l_heure_du_poste(datetime.combine(premier, time.min)))
     trouves = []
     for envoi in envoyes:
         jour = locale.date() if (locale := heure_locale(envoi.date)) else None
@@ -2112,7 +2116,7 @@ async def reprendre_l_objet(
         return "".join(c for c in unicodedata.normalize("NFKD", texte.casefold()) if not unicodedata.combining(c))
 
     def proche(message: Any) -> tuple[int, float]:
-        return _meme_echange(objet, message.subject), message.date.timestamp() if message.date else 0
+        return _meme_echange(objet, message.subject), _instant(message.date)
 
     siens = [m for m in recus if (m.from_email or "").strip().casefold() == adresse and m.message_id and (m.subject or "").strip()]
     nommee = trouve is not None and (trouve["pronom"] or any(
@@ -2149,7 +2153,7 @@ async def _message_auquel_repondre(provider: Any, destinataire: str, objet: str)
             and m.message_id and (proche := _meme_echange(objet, m.subject or ""))]
         if not candidats:
             return None
-        origine = max(candidats, key=lambda c: (c[0], c[1].date.timestamp() if c[1].date else 0))[1]
+        origine = max(candidats, key=lambda c: (c[0], _instant(c[1].date)))[1]
         identifiants = re.findall(r"<[^<>\s]{1,900}>", origine.message_id or "")
         if not identifiants:
             return None
@@ -2342,7 +2346,7 @@ async def _envoyes_correspondants(provider: Any, query: str, au_plus: int = 5) -
             _, envoyes, _ = await provider.lire_en_tetes_suivi(60, datetime.now(UTC) - timedelta(days=90))
         trouves = [m for m in envoyes if m.date and all(
             mot in plat(f"{m.subject or ''} {' '.join(m.to_emails)}") for mot in mots)]
-        return sorted(trouves, key=lambda m: m.date.timestamp(), reverse=True)[:au_plus]
+        return sorted(trouves, key=lambda m: _instant(m.date), reverse=True)[:au_plus]
     except Exception as exc:  # noqa: BLE001 - les messages reçus restent utiles sans les envoyés
         logger.info("Messages envoyés non lus pour la recherche (%s)", type(exc).__name__)
         return []
@@ -2446,8 +2450,8 @@ async def _list_calendar_events(
 
     try:
         days = max(1, min(int(args.get("days", 30)), 90))
-        debut = datetime.fromisoformat(args["time_min"]).astimezone() if args.get("time_min") else datetime.now().astimezone()
-        fin = datetime.fromisoformat(args["time_max"]).astimezone() if args.get("time_max") else debut + timedelta(days=days)
+        debut = a_l_heure_du_poste(datetime.fromisoformat(args["time_min"])) if args.get("time_min") else datetime.now().astimezone()
+        fin = a_l_heure_du_poste(datetime.fromisoformat(args["time_max"])) if args.get("time_max") else debut + timedelta(days=days)
         rappels = await programmations.rappels_a_venir(session, depuis=debut.date(), jusqu_a=fin.replace(tzinfo=None))
     except Exception as exc:  # noqa: BLE001 - l'agenda lu reste utile
         logger.info("Rappels non lus avec l'agenda (%s)", type(exc).__name__)
@@ -2548,8 +2552,8 @@ async def _agenda_de_la_periode(
         now = datetime.now(timezone.utc)
         # B-1110 : les bornes explicites permettent une semaine civile précise.
         # Sans décalage, même convention que la création : le fuseau du poste.
-        time_min = datetime.fromisoformat(args["time_min"]).astimezone() if args.get("time_min") else now
-        time_max = datetime.fromisoformat(args["time_max"]).astimezone() if args.get("time_max") else time_min + timedelta(days=days)
+        time_min = a_l_heure_du_poste(datetime.fromisoformat(args["time_min"])) if args.get("time_min") else now
+        time_max = a_l_heure_du_poste(datetime.fromisoformat(args["time_max"])) if args.get("time_max") else time_min + timedelta(days=days)
         if not timedelta(0) < time_max - time_min <= timedelta(days=90):
             raise ValueError("bornes inversées ou période supérieure à 90 jours")
     except (ValueError, TypeError, OverflowError):
@@ -2595,8 +2599,8 @@ async def _agenda_de_la_periode(
             local = isinstance(calendrier, Calendar) and calendrier.provider == "local"
             cible = "ce calendrier local" if local else "ce calendrier"
             if args.get("time_min") or args.get("time_max"):
-                debut = time_min.astimezone().strftime("%d/%m/%Y à %H h %M")
-                fin = time_max.astimezone().strftime("%d/%m/%Y à %H h %M")
+                debut = a_l_heure_du_poste(time_min).strftime("%d/%m/%Y à %H h %M")
+                fin = a_l_heure_du_poste(time_max).strftime("%d/%m/%Y à %H h %M")
                 moment = f"du {debut} au {fin}"
             else:
                 moment = "dans les prochaines 24 heures" if days == 1 else f"pour {periode}"
@@ -2671,7 +2675,7 @@ def _heure_outil_agenda(texte: str, maintenant: datetime) -> datetime:
     from app.services.civil_time import PARIS
 
     heure = datetime.fromisoformat(texte)
-    heure_poste = heure.replace(tzinfo=None).astimezone()
+    heure_poste = a_l_heure_du_poste(heure.replace(tzinfo=None))
     if (not texte.endswith("Z") and heure.tzinfo is not None
             and heure.utcoffset() == maintenant.utcoffset()
             and heure.utcoffset() != heure_poste.utcoffset()):

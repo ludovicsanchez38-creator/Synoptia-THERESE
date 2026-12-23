@@ -14,7 +14,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from app.models.entities import Calendar, EmailAccount
-from app.services.civil_time import heure_en_clair, jour_en_clair
+from app.services.civil_time import a_l_heure_du_poste, heure_en_clair, jour_en_clair
 from app.services.courrier_en_attente import Courrier
 from app.services.origines_documentaires import masquer, noter_lecture
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -121,7 +121,7 @@ def rubrique_du_courrier(envoyes: Iterable[Courrier], recus: Iterable[Courrier],
         f"{_ligne((c.dto.from_name or '').strip() or ', '.join(sorted(c.correspondants)), 60)} attend une réponse : « {_ligne(c.dto.subject or 'Sans objet', 80)} »"
         for c in utiles(recus, FRAICHEUR_DES_RECUS)
     ] + [
-        f"Sans réponse de {_ligne(', '.join(sorted(c.correspondants)), 60)} depuis le {jour_en_clair(c.date.astimezone())} : "
+        f"Sans réponse de {_ligne(', '.join(sorted(c.correspondants)), 60)} depuis le {jour_en_clair(a_l_heure_du_poste(c.date))} : "
         f"« {_ligne(c.dto.subject or 'Sans objet', 80)} »"
         for c in utiles(envoyes, FRAICHEUR_DES_ENVOYES)
     ]
