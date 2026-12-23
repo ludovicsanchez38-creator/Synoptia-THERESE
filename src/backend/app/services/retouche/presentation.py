@@ -417,7 +417,11 @@ class _Copie:
         parties = [c for c, textes in modeles.items() if textes and all(self.permis.retire(t) for t in textes[:1])
                    and not any(r in couples and not self._sur(lues[r].element, cadres_a_part(cartes, c)) for r, (_, porte) in enumerate(portees) if porte == c)]
         couples = glisser_les_numeros(portees, couples, [b.texte for b in nouvelles])
+        parties = [c for c in parties if not self._remplacer_une_carte(lues, portees, couples, nouvelles, modeles, c)]
         neuves = cartes_neuves(portees, couples, [b.texte for b in nouvelles], cartes.nombre, cartes.par_rangee(arbre))
+        # « Vire la Batterie et ajoute la Vidange » au bout de la rangée : les cartes neuves décalent celles qui s'en vont.
+        sortantes = [cartes.cartes[c] for c in parties]
+        dits = {id(cartes.cartes[c]): modeles[c] for c in parties}
         taille = (self.presentation.slide_width or 0, self.presentation.slide_height or 0)
         for apres, suite in sorted(neuves, key=lambda x: -x[0]):
             modele = modeles[max(apres, 0)]
@@ -441,14 +445,37 @@ class _Copie:
                                 noeud.text = ""
                 garder_les_mots_entiers(cartes)
                 self.bilan.ajoutes.append(f"« {' / '.join(x for x in textes if x)} »")
-        if not neuves:
-            for rang in reversed(parties):
-                if cartes.nombre - 1 >= 1:
-                    # « Le plus choisi », que le modèle a laissé alors que sa carte s'en va.
-                    badge = {cle(x.texte) for x in lues if self._sur(x.element, cadres_a_part(cartes, rang))}
-                    proposee.corps = [b for b in proposee.corps if cle(b.texte) not in badge]
-                    retirer_une_carte(cartes, rang)
-                    self.bilan.retires.append(" / ".join(modeles[rang]))
+        for sortante in reversed(sortantes):
+            rang = next((k for k, c in enumerate(cartes.cartes) if c is sortante), None)
+            if rang is not None and cartes.nombre - 1 >= 1:
+                # « Le plus choisi », que le modèle a laissé alors que sa carte s'en va.
+                badge = {cle(x.texte) for x in lues if self._sur(x.element, cadres_a_part(cartes, rang))}
+                proposee.corps = [b for b in proposee.corps if cle(b.texte) not in badge]
+                retirer_une_carte(cartes, rang)
+                self.bilan.retires.append(" / ".join(dits[id(sortante)]))
+
+    def _remplacer_une_carte(self, lues: list[_Ligne], portees: list[tuple[str, int | None]], couples: dict[int, int], nouvelles: list[Bloc],
+                             modeles: dict[int, list[str]], carte: int) -> bool:
+        """« Vire le forfait Batterie et ajoute un forfait Vidange », écrit à sa place : le nouveau prend la carte de l'ancien. La carte partait seule, et
+        « Vidange, 75 € » s'imprimait sous le prix de sa voisine (passe 10)."""
+        rangs = [r for r, (_, porte) in enumerate(portees) if porte == carte]
+        if not rangs or rangs != list(range(rangs[0], rangs[-1] + 1)) or any(r in couples for r in rangs):
+            return False
+        debut = max((j for i, j in couples.items() if i < rangs[0]), default=-1) + 1
+        fin = min((j for i, j in couples.items() if i > rangs[-1]), default=len(nouvelles))
+        suite = [sans_marques(b.texte) for b in nouvelles[debut:fin] if b.genre != "tableau"]
+        if len(suite) < 2 or (textes := repartir(suite, modeles[carte])) is None:
+            return False
+        for r, texte in zip(rangs, textes, strict=True):
+            if texte:
+                self._changer(lues[r], Bloc("texte", texte), dite=False)
+            else:
+                for noeud, _ in _noeuds(lues[r].element):
+                    if noeud is not None:
+                        noeud.text = ""
+        self.bilan.retires.append(" / ".join(modeles[carte]))
+        self.bilan.ajoutes.append(f"« {' / '.join(x for x in textes if x)} »")
+        return True
 
     # -- dans une diapositive retrouvée
 
