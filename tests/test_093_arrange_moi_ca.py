@@ -125,3 +125,19 @@ def test_trois_cartes_ne_deviennent_pas_une_liste_a_puces(tmp_path):
 
     points = [x.removeprefix("- ") for x in rendu.split("\n---")[0].split("\n")[1:] if x]
     assert composer("Nos trois forfaits", points).genre == "colonnes"
+
+
+def test_une_liste_deroulante_qui_ne_suit_pas_se_dit(tmp_path):
+    from zipfile import ZipFile
+
+    source, etendu = _releve(tmp_path / "r.xlsx"), tmp_path / "e.xlsx"
+    with ZipFile(source) as lu, ZipFile(etendu, "w") as ecrit:
+        for nom in lu.namelist():
+            octets = lu.read(nom)
+            if nom == "xl/worksheets/sheet1.xml":
+                octets = octets.replace(b"</worksheet>", b'<extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">'
+                                        b'<x14:dataValidations count="1"><x14:dataValidation type="list"/></x14:dataValidations></ext></extLst></worksheet>')
+            ecrit.writestr(nom, octets)
+    for chemin, dit in ((source, False), (etendu, True)):
+        bilan = retoucher("xlsx", chemin, extract_text(chemin), tmp_path / "s.xlsx", message="plus propre", comprise={"reprise": "refaire_la_presentation"})
+        assert bilan.habit and any("listes déroulantes" in a for a in bilan.avis) is dit

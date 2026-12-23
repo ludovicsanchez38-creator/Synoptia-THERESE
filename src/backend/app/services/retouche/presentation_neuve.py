@@ -146,5 +146,9 @@ def rhabiller(sortie: Path, bilan: Bilan, style: dict[str, Any] | None) -> None:
     apres = {(f.title, c.coordinate): c.value for f in classeur.worksheets for r in f.iter_rows() for c in r if c.value is not None}
     if apres != avant and {x: v for x, v in apres.items() if avant.get(x) != v and not str(v).startswith("Les cases à fond jaune")}:
         return  # La mise en forme ne touche à aucune valeur : au moindre écart, la copie reste comme elle est.
+    with ZipFile(sortie) as archive:
+        perdues = any(re.search(rb"<x14:(?:dataValidation|sparkline)", archive.read(n)) for n in archive.namelist() if n.startswith("xl/worksheets/"))
     classeur.save(sortie)
     bilan.habit = NEUVE
+    if perdues:
+        bilan.avis.append("À vérifier : certaines listes déroulantes ou mini-graphiques de ce fichier ne sont pas repris dans la copie.")
