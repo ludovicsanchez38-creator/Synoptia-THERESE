@@ -6,6 +6,7 @@ réponse suivent l'horloge de la personne. Déplacer un rendez-vous ne la suivai
 
 import os
 import time
+from collections import defaultdict
 from datetime import datetime, timedelta
 
 import pytest
@@ -108,6 +109,19 @@ async def test_un_rappel_et_un_mail_suivi_vivent_a_l_horloge_de_la_personne(clie
     monkeypatch.setattr(suivi_reponses, "suivis_echus", lambda local: vues.append(local) or select(CalendarEvent).where(CalendarEvent.id == "aucun"))
     await suivi_reponses.verifier_les_echeances(ouvrir=lambda *a: None)
     assert vues and abs(vues[0].replace(tzinfo=None) - datetime.now()) < timedelta(minutes=1)
+
+
+@pytest.mark.parametrize(("ailleurs", "heure"), [("Europe/Paris", "10"), (REUNION, "13"), (MARTINIQUE, "5"), (NOUMEA, "20")])
+def test_le_point_du_matin_dit_l_heure_de_la_personne(poste, ailleurs, heure):
+    """À La Réunion, un rendez-vous de 22 h y était annoncé à 19 h."""
+    from datetime import date
+
+    from app.services.point_du_jour import rubriques_du_jour
+
+    poste(ailleurs)
+    donnees = defaultdict(list, summary={}, events=[{
+        "summary": "Dentiste", "location": None, "all_day": False, "start_datetime": "2027-01-14T10:00:00+01:00"}])
+    assert f"{heure}\u00a0h : Dentiste" in rubriques_du_jour(donnees, date(2027, 1, 14))[0]
 
 
 @pytest.mark.parametrize(("decalage", "attendu"), [("Europe/Brussels", True), (REUNION, False), ("UTC", False), ("Europe/London", False)])

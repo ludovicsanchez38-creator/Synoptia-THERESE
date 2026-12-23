@@ -79,7 +79,7 @@ def rubriques_du_jour(donnees: dict[str, Any], aujourdhui: date) -> list[str]:
     evenements = sorted(donnees['events'], key=lambda e: (not e['all_day'], e['start_datetime'] or ''))
     for evenement in evenements:
         debut = evenement['start_datetime']
-        quand = 'Toute la journée' if evenement['all_day'] or not debut else heure_en_clair(datetime.fromisoformat(debut))
+        quand = 'Toute la journée' if evenement['all_day'] or not debut else heure_en_clair(a_l_heure_du_poste(datetime.fromisoformat(debut)))
         lieu = f", {_ligne(evenement['location'], 60)}" if evenement['location'] else ''
         rendez_vous.append(f"{quand} : {_ligne(evenement['summary'])}{lieu}")
     taches = [

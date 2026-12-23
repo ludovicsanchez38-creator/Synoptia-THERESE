@@ -133,9 +133,13 @@ async def test_rien_ne_passe_pendant_une_purge(client):
     assert await lignes(Conversation) == []
 
 
-async def test_le_contenu_dit_la_journee_et_neutralise_les_titres_venus_d_ailleurs(client):
+async def test_le_contenu_dit_la_journee_et_neutralise_les_titres_venus_d_ailleurs(client, monkeypatch):
+    from app.services import point_du_jour
+    from app.services.civil_time import PARIS
     from app.services.point_du_jour import composer_le_point
 
+    # Un poste à Paris : les machines de GitHub marquent l'heure universelle.
+    monkeypatch.setattr(point_du_jour, 'a_l_heure_du_poste', lambda instant: instant.astimezone(PARIS))
     maintenant = datetime.now().replace(hour=8, minute=0, second=0, microsecond=0)
     async with get_session_context() as session:
         session.add(Task(title='Commander la farine', due_date=maintenant.replace(tzinfo=None) - timedelta(days=2)))
