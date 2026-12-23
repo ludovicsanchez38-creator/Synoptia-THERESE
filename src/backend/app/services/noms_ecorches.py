@@ -45,11 +45,26 @@ def nom_ecorche(demande: str, contenu: str) -> tuple[str, str] | None:
     return None
 
 
+_ADRESSES_RE = re.compile(r"\S+@\S+|https?://\S+|www\.\S+")
+
+
+def _le_sien_ecorche(contenu: str) -> tuple[str, str] | None:
+    """« DOMAINE SAUVIRE », en grand sur l'affiche du Domaine Sauvaire : le nom de la personne et celui de son entreprise, pris au profil (passe 9)."""
+    from app.services.user_profile import get_cached_profile
+
+    profil = get_cached_profile()
+    noms = " ; ".join(str(n) for n in (getattr(profil, "company", None), getattr(profil, "name", None)) if n)
+    # Son adresse e-mail porte souvent le nom, bien écrit : elle ne prouve rien du titre.
+    return nom_ecorche(f"Pour {noms}", _ADRESSES_RE.sub(" ", contenu)) if noms else None
+
+
 def document_a_revoir(demande: str, titre: str, contenu: str) -> str | None:
     """Pour le modèle, à la place de la carte."""
     # Le titre est souvent juste quand le texte ne l'est pas : chacun se lit seul.
-    trouve = nom_ecorche(demande, contenu) or nom_ecorche(demande, titre)
-    if trouve is None:
-        return None
-    return (f"{MARQUE_A_REVOIR} : l'utilisateur a écrit « {trouve[0]} », ton document porte « {trouve[1]} ». Aucune carte n'est posée. "
-            "Rappelle generate_document avec tout le contenu et le nom tel qu'il l'a écrit ; si c'est lui qui a fait une faute de frappe, garde le tien et dis-le.")
+    if trouve := nom_ecorche(demande, contenu) or nom_ecorche(demande, titre):
+        return (f"{MARQUE_A_REVOIR} : l'utilisateur a écrit « {trouve[0]} », ton document porte « {trouve[1]} ». Aucune carte n'est posée. "
+                "Rappelle generate_document avec tout le contenu et le nom tel qu'il l'a écrit ; si c'est lui qui a fait une faute de frappe, garde le tien et dis-le.")
+    if trouve := _le_sien_ecorche(contenu) or _le_sien_ecorche(titre):
+        return (f"{MARQUE_A_REVOIR} : l'utilisateur ou son entreprise s'appelle « {trouve[0]} », ton document porte « {trouve[1]} ». Aucune carte n'est posée. "
+                "Rappelle generate_document avec tout le contenu et ce nom bien écrit ; si « " + trouve[1] + " » est quelqu'un d'autre, rappelle-le tel quel.")
+    return None
