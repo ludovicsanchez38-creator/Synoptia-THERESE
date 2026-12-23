@@ -541,9 +541,11 @@ def _cartes(toile: Toile, colonnes: list[tuple[str, list[str]]], haut: float) ->
         lignes = sum(_lignes_de_mots(sans_marques(t), taille, 0.55, (utile - retrait) * 72) for t in corps)
         return (lignes * taille * 1.3 + (len(corps) - 1) * taille * 0.5) / 72 + 0.05
 
-    # Le titre d'une carte ne s'écrit jamais plus petit que son texte.
+    # Le titre d'une carte ne s'écrit jamais plus petit que son texte ; « organisationnelles » tient sur sa ligne, sans se couper (passe 11).
+    plus_long = max((len(mot) for _, corps in colonnes for t in corps for mot in sans_marques(t).split()), default=1)
+    entier = utile * 72 / (0.53 * plus_long)
     taille = next((t for t in (20, 18, 16, 14, 13, 12)
-                   if t <= max(chef_pt, 14) and all(hauteur_de(c, t) <= place for _, c in colonnes)), 12)
+                   if t <= max(chef_pt, 14) and t <= max(entier, 12) and all(hauteur_de(c, t) <= place for _, c in colonnes)), 12)
     h_corps = max(hauteur_de(corps, taille) for _, corps in colonnes)
     hauteur = min(BAS_UTILE - haut, max(2.3, 0.65 + h_chef + 0.15 + h_corps))
     haut += (BAS_UTILE - haut - hauteur) * 0.3

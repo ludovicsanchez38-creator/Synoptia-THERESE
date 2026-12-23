@@ -214,6 +214,10 @@ def _sans_redite(points: list[str]) -> list[str]:
     gardes = []
     for i, point in enumerate(points):
         court = sans_marques(point)
+        # « ## 1 900 € HT », puis « Montant : 1 900 € HT » : le prix s'imprimait deux fois côte à côte, la première sous « Prestation » (passe 11).
+        if isinstance(point, ChiffreEnTitre) and any(
+                (lu := chiffre_et_libelle(autre)) and lu[0].split() == court.split() for autre in points if autre is not point):
+            continue
         if (not isinstance(point, ChiffreEnTitre) and len(court) <= 20 and (est_un_chiffre(court) or _DATE_RE.match(court))
                 and any(court in sans_marques(autre) for j, autre in enumerate(points) if j != i and len(autre) > len(point))):
             continue
