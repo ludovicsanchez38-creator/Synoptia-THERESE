@@ -1,6 +1,7 @@
 """Marques écrites dans le contenu d'un document, reconnues par les générateurs."""
 
 import re
+import unicodedata
 
 #: 0.93 (décision du 17/12) : « le corrigé sur une page à part ». La marque
 #: annoncée au modèle est `[saut de page]`, seule sur sa ligne. Les autres
@@ -13,6 +14,12 @@ _SAUT_DE_PAGE_RE = re.compile(
     r"|<!--\s*(?:page-?break|saut de page|newpage)\s*-->)\s*$",
     re.IGNORECASE,
 )
+
+
+def meme_titre(du_contenu: str, du_fichier: str) -> bool:
+    """« Conditions de dépôt-vente » et « Conditions de dépôt-vente - Atelier Fictif » : l'un reprend tous les mots de l'autre."""
+    a, b = (set(re.findall(r"\w+", unicodedata.normalize("NFC", x).casefold())) for x in (du_contenu, du_fichier))
+    return bool(a) and bool(b) and (a <= b or b <= a)
 
 
 def est_un_saut_de_page(ligne: str) -> bool:

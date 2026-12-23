@@ -28,6 +28,7 @@ from .markdown_table import cellules_markdown
 from .marques_document import (
     SEPARATEUR,
     est_un_saut_de_page,
+    meme_titre,
     positions_des_sauts,
     rendre_les_lignes_a_remplir,
 )
@@ -190,8 +191,11 @@ class PdfSkill(BaseSkill):
             leftMargin=theme.margin_left * mm, rightMargin=theme.margin_right * mm,
             topMargin=20 * serre**2 * mm, bottomMargin=28 * serre * mm,
         )
-        elements: list[Flowable] = [Paragraph(_texte(params.title), titre_du_document)]
         lignes = unicodedata.normalize("NFC", rendre_les_lignes_a_remplir(params.content)).strip().splitlines()
+        # Le premier titre du contenu est souvent celui du document, à un nom près : il s'imprimait deux fois, l'un sous l'autre (passe 10).
+        sien = re.match(r"^\s*#\s+(.+?)\s*$", lignes[0]) if lignes else None
+        repete = sien is not None and meme_titre(sien[1], params.title)
+        elements: list[Flowable] = [Paragraph(_texte(sien[1] if sien and repete else params.title), titre_du_document)]
         sauts = positions_des_sauts(lignes)
         paragraphe: list[str] = []
 
@@ -236,7 +240,7 @@ class PdfSkill(BaseSkill):
             elif titre:
                 terminer_paragraphe()
                 # Le registre reprend souvent le premier titre du contenu.
-                if not (i == 0 and titre[2] == unicodedata.normalize("NFC", params.title)):
+                if not (i == 0 and (repete or titre[2] == unicodedata.normalize("NFC", params.title))):
                     elements.append(Paragraph(_texte(titre[2]), titres[min(len(titre[1]), 3)]))
             elif puce:
                 terminer_paragraphe()

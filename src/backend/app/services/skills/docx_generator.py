@@ -23,7 +23,7 @@ from app.services.skills.code_executor import (
 from app.services.skills.guides_de_format import GUIDE_WORD
 from app.services.skills.lettre_docx import est_une_lettre, rendre_la_lettre
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
-from app.services.skills.marques_document import SEPARATEUR, montants_insecables
+from app.services.skills.marques_document import SEPARATEUR, meme_titre, montants_insecables
 from app.services.skills.prompts_de_code import PROMPTS
 from app.services.skills.une_page import remplir_la_page, tenir_sur_une_page
 from app.services.style_document import (
@@ -184,6 +184,9 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
                 titre_du_contenu = params.title
             if titre_du_contenu is None:
                 doc.add_heading(montants_insecables(params.title), level=0)
+                premiere = next((x for x in contenu.splitlines() if x.strip()), "")
+                if len(premiere) <= 90 and meme_titre(premiere, params.title) and meme_titre(params.title, premiere) and len(premiere.split()) == len(params.title.split()):
+                    contenu = contenu.replace(premiere, "", 1)  # « CONVENTION DE PRÊT », en simple ligne sous « Convention de prêt » (passe 10).
             self._add_content(
                 doc, contenu, titre_deja_pose=titre_du_contenu is None, palette=palette
             )
@@ -427,7 +430,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         for rang, ligne in enumerate(lignes):
             if ligne.startswith("# "):
                 lu = texte_de_titre(ligne[2:])
-                return lu if rang and lu.casefold() == texte_de_titre(titre or "").casefold() else None
+                return lu if rang and meme_titre(lu, texte_de_titre(titre or "")) else None
             if ligne.startswith(("#", "|", "-", "*")) and not ligne.startswith("**") or len(ligne) > 120:
                 return None
         return None
