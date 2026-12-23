@@ -491,9 +491,11 @@ class _Copie:
         siennes = [[x for x in _lignes(arbre) if cartes.carte_de(x.element) == c and _NUMERO_RE.match(x.texte)] for c in range(cartes.nombre)]
         if any(len(x) != 1 for x in siennes) or [int(re.sub(r"\D", "", x[0].texte)) for x in siennes] != list(range(1, cartes.nombre + 1)):
             return False
-        ailleurs = {cle(x.texte) for x in _lignes(arbre) if cartes.carte_de(x.element) is None}
-        proposee.corps = [b for b in proposee.corps if b.genre == "tableau" or not _NUMERO_RE.match(b.texte) or cle(b.texte) in ailleurs]
-        self.immobiles += [x[0].element for x in siennes]
+        # Le « 2 » du pied de page n'est pas celui de la carte : gardé pour lui, il s'imprimait au bas de la carte neuve (passe 11).
+        places = {str(r) for r in range(1, cartes.nombre + 3)}
+        ailleurs = [x for x in _lignes(arbre) if cartes.carte_de(x.element) is None and _NUMERO_RE.match(x.texte) and re.sub(r"\D", "", x.texte).lstrip("0") in places]
+        proposee.corps = [b for b in proposee.corps if b.genre == "tableau" or not _NUMERO_RE.match(b.texte) or re.sub(r"\D", "", b.texte).lstrip("0") not in places]
+        self.immobiles += [*(x[0].element for x in siennes), *(x.element for x in ailleurs)]
         return True
 
     def _renumeroter(self, arbre: Any, cartes: Grille, neuves: list[Any]) -> None:
