@@ -502,6 +502,28 @@ def _recoller_les_bandeaux(nouveaux: list[Bloc], bandeaux: list[str], du_corps: 
     return rendus
 
 
+_LIGNE_DE_TOTAL_RE = re.compile(r"^\W*(?:sous-)?(?:total|montant total|net)\b", re.IGNORECASE)
+
+
+def _sortie_du_total(avant: list[list[str]], apres: list[list[str]], rang: int) -> bool:
+    """« Refaire pour l'agence : 48 mugs » : les bols du premier client restaient au-dessus d'un total qui ne les compte plus. Le calcul le prouve :
+    l'ancien total additionnait cette ligne, le nouveau est la somme exacte des autres (passe 10)."""
+    from app.services.retouche.classeur import lire_un_nombre
+
+    def somme(grille: list[list[str]], c: int) -> tuple[float, float, set[int]] | None:
+        fin = next((r for r, x in enumerate(grille) if r and x and _LIGNE_DE_TOTAL_RE.match(sans_marques(x[0]))), None)
+        if fin is None or c >= len(grille[fin]) or (total := lire_un_nombre(sans_marques(grille[fin][c]))) is None:
+            return None
+        lus = {r: n for r in range(1, fin) if c < len(grille[r]) and (n := lire_un_nombre(sans_marques(grille[r][c]))) is not None}
+        return total, sum(lus.values()), set(lus)
+
+    for c in range(len(avant[0]) - 1, 0, -1):
+        a, b = somme(avant, c), somme(apres, c)
+        if a and b and rang in a[2] and b[2]:
+            return abs(a[0] - a[1]) < 0.011 and abs(b[0] - b[1]) < 0.011 and abs(a[0] - b[0]) > 0.011
+    return False
+
+
 class _Copie:
     """Une copie du Word, et les gestes qui y reportent les différences."""
 
@@ -877,7 +899,7 @@ class _Copie:
             # « Le même pour Mme X : plaquettes et disques » : les travaux du premier client laissent la place aux siens.
             d_un_autre = self.permis.autre and (len(connues) < len(neuve) or any(
                 r and cle(neuve[k][0] if neuve[k] else "") != cle(grille[r][0]) for k, r in connues.items() if grille[r]))
-            if d_un_autre or self.permis.retire(" ".join(grille[a])):
+            if d_un_autre or self.permis.retire(" ".join(grille[a])) or _sortie_du_total(grille, neuve, a):
                 self.bilan.retires.append(dite)
                 rang.element.getparent().remove(rang.element)
             elif dite:
