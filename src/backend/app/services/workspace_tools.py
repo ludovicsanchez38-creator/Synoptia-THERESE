@@ -967,6 +967,21 @@ def _filtres_de_facturation(args: dict[str, Any]) -> tuple[str, str | None, str 
     return query, genre, statut
 
 
+async def _au_carnet(query: str, session: AsyncSession) -> bool:
+    """Cette recherche nomme une seule fiche du carnet."""
+    from app.models.entities import Contact
+    from app.services.memory_cards import normaliser
+
+    def mots(texte: str) -> set[str]:
+        return set(re.findall(r"\w{3,}", normaliser(texte)))
+
+    fiches = (await session.execute(select(Contact.id, Contact.first_name, Contact.last_name, Contact.company))).all()
+    trouvees = [i for i, *noms in fiches if mots(query) and mots(query) <= mots(" ".join(n for n in noms if n))]
+    if len(trouvees) == 1:
+        noter_lecture("contact", trouvees)
+    return len(trouvees) == 1
+
+
 async def _search_invoices(
     args: dict, session: AsyncSession, *, project_id: str | None = None, conversation_id: str | None = None,
 ) -> str:
@@ -1031,6 +1046,12 @@ async def _search_invoices(
             pratiques: str = get_prompt_security().sanitize_for_context(deja, source="factures")
             return ("Aucune pièce ne porte ce numéro ni ce client, mais cette prestation a déjà été facturée. Prix pratiqués, facturés d'abord, du plus récent au plus ancien :\n"
                     f"{pratiques}\nPour un nouveau devis ou une facture, reprends le premier sans le redemander, et dis d'où il vient.")
+    if not rows and query and not cloisonne and await _au_carnet(query, session):
+        # « Patrice veut un Excel des factures d'octobre à décembre » : Patrice est le comptable, pas le client. THÉRÈSE cherchait les factures
+        # de Patrice, n'en trouvait pas, et demandait « le nom exact du client » (0.93, passe 11).
+        return (f"« {query} » est au carnet, et aucune facture ni aucun devis n'est à son nom. Si c'est la personne qui attend ce tableau ou qui pose la question "
+                "(comptable, associé, conjoint), et non le client facturé, refais tout de suite cette recherche sans query, avec la même période : elle veut "
+                "toutes les pièces. Sinon, dis qu'aucune pièce n'est à son nom.")
     if not rows:
         cherche = f"« {query} »" if query else "cette demande"
         existants = select(Invoice.document_type, func.count()).group_by(Invoice.document_type)
