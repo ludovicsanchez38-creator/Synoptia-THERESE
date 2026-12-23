@@ -4409,6 +4409,10 @@ async def _do_stream_response(
     derniere = _messages_de_la_personne(context, 1)
     context.system_prompt = (context.system_prompt or "") + note_du_mode_d_emploi(derniere) + note_des_donnees(
         derniere, getattr(llm_service, "config", None))
+    if dossier is None:
+        from app.services.oreille import note_de_lecture
+
+        context.system_prompt = (context.system_prompt or "") + note_de_lecture(_messages_de_la_personne(context, 2))
     if changements.OUTIL in noms_offerts and dossier is None:
         from app.services.taches_evoquees import note_des_taches
 
