@@ -23,6 +23,7 @@ from app.services.retouche.commun import (
     permis,
     sans_marques,
 )
+from app.services.retouche.coquilles import rendre_les_mots_du_fichier
 from app.services.retouche.recoloriage import (
     CLE_COULEURS,
     CLE_REFUS,
@@ -103,6 +104,8 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
     from app.services.retouche.controle import verifier
 
     droits = permis(message, passages, comprise)
+    avant = extract_text(chemin) or ""
+    contenu = rendre_les_mots_du_fichier(avant, contenu, droits)
     if fmt == "docx":
         from app.services.retouche.word import retoucher_word
 
@@ -121,7 +124,7 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
         bilan = retoucher_presentation(chemin, contenu, sortie, permis=droits)
     else:
         raise NonRetouchable(f"format {fmt}")
-    verifier(fmt, extract_text(chemin) or "", contenu, sortie, bilan, droits)
+    verifier(fmt, avant, contenu, sortie, bilan, droits)
     return bilan
 
 
