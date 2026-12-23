@@ -128,6 +128,13 @@ from app.services.notes_du_logiciel import (
     retirer_notes_du_logiciel,
     sans_paragraphe_redit,
 )
+from app.services.oreille import (
+    CLE_LECTURE,
+    MARQUE_LECTURE,
+    avec_la_lecture,
+    lecture_a_revoir,
+    note_de_lecture,
+)
 from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
@@ -4340,6 +4347,8 @@ async def _do_stream_response(
     from app.services.memory_card_context import alleger_outils_locaux
     outils_avant_borne = len(tools)
     tools = alleger_outils_locaux(context, config_tour, tools)
+    if dossier is None:
+        tools = avec_la_lecture(tools, next(iter(_messages_de_la_personne(context, 1)), ""))
     context.ollama_outils_reduits = len(tools) < outils_avant_borne
 
     if tools:
@@ -4410,8 +4419,6 @@ async def _do_stream_response(
     context.system_prompt = (context.system_prompt or "") + note_du_mode_d_emploi(derniere) + note_des_donnees(
         derniere, getattr(llm_service, "config", None))
     if dossier is None:
-        from app.services.oreille import note_de_lecture
-
         context.system_prompt = (context.system_prompt or "") + note_de_lecture(_messages_de_la_personne(context, 2))
     if changements.OUTIL in noms_offerts and dossier is None:
         from app.services.taches_evoquees import note_des_taches
@@ -6393,6 +6400,14 @@ async def _executer_outils_et_continuer(
     lignes_ecrites: list[tuple[ToolCall, dict[str, Any]]] = []
     for tc in allowed_calls:
         tc.arguments = redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name))
+        lecture = tc.arguments.pop(CLE_LECTURE, None)
+        if (mal_lu := lecture_a_revoir(next(iter(_messages_de_la_personne(context, 1)), ""), lecture)) and remaining_iterations > 1 and not any(
+                isinstance(r.result, str) and r.result.startswith(MARQUE_LECTURE) for tour in prior_turns or [] for r in tour.tool_results):
+            # 0.93 (Plateau, passe 11) : « dé goché » lu « des gâteaux ». Rendu une fois, avant toute carte.
+            logger.info("Lecture rendue au modèle")
+            tool_results.append(ToolResult(tool_call_id=tc.id, result=mal_lu, is_error=True))
+            exec_records.append((tc.name, "lecture à revoir", True))
+            continue
         if tc.name == "create_invoice":
             lignes_ecrites.append((tc, tc.arguments))
             tc.arguments, refus_du_brouillon = brouillon_facture.preparer(tc.arguments)

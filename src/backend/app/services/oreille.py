@@ -5,8 +5,11 @@ entiers, passait à côté. Rien ici ne décide de ce que veut la personne : on 
 
 from __future__ import annotations
 
+import copy
 import re
 from collections.abc import Iterable
+from difflib import SequenceMatcher
+from typing import Any
 
 from app.services.memory_cards import normaliser
 
@@ -52,3 +55,70 @@ Avant d'agir, relis-le à voix haute et récris-le pour toi en français correct
 def note_de_lecture(messages: Iterable[str]) -> str:
     """La consigne de lecture, si la personne écrit comme elle parle. Elle ne change ni un mot ni un geste : elle demande au modèle de relire."""
     return NOTE_AU_SON if any(_AU_SON_RE.search(m or "") for m in messages) else ""
+
+
+# --- La lecture, contrôlée au son -----------------------------------------------------------------------------------------------------
+# « Demande si ya dé goché » : prié de relire, le modèle répondait encore « des gâteaux » une fois sur deux. Il écrit donc sa lecture dans un champ, et le
+# moteur vérifie que chaque mot de la personne y a un mot de même son. Sinon l'appel lui revient, une fois, avec le mot en cause.
+
+CLE_LECTURE = "lecture"
+MARQUE_LECTURE = "LECTURE À REVOIR"
+_OUTILS_LUS = frozenset({"send_email", "programmer", "create_task", "generate_document"})
+_CHAMP_LECTURE = {"type": "string", "description": "Son dernier message récrit en entier, mot pour mot, en français correct. À remplir en premier : le reste s'en sert."}
+
+
+def avec_la_lecture(outils: list[dict[str, Any]], message: str) -> list[dict[str, Any]]:
+    """Les outils qui écrivent demandent d'abord la lecture, pour ce message seulement."""
+    if not note_de_lecture([message]):
+        return outils
+    rendus = []
+    for outil in outils:
+        fonction = outil.get("function") or {}
+        if fonction.get("name") in _OUTILS_LUS:
+            parametres = copy.deepcopy(fonction.get("parameters") or {})
+            parametres["properties"] = {CLE_LECTURE: _CHAMP_LECTURE, **(parametres.get("properties") or {})}
+            parametres["required"] = [CLE_LECTURE, *(parametres.get("required") or [])]
+            outil = {**outil, "function": {**fonction, "parameters": parametres}}
+        rendus.append(outil)
+    return rendus
+
+
+def _syllabes(mot: str) -> str:
+    return re.sub(r"(?<=[aeiouyéèêàâîôûù])(?=(?:ch|ph|gn|qu|[bcdfgjklmnpqrstvwxz])[aeiouyéèêàâîôûù])", "-", mot.casefold())
+
+
+def _sonne_comme(son: str, autre: str) -> bool:
+    """Les voyelles s'écrivent de dix façons ; les consonnes, non : « goché » n'est ni « gosses » ni « gâteaux »."""
+    son, autre = son.replace("m", "n"), autre.replace("m", "n")  # « Lé non » : les noms.
+    if SequenceMatcher(None, son, autre).ratio() < 0.6:
+        return False
+    a, b = re.sub(r"[aeiouy]", "", son), re.sub(r"[aeiouy]", "", autre)
+    return len(a) < 2 or SequenceMatcher(None, a, b).ratio() >= 0.6
+
+
+def mots_mal_lus(message: str, lecture: str) -> list[str]:
+    """Les mots de la personne sans mot de même son dans la lecture. Ni nombre, ni sigle, ni mot de deux lettres."""
+    lus = [c for m in re.findall(r"[^\W\d_]+", lecture) if (c := cle_sonore(m))]
+    suites = {"".join(lus[i:i + n]) for n in (1, 2, 3) for i in range(len(lus) - n + 1)}
+    if not suites:
+        return []
+    manquent = []
+    for mot in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", re.sub(r"\S+@\S+|\[Fichiers joints:[^\]]*\]", " ", message))):
+        son = cle_sonore(mot)
+        if len(son) < 2 or not re.search(r"[aeiouy]", normaliser(mot)):
+            continue  # « stp », « rdv »
+        # « Lé zorère », « lémailleur » : la première lettre est peut-être une liaison ou un article collé.
+        essais = [son, *([son[1:]] if son[0] in "zntld" and len(son) > 3 and re.match("[aeiouy]", son[1]) else [])]
+        if not any(_sonne_comme(e, s) for e in essais for s in suites):
+            manquent.append(mot)
+    return manquent
+
+
+def lecture_a_revoir(message: str, lecture: Any) -> str | None:
+    """Pour le modèle, à la place de la carte."""
+    if not isinstance(lecture, str) or not (mots := mots_mal_lus(message, lecture)) or len(mots) > 4:
+        return None  # Trop de mots d'écart : il a résumé, il n'a pas mal lu.
+    dits = " ; ".join(f"« {m} » se dit « {_syllabes(m)} »" + (f", ou « {_syllabes(m[1:])} » après une liaison" if m[0] in "znt" and len(m) > 4 else "") for m in mots)
+    return (f"{MARQUE_LECTURE} : aucun mot de ta lecture ne sonne comme {'celui-ci' if len(mots) == 1 else 'ceux-ci'} : {dits}. Aucune carte n'est posée. "
+            "Cherche le mot français qui a exactement ces sons, consonnes comprises, et qui va avec sa phrase et son métier, puis rappelle l'outil corrigé, tout le reste inchangé. "
+            "Si aucun ne convient, garde le plus proche et dis ton doute en une phrase.")
