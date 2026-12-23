@@ -575,12 +575,19 @@ async def _get_file_context(
                     contexte is not None and contexte.annulation_observee()
                 )
 
-            await indexation.index_payload(
-                str(path),
-                est_abandonnee=_abandonnee,
-                scope=scope,
-                scope_id=scope_id,
-            )
+            try:
+                await indexation.index_payload(
+                    str(path),
+                    est_abandonnee=_abandonnee,
+                    scope=scope,
+                    scope_id=scope_id,
+                )
+            except (IndexationAbandonnee, ErreurTailleFichier):
+                raise
+            except Exception:
+                # 0.93 (Plateau, passe 9) : le texte est lu. Un index qui échoue prive la recherche de ce fichier, pas cette réponse :
+                # « bon-livraison.docx est illisible », pour un fichier que THÉRÈSE avait sous les yeux.
+                logger.exception("Indexation impossible, le fichier joint est lu quand même")
 
         # Build context string
         file_name = path.name

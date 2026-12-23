@@ -31,6 +31,10 @@ _REVISIONS_AUDITEES: dict[str, tuple[str, str]] = {
 }
 
 
+#: Textes encodés d'affilée avant de rendre le verrou.
+_LOT = 32
+
+
 def _options_de_chargement(nom_modele: str) -> dict[str, Any]:
     """Révisions épinglées du modèle audité ; aucun code distant pour un autre."""
     revisions = _REVISIONS_AUDITEES.get(nom_modele)
@@ -56,6 +60,9 @@ class EmbeddingsService:
     _model: "SentenceTransformer | None" = None
     _verrou_initialisation = Lock()
     _chargement: tuple[float, Future[bool]] | None = None
+    # 0.93 (Plateau, passe 9) : le modèle agrandit ses tables de position au premier texte plus long que les précédents. Deux fils
+    # qui encodent alors en même temps se les partagent à moitié écrites, et l'un tombe (« size of tensor a must match… »).
+    _verrou_d_encodage = Lock()
 
     async def attendre_chargement_en_cours(self, delai: float) -> None:
         """Ne pas empiler un fil de recherche par envoi derrière un modèle bloqué."""
@@ -118,7 +125,9 @@ class EmbeddingsService:
         Returns:
             Embedding vector as list of floats
         """
-        embedding = self.model.encode(text, convert_to_numpy=True)
+        modele = self.model
+        with self._verrou_d_encodage:
+            embedding = modele.encode(text, convert_to_numpy=True)
         return embedding.tolist()
 
     def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
@@ -131,8 +140,13 @@ class EmbeddingsService:
         Returns:
             List of embedding vectors
         """
-        embeddings = self.model.encode(list(texts), convert_to_numpy=True)
-        return embeddings.tolist()
+        modele, tous = self.model, list(texts)
+        rendus: list[list[float]] = []
+        # Par petits lots : une longue indexation laisse passer entre deux la recherche d'un message.
+        for debut in range(0, len(tous), _LOT):
+            with self._verrou_d_encodage:
+                rendus += modele.encode(tous[debut:debut + _LOT], convert_to_numpy=True).tolist()
+        return rendus
 
     def get_dimension(self) -> int:
         """Get the embedding dimension."""
