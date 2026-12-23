@@ -51,9 +51,9 @@ def nombre_de_slides(contenu: str, titre: str, demande: dict[str, Any]) -> int:
     nombre = demande.get("_nb_diapositives")
     if isinstance(nombre, int):
         return nombre
-    from app.services.skills.pptx_generator import lire_le_plan
+    from app.services.skills.pptx_generator import diapositives_annoncees, lire_le_plan
 
-    return 1 + len(lire_le_plan(contenu, titre)[2])
+    return 1 + len(lire_le_plan(contenu, titre, diapositives_annoncees(contenu))[2])
 
 
 # --- Le fichier dit-il ce que la carte montrait ? ----------------------------------------

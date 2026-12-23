@@ -989,6 +989,15 @@ def lire_le_plan(
     return titre, sous_titre, corps
 
 
+def diapositives_annoncees(contenu: str) -> int | None:
+    """Combien de diapositives le modèle a écrites, quand son texte le dit sans ambiguïté : des blocs entre « --- », un seul
+    titre chacun. C'est aussi le nombre qu'il annonce : cinq annoncées, six rendues, parce qu'une ligne en gras sous le premier
+    titre ouvrait une diapositive de plus (0.93, passe 9)."""
+    blocs = _blocs(_sans_consignes_graphiques(contenu))
+    un_titre = all(len(re.findall(r"(?m)^#{1,6}\s+\S", bloc)) == 1 for bloc in blocs)
+    return len(blocs) if len(blocs) >= 3 and un_titre else None
+
+
 def nombre_de_diapositives_ecrites(contenu: str, titre: str | None, nombre: int) -> int:
     """Ce que le contenu donnera, couverture comprise, avant tout ajustement."""
     _, _, slides = lire_le_plan(contenu, titre, nombre)
@@ -1117,7 +1126,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         # 0.91 : la première diapositive du modèle n'est plus doublée, son
         # sous-titre n'est plus une puce.
         contenu, notes = _separer_les_notes(params.content)
-        titre, sous_titre, slides_content = lire_le_plan(contenu, params.title, nombre)
+        titre, sous_titre, slides_content = lire_le_plan(contenu, params.title, nombre or diapositives_annoncees(contenu))
         if not slides_content:
             # Revue 30/08 : sans slides Markdown, le repli collait le Python
             # (TRIANGLE) ou ne livrait que Titre + Merci.
