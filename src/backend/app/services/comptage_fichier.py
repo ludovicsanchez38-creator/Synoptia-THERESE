@@ -78,8 +78,12 @@ _QUESTION_DE_COMPTE_RE = re.compile(
 async def outils_de_comptage(session: Any, conversation_id: str | None, messages: list[str]) -> list[dict[str, Any]]:
     """Un tableau joint au fil, et une question qui se compte : les autres messages ne paient pas la description de l'outil."""
     from app.services.retouche.geste import fichiers_du_fil
+    from app.services.retouche.recoloriage import demande_de_couleur
 
-    if not conversation_id or not any(entendu(_QUESTION_DE_COMPTE_RE, m or "", _MOTS_DE_COMPTE) for m in messages[:2]):
+    # « Non payées, nb et montant » : aucun mot de la liste, et le modèle comptait à l'œil, 32 pour 33. Un tableau joint suffit
+    # maintenant ; seule une demande qui ne parle que de couleurs s'en passe (passe 9).
+    if not conversation_id or not messages or not (
+            any(entendu(_QUESTION_DE_COMPTE_RE, m or "", _MOTS_DE_COMPTE) for m in messages[:2]) or demande_de_couleur(messages[0] or "") is None):
         return []
     return [OUTIL_COMPTER] if any(not s.produit for s in await fichiers_du_fil(session, conversation_id, "xlsx")) else []
 
