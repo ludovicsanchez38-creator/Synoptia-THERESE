@@ -371,6 +371,36 @@ def _rentrer_la_ligne_sortie(nouveaux: list[Bloc], anciens: list[_Unite]) -> lis
     return rendus
 
 
+def _rentrer_les_totaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
+    """« Total HT | | | 1 020,00 € », au bas du tableau : le modèle l'écrit dessous, « Total HT : 528,00 € ». Les totaux du bon refait pour un autre client
+    sortaient du tableau, en trois lignes de texte (passe 11)."""
+    rendus = list(nouveaux)
+    ecrits = {cle(a.texte) for a in anciens if a.genre == "paragraphe"}
+    for ancien in anciens:
+        if ancien.genre != "tableau" or not ancien.grille or len(ancien.grille[0]) < 3:
+            continue
+        totaux: list[list[str]] = []
+        for rang in reversed(ancien.grille[1:]):
+            if len(rang) != len(ancien.grille[0]) or not rang[0].strip() or not rang[-1].strip() or any(x.strip() for x in rang[1:-1]):
+                break
+            totaux.insert(0, rang)
+        tete = _ligne_lue(ancien.grille[0])
+        place = next((r for r, b in enumerate(rendus) if b.genre == "tableau" and b.lignes and len(b.lignes[0]) == len(ancien.grille[0])
+                      and ressemblance(_ligne_lue(b.lignes[0]), tete) >= 0.75), None)
+        if not totaux or place is None:
+            continue
+        rentres: list[list[str]] = []
+        for bloc in rendus[place + 1:place + 1 + len(totaux)]:
+            nom, separe, valeur = sans_marques(bloc.texte).partition(" : ") if bloc.genre != "tableau" else ("", "", "")
+            attendu = totaux[len(rentres)][0]
+            if not separe or cle(bloc.texte) in ecrits or not re.search(r"\d", valeur) or ressemblance(cle(nom).casefold(), cle(attendu).casefold()) < 0.6:
+                break
+            rentres.append([nom.strip(), *[""] * (len(ancien.grille[0]) - 2), valeur.strip()])
+        if len(rentres) == len(totaux):
+            rendus[place:place + 1 + len(totaux)] = [Bloc("tableau", lignes=[*rendus[place].lignes, *rentres])]
+    return rendus
+
+
 def _separer_les_tableaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
     """Deux tableaux qui se suivent dans le fichier se lisent d'un trait, et se recopient en un seul."""
     connus = [[_ligne_lue(x) for x in a.grille] for a in anciens if a.genre == "tableau"]
@@ -572,6 +602,7 @@ class _Copie:
         nouveaux = _separer_les_tableaux(nouveaux, anciens)
         nouveaux = _recoller_les_tableaux(nouveaux, anciens)
         nouveaux = _rentrer_la_ligne_sortie(nouveaux, anciens)
+        nouveaux = _rentrer_les_totaux(nouveaux, anciens)
         nouveaux = self._hors_du_corps(nouveaux, anciens)
         if self.permis.traduction:
             nouveaux = self._bandeaux_traduits(nouveaux, anciens)
