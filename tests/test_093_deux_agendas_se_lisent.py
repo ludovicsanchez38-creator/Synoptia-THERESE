@@ -65,9 +65,11 @@ async def test_l_agenda_nomme_devient_celui_de_la_demande(client, db_session):
         workspace_tools.poser_ecran(calendar_id=None)
 
 
-async def test_un_rendez_vous_se_deplace_ou_qu_il_soit(client, db_session):
+async def test_un_rendez_vous_se_deplace_ou_qu_il_soit(client, db_session, monkeypatch):
     from app.services import changements
 
+    # Les machines de GitHub marquent l'heure universelle ; ailleurs qu'à l'heure de Paris, le geste est refusé.
+    monkeypatch.setattr(changements, "poste_a_l_heure_de_paris", lambda mural: True)
     await _agenda(client, "Perso", ("Dentiste", "2027-03-02"))
     await _agenda(client, "Pro", ("Assemblée de la coopérative", "2027-03-03"))
     carte = await changements.preparer({"quoi": "rendez_vous", "geste": "modifier", "cible": "assemblée de la coopérative", "date": "2027-03-10"}, db_session, None)

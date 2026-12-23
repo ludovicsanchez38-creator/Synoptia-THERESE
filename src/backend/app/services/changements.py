@@ -23,7 +23,12 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.models.entities import Contact, Programmation, Task
-from app.services.civil_time import PARIS, heure_en_clair, jour_en_clair
+from app.services.civil_time import (
+    PARIS,
+    heure_en_clair,
+    jour_en_clair,
+    poste_a_l_heure_de_paris,
+)
 from app.services.cloisonnement import cloison_contacts
 from app.services.memory_cards import normaliser
 from app.services.origines_documentaires import noter_lecture
@@ -524,6 +529,14 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
     titre, lieu = _nouveau_texte(arguments, 'titre'), _nouveau_texte(arguments, 'lieu')
     nouveau_debut, nouvelle_fin = _nouveau_creneau(arguments, debut, fin)
     apres = [_creneau(nouveau_debut, nouvelle_fin)]
+    # Ces heures sont celles de Paris, où l'agenda local les range. À La Réunion, « décale-le à 14 h »
+    # posait 17 h. En attendant de savoir le faire, aucune carte : une heure fausse ferait rater un rendez-vous.
+    heure_dite = _nouvelle_heure(arguments) is not None or ':' in str(arguments.get('fin') or '')
+    if ((nouveau_debut, nouvelle_fin) != (debut, fin) or heure_dite) and any(
+            isinstance(h, datetime) and not poste_a_l_heure_de_paris(h) for h in (debut, fin, nouveau_debut, nouvelle_fin)):
+        raise Refus(f'{choisi.nom} : aucune carte n’est posée. Dis simplement que tu ne sais pas encore déplacer un rendez-vous '
+                    'quand l’ordinateur n’est pas à l’heure de Paris, et que la personne peut le changer elle-même dans Agenda. '
+                    'Ne propose ni d’en créer un autre, ni de supprimer celui-ci.')
     if (nouveau_debut, nouvelle_fin) != (debut, fin):
         cles = ('start_datetime', 'end_datetime') if isinstance(nouveau_debut, datetime) else ('start_date', 'end_date')
         carte.valeurs |= {cles[0]: nouveau_debut.isoformat(), cles[1]: nouvelle_fin.isoformat(), 'timezone': 'Europe/Paris'}

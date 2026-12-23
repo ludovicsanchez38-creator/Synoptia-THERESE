@@ -32,6 +32,14 @@ def a_l_heure_du_poste(instant: datetime) -> datetime:
         return instant.replace(tzinfo=decalage) if instant.tzinfo is None else instant.astimezone(decalage)
 
 
+def poste_a_l_heure_de_paris(mural: datetime) -> bool:
+    """L'ordinateur marque-t-il la même heure que Paris, à cette heure murale de Paris ?
+
+    Les décalages se comparent, pas les noms : Bruxelles ou Madrid marquent l'heure de Paris."""
+    a_paris = mural.replace(tzinfo=PARIS)
+    return a_l_heure_du_poste(a_paris).utcoffset() == a_paris.utcoffset()
+
+
 def heure_locale(instant: datetime | None) -> datetime | None:
     """0.91 (Hélène, Karim) : un instant enregistré par THÉRÈSE (UTC, rendu sans
     fuseau par la base) ramené à l'heure locale de la machine, fuseau compris.
