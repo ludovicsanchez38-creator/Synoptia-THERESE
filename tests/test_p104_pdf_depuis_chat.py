@@ -185,9 +185,9 @@ def texte_du_corps(lecteur):
     """Relire tout le contenu, sans titre ni pied de page, malgré les coupures."""
     lignes = (ligne for page in lecteur.pages for ligne in page.extract_text().splitlines())
     return "".join(
-        "".join(ligne.split()) for ligne in lignes
-        if ligne not in {"Synthèse française", "Rédigé avec l’IA de THÉRÈSE"}
-        and not ligne.startswith("Page ")
+        # pypdf 7 colle au titre une première ligne très proche, dans un autre corps.
+        "".join(ligne.removeprefix("Synthèse française").split()) for ligne in lignes
+        if ligne != "Rédigé avec l’IA de THÉRÈSE" and not ligne.startswith("Page ")
     )
 
 

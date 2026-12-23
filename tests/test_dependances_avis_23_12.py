@@ -49,8 +49,7 @@ def _pdf_a_table_demesuree(chemin: Path, bloc: bytes) -> None:
         {NameObject("/Font"): DictionaryObject({NameObject("/F1"): ecrivain._add_object(police)})}
     )
     page[NameObject("/Contents")] = ecrivain._add_object(contenu)
-    with chemin.open("wb") as sortie:
-        ecrivain.write(sortie)
+    ecrivain.write(chemin)
 
 
 @pytest.mark.parametrize("bloc", [b"bfchar", b"bfrange"], ids=["caracteres", "plages"])

@@ -112,7 +112,8 @@ async def test_b1243_tableau_separateur_court(registre_pdf):
     lecteur = await generer(registre_pdf, "| Poste | Montant |\n|:--|--:|\n"
                             "| Conseil | 490 € |\n| Formation | 2 490 € |")
     texte = lecteur.pages[0].extract_text()
-    assert "Poste\nMontant\nConseil\n490 €\nFormation\n2 490 €" in texte
+    # Depuis pypdf 7.2, une rangée du tableau se lit sur une seule ligne.
+    assert "Poste Montant\nConseil 490 €\nFormation 2 490 €" in texte
     assert "|" not in texte and "--" not in texte
     assert any("Poste" in t and "Bold" in f for t, f, _ in fragments_pdf(lecteur))
 
@@ -138,7 +139,7 @@ async def test_b1243_dix_entrees_apres_vert(registre_pdf, separateur, entete, va
         contenu = f"|{entete[0]}|\n{separateur}\n|{valeurs[0]}|"
     lecteur = await generer(registre_pdf, contenu)
     texte = lecteur.pages[0].extract_text()
-    assert "\n".join(entete + valeurs) in texte
+    assert "\n".join((" ".join(entete), " ".join(valeurs))) in texte
     assert "|" not in texte and separateur not in texte
     for cellule in entete:
         assert any(cellule in t and "Bold" in f for t, f, _ in fragments_pdf(lecteur))
