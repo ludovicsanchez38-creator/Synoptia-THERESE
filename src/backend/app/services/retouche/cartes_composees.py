@@ -137,10 +137,35 @@ def _sur_des_fonds(formes: list[tuple[Any, Mesure]]) -> Grille | None:
             sienne = next((k for k, (_, p) in enumerate(ordre) if p[0] <= centre[0] <= p[0] + p[2] and p[1] - 0.08 * p[3] <= centre[1] <= p[1] + 1.08 * p[3]), None)
             if sienne is not None:
                 cartes[sienne].append(g)
+        dessus, dessous = _bandes_accolees(formes, cartes, [n for _, n in ordre])
         if all(len(c) >= 2 for c in cartes) and all(any(_texte(g) for g in c) for c in cartes):
-            return Grille(cartes, len(xs), (xs[0] - large / 2, ys[0] - haut / 2),
-                          (xs[1] - xs[0] if len(xs) > 1 else 0, ys[1] - ys[0] if len(ys) > 1 else 0), (large, haut))
+            return Grille(cartes, len(xs), (xs[0] - large / 2, ys[0] - haut / 2 - dessus),
+                          (xs[1] - xs[0] if len(xs) > 1 else 0, ys[1] - ys[0] if len(ys) > 1 else 0), (large, haut + dessus + dessous))
     return None
+
+
+def _bandes_accolees(formes: list[tuple[Any, Mesure]], cartes: list[list[Any]], fonds: list[Mesure]) -> tuple[float, float]:
+    """« Découverte », en blanc dans un bandeau posé sur le fond clair de sa carte, sans être dedans : une bande par carte, toutes pareilles, au même
+    endroit. Laissées à part, trois têtes restaient au-dessus de quatre cartes, et « Duo » tombait dans la description de sa voisine (passe 10)."""
+    prises = {id(g) for c in cartes for g in c}
+    reste = [(g, n) for g, n in formes if id(g) not in prises and g.tag != qn("p:cxnSp")]
+    dessus = dessous = 0.0
+    for g, n in reste:
+        if id(g) in prises:
+            continue
+        dx, dy = n[0] - fonds[0][0], n[1] - fonds[0][1]
+        ecart = -(dy + n[3]) if dy < 0 else dy - fonds[0][3]
+        if not (abs(ecart) <= 0.12 * fonds[0][3] and dx >= -0.05 * fonds[0][2] and dx + n[2] <= 1.05 * fonds[0][2] and n[2] >= 0.3 * fonds[0][2]):
+            continue
+        bande = [next((h for h, m in reste if h.tag == g.tag and all(abs(a - b) <= 0.02 * fonds[0][2] for a, b in zip(
+            (m[0] - f[0], m[1] - f[1], m[2], m[3]), (dx, dy, n[2], n[3]), strict=True))), None) for f in fonds]
+        if any(h is None for h in bande) or len({id(h) for h in bande}) < len(fonds):
+            continue
+        for carte, h in zip(cartes, bande, strict=True):
+            carte.append(h)
+            prises.add(id(h))
+        dessus, dessous = max(dessus, float(-dy)), max(dessous, float(dy + n[3] - fonds[0][3]))
+    return dessus, dessous
 
 
 def _sans_fond(formes: list[tuple[Any, Mesure]]) -> Grille | None:
