@@ -66,3 +66,16 @@ def test_le_compte_annonce_ne_se_devine_pas():
     assert diapositives_annoncees(CINQ) == 5 == nombre_de_slides(CINQ, "Domaine", {})
     assert diapositives_annoncees("# Titre\n\n---\n\n## A\n- a\n\n## B\n- b\n\n---\n## C\n- c") is None, "deux titres dans un bloc : le découpage habituel décide"
     assert diapositives_annoncees("## A\n- a\n## B\n- b") is None
+
+
+def test_un_plan_montre_ne_revient_pas_quand_le_modele_dit_ce_qu_il_ote():
+    """« Vas-y mais la 4 on s'en fiche » : le plan de cinq diapositives, plus riche, reprenait la place des quatre demandées."""
+    from app.services.skills.pptx_generator import reprendre_plan_vu
+
+    blocs = CINQ.split("\n---\n")
+    quatre = "\n---\n".join(b for i, b in enumerate(blocs) if i != 3)
+    appel = {"format": "pptx", "title": "Domaine", "content": quatre}
+    demande = "vas-y mais la 4 on s'en fiche"
+    assert reprendre_plan_vu(appel, "", [CINQ], demande)["content"] != quatre, "sans le champ, le plan le plus riche décide, comme avant"
+    assert reprendre_plan_vu({**appel, "a_retirer": ["## Livraison sous 48 h"]}, "", [CINQ], demande)["content"] == quatre
+    assert reprendre_plan_vu({**appel, "reprise": "corriger"}, "", [CINQ], demande)["content"] == quatre

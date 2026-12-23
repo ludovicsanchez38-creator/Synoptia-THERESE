@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from app.services.demande_comprise import REPRISES
 from app.services.notes_du_logiciel import retirer_notes_du_logiciel
 from app.services.skills.base import FileFormat, SkillParams, SkillResult
 from app.services.skills.code_executor import CodeGenSkill, LivrableInexploitable
@@ -1607,7 +1608,9 @@ def reprendre_plan_vu(
 
     if not contenu.strip() or contenu_ressemble_a_du_python(contenu):
         return arguments
-    plan = _plan_le_plus_riche(contenu, texte_du_tour, messages_vus, demande)
+    # Le modèle dit reprendre un fichier, ou en ôter une partie : son texte est la version voulue, quels que soient les mots de la demande (passe 9).
+    dit = bool(arguments.get("a_retirer")) or arguments.get("reprise") in REPRISES
+    plan = contenu if dit else _plan_le_plus_riche(contenu, texte_du_tour, messages_vus, demande)
     final = plan if _SANS_LES_SOURCES_RE.search(demande or "") else _avec_sources_vues(plan, [texte_du_tour, *messages_vus])
     if final == contenu:
         return arguments
