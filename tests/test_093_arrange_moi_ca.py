@@ -48,7 +48,7 @@ async def test_un_word_se_refait_dans_ses_couleurs(db_session, ordre, message):
     poser_la_demande(arguments, [message])
     note = await poser_la_retouche(arguments, db_session, "fil", message)
     assert CLE_RETOUCHE not in arguments and arguments["_style_demande"]["accents"] == [ORANGE], "sa couleur, pas celle que le modèle préfère"
-    assert "« ordre.docx » est refait avec une nouvelle mise en page. L'original est intact." in note and "ne reprend pas" not in note and CLE_A_REVOIR not in arguments
+    assert "« ordre.docx » est refait avec une nouvelle mise en page, dans ses couleurs. L'original est intact." in note and "corrige-toi" in note and "ne reprend pas" not in note and CLE_A_REVOIR not in arguments
 
 
 async def test_une_couleur_nommee_passe_devant_la_sienne(db_session, ordre):

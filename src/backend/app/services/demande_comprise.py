@@ -31,8 +31,8 @@ REPRISES = ("corriger", AUTRE_DESTINATAIRE, UN_ONGLET, REFAIRE, "reecrire", "rac
 CHAMPS_DU_DOCUMENT: dict[str, dict[str, Any]] = {
     "affiche": {"type": "boolean", "description": "true si le document se lit debout, de loin : affiche, panneau, mot sur une porte."},
     "texte_plus_grand": {"type": "boolean", "description": "true s'il veut des lettres plus grandes."},
-    "une_page": {"type": "boolean", "description": ("true s'il veut que ça tienne sur une page, ou qu'un Excel s'imprime sans être coupé. "
-                                                    "THÉRÈSE resserre elle-même : recopie content sans l'abréger.")},
+    "une_page": {"type": "boolean", "description": ("true s'il veut que ça tienne sur une page, ou un Excel imprimé sans coupure. "
+                                                    "THÉRÈSE resserre : n'abrège pas content.")},
     "couleur_generale": {
         "type": "string",
         "description": ("S'il veut une autre couleur pour tout le document : « vert », « vert plus foncé ». S'il n'en veut plus et "
@@ -42,15 +42,14 @@ CHAMPS_DU_DOCUMENT: dict[str, dict[str, Any]] = {
         "type": "array",
         "items": {"type": "object", "properties": {"texte": {"type": "string"}, "colonne": {"type": "string"}, "valeur": {"type": "string"},
                                                    "couleur": {"type": "string"}, "surligner": {"type": "boolean"}, "plus_grand": {"type": "boolean"}}},
-        "description": ("Ce qu'il veut en couleur ou en plus grand, sans changer tout le document. Lignes d'un Excel : colonne et valeur, « Payé » et « non » "
-                        "(valeur vide pour les cases vides), et THÉRÈSE les trouve toutes. Sinon texte, tel qu'écrit dans content. "
-                        "surligner : le fond, pas les lettres."),
+        "description": ("Ce qu'il veut en couleur ou en plus grand, sans toucher au reste. Lignes d'un Excel : colonne et valeur, « Payé » et « non » "
+                        "(vide : cases vides) ; THÉRÈSE les trouve. Sinon texte, tel qu'écrit dans content. surligner : le fond."),
     },
     "reprise": {
         "type": "string", "enum": list(REPRISES),
         "description": ("Quand content reprend un fichier du fil. corriger : seuls les changements demandés. autre_destinataire : "
                         "le même pour quelqu'un d'autre ou une autre fois. ajouter_un_onglet : une feuille de plus dans ce classeur. "
-                        "refaire_la_presentation : il le veut plus beau, plus propre, plus lisible ou plus professionnel ; même contenu, avec ses titres ## et ses tableaux. vider : le même, à remplir."),
+                        "refaire_la_presentation : il le veut plus beau, plus propre, plus lisible ou plus professionnel ; même contenu et mêmes couleurs, avec ses titres ## et ses tableaux. vider : le même, à remplir."),
     },
     "a_retirer": {
         "type": "array", "items": {"type": "string"},

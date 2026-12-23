@@ -32,3 +32,9 @@ async def test_le_titre_ne_se_repete_pas(skill, titre, contenu):
 async def test_un_premier_titre_different_reste():
     lu = await _produire("pdf-pro", "Synthèse de l'année", "# Les ventes\n\nEn hausse.")
     assert "Synthèse de l'année" in lu and "Les ventes" in lu and not meme_titre("Les ventes", "Synthèse de l'année")
+
+
+async def test_un_titre_ecrit_un_cran_trop_bas_reste_le_titre():
+    """« ## CONVENTION DE DÉPÔT-VENTE », sous l'en-tête recopié, s'imprimait après le nom du fichier en grand."""
+    lu = await _produire("docx-pro", "Convention de dépôt-vente - Atelier Fictif", "Atelier Fictif\n3 rue des Lilas\n\n## CONVENTION DE DÉPÔT-VENTE\n\nEntre les parties.\n\n## 1. Pièces\n\nDes bols.")
+    assert lu.casefold().count("convention de dépôt-vente") == 1 and "1. Pièces" in lu

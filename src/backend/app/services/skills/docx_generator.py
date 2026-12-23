@@ -181,6 +181,10 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         if est_une_lettre(contenu):
             rendre_la_lettre(doc, contenu, accent=palette.accent_texte if palette.origine == "demande" else None)
         else:
+            premier = re.search(r"(?m)^\s*(#{2,3})\s+(.+?)\s*$", contenu)
+            if premier and not re.search(r"(?m)^\s*#\s", contenu[:premier.end()]) and params.title and meme_titre(texte_de_titre(premier[2]), params.title):
+                # « ## CONVENTION DE DÉPÔT-VENTE », sous l'adresse recopiée : c'est le titre du document, écrit un cran trop bas.
+                contenu = contenu[:premier.start(1)] + "#" + contenu[premier.end(1):]
             titre_du_contenu = self._titre_en_tete(contenu) or self._titre_sous_une_adresse(contenu, params.title)
             if titre_du_contenu is None and affiche and re.search(r"(?m)^\s*#{1,3}\s+\S", contenu):
                 # « DOMAINE SAUVAIRE », puis « # FERMÉ POUR LES FÊTES » : l'affiche dit déjà tout, le nom du fichier s'y imprimait en plus grand.

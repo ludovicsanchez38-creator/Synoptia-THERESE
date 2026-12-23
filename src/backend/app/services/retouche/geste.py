@@ -427,6 +427,7 @@ async def _refaire_la_presentation(arguments: dict[str, Any], sources: Sequence[
         return ""
     style = await asyncio.to_thread(couleurs_a_garder, arguments.get("_style_demande"), str(arguments.get("style") or ""), fmt,
                                     None if source.du_gabarit else source.chemin)
+    siennes = bool(style.get("accents")) and style.get("accents") != (arguments.get("_style_demande") or {}).get("accents") and not source.du_gabarit
     if style:
         arguments["_style_demande"] = style
     if fmt == "xlsx" and not source.du_gabarit and se_rhabille(source.chemin):
@@ -439,9 +440,9 @@ async def _refaire_la_presentation(arguments: dict[str, Any], sources: Sequence[
         arguments[CLE_A_REVOIR] = revoir
     if source.du_gabarit:
         return ""
-    avis = f"« {source.nom} » est refait avec une nouvelle mise en page. L'original est intact."
+    avis = f"« {source.nom} » est refait avec une nouvelle mise en page{', dans ses couleurs' if siennes else ''}. L'original est intact."
     arguments[ASPECT_INCHANGE] = " ".join(x for x in (avis, manque_en_clair(lignes) if part > 0.01 else "") if x)
-    return f" À dire à l'utilisateur : {arguments[ASPECT_INCHANGE]} Ses couleurs sont gardées, sauf s'il en a demandé d'autres. N'écris pas que sa mise en page est conservée."
+    return f" À dire à l'utilisateur : {arguments[ASPECT_INCHANGE]} {'Si tu as annoncé une autre couleur, corrige-toi. ' if siennes else ''}N'écris pas que sa mise en page est conservée."
 
 
 async def poser_la_retouche(

@@ -390,6 +390,8 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
     utile = int(section.page_width or 0) - int(section.left_margin or 0) - int(section.right_margin or 0)
     propres = [[re.sub(r"\*\*|__|`", "", c) for c in ligne] for ligne in lignes]
     largeurs = _largeurs_de_colonnes(propres, utile, float(doc.styles["Normal"].font.size.pt if doc.styles["Normal"].font.size else 11))
+    if signatures:
+        largeurs = [utile // ncols] * ncols  # Chacun signe dans une case aussi large que l'autre.
     droite = [
         any(ligne[j].strip() for ligne in corps)
         and all(_VALEUR_CHIFFREE.match(ligne[j]) for ligne in corps if ligne[j].strip() not in ("", "-", "–", "—"))
