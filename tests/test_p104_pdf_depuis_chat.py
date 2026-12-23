@@ -129,11 +129,10 @@ async def test_le_pdf_garde_les_cellules_et_les_barres_litterales(registre_pdf, 
     )
     assert len(lecteur.pages) == 1
     blocs = [bloc.strip() for bloc in lecteur.pages[0].extract_text().splitlines()]
-    valeurs = [cellule for cellule in (variete, statut) if cellule]
-    debut = blocs.index("Variété")
-    assert blocs[debut:debut + 4 + len(valeurs)] == [
-        "Variété", "Statut", *valeurs, "Menthe", "À faire",
-    ]
+    # Depuis pypdf 7.2, une rangée du tableau se lit sur une seule ligne, comme dans le PDF.
+    rangee = " ".join(cellule for cellule in (variete, statut) if cellule)
+    debut = blocs.index("Variété Statut")
+    assert blocs[debut:debut + 3] == ["Variété Statut", rangee, "Menthe À faire"]
 
 
 @pytest.mark.asyncio
@@ -154,7 +153,7 @@ async def test_une_ligne_sans_espace_se_replie_sur_plusieurs_pages(registre_pdf)
     contenu = "é" * 24000
     lecteur = await generer(registre_pdf, contenu)
     assert len(lecteur.pages) >= 2
-    texte = "".join(page.extract_text() for page in lecteur.pages)
+    texte = "\n".join(page.extract_text() for page in lecteur.pages)
     # Isoler les lignes du contenu pour ne pas compter les accents du pied de page.
     assert "".join(ligne for ligne in texte.splitlines() if set(ligne) == {"é"}) == contenu
 
@@ -287,7 +286,7 @@ async def test_dix_emphases_apres_correctif(registre_pdf, monkeypatch, contenu, 
     ),
     pytest.param(
         "| Expression | `x*y*z` |\n| --- | --- |\n| `items[0]*2` | `p*q*r` |",
-        "Expression\nx*y*z\nitems[0]*2\np*q*r",
+        "Expression x*y*z\nitems[0]*2 p*q*r",
         ["x*y*z", "items[0]*2", "p*q*r"], id="code-entete-et-cellules",
     ),
     pytest.param(
