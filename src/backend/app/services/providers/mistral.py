@@ -10,9 +10,11 @@ continuation (message assistant avec tool_calls + messages role=tool, puis
 re-stream). Cette implementation est alignee sur openai.py.
 """
 
+import asyncio
 import json
 import logging
-from typing import Any, AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import Any, AsyncGenerator, AsyncIterator
 
 import httpx
 from app.services.error_handler import ErreurPourEcran
@@ -52,6 +54,11 @@ def normaliser_content(content: "str | list[Any] | None") -> str:
     return "".join(morceaux)
 
 
+#: Une panne passagère du service, avant le premier mot : 503 trois fois en une minute, puis plus rien (0.93, Plateau, passe 11).
+_PANNES_PASSAGERES = (500, 502, 503, 504)
+_ATTENTES = (1.0, 3.0)
+
+
 def _code_de_la_panne(event: dict[str, Any]) -> int:
     """Le code HTTP que porte une erreur rendue dans le flux ; 502 quand elle n'en dit pas."""
     detail = event.get("error") if isinstance(event.get("error"), dict) else event
@@ -64,6 +71,26 @@ def _code_de_la_panne(event: dict[str, Any]) -> int:
 
 class MistralProvider(BaseProvider):
     """Mistral API provider."""
+
+    @asynccontextmanager
+    async def _flux(self, corps: dict[str, Any]) -> AsyncIterator[Any]:
+        """Le flux ouvert. Dans la conversation, une panne passagère se rejoue deux fois : rien n'a encore été écrit ni compté. La troisième se dit.
+        Un conseiller du Board a déjà son remplaçant."""
+        for attente in (*(_ATTENTES if corps.get("tools") else ()), None):
+            async with self.client.stream(
+                "POST",
+                MISTRAL_API_URL,
+                headers={
+                    "Authorization": f"Bearer {self.config.api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=corps,
+            ) as response:
+                if attente is None or getattr(response, "status_code", 200) not in _PANNES_PASSAGERES:
+                    yield response
+                    return
+            logger.warning("Mistral : service indisponible, nouvel essai dans %.0f s", attente)
+            await asyncio.sleep(attente)
 
     def _build_request_body(
         self,
@@ -124,15 +151,7 @@ class MistralProvider(BaseProvider):
         output_tokens: int | None = None
 
         try:
-            async with self.client.stream(
-                "POST",
-                MISTRAL_API_URL,
-                headers={
-                    "Authorization": f"Bearer {self.config.api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=request_body,
-            ) as response:
+            async with self._flux(request_body) as response:
                 response.raise_for_status()
 
                 # tool_calls en cours de construction, indexes par position
