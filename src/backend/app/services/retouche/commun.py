@@ -315,7 +315,8 @@ def blocs(contenu: str) -> list[Bloc]:
                 tableau.append(cellules(lignes[rang]))
                 rang += 1
             lus.append(Bloc("tableau", lignes=tableau))
-        elif ("\t" in ligne.strip() or "|" in ligne) and not ligne.lstrip().startswith("#") and len(
+        # « # ⇥ Livrable ⇥ Format » : la colonne des numéros, pas un titre. L'en-tête du tableau s'imprimait une seconde fois (passe 11).
+        elif ("\t" in ligne.strip() or "|" in ligne) and not re.match(r"\s*#(?!\t)", ligne) and len(
                 (recopie := _tableau_recopie(lignes, rang - 1))[0]) > 1:
             lus.append(Bloc("tableau", lignes=recopie[0]))
             rang = recopie[1]
@@ -323,7 +324,7 @@ def blocs(contenu: str) -> list[Bloc]:
             lignes[rang:rang] = sans_balises_de_retour(ligne).split("\n")
         elif _REGLE_RE.match(ligne):
             lus.append(Bloc("regle", ligne.strip()))
-        elif titre := re.match(r"^\s*(#{1,6})\s+(.*?)\s*#*$", ligne):
+        elif titre := re.match(r"^\s*(#{1,6})(?!\t)\s+(.*?)\s*#*$", ligne):
             lus.append(Bloc("titre", titre[2], len(titre[1])))
         elif puce := PUCE_RE.match(ligne):
             lus.append(Bloc("puce", ligne[puce.end():].strip()))

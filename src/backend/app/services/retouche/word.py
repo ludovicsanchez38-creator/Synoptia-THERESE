@@ -187,7 +187,8 @@ def _tableaux_d_une_ligne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
     """Le bloc des signatures, recopié au fil du texte, reste le tableau d'une ligne qu'il est."""
     rendus = list(nouveaux)
     for ancien in anciens:
-        if len(ancien.grille) != 1 or len(ancien.grille[0]) < 2:
+        # Un encadré, une seule case à plusieurs lignes, se recopie au fil du texte : il s'imprimait dans la case, puis dessous.
+        if len(ancien.grille) != 1 or (len(ancien.grille[0]) < 2 and "\n" not in ancien.grille[0][0]):
             continue
         rang = ancien.grille[0]
         suivi, seul = cle(" ".join(rang)), _ligne_lue(rang)
@@ -202,13 +203,13 @@ def _tableaux_d_une_ligne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
             for fin in range(debut + 1, min(len(rendus), debut + 2 + sum(x.count("\n") + 1 for x in rang)) + 1):
                 # « # PROCÈS-VERBAL », dans la case de droite de l'en-tête : le modèle en fait un titre, et l'en-tête s'imprimait deux fois (passe 11).
                 # Trois cases à deux lignes, recopiées telles quelles, se lisaient comme un petit tableau.
-                if any(x.genre not in ("texte", "titre", "tableau") for x in rendus[debut:fin]):
+                if any(x.genre not in ("texte", "titre", "tableau", "puce") for x in rendus[debut:fin]):
                     break
                 fragments = [y.strip() for x in rendus[debut:fin] for y in ([z for r in x.lignes for z in r] if x.genre == "tableau" else re.split(r"\t|\|", x.texte)) if y.strip()]
-                if cle(" ".join(fragments)) == suivi:
+                if cle(" ".join(fragments)) == suivi or [_sans_marques_tapees(y) for y in fragments] == [_sans_marques_tapees(y) for x in rang for y in x.split("\n") if y.strip()]:
                     deplies.append((0.99, -debut, fin, [list(rang)]))
                 elif (replie := _replier(fragments, rang))[0] >= 0.7:
-                    deplies.append((0.9 * replie[0], -debut, fin, [replie[1]]))
+                    deplies.append((0.9 * replie[0], -debut, fin, [_avec_ses_puces(replie[1], rang)]))
         if deplies:
             _, debut, fin, lignes = max(deplies, key=lambda x: x[:2])
             rendus[-debut:fin] = [Bloc("tableau", lignes=lignes)]
@@ -308,7 +309,7 @@ def _tableaux_dits_en_lignes(nouveaux: list[Bloc], anciens: list[_Unite]) -> lis
     rendus = list(nouveaux)
     paragraphes = [cle(a.texte) for a in anciens if a.genre == "paragraphe"]
     for ancien in anciens:
-        rangs = [x for x in ancien.grille if len(x) == 2 and x[0].strip() and x[1].strip() and "\n" not in x[0]]
+        rangs = [x for x in ancien.grille if len(x) == 2 and x[0].strip() and "\n" not in x[0]]
         if ancien.genre != "tableau" or len(rangs) < 2 or len(rangs) < len(ancien.grille):
             continue
         for debut in range(len(rendus)):
@@ -318,6 +319,14 @@ def _tableaux_dits_en_lignes(nouveaux: list[Bloc], anciens: list[_Unite]) -> lis
                 suite = rendus[place:place + hauteur]
                 if any(b.genre == "tableau" for b in suite) or not suite:
                     break
+                if not valeur.strip():
+                    # « Nom ⇥ », « Prénom ⇥ » : une fiche à remplir. Chaque intitulé s'imprimait dans sa case, puis sous le tableau (passe 11).
+                    vide = re.fullmatch(rf"{re.escape(cle(intitule).rstrip(' :'))}\s*:?\s*(.*)", cle(suite[0].texte), re.IGNORECASE)
+                    if vide is None:
+                        break
+                    trouves.append([intitule, vide[1] if re.search(r"\w", vide[1]) else ""])
+                    place += 1
+                    continue
                 if cle(suite[0].texte).rstrip(" :").casefold() == cle(intitule).rstrip(" :").casefold():
                     # « Service », et « Restauration » à la ligne d'après.
                     valeurs = rendus[place + 1:place + 1 + hauteur]
@@ -512,6 +521,46 @@ def _score(ancien: _Unite, nouveau: Bloc) -> float:
     return note
 
 
+def _tableaux_d_une_colonne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
+    """Une colonne de lignes encadrées, « Compétences validées » : le modèle en fait des lignes ou des puces, et elles s'imprimaient sous l'encadré."""
+    rendus = list(nouveaux)
+    for ancien in anciens:
+        if ancien.genre != "tableau" or len(ancien.grille) < 2 or any(len(x) != 1 for x in ancien.grille):
+            continue
+        rangs = [x[0] for x in ancien.grille]
+        hauteurs = [sum(bool(y.strip()) for y in x.split("\n")) for x in rangs]
+        total, connues = sum(hauteurs), [_sans_marques_tapees(y) for x in rangs for y in x.split("\n") if y.strip()]
+        for debut in range(len(rendus) - total + 1):
+            suite = rendus[debut:debut + total]
+            if any(b.genre == "tableau" for b in suite):
+                continue
+            lues = [_sans_marques_tapees(b.texte) for b in suite]
+            if sum(ressemblance(a, b) >= 0.85 for a, b in zip(connues, lues, strict=True)) < max(2, 0.6 * total):
+                continue
+            lignes, place = [], 0
+            for texte, hauteur in zip(rangs, hauteurs, strict=True):
+                lignes.append(_avec_ses_puces(["\n".join(sans_marques(b.texte) for b in suite[place:place + hauteur])], [texte]))
+                place += hauteur
+            rendus[debut:debut + total] = [Bloc("tableau", lignes=lignes)]
+            break
+    return rendus
+
+
+def _avec_ses_puces(cases: list[str], rang: Sequence[str]) -> list[str]:
+    """« • Savoir l'utiliser », tapé dans l'encadré : le Markdown du modèle avale la puce, l'encadré la garde."""
+    rendues = []
+    for neuve, ancienne in zip(cases, rang, strict=True):
+        lignes, avant = neuve.split("\n"), ancienne.split("\n")
+        if len(lignes) == len(avant):
+            lignes = [(m[0] if (m := PUCE_RE.match(a)) and not PUCE_RE.match(x) else "") + x for x, a in zip(lignes, avant, strict=True)]
+        rendues.append("\n".join(lignes))
+    return rendues
+
+
+def _sans_marques_tapees(texte: str) -> str:
+    return re.sub(r"^(?:[•·▪◦‣*#>–—-]\s*)+", "", cle(texte))
+
+
 def _style(paragraphe: Any) -> str:
     proprietes = paragraphe.find(qn("w:pPr"))
     style = proprietes.find(qn("w:pStyle")) if proprietes is not None else None
@@ -619,6 +668,7 @@ class _Copie:
                 bloc.lignes = bloc.lignes[1:]  # « | | | » : un tableau sans en-tête, comme le Markdown l'exige.
         nouveaux = _lignes_a_tabulations(nouveaux, anciens)
         self._sans_numeros(nouveaux, anciens)
+        nouveaux = _tableaux_d_une_colonne(nouveaux, anciens)
         nouveaux = _tableaux_dits_en_lignes(nouveaux, anciens)
         nouveaux = _separer_les_tableaux(nouveaux, anciens)
         nouveaux = _recoller_les_tableaux(nouveaux, anciens)
@@ -718,7 +768,10 @@ class _Copie:
                     self._cases(cible, dict(zip(pleines, cases, strict=True)))
                 return
             avant = _texte(cible)
-            if cle(avant) != cle(" ".join(cases)) and poser_le_texte(_noeuds(cible), ("" if avant == avant.lstrip() else " ") + "\t".join(cases)):
+            # « Tél : … | SIRET : … » : les barres sont les siennes. Prises pour des colonnes, elles disparaissaient du pied à chaque retouche (passe 11).
+            barres = "|" in avant and "\t" not in avant
+            if cle(avant) != cle((" | " if barres else " ").join(cases)) and poser_le_texte(
+                    _noeuds(cible), ("" if avant == avant.lstrip() else " ") + (" | " if barres else "\t").join(cases)):
                 self.bilan.modifies.append((avant.strip(), _texte(cible).strip()))
 
         #: « Paraphes : __ ⇥ Page 2 » ou deux cases côte à côte : le modèle en fait deux lignes.
@@ -869,6 +922,8 @@ class _Copie:
             ancien, nouveau = anciens[i], nouveaux[j]
             if ancien.genre == "tableau":
                 self._tableau(ancien, nouveau)
+            elif _sans_marques_tapees(ancien.texte) == _sans_marques_tapees(nouveau.texte):
+                continue  # « > Installation », « # Ajouter dans… », tapés à la main : ces signes restent, le Markdown du modèle les avait avalés (passe 11).
             elif cle(ancien.texte) != cle(ecrit := _comme_a_l_origine(ancien.texte, nouveau.texte)):
                 nouveau.texte = ecrit
                 par_paragraphe.setdefault(ancien.element, []).append((ancien.ligne, nouveau.texte))
