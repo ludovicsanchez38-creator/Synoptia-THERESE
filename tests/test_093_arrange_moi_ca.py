@@ -59,6 +59,18 @@ async def test_une_couleur_nommee_passe_devant_la_sienne(db_session, ordre):
     assert ORANGE not in json.dumps(arguments.get("_style_demande"))
 
 
+async def test_un_fichier_en_noir_et_blanc_prend_la_couleur_proposee_sans_dire_qu_elle_est_a_lui(db_session, tmp_path):
+    d = Document()
+    for ligne in ("Convention de prêt d'une machine", "Article premier, objet du prêt", "Un an à compter du 4 janvier 2027"):
+        d.add_paragraph(ligne)
+    d.save(tmp_path / "gris.docx")
+    await _joint(db_session, tmp_path / "gris.docx", "rafraîchis-le")
+    arguments = {"format": "docx", "content": extract_text(tmp_path / "gris.docx"), "reprise": "refaire_la_presentation", "style": "accent terracotta"}
+    poser_la_demande(arguments, ["rafraîchis-le"])
+    note = await poser_la_retouche(arguments, db_session, "fil", "rafraîchis-le")
+    assert arguments["_style_demande"]["accents"] and "dans ses couleurs" not in note and "corrige-toi" not in note
+
+
 async def test_ce_qui_s_est_perdu_en_route_revient_au_modele(db_session, ordre):
     await _joint(db_session, ordre, "arrange-moi ça")
     arguments = {"format": "docx", "content": "# Ordre de réparation\n\nClient : M. Paul Inventé\n\nKit de freins, 142,00 €\n\nTotal TTC : 312,00 €", "reprise": "refaire_la_presentation"}

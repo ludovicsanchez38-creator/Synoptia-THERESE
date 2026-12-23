@@ -31,6 +31,7 @@ from app.services.retouche.commun import (
     sans_marques,
 )
 from app.services.retouche.coquilles import rendre_les_mots_du_fichier
+from app.services.retouche.couleurs import couleur_principale
 from app.services.retouche.presentation_neuve import (
     a_recopier,
     cartes_en_colonnes,
@@ -425,9 +426,9 @@ async def _refaire_la_presentation(arguments: dict[str, Any], sources: Sequence[
             break
     if source is None:
         return ""
-    style = await asyncio.to_thread(couleurs_a_garder, arguments.get("_style_demande"), str(arguments.get("style") or ""), fmt,
-                                    None if source.du_gabarit else source.chemin)
-    siennes = bool(style.get("accents")) and style.get("accents") != (arguments.get("_style_demande") or {}).get("accents") and not source.du_gabarit
+    sienne = None if source.du_gabarit else await asyncio.to_thread(couleur_principale, fmt, source.chemin)
+    style = couleurs_a_garder(arguments.get("_style_demande"), str(arguments.get("style") or ""), sienne)
+    siennes = sienne is not None and style.get("accents") == [sienne]
     if style:
         arguments["_style_demande"] = style
     if fmt == "xlsx" and not source.du_gabarit and se_rhabille(source.chemin):

@@ -22,14 +22,12 @@ _COULEURS = ("fond", "accents", "titres", "theme")
 _PART_OUBLIEE = 0.12
 
 
-def couleurs_a_garder(style: dict[str, Any] | None, propose: str, fmt: str, source: Path | None) -> dict[str, Any]:
-    """Les couleurs demandées, sinon celles du fichier, sinon celles que le modèle propose : la personne s'en remet à lui."""
-    from app.services.retouche.couleurs import couleur_principale
-
+def couleurs_a_garder(style: dict[str, Any] | None, propose: str, sienne: str | None) -> dict[str, Any]:
+    """Les couleurs demandées, sinon celle du fichier (`sienne`), sinon celles que le modèle propose : la personne s'en remet à lui."""
     rendu = dict(style or {})
     if any(rendu.get(c) for c in _COULEURS):
         return rendu
-    if source is not None and (sienne := couleur_principale(fmt, source)):
+    if sienne:
         return {**rendu, "accents": [sienne]}
     lu = _style_propose(propose) if propose else {}
     return {**{c: lu[c] for c in (*_COULEURS, "police") if lu.get(c)}, **rendu}
