@@ -1,5 +1,6 @@
 """0.93 (Plateau, passe 9) : « trop petit » devant une affiche à moitié vide, ou sortie en PDF. Vu à la mesure d'arrivée, corrigé après. Données inventées."""
 
+import pytest
 from app.services.noms_ecorches import affiche_en_pdf
 from app.services.skills.base import SkillParams
 from app.services.skills.demande_de_document import poser_la_demande
@@ -41,3 +42,20 @@ def test_une_affiche_choisie_en_pdf_par_le_modele_revient_en_word():
     assert "format=docx" in affiche_en_pdf(appel, "Fais-moi quelque chose à accrocher au portail")
     assert affiche_en_pdf(appel, "Une affiche en PDF pour le portail") is None
     assert affiche_en_pdf({"format": "pdf", "content": "# Devis"}, "Un document pour la banque") is None
+
+
+@pytest.mark.parametrize("contenu", [
+    "Domaine des Tilleuls\n\n**FERMÉ POUR LES FÊTES**\n\nRéouverture le lundi 4 janvier à 10 h\n\nUrgence : anne@tilleuls.test",
+    "**FERMÉ**\nRetour lundi 4 janvier\nanne@tilleuls.test"])
+async def test_une_affiche_de_quatre_lignes_sans_diese_se_cree(tmp_path, contenu):
+    """Vu à l'écran : « Le document n'a pas été créé : le contenu produit n'est pas exploitable », une fois la carte validée."""
+    resultat = await DocxSkill(tmp_path).execute(SkillParams(title="Affiche portail", content=contenu, metadata={"_affiche": True, "_demande_lue": True}))
+    textes = [p.text for p in Document(str(resultat.file_path)).paragraphs if p.text.strip()]
+    assert textes[0] == contenu.split("\n")[0].strip("*") and "Affiche portail" not in textes and len(textes) >= 3
+
+
+async def test_une_intro_orpheline_reste_refusee(tmp_path):
+    from app.services.skills.code_executor import LivrableInexploitable
+
+    with pytest.raises(LivrableInexploitable):
+        await DocxSkill(tmp_path).execute(SkillParams(title="Document", content="Voici le document :", metadata={}))

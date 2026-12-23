@@ -172,6 +172,9 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         contenu = retirer_code_python(params.content)
         if affiche:
             contenu = re.sub(r"(?<=\d) (?=[hH]\b)", "\u00a0", contenu)  # « à 10 », puis « h » seul sur sa ligne, en très grand.
+            if not re.search(r"(?m)^\s*#{1,3}\s+\S", contenu):
+                # Sans titre écrit, sa première ligne l'est : le nom du fichier s'imprimait au-dessus.
+                contenu = re.sub(r"\A\s*(?:\*\*)?(.+?)(?:\*\*)?[ \t]*(?=\n|\Z)", r"# \1", contenu, count=1)
         if est_une_lettre(contenu):
             rendre_la_lettre(doc, contenu, accent=palette.accent_texte if palette.origine == "demande" else None)
         else:

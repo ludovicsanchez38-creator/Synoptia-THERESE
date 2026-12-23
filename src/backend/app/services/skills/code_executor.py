@@ -304,6 +304,8 @@ def _contenu_repli_exploitable(texte: str) -> bool:
         or re.search(r"(?m)^[^|\n]*\S[^|\n]*\|[^\n]*\S.*\n[^|\n]*\S[^|\n]*\|", texte)
         or re.search(r"(?m)^[-*]\s+\S", texte)
         or len(texte.strip()) >= 120
+        # 0.93 (Plateau, passe 9) : une affiche tient en quatre lignes, sans dièse ; elle était refusée après l'accord. Une intro orpheline n'en a qu'une.
+        or sum(bool(ligne.strip()) for ligne in texte.split("\n")) >= 3
     )
 
 
