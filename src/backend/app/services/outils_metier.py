@@ -92,14 +92,14 @@ OUTILS_METIER = [
             }, 'required': ['description', 'quantity', 'tva_rate'],
         }, 'description': (
             'Une ligne par prestation, à son plein tarif. Remise ou acompte déjà réglé : une ligne de plus à prix négatif (« Remise 10 % »), '
-            'avec son taux de TVA ; THÉRÈSE la répartit et l’écrit sur la pièce. Facture d’acompte : une seule ligne, le montant de l’acompte.'
+            'avec son taux de TVA ; THÉRÈSE la répartit. Facture d’acompte : une seule ligne, son montant.'
         )},
     }, ['document_type', 'lines']),
     # 0.93 : le même réglage que la carte locale (services/demandes_programmees.py),
     # pour les demandes dites autrement.
     _outil('programmer', (
         'Programmer un point du jour qui se répète, un rappel UNIQUE à une date et une heure, ou une alerte si un mail ENVOYÉ reste '
-        'sans réponse (« si je n’ai rien de la mairie lundi, dis-le-moi »). Écriture seulement après Confirmer. Sans heure précise, un rappel '
+        'sans réponse (« rien de la mairie lundi ? dis-le-moi »). Écriture seulement après Confirmer. Sans heure précise, un rappel '
         'est une tâche : create_task.'
     ), {
         'type': {'type': 'string', 'enum': ['point', 'rappel', 'alerte_sans_reponse'], 'description': (
