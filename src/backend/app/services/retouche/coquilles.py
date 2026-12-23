@@ -31,7 +31,7 @@ def _rendre_les_rangs(avant: str, contenu: str) -> str:
     for r, ligne in enumerate(lignes):
         if "|" in ligne or "\t" in ligne or not re.search(r"\s(?:[-–—/•·]|\s{2,})\s*", ligne):
             continue
-        cases = rangs.get(lettres(re.sub(r"[*_#]", "", ligne)))
+        cases = rangs.get(lettres(re.sub(r"[*_#]", "", ligne)), [])
         if cases and not any(lettres(" ".join(cases)) == lettres(x) for k, x in enumerate(lignes) if k != r):
             lignes[r] = "| " + " | ".join(cases) + " |\n| " + " | ".join("---" for _ in cases) + " |"
     return "\n".join(lignes)
