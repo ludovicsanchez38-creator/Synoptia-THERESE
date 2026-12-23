@@ -593,12 +593,31 @@ def parle_d_aspect(message: str) -> bool:
         aspects_hors_de_portee(message))
 
 
+_EN_UNE_COULEUR_RE = re.compile(r"\b(en|couleur)\s+([^\W\d_]{3,})", re.IGNORECASE)
+
+
+def _couleurs_bien_ecrites(proposition: str) -> str:
+    """« En bordo », que le modèle recopie de la personne : la couleur du même son. Dans sa proposition d'aspect seulement ;
+    dans la phrase d'une personne, « bouteilles en verre » s'entend comme « en vert »."""
+    from app.services.oreille import cle_sonore
+
+    def lue(m: re.Match[str]) -> str:
+        if _couleur_lue(_plat(m[2])):
+            return m[0]
+        son = cle_sonore(m[2])
+        proche = next((nom for nom in COULEURS if " " not in nom and cle_sonore(nom) == son), None)
+        return f"{m[1]} {proche}" if proche else m[0]
+    return _EN_UNE_COULEUR_RE.sub(lue, proposition)
+
+
 def _style_propose(proposition: str) -> dict[str, Any]:
     """L'argument `style` ne parle que d'aspect : une couleur vive qu'aucune
     tournure ne place (« vert profond pour les titres ») est l'accent."""
+    proposition = _couleurs_bien_ecrites(proposition)
     lu = style_dans(proposition) or style_dans(f"style : {proposition}") or {}
     if "accents" not in lu and "titres" not in lu and "mots" not in lu:
-        nommees = [m[0] for m in _UNE_COULEUR_RE.finditer(_plat(proposition))]
+        # « Rosé », cité, est un vin : la feuille de tarifs entière en devenait rose (passe 9).
+        nommees = [m[0] for m in _UNE_COULEUR_RE.finditer(_plat(_ENTRE_GUILLEMETS_RE.sub(" ", proposition)))]
         vives = [c for nom in nommees if not _familles(nom) <= _NEUTRES and (c := _couleur_lue(nom)) and c != lu.get("fond")]
         if vives:
             lu["accents"] = list(dict.fromkeys(vives))[:2]
@@ -622,9 +641,10 @@ def _teinte(couleur: str) -> float:
 def style_demande(messages: Iterable[str], proposition_du_modele: str | None = None) -> dict[str, Any] | None:
     """Le style demandé dans la conversation, le message le plus récent d'abord.
 
-    `proposition_du_modele` (argument `style` de l'outil) ne sert que si la
-    personne a parlé d'aspect sans que ses mots soient compris, ou si elle a
-    nommé elle-même ces couleurs : le modèle traduit, il ne choisit pas à sa place.
+    `proposition_du_modele` (argument `style` de l'outil) donne les passages à
+    mettre en valeur et la taille du texte. Une couleur générale n'y est lue que si
+    la personne a parlé d'aspect ou nommé ces couleurs : le modèle traduit, il ne
+    choisit pas à sa place.
     """
     parle_de_style = parle_de_gras = False
     siennes: set[str] = set()
@@ -664,7 +684,9 @@ def style_demande(messages: Iterable[str], proposition_du_modele: str | None = N
     if nommee := next((n for n in reversed(nuances) if n.couleur), None):
         return {**partiel, "accents": _avec_les_nuances([str(nommee.couleur)], nuances)}
     couleurs_admises = bool(proposition_du_modele) and (parle_de_style or _reprend_ses_couleurs(proposition_du_modele or "", siennes))
-    if proposition_du_modele and (couleurs_admises or parle_de_gras):
+    if proposition_du_modele:
+        # « Met en rouje ceu ki on pa réglé », « les noms en bordo » : le modèle cite les passages et leur aspect, il a compris (passe 9).
+        # Une couleur pour tout le document reste celle que la personne nomme, ou que l'outil reçoit dans `couleur_generale`.
         propose = _style_propose(proposition_du_modele)
         if "mots" in partiel or (parle_de_gras and "mots" in propose) or not couleurs_admises:
             # La personne a coloré un passage : le reste du document ne change pas.
