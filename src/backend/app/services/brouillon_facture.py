@@ -26,6 +26,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 _CENTIME = Decimal("0.01")
 _REMISE_RE = re.compile(r"remise|rabais|reduction|ristourne|geste|promo|discount|offert", re.IGNORECASE)
+#: Dans la ligne qu'écrit le modèle : cet acompte-là se déduit bien.
+_DEJA_RECU_RE = re.compile(r"\bdeja\b|\bverse|\bregle|\bpaye|\brecu\b|\bencaisse|\bfacture\b|\bfact-")
 _TAUX_DIT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
 _CHAMPS_DE_LIGNE = {"description", "quantity", "unit_price_ht", "unit_price_ttc", "tva_rate"}
 _MOTS_COURANTS = {"total", "totale", "sur", "tout", "toute", "ensemble", "commerciale", "commercial", "exceptionnelle", "fidelite", "client",
@@ -193,6 +195,12 @@ def preparer(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
             # « 3 % si elle paie comptant » : la condition n'est pas remplie, le prix entier reste dû.
             motif = (f"« {escompte['description']} » dépend du paiement et ne se déduit pas d’avance. Garde le prix entier, sans cette ligne, "
                      "et écris l’escompte et sa condition dans notes.")
+        if motif is None and demande.get("document_type") == "facture" and (acompte := next((
+                d for d in deductions if "acompte" in (dit := _plat(d["description"])) and not _DEJA_RECU_RE.search(dit)), None)):
+            # « Une facture d'acompte de 30 % », écrite commande entière moins l'acompte, réclamait les 70 % restants (Mistral Large, passe 10).
+            motif = (f"« {acompte['description']} » retire {_euros(abs(_total(acompte)))} HT de la commande : la facture réclamerait le reste. Pour une facture "
+                     "d’acompte, écris une seule ligne positive, le montant de l’acompte et le devis concerné, sans la commande. Si l’acompte est déjà "
+                     "payé ou facturé, dis-le dans la ligne : « Acompte déjà réglé ».")
         for deduction in deductions:
             motif = motif or _deduire(deduction, lignes, str(demande.get("currency") or "EUR"),
                                        "" if demande.get("tva_applicable") is False else " HT")

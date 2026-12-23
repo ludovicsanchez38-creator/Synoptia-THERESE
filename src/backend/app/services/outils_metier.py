@@ -91,8 +91,8 @@ OUTILS_METIER = [
                 )},
             }, 'required': ['description', 'quantity', 'tva_rate'],
         }, 'description': (
-            'Une ligne par prestation, à son plein tarif. Remise ou acompte à déduire : une ligne de plus à prix négatif (« Remise 10 % »), '
-            'avec son taux de TVA ; THÉRÈSE la répartit et l’écrit sur la pièce.'
+            'Une ligne par prestation, à son plein tarif. Remise ou acompte déjà réglé : une ligne de plus à prix négatif (« Remise 10 % »), '
+            'avec son taux de TVA ; THÉRÈSE la répartit et l’écrit sur la pièce. Facture d’acompte : une seule ligne, le montant de l’acompte.'
         )},
     }, ['document_type', 'lines']),
     # 0.93 : le même réglage que la carte locale (services/demandes_programmees.py),
