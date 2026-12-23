@@ -571,6 +571,9 @@ async def poser_la_retouche(
             note += f" À dire à l'utilisateur : {bilan.perdus_en_clair()}"
         if bilan.calcules:
             note += " Résultats calculés par le fichier, les seuls à citer : " + " ; ".join(f"{nom}, {lu}" for nom, _, lu in bilan.calcules[:4]) + "."
+        if bilan.recalcules and len(bilan.recalcules) <= 15:
+            note += (f" Dans la copie, les formules donnent : {' ; '.join(bilan.recalcules)}. Si l'utilisateur a demandé un de ces chiffres, écris-les "
+                     "dans ta réponse, sans attendre qu'il ouvre le fichier.")
         if couleurs_refusees:
             note += f" À dire à l'utilisateur : {couleurs_refusees}"
         if avis_annonce:

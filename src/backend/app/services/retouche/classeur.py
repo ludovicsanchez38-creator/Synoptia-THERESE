@@ -1307,10 +1307,35 @@ class _Copie:
         for avant, nom, cellule in self.devenues:
             self.bilan.modifies.append((avant, self._resultat(calcul, cellule)))
             self.bilan.calcules.append((nom, str(cellule.value), self.bilan.modifies[-1][1]))
+        self._dire_ce_qui_change(zones, calcul)
         if any(isinstance(c.value, str) and c.value.startswith("=") and i not in ecrites for i, c in self.orphelines.items()):
             raise NonRetouchable("une formule lisait la ligne retirée", 1.0)
         if self._en_erreur() > self.erreurs:
             raise NonRetouchable("formule en erreur dans la copie", 1.0)
+
+    def _dire_ce_qui_change(self, zones: list[_Zone], calcul: Any) -> None:
+        """« … et dis-moi ce que je gagne sur chaque pièce » : la marge est dans le fichier, que le modèle ne relit pas ; sa réponse l'oubliait."""
+        from app.services.retouche.calcul import EnErreur
+
+        for zone in zones:
+            for rang, ligne in sorted(zone.lignes_de.items()):
+                nom, dits = _nom_de_la_ligne(zone.propose.grille[rang]), []
+                for colonne in zone.colonnes_de.values():
+                    cellule = zone.feuille.cell(ligne, colonne)
+                    if not _texte_de_formule(cellule.value):
+                        continue
+                    try:
+                        valeur = calcul.valeur(zone.feuille, ligne, colonne)
+                    except EnErreur:
+                        continue
+                    if not isinstance(valeur, int | float):
+                        continue
+                    format_ = cellule.number_format or ""
+                    avant = lire_un_nombre(self.avant.get(id(cellule), "").replace("%", ""))
+                    if avant is None or min(abs(avant - v) for v in ((valeur, valeur * 100) if "%" in format_ else (valeur,))) > max(0.006, 0.0006 * abs(valeur)):
+                        dits.append(f"{zone.feuille.cell(zone.entete, colonne).value or 'total'} {_dit(valeur, format_)}")
+                if dits and nom:
+                    self.bilan.recalcules.append(f"{nom} : {', '.join(dits)}")
 
     @staticmethod
     def _resultat(calcul: Any, cellule: Any) -> str:
@@ -1364,6 +1389,8 @@ class _Copie:
             neuve = self._traduire(propose, zone, zones)
         except NonRetouchable:
             return None
+        if "%" in (cellule.number_format or ""):
+            neuve = en_fraction(neuve)  # « 50,35 % et non 5040 % » : le même taux, écrit fois cent.
         if neuve == cellule.value or any(a.contient(cellule.column, cellule.row) for a in adresses(neuve) if a.feuille is None):
             return None
         try:

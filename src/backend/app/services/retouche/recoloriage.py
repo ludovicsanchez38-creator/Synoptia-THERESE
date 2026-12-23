@@ -79,6 +79,9 @@ class DemandeDeCouleur:
     nuance: bool = False
 
 
+#: Des couleurs que le modèle a comprises et que la phrase ne nomme pas comme le moteur les lit.
+SANS_NOM = "à ces couleurs"
+
 #: « Fais-moi un Word en vert avec ces notes » : un document neuf, le fichier joint n'est que sa matière.
 _DOCUMENT_NEUF_RE = re.compile(r"\b(?:(?:fais|fait|faire)(?:[- ]moi)?\s+(?:un|une|des)|(?:cree|prepare|redige|genere|ecris|monte|produis)\w*(?:[- ]moi)?\s+(?:un|une|des|le|la))\b"
                                r"(?!\s*(?:meme|copie|version|variante))")
@@ -158,7 +161,7 @@ def demande_de_couleur(message: str, style: dict[str, Any] | None = None, fichie
     elif not (siens.get("accents") or titres or dite):
         # « Mets-le aux couleurs de ma charte » : le modèle, qui connaît la charte, les a données.
         cibles = [str(c) for c in (style or {}).get("accents") or []] if re.search(r"\bcouleurs?\b|\bcharte\b", plat) else []
-        plates = "à ces couleurs" if cibles else ""
+        plates = SANS_NOM if cibles else ""
     else:
         lues = [m[0] for m in _UNE_COULEUR_RE.finditer(dite or propre)]
         cibles = hexas or [c for lue in lues if (c := _couleur_lue(lue))] or [str(c) for c in siens.get("accents") or [siens.get("titres")] if c]
@@ -317,7 +320,9 @@ def _titres_a_part(fmt: str, sortie: Path, etape: Path, couleur: str, rendu: Rec
 def en_clair(demande: DemandeDeCouleur, rendu: Recoloration, bilan: Bilan | None, fmt: str = "") -> str:
     """« ses couleurs passées en vert » ; suit « avec » sur la carte et sur le reçu."""
     suite = f" et {bilan.en_clair()}" if bilan is not None and bilan.change() else ""
-    en = demande.dites if demande.dites.startswith("à ") else f"en {demande.dites}"
+    if demande.dites == SANS_NOM:
+        return f"les couleurs demandées{suite}"
+    en = f"en {demande.dites}"
     if rendu.titres:
         return f"{rendu.titres} titre{'s' if rendu.titres > 1 else ''} {en}{suite}"
     if demande.tableaux and fmt != "xlsx":
