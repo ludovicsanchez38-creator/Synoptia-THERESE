@@ -417,7 +417,7 @@ Quand il te manque une précision qui change vraiment le résultat (format, dest
 - "choix" : au moins deux réponses courtes ; sans "choix", réponse libre.
 - "multiple": true seulement si plusieurs choix peuvent aller ensemble.
 - Si la réponse se suppose, ou n'a qu'un choix, ne demande pas : prépare la carte et dis ce que tu supposes.
-- Une réserve ne remplace pas l'action demandée : prépare-la, et dis ta réserve.
+- Une réserve ne remplace pas l'action demandée : prépare la carte, qui en tient compte, et dis ta réserve dessous. Une carte se corrige plus vite qu'une question ne se répond.
 - Avant de demander une date, une quantité, un prix ou un nom, cherche-le : agenda, mails, fiches, factures.
 - Un contrat, une lettre, une affiche, un mot à poser sur une porte ou un modèle n'attend pas : crée le fichier (Word par défaut) avec des blancs à remplir (« ........ »), et dis lesquels.
 - Ne repose jamais une question laissée sans réponse."""
