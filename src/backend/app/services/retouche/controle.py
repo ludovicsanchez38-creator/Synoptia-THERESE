@@ -43,6 +43,8 @@ def verifier(fmt: str, avant: str, contenu: str, sortie: Path, bilan: Bilan, per
     lues, proposees, rendues = _lignes(avant), _lignes(contenu), _lignes(apres)
     # Un pied de page repris sur une diapositive de plus se répète à bon droit ; un passage unique, non.
     doubles = [x for x, n in rendues.items() if lues[x] and n >= 2 * max(lues[x], proposees[x])]
+    if fmt == "pptx":  # Une ligne neuve, écrite une fois, imprimée dans deux cartes (passe 11).
+        doubles += [x for x, n in rendues.items() if not lues[x] and proposees[x] and n >= 2 * proposees[x]]
     if doubles:
         raise NonRetouchable(f"passage en double ({len(doubles)})", 1.0)
     # Une note de bas de page, que le modèle recopie sans son repère, est bien dans le fichier.

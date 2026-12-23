@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import re
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -23,11 +24,14 @@ from app.services.retouche.cartes_composees import (
     cadres_a_part,
     cartes_neuves,
     decouper,
+    ecrit_carte_par_carte,
     garder_les_mots_entiers,
     glisser_les_numeros,
     grille,
+    ranger_carte_par_carte,
     repartir,
     retirer_une_carte,
+    une_carte_par_ligne,
 )
 from app.services.retouche.classeur import lire_un_nombre
 from app.services.retouche.commun import (
@@ -207,6 +211,8 @@ class _Copie:
         self.presentation = Presentation(str(chemin))
         self.permis = permis
         self.bilan = Bilan()
+        #: Les badges relus tels quels.
+        self.immobiles: list[Any] = []
 
     def reporter(self, contenu: str) -> Bilan:
         diapos = list(self.presentation.slides)
@@ -218,7 +224,9 @@ class _Copie:
         graphiques = [[f.chart for f in d.shapes if f.has_chart] for d in diapos]
         avec_graphiques = [[*x, *(_Ligne(None, " | ".join(t.split("\t")), "\t" in t) for g in gs for t in lire_un_graphique(g))]
                            for x, gs in zip(lues, graphiques, strict=True)]
+        modeles = [m for d in diapos for m in self._cartes_lues(d.shapes._spTree)]
         for proposee in proposees:
+            proposee.corps = max((une_carte_par_ligne(proposee.corps, m) for m in modeles), key=len, default=proposee.corps)
             proposee.corps = next((x for lue in lues if len(x := _deplier_les_colonnes(lue, proposee.corps)) > len(proposee.corps)), proposee.corps)
             proposee.corps = max((deplier_les_paires([(x.texte, _cadre_de(x)) for x in lue if not x.tableau], proposee.corps) for lue in lues), key=len)
         paires = self._rapprocher(avec_graphiques, proposees)
@@ -228,7 +236,7 @@ class _Copie:
             self._colonnes(diapos[i], proposees[j])
             self._sans_titre_invente(diapos[i], lues[i], proposees[j])
             self._cartes(diapos[i], proposees[j])
-            lues[i] = list(_lignes(diapos[i].shapes._spTree))
+            lues[i] = self._lignes_a_reporter(diapos[i].shapes._spTree)
             self._reporter_dans(lues[i], proposees[j])
             self._notes(diapos[i], proposees[j].notes)
         ordre: list[Any] = []
@@ -280,6 +288,15 @@ class _Copie:
             raise NonRetouchable("présentation trop différente de l'original", retrouve / total)
         return dict(sorted(paires.items()))
 
+    @staticmethod
+    def _cartes_lues(arbre: Any) -> list[list[list[str]]]:
+        """Les lignes de chaque carte, rangée par rangée : celles à plusieurs cadres, puis celles d'une seule forme. Le numéro n'en est pas une."""
+        lues = []
+        composee = grille(arbre)
+        if composee is not None:
+            lues.append([[x.texte for x in _lignes(arbre) if composee.carte_de(x.element) == c and not _NUMERO_RE.match(x.texte)] for c in range(composee.nombre)])
+        return [*lues, *(r.textes for r in rangees(arbre, lambda f: [x.texte for x in _lignes_de(f)]))]
+
     # -- les graphiques et les colonnes d'une diapositive retrouvée
 
     def _graphiques(self, graphiques: list[Any], proposee: _Proposee, diapo: Any) -> None:
@@ -318,8 +335,11 @@ class _Copie:
             rangs = list(tableau.iterchildren(qn("a:tr")))
             grille = [[" ".join(_texte(p) for p in tc.iter(qn("a:p"))).strip() for tc in r.iterchildren(qn("a:tc"))] for r in rangs]
             premiers = {cle(x[0]).casefold() for x in grille if x and x[0]}
+            toutes = {cle(y).casefold() for x in grille for y in x if y}
             for bloc in proposee.corps:
-                if bloc.genre != "tableau" or 2 * len(premiers & {cle(x[0]).casefold() for x in bloc.lignes if x}) < len(premiers):
+                if bloc.genre != "tableau" or (2 * len(premiers & {cle(x[0]).casefold() for x in bloc.lignes if x}) < len(premiers)
+                                               # Une formule par colonne : celle qui arrive ou s'en va peut être la première.
+                                               and 2 * len(toutes & {cle(y).casefold() for x in bloc.lignes for y in x}) < len(toutes)):
                     continue
                 tete = bloc.lignes[0]
                 connues = {b: a for a, b in aligner(grille[0], tete, cle, ressemblance)}
@@ -409,8 +429,13 @@ class _Copie:
 
     def _cartes_composees(self, arbre: Any, cartes: Grille, proposee: _Proposee) -> None:
         """Un fond, un nom, un prix : les cadres d'une carte s'ajoutent et s'enlèvent ensemble."""
-        lues = [x for x in _lignes(arbre) if not x.mobilier]
+        numerotees = self._pastilles_a_part(arbre, cartes, proposee)
+        self._badges_en_place(arbre, cartes, proposee)
         nouvelles = proposee.lignes()
+        premiers = [next((cle(x.texte) for x in _lignes(arbre) if cartes.carte_de(x.element) == c and not _NUMERO_RE.match(x.texte)), "") for c in range(cartes.nombre)]
+        if cartes.par_rangee(arbre) and ecrit_carte_par_carte(premiers, [cle(x.texte) for x in _lignes(arbre)], [cle(b.texte) for b in nouvelles]):
+            ranger_carte_par_carte(arbre, cartes)
+        lues = [x for x in self._lignes_a_reporter(arbre) if not x.mobilier]
         couples = dict(_couples(lues, nouvelles))
         portees = [(x.texte, cartes.carte_de(x.element)) for x in lues]
         modeles = {c: [t for t, porte in portees if porte == c] for c in range(cartes.nombre)}
@@ -428,7 +453,7 @@ class _Copie:
             modele = modeles[max(apres, 0)]
             if len(suite) < min(2, len(modele)) or (len(suite) == 1 and len(modele) > 1):
                 continue
-            for lignes in reversed(decouper(suite, modele)):
+            for lignes in reversed(decouper(suite, max(modeles.values(), key=len))):
                 rang = cartes.modele(max(apres, 0), len(lignes), {c: len(t) for c, t in modeles.items()})
                 modele = modeles[rang]
                 textes = repartir([sans_marques(x) for x in lignes], modele)
@@ -437,6 +462,9 @@ class _Copie:
                 cadres = ajouter_une_carte(arbre, cartes, apres, taille, rang)
                 siens = {id(f) for f in cadres}
                 places = [x for x in _lignes(arbre) if any(id(p) in siens for p in x.element.iterancestors())] if len(cadres) else []
+                if numerotees:
+                    self.immobiles += [x.element for x in places if _NUMERO_RE.match(x.texte)]
+                    places = [x for x in places if not _NUMERO_RE.match(x.texte)]
                 for ligne, texte in zip(places, textes, strict=True):
                     if texte:
                         self._changer(ligne, Bloc("texte", texte), dite=False)
@@ -454,6 +482,41 @@ class _Copie:
                 proposee.corps = [b for b in proposee.corps if cle(b.texte) not in badge]
                 retirer_une_carte(cartes, rang)
                 self.bilan.retires.append(" / ".join(dits[id(sortante)]))
+        if numerotees:
+            self._renumeroter(arbre, cartes)
+
+    def _pastilles_a_part(self, arbre: Any, cartes: Grille, proposee: _Proposee) -> bool:
+        """« 1 », « 2 », « 3 » dans un rond : la place de la carte, pas son texte. Le modèle les oublie, ou les décale ; elles se recomptent à la fin."""
+        siennes = [[x for x in _lignes(arbre) if cartes.carte_de(x.element) == c and _NUMERO_RE.match(x.texte)] for c in range(cartes.nombre)]
+        if any(len(x) != 1 for x in siennes) or [int(re.sub(r"\D", "", x[0].texte)) for x in siennes] != list(range(1, cartes.nombre + 1)):
+            return False
+        ailleurs = {cle(x.texte) for x in _lignes(arbre) if cartes.carte_de(x.element) is None}
+        proposee.corps = [b for b in proposee.corps if b.genre == "tableau" or not _NUMERO_RE.match(b.texte) or cle(b.texte) in ailleurs]
+        self.immobiles += [x[0].element for x in siennes]
+        return True
+
+    def _renumeroter(self, arbre: Any, cartes: Grille) -> None:
+        for rang in range(cartes.nombre):
+            pastille = next((x for x in _lignes(arbre) if cartes.carte_de(x.element) == rang and _NUMERO_RE.match(x.texte)), None)
+            if pastille is not None:
+                self._changer(pastille, Bloc("texte", re.sub(r"\d+", lambda m, n=str(rang + 1): n.zfill(len(m[0])) if m[0][0] == "0" else n, pastille.texte)), dite=False)
+
+    def _badges_en_place(self, arbre: Any, cartes: Grille, proposee: _Proposee) -> None:
+        """« Le plus choisi », dessiné après toutes les cartes : le modèle l'écrit avec la sienne, ou tout à la fin. Redit mot pour mot, il reste où il est,
+        et ne compte ni comme une ligne de sa carte ni comme la fin d'une autre (passe 11)."""
+        ordinaire = Counter(len(c) for c in cartes.cartes).most_common(1)[0][0]
+        for carte in (c for c in range(cartes.nombre) if len(cartes.cartes[c]) > ordinaire):
+            for cadre in cadres_a_part(cartes, carte):
+                siens = [x for x in _lignes(arbre) if self._sur(x.element, [cadre])]
+                redits = [r for r, b in enumerate(proposee.corps) if len(siens) == 1 and cle(b.texte) == cle(siens[0].texte)]
+                if len(redits) == 1:
+                    proposee.corps.pop(redits[0])
+                    self.immobiles.append(siens[0].element)
+                elif not redits and len(siens) == 1 and not self.permis.retire(siens[0].texte):
+                    self.immobiles.append(siens[0].element)  # Oublié par le modèle : il reste, comme tout ce que personne n'a demandé d'enlever.
+
+    def _lignes_a_reporter(self, arbre: Any) -> list[_Ligne]:
+        return [replace(x, mobilier=True) if any(x.element is e for e in self.immobiles) else x for x in _lignes(arbre)]
 
     def _remplacer_une_carte(self, lues: list[_Ligne], portees: list[tuple[str, int | None]], couples: dict[int, int], nouvelles: list[Bloc],
                              modeles: dict[int, list[str]], carte: int) -> bool:

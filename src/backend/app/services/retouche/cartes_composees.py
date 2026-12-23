@@ -20,6 +20,7 @@ from statistics import median
 from typing import Any
 
 from app.services.retouche.cartes import _cadre, _mesures
+from app.services.retouche.commun import Bloc, cle, sans_marques
 from pptx.oxml.ns import qn
 
 _CADRES = ("p:sp", "p:grpSp", "p:pic", "p:cxnSp")
@@ -114,7 +115,7 @@ def _damier(fonds: list[tuple[Any, Mesure]]) -> tuple[list[tuple[Any, Mesure]], 
     return [cases[c] for c in sorted(cases)], xs, ys
 
 
-def _sur_des_fonds(formes: list[tuple[Any, Mesure]]) -> Grille | None:
+def _sur_des_fonds(formes: list[tuple[Any, Mesure]], minimum: int = 3) -> Grille | None:
     """Trois fonds semblables ou plus, chacun avec quelque chose dessus."""
     vus: set[int] = set()
     for f, m in sorted(formes, key=lambda x: -x[1][2] * x[1][3]):
@@ -123,7 +124,9 @@ def _sur_des_fonds(formes: list[tuple[Any, Mesure]]) -> Grille | None:
         # Une carte vedette dépasse un peu ses voisines.
         fonds = [(g, n) for g, n in formes if g.tag == f.tag and 0.85 * m[2] <= n[2] <= m[2] and 0.75 * m[3] <= n[3] <= m[3]]
         vus |= {id(g) for g, _ in fonds}
-        if len(fonds) < 3 or (rangees := _damier(fonds)) is None:
+        # Une ombre dessinée sous chaque carte, à un millimètre près : deux fonds pour une carte, le second la suit.
+        fonds = [(g, n) for r, (g, n) in enumerate(fonds) if not any(abs(n[0] - o[0]) <= 0.05 * m[2] and abs(n[1] - o[1]) <= 0.05 * m[3] for _, o in fonds[:r])]
+        if len(fonds) < minimum or (rangees := _damier(fonds)) is None:
             continue
         ordre, xs, ys = rangees
         large, haut = median(n[2] for _, n in ordre), median(n[3] for _, n in ordre)
@@ -138,6 +141,15 @@ def _sur_des_fonds(formes: list[tuple[Any, Mesure]]) -> Grille | None:
             if sienne is not None:
                 cartes[sienne].append(g)
         dessus, dessous = _bandes_accolees(formes, cartes, [n for _, n in ordre])
+        if dessus or dessous:  # « 01 » et « 10 min », écrits dans le bandeau.
+            prises = {id(g) for c in cartes for g in c}
+            for g, n in formes:
+                if id(g) not in prises and n[2] <= 1.1 * large and n[3] <= 1.1 * haut:
+                    for carte, (_, p) in zip(cartes, ordre, strict=True):
+                        if p[0] <= n[0] + n[2] / 2 <= p[0] + p[2] and p[1] - dessus <= n[1] + n[3] / 2 <= p[1] + p[3] + dessous:
+                            carte.append(g)
+        if len(xs) == 1 or len(ys) == 1:
+            _compagnons(formes, cartes, [n for _, n in ordre], 1 if len(xs) == 1 else 0)
         if all(len(c) >= 2 for c in cartes) and all(any(_texte(g) for g in c) for c in cartes):
             return Grille(cartes, len(xs), (xs[0] - large / 2, ys[0] - haut / 2 - dessus),
                           (xs[1] - xs[0] if len(xs) > 1 else 0, ys[1] - ys[0] if len(ys) > 1 else 0), (large, haut + dessus + dessous))
@@ -166,6 +178,24 @@ def _bandes_accolees(formes: list[tuple[Any, Mesure]], cartes: list[list[Any]], 
             prises.add(id(h))
         dessus, dessous = max(dessus, float(-dy)), max(dessous, float(dy + n[3] - fonds[0][3]))
     return dessus, dessous
+
+
+def _compagnons(formes: list[tuple[Any, Mesure]], cartes: list[list[Any]], fonds: list[Mesure], axe: int) -> None:
+    """« 01 » et « 10 min » à gauche de chaque ligne, un rond au-dessus de chaque carte : hors du fond, mais un par carte, pareils et au même endroit.
+    Laissés à part, la carte neuve n'avait pas le sien, et son texte cherchait place dans un numéro (passe 11). `axe` : celui de la file."""
+    prises = {id(g) for c in cartes for g in c}
+    reste = [(g, n) for g, n in formes if id(g) not in prises and g.tag != qn("p:cxnSp")]
+    for g, n in reste:
+        if id(g) in prises or not fonds[0][axe] <= n[axe] + n[2 + axe] / 2 <= fonds[0][axe] + fonds[0][2 + axe]:
+            continue
+        ecart = (n[0] - fonds[0][0], n[1] - fonds[0][1], n[2], n[3])
+        suite = [next((h for h, m in reste if h.tag == g.tag and bool(_texte(h)) == bool(_texte(g)) and all(
+            abs(a - b) <= 0.02 * max(fonds[0][2 + axe], 1) for a, b in zip((m[0] - f[0], m[1] - f[1], m[2], m[3]), ecart, strict=True))), None) for f in fonds]
+        if any(h is None for h in suite) or len({id(h) for h in suite}) < len(fonds):
+            continue
+        for carte, h in zip(cartes, suite, strict=True):
+            carte.append(h)
+            prises.add(id(h))
 
 
 def _sans_fond(formes: list[tuple[Any, Mesure]]) -> Grille | None:
@@ -201,6 +231,10 @@ def _sans_fond(formes: list[tuple[Any, Mesure]]) -> Grille | None:
     lignes, saut = _lignes_repetees(rangees) if axe == 0 else (1, 0.0)
     par_carte = len(rangees) // lignes
     cartes = [[r[k][0] for r in rangees[b * par_carte:(b + 1) * par_carte]] for b in range(lignes) for k in range(len(rangees[0]))]
+    if lignes == 1:
+        emprises = [[m for f in c if (m := _mesures(f))] for c in cartes]
+        boites = [(g, h, max(m[0] + m[2] for m in e) - g, max(m[1] + m[3] for m in e) - h) for e in emprises for g, h in [(min(m[0] for m in e), min(m[1] for m in e))]]
+        _compagnons(formes, cartes, boites, axe)
     premiere = [m for r in rangees[:par_carte] for m in [r[0][1]]]
     origine = (min(m[0] for m in premiere), min(m[1] for m in premiere))
     taille = (max(m[0] + m[2] for m in premiere) - origine[0], max(m[1] + m[3] for m in premiere) - origine[1])
@@ -215,6 +249,15 @@ def _lignes_repetees(rangees: list[list[tuple[Any, Mesure]]]) -> tuple[int, floa
         if len(rangees) % lignes == 0 and len(set(genres[:n])) > 1 and genres == genres[:n] * lignes:
             return lignes, (rangees[(lignes - 1) * n][0][1][1] - rangees[0][0][1][1]) / (lignes - 1)
     return 1, 0.0
+
+
+def _deux_formules(formes: list[tuple[Any, Mesure]]) -> Grille | None:
+    """Deux fonds jumeaux, les mêmes cadres aux mêmes places, un prix sur chacun : deux formules. Sans prix, « avant » et « après » restent deux colonnes."""
+    paire = _sur_des_fonds(formes, 2)
+    if paire is None or paire.nombre != 2 or len(paire.cartes[0]) < 3 or len(paire.cartes[0]) != len(paire.cartes[1]):
+        return None
+    jumelles = all(len(role) == 2 for role in _roles(paire))
+    return paire if jumelles and all(sum(_PRIX_RE.search(_texte(f)) is not None for f in c) == 1 for c in paire.cartes) else None
 
 
 def _liens(formes: list[tuple[Any, Mesure]], grille: Grille) -> list[Any]:
@@ -237,10 +280,10 @@ def _liens(formes: list[tuple[Any, Mesure]], grille: Grille) -> list[Any]:
 
 
 def grille(arbre: Any) -> Grille | None:
-    """Les cartes de la diapositive : au moins trois, chacune d'au moins deux cadres, au même pas."""
+    """Les cartes de la diapositive : au moins trois (ou deux formules à prix), chacune d'au moins deux cadres, au même pas."""
     formes = [(f, m) for f in arbre.iterchildren(*(qn(x) for x in _CADRES))
               if f.find(f".//{qn('p:nvPr')}/{qn('p:ph')}") is None and (m := _mesures(f)) is not None]
-    trouvee = _sur_des_fonds(formes) or _sans_fond([x for x in formes if x[0].tag != qn("p:cxnSp")])
+    trouvee = _sur_des_fonds(formes) or _sans_fond([x for x in formes if x[0].tag != qn("p:cxnSp")]) or _deux_formules(formes)
     if trouvee is not None:
         trouvee.liens = _liens(formes, trouvee)
     return trouvee
@@ -334,7 +377,11 @@ def ajouter_une_carte(arbre: Any, grille: Grille, apres: int, taille: tuple[int,
             echelle[axe] = (grille.pas[axe] * (avant - 1) + grille.taille[axe]) / besoin
     ordre, en_rangees = list(arbre), grille.par_rangee(arbre)
     # Les cadres neufs passent tous au-dessus de la carte voisine : son fond ne recouvre pas leur texte.
-    ancre = max(voisine, key=ordre.index)
+    # Avant la première, la carte neuve se lit aussi avant elle : rangée après, tout son texte se réécrivait dans sa voisine (passe 11).
+    # Un badge, dessiné tout à la fin, n'est pas la fin de sa carte ; le trait sous le titre de la diapositive n'en est pas le début.
+    a_part = {id(f) for f in cadres_a_part(grille, max(apres, 0))}
+    propres = [f for f in voisine if id(f) not in a_part and _texte(f)] or voisine
+    ancre = max(propres, key=ordre.index) if apres >= 0 else min(propres, key=ordre.index)
     neufs: list[Any] = []
 
     def place(forme: Any, rang: int) -> tuple[float, float]:
@@ -348,6 +395,8 @@ def ajouter_une_carte(arbre: Any, grille: Grille, apres: int, taille: tuple[int,
             ici = place(cadre, rang_modele)
             jumeau = min(voisine, key=lambda f: (f.tag != cadre.tag, bool(_texte(f)) != bool(_texte(cadre)), sum(abs(a - b) for a, b in zip(place(f, max(apres, 0)), ici, strict=True))))
             (jumeau.addprevious if apres < 0 else jumeau.addnext)(neuf)
+        elif apres < 0:
+            ancre.addprevious(neuf)
         else:
             ancre.addnext(neuf)
             ancre = neuf
@@ -398,21 +447,44 @@ def _prix_a_sa_place(lignes: list[str], modele: list[str]) -> list[str]:
 
 def repartir(lignes: list[str], modele: list[str]) -> list[str] | None:
     """« Climatisation », « 89 € » dans une carte à nom, description et prix : le nom, rien, puis le prix. None : trop de lignes."""
-    if len(lignes) > len(modele) or not lignes or len(modele) > 10:
+    if len(lignes) == len(modele):
+        return _prix_a_sa_place(lignes, modele)
+    # « • », dans un petit cadre à lui devant chaque ligne : il suit sa ligne, ou s'efface avec elle.
+    puces = [r for r, x in enumerate(modele) if not re.search(r"\w", x)]
+    if puces and len(puces) < len(modele):
+        ecrites = repartir([x for x in lignes if re.search(r"\w", x)], [x for r, x in enumerate(modele) if r not in puces])
+        if ecrites is None:
+            return None
+        reste = iter(ecrites)
+        rendues = ["" if r in puces else next(reste) for r in range(len(modele))]
+        for r in puces:
+            rendues[r] = modele[r] if r + 1 < len(modele) and rendues[r + 1] else ""
+        return rendues
+    if len(lignes) > len(modele) or not lignes:
         return None
     lignes = _prix_a_sa_place(lignes, modele)
-    if len(lignes) == len(modele):
-        return lignes
-    choix = max(combinations(range(len(modele)), len(lignes)),
-                key=lambda places: (sum(_genre(modele[p]) == _genre(x) for p, x in zip(places, lignes, strict=True)), places[0] == 0, -places[-1]))
+    if len(modele) > 10:
+        choix: tuple[int, ...] = tuple(_places_une_a_une(lignes, modele))
+    else:
+        choix = max(combinations(range(len(modele)), len(lignes)),
+                    key=lambda places: (sum(_genre(modele[p]) == _genre(x) for p, x in zip(places, lignes, strict=True)), places[0] == 0, -places[-1]))
     rendues = [""] * len(modele)
     for place, texte in zip(choix, lignes, strict=True):
         rendues[place] = texte
     return rendues
 
 
+def _places_une_a_une(lignes: list[str], modele: list[str]) -> list[int]:
+    """Une carte de douze lignes : chaque ligne neuve prend la première place libre de son genre, dans l'ordre."""
+    places: list[int] = []
+    for rang, texte in enumerate(lignes):
+        debut, fin = places[-1] + 1 if places else 0, len(modele) - (len(lignes) - rang - 1)
+        places.append(next((p for p in range(debut, fin) if _genre(modele[p]) == _genre(texte)), debut))
+    return places
+
+
 def decouper(lignes: list[str], modele: list[str]) -> list[list[str]]:
-    """Deux cartes neuves d'un coup : l'une après l'autre, chacune finit comme son modèle."""
+    """Deux cartes neuves d'un coup : l'une après l'autre, chacune finit comme son modèle, la carte la plus fournie de la diapositive."""
     if len(lignes) <= len(modele):
         return [lignes]
     if _genre(modele[-1]):
@@ -422,10 +494,89 @@ def decouper(lignes: list[str], modele: list[str]) -> list[list[str]]:
             if _genre(texte):
                 cartes.append([])
         return [c for c in cartes if c]
-    return [lignes[r:r + len(modele)] for r in range(0, len(lignes), len(modele))]
+    nombre = -(-len(lignes) // len(modele))
+    pas = len(lignes) // nombre if len(lignes) % nombre == 0 else len(modele)
+    return [lignes[r:r + pas] for r in range(0, len(lignes), pas)]
 
 
-_NUMERO_RE = re.compile(r"^\W*\d{1,2}\W*$")
+#: « Prestige : six vins, 35 € », « Prestige — six vins — 35 € » : le nom, puis le reste.
+_APRES_LE_NOM_RE = re.compile(r"\s*(?::|[—–]|\s-\s|,|\|)\s*")
+_BORDS = " \t,;:|.—–-"
+
+
+def _lignes_d_une_carte(reste: str, modele: list[str]) -> list[str] | None:
+    """« Trois vins, 45 minutes, 8 € » : les lignes d'une carte connue, retrouvées telles quelles ; une seule peut avoir changé."""
+    lignes: list[str] = []
+    manque: list[int] = []
+    for texte in modele:
+        place = re.search(r"\s+".join(re.escape(m) for m in texte.split()), reste, re.IGNORECASE)
+        if place is None:
+            manque.append(len(lignes))
+            lignes.append("")
+            continue
+        reste = f"{reste[:place.start()].rstrip(_BORDS)} ; {reste[place.end():].lstrip(_BORDS)}"
+        lignes.append(texte)
+    reste = reste.strip(_BORDS)
+    if not manque:
+        return lignes if not reste else None
+    if len(manque) > 1 or not reste or len(modele) == 1:
+        return None
+    lignes[manque[0]] = reste
+    return lignes
+
+
+def _carte_neuve_d_une_ligne(nom: str, reste: str, modele: list[str]) -> list[str] | None:
+    """« Six vins, deux heures, 35 € » dans des cartes à description et prix."""
+    prix = list(re.finditer(r"(?:dès |à partir de )?\d[\d\s\u00a0\u202f.,]*\s*(?:€|euros?\b)[^,;|]*", reste, re.IGNORECASE))
+    places = [r for r, x in enumerate(modele) if _PRIX_RE.search(x)]
+    if len(prix) != 1 or len(places) != 1:
+        return [nom, reste.strip(_BORDS)] if not prix and not places and reste.strip(_BORDS) else None
+    dit = f"{reste[:prix[0].start()].rstrip(_BORDS)}, {reste[prix[0].end():].lstrip(_BORDS)}".strip(_BORDS)
+    autres = [dit] if dit else []
+    return [nom, *([prix[0][0].strip(_BORDS), *autres] if places[0] == 0 and len(modele) > 1 else [*autres, prix[0][0].strip(_BORDS)])]
+
+
+def une_carte_par_ligne(corps: list[Bloc], cartes: list[list[str]]) -> list[Bloc]:
+    """Un modèle récrit parfois chaque carte sur une ligne, ou toutes dans un tableau : « Découverte : trois vins, 8 € ». Chacune retrouve ses lignes,
+    sinon son prix s'imprime deux fois (passe 11). `cartes` : les lignes de chaque carte de la diapositive, numéro à part."""
+    noms = {cle(c[0]).casefold(): c for c in cartes if c}
+
+    def lire(nom: str, reste: str) -> list[str] | None:
+        connue = noms.get(cle(nom).casefold())
+        if connue is None or len(connue) < 2:
+            return None
+        lignes = _lignes_d_une_carte(reste, connue[1:])
+        return None if lignes is None else [connue[0], *lignes]
+
+    def couper(bloc: Bloc) -> tuple[str, str] | None:
+        texte = sans_marques(bloc.texte)
+        place = _APRES_LE_NOM_RE.search(texte)
+        return (texte[:place.start()], texte[place.end():]) if bloc.genre != "tableau" and place and place.start() and texte[place.end():].strip() else None
+
+    paires: list[tuple[int, tuple[str, str] | None]] = []
+    rangs: list[Bloc] = []
+    for bloc in corps:
+        if bloc.genre == "tableau" and sum(cle(x[0]).casefold() in noms for x in bloc.lignes if x) >= 2:
+            tete = 0 if cle(bloc.lignes[0][0]).casefold() in noms else 1  # « Formule | Contenu | Prix », l'en-tête que le modèle ajoute.
+            for ligne in bloc.lignes[tete:]:
+                rangs.append(Bloc("texte", " ; ".join(ligne)))
+                paires.append((len(rangs) - 1, (ligne[0], " ; ".join(x for x in ligne[1:] if x.strip()))))
+        else:
+            rangs.append(bloc)
+            paires.append((len(rangs) - 1, couper(bloc)))
+    lues = {r: lignes for r, paire in paires if paire and (lignes := lire(*paire)) is not None}
+    if len(lues) < 2:
+        return corps
+    modele = max(cartes, key=len)[1:]
+    for r, paire in paires:
+        # Une carte neuve est écrite comme ses voisines, à côté d'elles.
+        if r not in lues and paire and min(lues) - 1 <= r <= max(lues) + 1 and (neuve := _carte_neuve_d_une_ligne(*paire, modele)) is not None:
+            lues[r] = neuve
+    return [y for r, b in enumerate(rangs) for y in ([Bloc("texte", x) for x in lues[r] if x] if r in lues else [b])]
+
+
+#: « 3 », « 02. » : une pastille. « 8 € » est un prix.
+_NUMERO_RE = re.compile(r"^[^\w€%$£]*\d{1,2}[^\w€%$£]*$")
 
 
 def glisser_les_numeros(lues: list[tuple[str, int | None]], couples: dict[int, int], nouvelles: list[str]) -> dict[int, int]:
@@ -471,6 +622,27 @@ def cartes_neuves(lues: list[tuple[str, int | None]], couples: dict[int, int], n
         elif precedente is None and suivante == 0:
             trouvees.append((-1, neuves))
     return [*trouvees, *en_rangees.items()]
+
+
+def ecrit_carte_par_carte(noms: list[str], lues: list[str], proposees: list[str]) -> bool:
+    """« Découverte, trois vins, 8 €, Vigneronne… » pour une diapositive dessinée rangée par rangée : tous les noms, puis tous les prix.
+    `noms` : le premier texte de chaque carte. Il en manque un quand la personne l'enlève."""
+    au_fichier = [lues.index(n) for n in noms if n in lues]
+    places = [proposees.index(n) for n in noms if n in proposees]
+    return (au_fichier == list(range(au_fichier[0], au_fichier[0] + len(noms))) if au_fichier else False) and len(places) >= max(2, len(noms) - 1) and (
+        places == sorted(places) and all(b - a > 1 for a, b in zip(places, places[1:], strict=False)))
+
+
+def ranger_carte_par_carte(arbre: Any, grille: Grille) -> None:
+    """Les cadres d'une même carte à la suite les uns des autres, comme le texte proposé les lit. À l'écran rien ne bouge : deux cartes ne se recouvrent pas."""
+    ordre = list(arbre)
+    repere = max(grille.formes, key=ordre.index)
+    for carte in grille.cartes:
+        carte.sort(key=ordre.index)
+        for forme in carte:
+            if forme is not repere:
+                repere.addnext(forme)
+                repere = forme
 
 
 def _roles(grille: Grille) -> list[list[Any]]:
