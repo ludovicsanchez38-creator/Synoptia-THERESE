@@ -23,6 +23,7 @@ from copy import deepcopy
 from typing import Any
 
 from app.services.contexte_execution import LECTURE_SEULE, classe_de
+from app.services.demande_comprise import CHAMPS_DU_DOCUMENT
 
 AUTORISER_DOSSIER = "autoriser_dossier_local"
 CREER_DOSSIER = "creer_dossier_local"
@@ -524,7 +525,7 @@ def empreinte_action(tool_name: str, arguments: dict[str, Any]) -> str | None:
         return None
 
 
-_CLES_DU_DOCUMENT = frozenset({"format", "title", "content", "style"})
+_CLES_DU_DOCUMENT = frozenset({"format", "title", "content", "style", *CHAMPS_DU_DOCUMENT})
 _FORMATS_DU_DOCUMENT = frozenset({"docx", "pptx", "xlsx", "pdf"})
 
 

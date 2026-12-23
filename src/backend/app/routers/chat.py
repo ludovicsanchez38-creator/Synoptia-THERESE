@@ -4331,6 +4331,10 @@ async def _do_stream_response(
         }
         tools = [outil for outil in tools if _nom_d_outil(outil) not in outils_preparatoires]
 
+    if dossier is not None:
+        from app.services.demande_comprise import sans_ces_champs
+
+        tools = sans_ces_champs(tools)
     from app.services.memory_card_context import alleger_outils_locaux
     outils_avant_borne = len(tools)
     tools = alleger_outils_locaux(context, config_tour, tools)
@@ -6866,6 +6870,7 @@ async def _executer_outils_et_continuer(
                     CLE_A_REVOIR,
                     CLE_REFUS,
                     CLE_RETOUCHE,
+                    poser_la_demande_du_fil,
                     poser_la_retouche,
                 )
                 from app.services.retouche.annonce import MARQUE_A_REVOIR
@@ -6882,7 +6887,7 @@ async def _executer_outils_et_continuer(
                 demande_document = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 _noter_sortie_demandee(pending_arguments, demande_document)
                 # 0.93 : le style et le nombre demandés suivent le document.
-                poser_la_demande(pending_arguments, _messages_de_la_personne(context))
+                await poser_la_demande_du_fil(pending_arguments, _messages_de_la_personne(context), session, conversation_id)
                 note_d_aspect = note_sur_l_aspect(pending_arguments, demande_document)
                 # 0.93 : un fichier joint se retouche, il ne se refait pas.
                 deja_ecrit = "\n".join([*(tour.assistant_content or "" for tour in prior_turns or []), assistant_content or ""])

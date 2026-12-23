@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from app.services.demande_comprise import AFFICHE
 from app.services.export_profile import ExportProfile
 from app.services.skills.base import FileFormat, SkillParams, SkillResult
 from app.services.skills.code_executor import (
@@ -187,6 +188,8 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             self._centrer(doc, centre)
         if affiche:
             self._au_milieu_de_la_page(doc)
+            # La version suivante (« la date en rouge ») reste une affiche, sans que personne ait à le redire.
+            doc.core_properties.category = AFFICHE
 
         # Ajouter le footer Synoptia
         self._add_footer(doc, palette)

@@ -19,6 +19,7 @@ from typing import Any
 
 from app.services.civil_time import PARIS, heure_locale
 from app.services.contexte_execution import ContexteExecution
+from app.services.demande_comprise import CHAMPS_DU_DOCUMENT
 from app.services.error_handler import ErreurPourEcran
 from app.services.origines_documentaires import noter_lecture
 from app.services.outils_metier import NOMS_OUTILS_METIER, OUTILS_METIER, executer_outil_metier
@@ -315,6 +316,7 @@ GENERATE_DOCUMENT_TOOL = {
                         "Sans elle, aucun saut de page. N'écris aucune balise HTML."
                     ),
                 },
+                **CHAMPS_DU_DOCUMENT,
             },
             "required": ["format", "content"],
         },

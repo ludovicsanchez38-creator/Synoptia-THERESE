@@ -58,8 +58,6 @@ _ENVELOPPES = tuple(qn(x) for x in (
 #: « [Note de bas de page] Relevé fait en décembre » : ainsi le modèle a lu la note.
 #: « Réserves : aucune. », là où le fichier en listait trois.
 _RIEN_RE = re.compile(r"^(?:aucune?s?|néant|sans objet|rien à signaler|r\.?a\.?s\.?)\b[^,;:]{0,25}$", re.IGNORECASE)
-#: « Fais la même lettre pour… », « remplis cette fiche pour… » : un document repris pour quelqu'un d'autre.
-_REPRISE_RE = re.compile(r"\b(?:m[êe]mes?|pareil\w*|remplis|refais|reprends)\b[^;\n]{0,80}\bpour\b", re.IGNORECASE)
 #: « M. Régis Amphoux », « Client | Cave Lou Tastevin » : à qui était le premier document.
 _CIVILITE_ET_NOM_RE = re.compile(r"\b(?:M|MM|Mme|Mlle|Monsieur|Madame|Dr|Me)\.?\s+((?:[A-ZÀ-Þ][A-Za-zÀ-ÿ'’-]+\s?){1,3})")
 _LIGNE_DU_CLIENT_RE = re.compile(r"^(?:client|cliente|destinataire|nom|société|entreprise|à l['’]attention de)\s*(?:\||:)\s*(.+)$", re.IGNORECASE | re.MULTILINE)
@@ -877,7 +875,7 @@ class _Copie:
                 continue
             dite = " | ".join(x for x in grille[a] if x)
             # « Le même pour Mme X : plaquettes et disques » : les travaux du premier client laissent la place aux siens.
-            d_un_autre = _REPRISE_RE.search(self.permis.message) is not None and (len(connues) < len(neuve) or any(
+            d_un_autre = self.permis.autre and (len(connues) < len(neuve) or any(
                 r and cle(neuve[k][0] if neuve[k] else "") != cle(grille[r][0]) for k, r in connues.items() if grille[r]))
             if d_un_autre or self.permis.retire(" ".join(grille[a])):
                 self.bilan.retires.append(dite)
@@ -1055,7 +1053,7 @@ class _Copie:
 
     def _d_un_autre_destinataire(self, anciens: list[_Unite], nouveaux: list[Bloc], inverses: dict[int, int]) -> set[int]:
         """« La même lettre pour la SCI Les Pins » : de l'adresse du premier client, rien ne reste au-dessus de la nouvelle."""
-        if not _REPRISE_RE.search(self.permis.message):
+        if not self.permis.autre:
             return set()
         voulus = {i: cle(nouveaux[j].texte) for j, i in inverses.items()}
         partis: set[int] = self._qui_nomment_le_premier(anciens, nouveaux, voulus)

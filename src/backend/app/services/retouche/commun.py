@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
 
+from app.services.demande_comprise import AUTRE_DESTINATAIRE
 from app.services.skills.markdown_table import sans_balises_de_retour
 
 #: Sous cette part du texte d'origine retrouvée, ce n'est plus une retouche.
@@ -372,14 +373,24 @@ class Permis:
     mots: frozenset[str] = frozenset()
     #: Les passages à colorer ou à graisser, lus par `style_document`.
     passages: tuple[dict[str, Any], ...] = ()
+    #: Le même document pour quelqu'un d'autre : ce qui ne parle que du premier s'en va.
+    autre: bool = False
+    #: Les passages que le modèle dit vouloir retirer, recopiés du fichier (champ `a_retirer`).
+    a_retirer: tuple[str, ...] = ()
 
     def retire(self, passage: str) -> bool:
         """« Enlève… », ou « remplace les volets par trois fenêtres » : la ligne des volets s'en va."""
-        if self.retrait:
+        if self.retrait or self._cite(passage):
             return True
         dits = " ".join([*(x or y for x, y in _REMPLACE_RE.findall(self.message)), *_SANS_RE.findall(self.message)])
         racines = {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(dits).casefold())} - _MOTS_VIDES
         return bool(racines) and bool(racines & {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(passage).casefold())})
+
+    def _cite(self, passage: str) -> bool:
+        """Ce passage est l'un de ceux que l'outil nomme, à une barre de tableau ou une puce près."""
+        lu = _pour_citer(passage)
+        return bool(lu) and any(lu == cite or (len(cite) >= 6 and cite in lu and len(cite) >= 0.5 * len(lu)) or (len(lu) >= 6 and lu in cite)
+                                for cite in map(_pour_citer, self.a_retirer) if cite)
 
     def sans(self, titre: str) -> bool:
         """« Sans les récoltes ni les remplissages » : ces colonnes-là, laissées vides par le modèle, se vident."""
@@ -407,8 +418,21 @@ def mots(texte: str) -> frozenset[str]:
     return frozenset(re.findall(r"\w+", cle(texte).casefold()))
 
 
-def permis(message: str, passages: Sequence[dict[str, Any]] = ()) -> Permis:
-    """« Enlève l'article 4 », « raccourcis-le », « réécris l'article 3 », « en anglais »."""
-    lu = message or ""
-    return Permis(bool(_RETRAIT_RE.search(lu)), bool(_REECRITURE_RE.search(lu)), bool(_TRADUCTION_RE.search(lu)),
-                  bool(_FEUILLE_DE_PLUS_RE.search(lu)), bool(_VIDE_RE.search(lu)), lu, mots(lu), tuple(passages))
+def _pour_citer(texte: str) -> str:
+    return " ".join(re.findall(r"[\w%€]+", cle(texte).casefold()))
+
+
+#: « Fais la même lettre pour… », « remplis cette fiche pour… » : un document repris pour quelqu'un d'autre.
+_POUR_UN_AUTRE_RE = re.compile(r"\b(?:m[êe]mes?|pareil\w*|remplis|refais|reprends)\b[^;\n]{0,80}\bpour\b", re.IGNORECASE)
+
+
+def permis(message: str, passages: Sequence[dict[str, Any]] = (), comprise: dict[str, Any] | None = None) -> Permis:
+    """« Enlève l'article 4 », « raccourcis-le », « réécris l'article 3 », « en anglais ».
+    `comprise` : ce que le modèle a compris de la même demande (`demande_comprise`), quels que soient ses mots."""
+    lu, dit = message or "", comprise or {}
+    reprise = dit.get("reprise")
+    return Permis(bool(_RETRAIT_RE.search(lu)) or reprise == "raccourcir",
+                  bool(_REECRITURE_RE.search(lu)) or reprise in ("reecrire", "raccourcir"),
+                  bool(_TRADUCTION_RE.search(lu)) or reprise == "traduire",
+                  bool(_FEUILLE_DE_PLUS_RE.search(lu)), bool(_VIDE_RE.search(lu)) or reprise == "vider", lu, mots(lu), tuple(passages),
+                  bool(_POUR_UN_AUTRE_RE.search(lu)) or reprise == AUTRE_DESTINATAIRE, tuple(dit.get("a_retirer") or ()))

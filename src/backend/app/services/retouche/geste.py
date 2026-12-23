@@ -8,12 +8,14 @@ import logging
 import re
 import shutil
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 
 from app.models.entities import Message
+from app.services.demande_comprise import AFFICHE, CLE_COMPRISE, couleur_demandee, retour_demande
 from app.services.retouche.commun import (
     Bilan,
     NonRetouchable,
@@ -95,12 +97,12 @@ class _Source:
 
 
 def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str | None = None, message: str = "",
-             passages: Sequence[dict[str, Any]] = ()) -> Bilan:
+             passages: Sequence[dict[str, Any]] = (), comprise: dict[str, Any] | None = None) -> Bilan:
     """Écrit dans `sortie` une copie de `chemin` où seules les différences sont reportées."""
     from app.services.file_parser import extract_text
     from app.services.retouche.controle import verifier
 
-    droits = permis(message, passages)
+    droits = permis(message, passages, comprise)
     if fmt == "docx":
         from app.services.retouche.word import retoucher_word
 
@@ -251,6 +253,16 @@ def _meme_texte(a: Path, b: Path) -> bool:
     return " ".join((extract_text(a) or "").split()) == " ".join((extract_text(b) or "").split())
 
 
+def _memes_mots(source: Path, contenu: str) -> bool:
+    """Le texte proposé a exactement les mots et les nombres du fichier : seules ses couleurs sont en cause."""
+    from app.services.file_parser import extract_text
+
+    def lus(texte: str) -> list[str]:
+        return sorted(re.findall(r"\w+", sans_marques(texte).casefold()))
+
+    return lus(extract_text(source) or "") == lus(contenu)
+
+
 def _meme_document(source: Path, contenu: str) -> bool:
     """Le texte proposé reprend l'essentiel de ce fichier, même quand la retouche n'y arrive pas."""
     from app.services.file_parser import extract_text
@@ -260,15 +272,40 @@ def _meme_document(source: Path, contenu: str) -> bool:
     return len(mots) >= 5 and len(communs) >= 0.5 * len(mots)
 
 
+async def poser_la_demande_du_fil(arguments: dict[str, Any], messages: Sequence[str], session: Any, conversation_id: str | None) -> None:
+    """`poser_la_demande`, en sachant ce que ce fil a déjà donné : le nombre de diapositives demandé au départ a servi, et une affiche reste une affiche."""
+    from app.services.skills.demande_de_document import poser_la_demande
+
+    fmt = str(arguments.get("format") or "").strip().lower()
+    rendu: Path | None = None
+    if fmt in FORMATS and conversation_id and isinstance(session, AsyncSession):
+        rendu = next((s.chemin for s in await fichiers_du_fil(session, conversation_id, fmt) if s.produit), None)
+    poser_la_demande(arguments, messages, deja_rendu=rendu is not None)
+    if rendu is not None and fmt == "docx" and await asyncio.to_thread(_affiche_reprise, rendu, str(arguments.get("content") or "")):
+        arguments["_affiche"] = True
+
+
+def _affiche_reprise(rendu: Path, contenu: str) -> bool:
+    """« Plus gros, et la date en rouge » : le modèle ne redit pas toujours que c'est une affiche ; le fichier précédent, lui, le porte."""
+    from docx import Document
+
+    try:
+        return Document(str(rendu)).core_properties.category == AFFICHE and _meme_document(rendu, contenu)
+    except Exception:  # noqa: BLE001 - un fichier illisible ne dit rien
+        return False
+
+
 async def _deja_retouche(session: AsyncSession, conversation_id: str, fmt: str) -> bool:
     """Le dernier fichier du fil est une copie retouchée : l'aspect demandé avant elle, elle le porte déjà."""
     fichiers = await fichiers_du_fil(session, conversation_id, fmt)
     return bool(fichiers) and not fichiers[0].du_gabarit and fichiers[0].produit
 
 
-def _essayer(fmt: str, source: _Source, contenu: str, titre: str | None, message: str, passages: list[dict[str, Any]]) -> Bilan:
+def _essayer(fmt: str, source: _Source, contenu: str, titre: str | None, message: str, passages: list[dict[str, Any]],
+             comprise: dict[str, Any] | None = None) -> Bilan:
     with TemporaryDirectory(prefix="therese-retouche-") as dossier:
-        return retoucher(fmt, source.chemin, contenu, Path(dossier) / f"essai{source.chemin.suffix.lower()}", titre=titre, message=message, passages=passages)
+        return retoucher(fmt, source.chemin, contenu, Path(dossier) / f"essai{source.chemin.suffix.lower()}", titre=titre, message=message, passages=passages,
+                         comprise=comprise)
 
 
 def _lignes_designees(arguments: dict[str, Any], message: str, contenu: str) -> list[dict[str, Any]]:
@@ -297,17 +334,21 @@ async def _poser_les_couleurs(
     if source is None or source.du_gabarit:
         return None  # Un document de THÉRÈSE se refait au gabarit, avec ses nouvelles couleurs.
     titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
+    comprise: dict[str, Any] = arguments.get(CLE_COMPRISE) or {}
 
+    if not demande.seule and await asyncio.to_thread(_memes_mots, source.chemin, contenu):
+        demande = replace(demande, seule=True)
     texte = False
     if not demande.seule:
         try:
-            texte = (await asyncio.to_thread(_essayer, fmt, source, contenu, titre, message, [])).change()
+            texte = (await asyncio.to_thread(_essayer, fmt, source, contenu, titre, message, [], comprise)).change()
         except Exception:  # noqa: BLE001 - « résume-le en cinq pages, en vert » : un autre document, pas une copie recolorée
             return None
 
     def essayer() -> tuple[Any, Bilan | None]:
         with TemporaryDirectory(prefix="therese-retouche-") as dossier:
-            rendu, bilan = ecrire_les_couleurs(fmt, source.chemin, Path(dossier) / f"essai{source.chemin.suffix.lower()}", demande, retoucher,
+            rendu, bilan = ecrire_les_couleurs(fmt, source.chemin, Path(dossier) / f"essai{source.chemin.suffix.lower()}", demande,
+                                               partial(retoucher, comprise=comprise),
                                                contenu=contenu if texte else "", titre=titre, message=message)
         return rendu, bilan
 
@@ -326,7 +367,7 @@ async def _poser_les_couleurs(
         arguments[CLE_REFUS] = refus(source.nom, demande, "je n'arrive pas à relire ce fichier")
         return ""
     arguments[CLE_RETOUCHE] = {"chemin": str(source.chemin), "nom": source.nom, "message": message[:2000], "contenu": contenu if texte else "",
-                               "passages": [], CLE_COULEURS: a_poser(demande, texte=texte)}
+                               "passages": [], CLE_COMPRISE: comprise, CLE_COULEURS: a_poser(demande, texte=texte)}
     arguments[CLE_ECRAN] = pour_l_ecran(source.nom, demande, rendu, bilan, fmt)
     arguments.pop(ASPECT_INCHANGE, None)
     if bilan is not None:
@@ -358,12 +399,17 @@ async def poser_la_retouche(
         return ""
     siens = [s for s in await fichiers_du_fil(session, conversation_id, fmt) if not s.du_gabarit]
     noms = [s.nom for s in siens]
-    if siens and (retour := retour_aux_couleurs(message)) and (
+    comprise: dict[str, Any] = arguments.get(CLE_COMPRISE) or {}
+    if siens and (retour := retour_aux_couleurs(message) or retour_demande(comprise)) and (
             note := await _couleurs_d_avant(arguments, session, conversation_id, message, fmt, contenu, retour)) is not None:
         return note
     demande = (await _suite_des_couleurs(session, conversation_id, message, noms) if siens else None) or demande_de_couleur(
         message, arguments.get("_style_demande"), noms) or (
         await _couleur_en_attente(session, conversation_id, message, noms) if siens else None)
+    if demande is None and siens and (couleur := couleur_demandee(comprise)):
+        # « Met sa dan les ton vert », « assorti à mes étiquettes » : le modèle a compris la couleur. Le texte qu'il écrit est essayé aussi.
+        demande = suite_de_couleur(f"un {couleur}", [], noms) or demande_de_couleur(f"Mets tout en {couleur}", None, noms)
+        demande = replace(demande, seule=False) if demande is not None else None
     if demande is not None and (note := await _poser_les_couleurs(arguments, session, conversation_id, message, fmt, contenu, demande, annonce)) is not None:
         return note
     couleurs_refusees = arguments.pop(CLE_REFUS, None)
@@ -383,11 +429,11 @@ async def poser_la_retouche(
         if source.chemin.suffix.lower() in (".csv", ".tsv") and _EN_CLASSEUR_RE.search(message):
             continue
         try:
-            bilan = await asyncio.to_thread(_essayer, fmt, source, contenu, titre, message, passages)
+            bilan = await asyncio.to_thread(_essayer, fmt, source, contenu, titre, message, passages, comprise)
         except NonRetouchable as refus:
             logger.info("Retouche écartée pour ce fichier : %s", refus)
             if not source.du_gabarit and proche is None and (
-                    refus.part >= _PART_COMMUNE or permis(message).traduction
+                    refus.part >= _PART_COMMUNE or permis(message, (), comprise).traduction
                     or await asyncio.to_thread(_meme_document, source.chemin, contenu)):
                 proche = source
             continue
@@ -406,6 +452,7 @@ async def poser_la_retouche(
             arguments[CLE_A_REVOIR] = revoir
         arguments[CLE_RETOUCHE] = {
             "chemin": str(source.chemin), "nom": source.nom, "message": message[:2000], "contenu": contenu, "passages": passages,
+            CLE_COMPRISE: comprise,
             **({"avis": " ".join(x for x in (couleurs_refusees, avis_annonce) if x)} if couleurs_refusees or avis_annonce else {}),
         }
         if bilan.aspects:
@@ -477,7 +524,7 @@ async def deposer_la_retouche(
             marquer_document(sortie, requete.context.get("_ai_provenance"))
             return Bilan(avis=[str(pose["avis"])] if pose.get("avis") else [])
         bilan = retoucher(fmt, source, str(pose.get("contenu") or ""), sortie,
-                          titre=requete.title, message=str(pose.get("message") or ""), passages=pose.get("passages") or ())
+                          titre=requete.title, message=str(pose.get("message") or ""), passages=pose.get("passages") or (), comprise=pose.get(CLE_COMPRISE))
         if isinstance(pose.get("avis"), str):
             bilan.avis.append(pose["avis"].replace("À vérifier avant d'accepter : ", "À vérifier : "))
         marquer_document(sortie, requete.context.get("_ai_provenance"))
@@ -515,7 +562,7 @@ async def _deposer_les_couleurs(
 
     def ecrire() -> str:
         source = validate_file_path(str(pose.get("chemin") or ""))
-        rendu, bilan = ecrire_les_couleurs(fmt, source, sortie, demande, retoucher, contenu=str(pose.get("contenu") or "") if couleurs.get("texte") else "",
+        rendu, bilan = ecrire_les_couleurs(fmt, source, sortie, demande, partial(retoucher, comprise=pose.get(CLE_COMPRISE)), contenu=str(pose.get("contenu") or "") if couleurs.get("texte") else "",
                                            titre=requete.title, message=str(pose.get("message") or ""))
         marquer_document(sortie, requete.context.get("_ai_provenance"))
         avis = str(pose.get("avis") or "").replace("À vérifier avant d'accepter : ", "À vérifier : ")

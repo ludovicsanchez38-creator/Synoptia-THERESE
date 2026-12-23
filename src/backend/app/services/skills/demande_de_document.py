@@ -11,6 +11,13 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from app.services.demande_comprise import (
+    CLE_COMPRISE,
+    RETOURS,
+    couleur_demandee,
+    prendre,
+    retour_demande,
+)
 from app.services.skills.couleur_d_etat import entetes_du_contenu, etat_vise
 from app.services.skills.une_page import une_page_demandee
 from app.services.style_document import (
@@ -18,6 +25,8 @@ from app.services.style_document import (
     mise_en_valeur_demandee,
     parle_d_aspect,
     passages_presents,
+    retour_aux_couleurs,
+    style_dans,
     style_demande,
 )
 
@@ -122,7 +131,7 @@ def demande_lue(messages: Sequence[str], fmt: str, style_du_modele: str | None =
 #: Ce que le fichier n'aura pas, dit à la personne sur le reçu : le modèle,
 #: prévenu, annonçait parfois quand même « tout est centré, les plats en rouge ».
 ASPECT_INCHANGE = "_aspect_inchange"
-CLES_DE_LA_DEMANDE = ("_style_demande", "_nb_diapositives", "_une_page", "_affiche", ASPECT_INCHANGE)
+CLES_DE_LA_DEMANDE = ("_style_demande", "_nb_diapositives", "_une_page", "_affiche", ASPECT_INCHANGE, CLE_COMPRISE)
 #: Posée quand le moteur a lu les messages de la personne : le registre ne
 #: relit pas la demande dans le titre du document.
 DEMANDE_LUE = "_demande_lue"
@@ -131,10 +140,10 @@ DEMANDE_LUE = "_demande_lue"
 def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
     """Ce que le modèle peut annoncer de l'aspect, et rien de plus. « Texte
     agrandi, nom en vert » s'écrivait pour un fichier resté identique."""
-    if not parle_d_aspect(dernier_message):
-        return ""
     fmt = str(arguments.get("format") or "").strip().lower()
     style = arguments.get("_style_demande") or {}
+    if not parle_d_aspect(dernier_message) and not (style and arguments.get("style")):
+        return ""
     if fmt == "pdf":
         arguments[ASPECT_INCHANGE] = "ce PDF garde la mise en page standard, sans l'aspect demandé. Un Word peut le porter."
         return (" Aspect : ce PDF garde la mise en page standard, sans la couleur ni la taille demandées. "
@@ -184,13 +193,33 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
     return note + " N'annonce aucun autre changement d'aspect."
 
 
-def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str]) -> None:
+def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str], *, deja_rendu: bool = False) -> None:
     """Pose sur la carte ce que la personne a demandé. Les clés sont toujours
-    celles du moteur : celles que le modèle aurait écrites sont retirées."""
+    celles du moteur : celles que le modèle aurait écrites sont retirées.
+
+    `deja_rendu` : ce fil a déjà donné un fichier de ce format. Le nombre de diapositives
+    demandé alors a servi ; « sans la 4 » en coupait une en deux pour y revenir (passe 9)."""
     for cle in CLES_DE_LA_DEMANDE:
         arguments.pop(cle, None)
+    comprise = prendre(arguments)
     style = arguments.get("style")
     fmt = str(arguments.get("format") or "").strip().lower()
-    arguments.update(demande_lue(messages, fmt, style if isinstance(style, str) else None))
+    retour = retour_demande(comprise)
+    if retour and messages and retour_aux_couleurs(messages[0]) is None:
+        # « Remé comme au debu » : le modèle l'a compris, le moteur relit la phrase qu'il connaît.
+        messages = [RETOURS[retour], *messages[1:]]
+    lues = demande_lue(messages, fmt, style if isinstance(style, str) and not retour else None)
+    if deja_rendu and nombre_de_diapositives(messages[:1]) is None:
+        lues.pop("_nb_diapositives", None)
+    if comprise.get("affiche") and fmt == "docx":
+        lues["_affiche"] = True
+    if comprise.get("texte_plus_grand") and "grand" not in (lues.get("_style_demande") or {}):
+        lues["_style_demande"] = {**(lues.get("_style_demande") or {}), "grand": True}
+    if (couleur := couleur_demandee(comprise)) and not any((lues.get("_style_demande") or {}).get(c) for c in ("fond", "accents", "titres", "theme")):
+        lues["_style_demande"] = {**(style_dans(f"style : {couleur}") or {}), **(lues.get("_style_demande") or {})}
+        if not lues["_style_demande"]:
+            del lues["_style_demande"]
+    if comprise:
+        lues[CLE_COMPRISE] = comprise
+    arguments.update(lues)
     arguments[DEMANDE_LUE] = True
-

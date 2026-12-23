@@ -15,9 +15,10 @@ from app.services.retouche.commun import Bilan, NonRetouchable
 from app.services.retouche.geste import (
     CLE_A_REVOIR,
     CLE_RETOUCHE,
+    poser_la_demande_du_fil,
     poser_la_retouche,
     retoucher,
 )
 from app.services.retouche.recoloriage import CLE_REFUS
 
-__all__ = ["CLE_A_REVOIR", "CLE_REFUS", "CLE_RETOUCHE", "Bilan", "NonRetouchable", "poser_la_retouche", "retoucher"]
+__all__ = ["CLE_A_REVOIR", "CLE_REFUS", "CLE_RETOUCHE", "Bilan", "NonRetouchable", "poser_la_demande_du_fil", "poser_la_retouche", "retoucher"]
