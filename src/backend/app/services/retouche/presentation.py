@@ -499,7 +499,9 @@ class _Copie:
         for rang in range(cartes.nombre):
             pastille = next((x for x in _lignes(arbre) if cartes.carte_de(x.element) == rang and _NUMERO_RE.match(x.texte)), None)
             if pastille is not None:
-                self._changer(pastille, Bloc("texte", re.sub(r"\d+", lambda m, n=str(rang + 1): n.zfill(len(m[0])) if m[0][0] == "0" else n, pastille.texte)), dite=False)
+                ancien = re.sub(r"\D", "", pastille.texte)
+                neuf = str(rang + 1).zfill(len(ancien) if ancien.startswith("0") else 1)
+                self._changer(pastille, Bloc("texte", pastille.texte.replace(ancien, neuf)), dite=False)
 
     def _badges_en_place(self, arbre: Any, cartes: Grille, proposee: _Proposee) -> None:
         """« Le plus choisi », dessiné après toutes les cartes : le modèle l'écrit avec la sienne, ou tout à la fin. Redit mot pour mot, il reste où il est,
