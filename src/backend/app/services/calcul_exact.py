@@ -20,6 +20,8 @@ from collections import OrderedDict
 from decimal import ROUND_HALF_UP, Decimal, DivisionByZero, InvalidOperation
 from typing import Any
 
+from app.services.oreille import entendu
+
 CALCULER = "calculer"
 TOTAUX = "totaux_des_telechargements"
 MAX_OPERATIONS = 80
@@ -342,6 +344,7 @@ def executer_totaux(arguments: dict[str, Any], conversation_id: str | None) -> s
 _PARLE_DE_CALCUL_RE = re.compile(
     r"\b(?:devis|factures?|avoirs?|totaux|total|tva|montants?|calcul\w*|additionn\w*|somme|combien|marge|remise|acompte|"
     r"ht|ttc|pourcentages?|tarifs?|prix|v[ée]rifi\w*|juste)\b|%|€", re.IGNORECASE)
+_MOTS_DE_CALCUL = ("devis", "facture", "total", "montant", "calcul", "somme", "combien", "marge", "remise", "acompte", "pourcentage", "tarif", "prix")
 _PARLE_DE_DONNEES_RE = re.compile(r"\b(?:t[ée]l[ée]charg\w*|csv|json|relev[ée]s?|donn[ée]es)\b|https?://", re.IGNORECASE)
 
 
@@ -351,7 +354,7 @@ def outils_de_calcul(messages: list[str], conversation_id: str | None) -> list[d
     from app.services.telechargement_web import depots_du_fil
 
     texte = "\n".join(messages[:3])
-    offerts = [OUTIL_CALCULER] if _PARLE_DE_CALCUL_RE.search(texte) else []
+    offerts = [OUTIL_CALCULER] if entendu(_PARLE_DE_CALCUL_RE, texte, _MOTS_DE_CALCUL) else []
     if _PARLE_DE_DONNEES_RE.search(texte) or depots_du_fil(conversation_id):
         offerts.append(OUTIL_TOTAUX)
     return offerts

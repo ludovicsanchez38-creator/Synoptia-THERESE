@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.calcul_exact import _affiche, _cle, _colonne, _nombres_de_la_colonne
+from app.services.oreille import entendu
 
 COMPTER = "compter_dans_un_fichier"
 _TESTS = ("contient", "egal", "different", "vide", "rempli", "plus_grand", "plus_petit", "entre")
@@ -69,6 +70,7 @@ OUTIL_COMPTER: dict[str, Any] = {
     },
 }
 
+_MOTS_DE_COMPTE = ("combien", "nombre", "compte", "total", "somme", "moyenne", "quel", "qui", "liste")
 _QUESTION_DE_COMPTE_RE = re.compile(
     r"\b(?:combien|nombre|compte[rz]?|total|totaux|somme|moyenne|additionn\w*|r[ée]partition|statistiques?|stats?|quels?|quelles?|qui|liste)\b|\bpar\s+\w+", re.IGNORECASE)
 
@@ -77,7 +79,7 @@ async def outils_de_comptage(session: Any, conversation_id: str | None, messages
     """Un tableau joint au fil, et une question qui se compte : les autres messages ne paient pas la description de l'outil."""
     from app.services.retouche.geste import fichiers_du_fil
 
-    if not conversation_id or not any(_QUESTION_DE_COMPTE_RE.search(m or "") for m in messages[:2]):
+    if not conversation_id or not any(entendu(_QUESTION_DE_COMPTE_RE, m or "", _MOTS_DE_COMPTE) for m in messages[:2]):
         return []
     return [OUTIL_COMPTER] if any(not s.produit for s in await fichiers_du_fil(session, conversation_id, "xlsx")) else []
 

@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from app.services.oreille import entendu
+
 _COMMUN = """
 - Écris le document fini, tel que son lecteur le lira. Aucun commentaire sur le document, aucune consigne de mise en page : si l'utilisateur demande un aspect (couleurs, fond, police), il va dans `style`.
 - Reprends chaque chiffre, date et nom donnés, exactement. Calcule totaux, écarts et pourcentages, et relis-les un par un avant d'envoyer.
@@ -61,12 +63,14 @@ _FORMATS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\b(?:word|docx?|pdf)\b", re.IGNORECASE), GUIDE_WORD),
 )
 
+_MOTS_DE_FORMAT = ("powerpoint", "diaporama", "diapo", "diapositive", "excel", "tableur", "classeur", "word")
+
 
 def guide_pour(messages: Sequence[str]) -> str:
     """Le guide du format dont parle la personne, dans son dernier message qui
     en nomme un (« vas-y » après « fais-moi un PowerPoint » le garde)."""
     for message in messages:
-        guides = [guide for motif, guide in _FORMATS if motif.search(message or "")]
+        guides = [guide for motif, guide in _FORMATS if entendu(motif, message or "", _MOTS_DE_FORMAT)]
         if guides:
             return "\n".join(guides[:2])
     return ""
