@@ -52,14 +52,14 @@ def test_une_diapositive_de_plus_ne_garde_pas_de_cartes_vides(tmp_path):
     assert titre.top < corps.top and corps.top + corps.height <= p.slide_height and "La machine" in extract_text(tmp_path / "s.pptx")
 
 
-@pytest.mark.parametrize("a_sa_place", [True, False])
-def test_une_carte_part_et_une_autre_arrive(tmp_path, a_sa_place):
+@pytest.mark.parametrize(("a_sa_place", "prix"), [(True, "75 €"), (False, "75 €"), (True, "175 €")])
+def test_une_carte_part_et_une_autre_arrive(tmp_path, a_sa_place, prix):
     """« Vire le forfait Batterie, et ajoute un forfait Vidange à 75 € » : la carte partait, et « Vidange, 75 € » s'imprimait sous les 440 € de sa voisine."""
     from tests.test_093_cartes_a_plusieurs_cadres import _cartes, _presentation
 
     chemin = _presentation(tmp_path)
-    pneus, controle, vidange = "Pneus hiver\nMontés et équilibrés\n440 €", "Contrôle hiver\nFreins, balais, liquides\n59 €", "Vidange\nHuile et filtre\n75 €"
+    pneus, controle, vidange = "Pneus hiver\nMontés et équilibrés\n440 €", "Contrôle hiver\nFreins, balais, liquides\n59 €", f"Vidange\nHuile et filtre\n{prix}"
     neuf = "## Nos trois forfaits\n" + "\n".join([pneus, vidange, controle] if a_sa_place else [pneus, controle, vidange])
-    bilan = retoucher("pptx", chemin, neuf, tmp_path / "s.pptx", message="vire le forfait Batterie, et ajoute un forfait Vidange à 75 €", comprise={"a_retirer": ["Batterie Contrôle et remplacement 178 €"]})
+    bilan = retoucher("pptx", chemin, neuf, tmp_path / "s.pptx", message="vire le forfait Batterie, et ajoute un forfait Vidange", comprise={"a_retirer": ["Batterie Contrôle et remplacement 178 €"]})
     assert sorted(_cartes(tmp_path / "s.pptx")) == sorted(x.split("\n") for x in (pneus, vidange, controle))
-    assert bilan.retires == ["Batterie / Contrôle et remplacement / 178 €"] and bilan.ajoutes == ["« Vidange / Huile et filtre / 75 € »"] and not bilan.modifies
+    assert bilan.retires == ["Batterie / Contrôle et remplacement / 178 €"] and bilan.ajoutes == [f"« Vidange / Huile et filtre / {prix} »"] and not bilan.modifies

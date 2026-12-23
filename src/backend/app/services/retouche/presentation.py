@@ -417,7 +417,8 @@ class _Copie:
         parties = [c for c, textes in modeles.items() if textes and all(self.permis.retire(t) for t in textes[:1])
                    and not any(r in couples and not self._sur(lues[r].element, cadres_a_part(cartes, c)) for r, (_, porte) in enumerate(portees) if porte == c)]
         couples = glisser_les_numeros(portees, couples, [b.texte for b in nouvelles])
-        parties = [c for c in parties if not self._remplacer_une_carte(lues, portees, couples, nouvelles, modeles, c)]
+        remplacees = [c for c in modeles if self._remplacer_une_carte(lues, portees, couples, nouvelles, modeles, c)]
+        parties = [c for c in parties if c not in remplacees]
         neuves = cartes_neuves(portees, couples, [b.texte for b in nouvelles], cartes.nombre, cartes.par_rangee(arbre))
         # « Vire la Batterie et ajoute la Vidange » au bout de la rangée : les cartes neuves décalent celles qui s'en vont.
         sortantes = [cartes.cartes[c] for c in parties]
@@ -459,13 +460,16 @@ class _Copie:
         """« Vire le forfait Batterie et ajoute un forfait Vidange », écrit à sa place : le nouveau prend la carte de l'ancien. La carte partait seule, et
         « Vidange, 75 € » s'imprimait sous le prix de sa voisine (passe 10)."""
         rangs = [r for r, (_, porte) in enumerate(portees) if porte == carte]
-        if not rangs or rangs != list(range(rangs[0], rangs[-1] + 1)) or any(r in couples for r in rangs):
+        nom = next((r for r in rangs if not _NUMERO_RE.match(lues[r].texte)), None)
+        if nom is None or rangs != list(range(rangs[0], rangs[-1] + 1)) or nom in couples or not self.permis.retire(lues[nom].texte):
             return False
+        # « 178 € TTC » se reconnaissait dans « 75 € TTC » : le prix suivait, le nom restait chez la voisine.
         debut = max((j for i, j in couples.items() if i < rangs[0]), default=-1) + 1
         fin = min((j for i, j in couples.items() if i > rangs[-1]), default=len(nouvelles))
         suite = [sans_marques(b.texte) for b in nouvelles[debut:fin] if b.genre != "tableau"]
         if len(suite) < 2 or (textes := repartir(suite, modeles[carte])) is None:
             return False
+        couples |= dict(zip([r for r, t in zip(rangs, textes, strict=True) if t], range(debut, fin), strict=False))
         for r, texte in zip(rangs, textes, strict=True):
             if texte:
                 self._changer(lues[r], Bloc("texte", texte), dite=False)
