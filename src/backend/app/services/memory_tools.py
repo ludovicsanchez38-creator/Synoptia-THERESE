@@ -1197,6 +1197,10 @@ async def _tout_le_carnet(contacts: list[Contact], session: AsyncSession, conver
     }, ensure_ascii=False)
 
 
+#: « comptable », « ma comptable », « l'imprimeur », « agent immobilier » : un ou deux mots sans majuscule, avec leur article.
+_UN_METIER_RE = re.compile(r"(?:(?:l[ae]s?|m[ao]n?|mes|n[oô]tre|nos|une?)\s+|l['’])?[a-zà-ÿ-]{4,}(?:\s+[a-zà-ÿ-]{4,})?")
+
+
 async def execute_read_contact(
     arguments: dict[str, Any],
     session: AsyncSession,
@@ -1292,7 +1296,7 @@ async def execute_read_contact(
                 },
                 ensure_ascii=False,
             )
-        if contacts and len(contacts) <= carnet.SE_LIT_D_UN_COUP and not re.search(r"[A-ZÀ-Þ0-9@]", query):
+        if contacts and len(contacts) <= carnet.SE_LIT_D_UN_COUP and _UN_METIER_RE.fullmatch(query.strip()):
             # 0.93 (Plateau, passe 9) : « ma comptable », « le verrier » : un métier, pas un nom. « Je n'ai pas trouvé son adresse », alors que le
             # carnet avait un cabinet, et un seul. La liste se lit d'un coup : le modèle reconnaît la personne, la carte la montre.
             entier = json.loads(await _tout_le_carnet(contacts, session, conversation_id))
