@@ -185,6 +185,10 @@ class UserProfile:
             legal.append(f"adresse {adresse}")
         if (facturation := (self.billing_address or "").strip()) and facturation != adresse:
             legal.append(f"adresse de facturation {facturation}")
+        # 0.93 (Plateau, passe 9) : « mets mon mail » sur une affiche sortait en « ........ », et le contrat laissait vide la ligne E-mail
+        # du prêteur : le modèle ne connaissait cette adresse que si la recherche en mémoire la retrouvait.
+        if (mail := (self.email or "").strip()):
+            legal.append(f"e-mail {mail}")
         if self.siret:
             legal.append(f"SIRET {self.siret}")
         if self.tva_intra:
