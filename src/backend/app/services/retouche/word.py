@@ -925,8 +925,15 @@ class _Copie:
         raise NonRetouchable("valeur sans case dans un tableau à cases fusionnées", 1.0)
 
     def _cases(self, rang: _Rang, valeurs: dict[int, str]) -> None:
-        for r, texte in self._par_case(rang, valeurs):
+        poses = self._par_case(rang, valeurs)
+        lus = {r: cle(_contenu_de_cellule(rang.cases[r])) for r, _ in poses}
+        # « Total HT » écrit devant son montant, quand le fichier l'a en tête de ligne : il s'imprimait aux deux endroits. Il garde sa place.
+        voulus = {cle(texte) for r, texte in poses if texte.strip() and not lus[r]}
+        ailleurs = {lus[r] for r, texte in poses if lus[r] and not texte.strip()} & voulus
+        for r, texte in poses:
             avant = _contenu_de_cellule(rang.cases[r])
+            if ailleurs and ((not lus[r] and cle(texte) in ailleurs) or (not texte.strip() and lus[r] in ailleurs)):
+                continue
             if _d_un_trait(avant) == _d_un_trait(texte):
                 continue
             if not texte.strip():
