@@ -213,6 +213,10 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
     return note + " N'annonce aucun autre changement d'aspect."
 
 
+#: Le modèle relit le document précédent et recopie sa mention de bas de page : elle s'imprimait en très grand au milieu d'une affiche (passe 10).
+_MENTION_RE = re.compile(r"(?im)^[ \t>*_|]*r[ée]dig[ée]e?s? (?:avec|par) l['’]ia de th[ée]r[èe]se[ \t.*_|]*$\n?")
+
+
 def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str], *, deja_rendu: bool = False) -> None:
     """Pose sur la carte ce que la personne a demandé. Les clés sont toujours
     celles du moteur : celles que le modèle aurait écrites sont retirées.
@@ -222,6 +226,8 @@ def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str], *, deja
     for cle in CLES_DE_LA_DEMANDE:
         arguments.pop(cle, None)
     comprise = prendre(arguments)
+    if isinstance(arguments.get("content"), str):
+        arguments["content"] = _MENTION_RE.sub("", arguments["content"]).rstrip()
     style = arguments.get("style")
     fmt = str(arguments.get("format") or "").strip().lower()
     retour = retour_demande(comprise)
