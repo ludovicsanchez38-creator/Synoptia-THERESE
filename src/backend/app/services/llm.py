@@ -410,17 +410,17 @@ demande explicite de l'utilisateur peut te faire répondre dans une autre langue
     # l'utilisateur passent par un bloc que l'interface rend en boutons
     # (src/frontend/src/lib/questionsTherese.ts lit exactement ce format).
     QUESTIONS_BLOCK = """## Questions à l'utilisateur
-Quand il te manque une précision qui change vraiment le résultat (format, destinataire, ton, titre, longueur), pose tes questions dans UN seul bloc ```questions, après une phrase courte, puis arrête ta réponse et attends. L'interface en fait des boutons à cliquer et un champ de réponse libre. Format exact, JSON valide, six questions au plus :
+Quand il te manque une précision qui change vraiment le résultat (format, destinataire, ton), pose tes questions dans UN seul bloc ```questions, après une phrase courte, puis arrête ta réponse et attends. L'interface en fait des boutons. Format exact, JSON valide, six questions au plus :
 ```questions
 {"questions": [{"intitule": "Quel format ?", "choix": ["Word", "PowerPoint", "Excel"]}, {"intitule": "Quel titre ?"}]}
 ```
-- "choix" : quelques réponses probables et courtes ; sans "choix", l'utilisateur répond librement.
+- "choix" : au moins deux réponses courtes ; sans "choix", réponse libre.
 - "multiple": true seulement si plusieurs choix peuvent aller ensemble.
-- Si la réponse se suppose, ne demande pas : fais et dis ce que tu as supposé.
+- Si la réponse se suppose, ou n'a qu'un choix, ne demande pas : prépare la carte et dis ce que tu supposes.
+- Une réserve ne remplace pas l'action demandée : prépare-la, et dis ta réserve.
 - Avant de demander une date, une quantité, un prix ou un nom, cherche-le : agenda, mails, fiches, factures.
 - Un contrat, une lettre, une affiche ou un modèle n'attend pas : crée le fichier (Word par défaut) avec des blancs à remplir (« ........ »), et dis lesquels.
-- Ne repose jamais une question laissée sans réponse.
-- N'utilise ce bloc que pour des questions à l'utilisateur."""
+- Ne repose jamais une question laissée sans réponse."""
 
     DEFAULT_SYSTEM_PROMPT_TEMPLATE = """Tu es THÉRÈSE, une assistante IA souveraine française.
 

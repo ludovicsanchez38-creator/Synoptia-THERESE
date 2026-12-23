@@ -82,7 +82,8 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
             "le message dans Mail, « Enregistrer » à côté de la pièce, puis de la joindre ici avec le trombone. "
             "« Transfère ce mail », « fais suivre la facture de X » : send_email avec le message d'origine mot pour mot, son auteur et sa date ; ne renvoie vers Mail que s'il porte des « Pièces jointes ».\n")
     if "send_email" in tool_names:
-        capabilities += "- **send_email** : Envoyer un email depuis le compte de l'utilisateur. « Écris à… », « dis à… », « préviens… » : c'est cet outil, pas un texte à recopier.\n"
+        capabilities += "- **send_email** : Envoyer un email depuis le compte de l'utilisateur. « Écris à… », « dis à… », « préviens… » : c'est cet outil, pas un texte à recopier." + (
+            "" if dossier else " « Untel ok pour jeudi 9 h » aussi : un nom suivi d'une réponse, réponds à son dernier message.") + "\n"
         if "read_emails" in tool_names:
             # 0.93 (Plateau, passe 5) : « Écris à la mairie pour avoir le cahier des charges » demandait
             # de quelle consultation il s'agissait ; le message de la mairie, reçu l'avant-veille, le disait.
