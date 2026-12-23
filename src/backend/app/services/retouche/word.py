@@ -200,11 +200,14 @@ def _tableaux_d_une_ligne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
             if bloc.genre == "texte" and len(lignes[0]) == len(rang) and (note := ressemblance(seul, _ligne_lue(lignes[0]))) >= 0.75:
                 deplies.append((note, -debut, debut + 1, lignes))
             for fin in range(debut + 1, min(len(rendus), debut + 2 + sum(x.count("\n") + 1 for x in rang)) + 1):
-                if any(x.genre != "texte" for x in rendus[debut:fin]):
+                # « # PROCÈS-VERBAL », dans la case de droite de l'en-tête : le modèle en fait un titre, et l'en-tête s'imprimait deux fois (passe 11).
+                # Trois cases à deux lignes, recopiées telles quelles, se lisaient comme un petit tableau.
+                if any(x.genre not in ("texte", "titre", "tableau") for x in rendus[debut:fin]):
                     break
-                if cle(" ".join(x.texte for x in rendus[debut:fin])) == suivi:
+                fragments = [y.strip() for x in rendus[debut:fin] for y in ([z for r in x.lignes for z in r] if x.genre == "tableau" else re.split(r"\t|\|", x.texte)) if y.strip()]
+                if cle(" ".join(fragments)) == suivi:
                     deplies.append((0.99, -debut, fin, [list(rang)]))
-                elif (replie := _replier([y.strip() for x in rendus[debut:fin] for y in re.split(r"\t|\|", x.texte) if y.strip()], rang))[0] >= 0.7:
+                elif (replie := _replier(fragments, rang))[0] >= 0.7:
                     deplies.append((0.9 * replie[0], -debut, fin, [replie[1]]))
         if deplies:
             _, debut, fin, lignes = max(deplies, key=lambda x: x[:2])
@@ -371,33 +374,51 @@ def _rentrer_la_ligne_sortie(nouveaux: list[Bloc], anciens: list[_Unite]) -> lis
     return rendus
 
 
+def _nom_et_valeur(cases: Sequence[str]) -> tuple[str, str] | None:
+    """« | | | Total HT | 3 200,00 € » : un intitulé et son montant, dans deux cases quelconques d'un rang par ailleurs vide."""
+    pleines = [sans_marques(x).strip() for x in cases if sans_marques(x).strip()]
+    return (pleines[0], pleines[1]) if len(pleines) == 2 and not re.fullmatch(r"[\d\s\u00a0\u202f.,€%]+", pleines[0]) and re.search(r"\d", pleines[1]) else None
+
+
 def _rentrer_les_totaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
-    """« Total HT | | | 1 020,00 € », au bas du tableau : le modèle l'écrit dessous, « Total HT : 528,00 € ». Les totaux du bon refait pour un autre client
-    sortaient du tableau, en trois lignes de texte (passe 11)."""
+    """« Total HT | | | 1 020,00 € », au bas du tableau : le modèle l'écrit dessous, « Total HT : 528,00 € », dans un second tableau, ou dans une autre colonne.
+    Les totaux du bon refait pour un autre client sortaient du tableau, ou s'y imprimaient sous l'ancien intitulé (passe 11)."""
     rendus = list(nouveaux)
     ecrits = {cle(a.texte) for a in anciens if a.genre == "paragraphe"}
     for ancien in anciens:
         if ancien.genre != "tableau" or not ancien.grille or len(ancien.grille[0]) < 3:
             continue
-        totaux: list[list[str]] = []
+        large, noms = len(ancien.grille[0]), []
         for rang in reversed(ancien.grille[1:]):
-            if len(rang) != len(ancien.grille[0]) or not rang[0].strip() or not rang[-1].strip() or any(x.strip() for x in rang[1:-1]):
+            if len(rang) != large or not rang[0].strip() or not rang[-1].strip() or any(x.strip() for x in rang[1:-1]):
                 break
-            totaux.insert(0, rang)
+            noms.insert(0, cle(rang[0]).casefold())
         tete = _ligne_lue(ancien.grille[0])
-        place = next((r for r, b in enumerate(rendus) if b.genre == "tableau" and b.lignes and len(b.lignes[0]) == len(ancien.grille[0])
+        place = next((r for r, b in enumerate(rendus) if b.genre == "tableau" and b.lignes and len(b.lignes[0]) == large
                       and ressemblance(_ligne_lue(b.lignes[0]), tete) >= 0.75), None)
-        if not totaux or place is None:
+        if not noms or place is None:
             continue
-        rentres: list[list[str]] = []
-        for bloc in rendus[place + 1:place + 1 + len(totaux)]:
-            nom, separe, valeur = sans_marques(bloc.texte).partition(" : ") if bloc.genre != "tableau" else ("", "", "")
-            attendu = totaux[len(rentres)][0]
-            if not separe or cle(bloc.texte) in ecrits or not re.search(r"\d", valeur) or ressemblance(cle(nom).casefold(), cle(attendu).casefold()) < 0.6:
+
+        def est_un_total(paire: tuple[str, str] | None, connus: list[str] = noms) -> bool:
+            return paire is not None and max(ressemblance(cle(paire[0]).casefold(), n) for n in connus) >= 0.6
+
+        corps, trouves = list(rendus[place].lignes), []
+        while len(corps) > 1 and est_un_total(paire := _nom_et_valeur(corps[-1])):
+            trouves.insert(0, paire)
+            corps.pop()
+        fin = place + 1
+        for bloc in rendus[place + 1:]:
+            if bloc.genre == "tableau":
+                paires = [_nom_et_valeur(x) for x in bloc.lignes]
+            else:
+                nom, separe, valeur = sans_marques(bloc.texte).partition(" : ")
+                paires = [(nom.strip(), valeur.strip()) if separe and re.search(r"\d", valeur) and cle(bloc.texte) not in ecrits else None]
+            if not all(est_un_total(p) for p in paires):
                 break
-            rentres.append([nom.strip(), *[""] * (len(ancien.grille[0]) - 2), valeur.strip()])
-        if len(rentres) == len(totaux):
-            rendus[place:place + 1 + len(totaux)] = [Bloc("tableau", lignes=[*rendus[place].lignes, *rentres])]
+            trouves += paires
+            fin += 1
+        if len(trouves) == len(noms):
+            rendus[place:fin] = [Bloc("tableau", lignes=[*corps, *([nom, *[""] * (large - 2), valeur] for nom, valeur in trouves)])]
     return rendus
 
 
