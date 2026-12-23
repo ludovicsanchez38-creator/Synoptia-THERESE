@@ -429,7 +429,7 @@ class _Copie:
 
     def _cartes_composees(self, arbre: Any, cartes: Grille, proposee: _Proposee) -> None:
         """Un fond, un nom, un prix : les cadres d'une carte s'ajoutent et s'enlèvent ensemble."""
-        numerotees = self._pastilles_a_part(arbre, cartes, proposee)
+        numerotees, pastilles_neuves = self._pastilles_a_part(arbre, cartes, proposee), []
         self._badges_en_place(arbre, cartes, proposee)
         nouvelles = proposee.lignes()
         premiers = [next((cle(x.texte) for x in _lignes(arbre) if cartes.carte_de(x.element) == c and not _NUMERO_RE.match(x.texte)), "") for c in range(cartes.nombre)]
@@ -463,7 +463,8 @@ class _Copie:
                 siens = {id(f) for f in cadres}
                 places = [x for x in _lignes(arbre) if any(id(p) in siens for p in x.element.iterancestors())] if len(cadres) else []
                 if numerotees:
-                    self.immobiles += [x.element for x in places if _NUMERO_RE.match(x.texte)]
+                    pastilles_neuves += (siennes := [x.element for x in places if _NUMERO_RE.match(x.texte)])
+                    self.immobiles += siennes
                     places = [x for x in places if not _NUMERO_RE.match(x.texte)]
                 for ligne, texte in zip(places, textes, strict=True):
                     if texte:
@@ -483,7 +484,7 @@ class _Copie:
                 retirer_une_carte(cartes, rang)
                 self.bilan.retires.append(" / ".join(dits[id(sortante)]))
         if numerotees:
-            self._renumeroter(arbre, cartes)
+            self._renumeroter(arbre, cartes, pastilles_neuves)
 
     def _pastilles_a_part(self, arbre: Any, cartes: Grille, proposee: _Proposee) -> bool:
         """« 1 », « 2 », « 3 » dans un rond : la place de la carte, pas son texte. Le modèle les oublie, ou les décale ; elles se recomptent à la fin."""
@@ -495,13 +496,13 @@ class _Copie:
         self.immobiles += [x[0].element for x in siennes]
         return True
 
-    def _renumeroter(self, arbre: Any, cartes: Grille) -> None:
+    def _renumeroter(self, arbre: Any, cartes: Grille, neuves: list[Any]) -> None:
         for rang in range(cartes.nombre):
             pastille = next((x for x in _lignes(arbre) if cartes.carte_de(x.element) == rang and _NUMERO_RE.match(x.texte)), None)
             if pastille is not None:
                 ancien = re.sub(r"\D", "", pastille.texte)
                 neuf = str(rang + 1).zfill(len(ancien) if ancien.startswith("0") else 1)
-                self._changer(pastille, Bloc("texte", pastille.texte.replace(ancien, neuf)), dite=False)
+                self._changer(pastille, Bloc("texte", pastille.texte.replace(ancien, neuf)), dite=not any(pastille.element is e for e in neuves))
 
     def _badges_en_place(self, arbre: Any, cartes: Grille, proposee: _Proposee) -> None:
         """« Le plus choisi », dessiné après toutes les cartes : le modèle l'écrit avec la sienne, ou tout à la fin. Redit mot pour mot, il reste où il est,
