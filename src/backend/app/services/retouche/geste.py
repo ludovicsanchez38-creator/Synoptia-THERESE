@@ -427,9 +427,10 @@ async def poser_la_retouche(
         return ""
     style = arguments.get("_style_demande") or {}
     aspect = any(style.get(x) for x in _ASPECT_DU_DOCUMENT)
-    passages = [m for m in style.get("mots") or [] if isinstance(m, dict)]
+    # « M. Dol | 207,36 € | non », cité en entier : une ligne se désigne par sa première case.
+    passages = [{**m, "texte": debut} if len(debut := str(m.get("texte") or "").split("|")[0].strip()) >= 2 else m for m in style.get("mots") or [] if isinstance(m, dict)]
     dit_par_elle = any((style_dans(message) or {}).get(x) for x in _ASPECT_DU_DOCUMENT)
-    if passages and comprise.get("reprise") and not couleur_demandee(comprise) and not dit_par_elle:
+    if passages and not couleur_demandee(comprise) and not dit_par_elle:
         aspect = False  # « Fond rouge clair », dans la phrase qui cite trois lignes : l'aspect de ces lignes, pas celui du fichier.
     if couleurs_refusees or not dit_par_elle and await _deja_retouche(session, conversation_id, fmt):
         # « Mets tout en vert », puis « enlève la diapo du graphique » : la copie est déjà verte, il ne reste que la diapositive.

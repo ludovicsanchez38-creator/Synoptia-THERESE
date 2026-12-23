@@ -30,12 +30,24 @@ async def _joint(session, chemin: Path, message: str) -> None:
     await session.commit()
 
 
-async def test_d_une_couleur_qui_se_remarque_vise_trois_lignes(db_session, salon):
+@pytest.mark.parametrize("champs", [{"reprise": "corriger"}, {}])
+@pytest.mark.parametrize("style", [
+    "Surligne en rouge les lignes de « M. Dol » et « M. Imbert » : fond rouge clair et texte rouge foncé.",
+    "Surligner en rouge clair les lignes entières « M. Dol | 207,36 | non » et « M. Imbert | 144 | non », avec leur texte en rouge foncé."])
+async def test_d_une_couleur_qui_se_remarque_vise_ces_lignes(db_session, salon, tmp_path, champs, style):
+    from app.services.retouche.geste import CLE_RETOUCHE, retoucher
+    from openpyxl import load_workbook
+
     message = "J'aimerais voir les gens qui me doivent leurs bouteilles, tu peux me les mettre d'une couleur qui se remarque, du rouge ?"
     await _joint(db_session, salon, message)
     contenu = "| Client | Montant TTC | Réglé |\n| --- | --- | --- |\n| Mme Caire | 103,68 | oui |\n| M. Dol | 207,36 | non |\n| M. Imbert | 144 | non |"
-    arguments = {"format": "xlsx", "content": contenu, "reprise": "corriger", "style": "Surligne en rouge les lignes de « M. Dol » et « M. Imbert » : fond rouge clair et texte rouge foncé."}
+    arguments = {"format": "xlsx", "content": contenu, "style": style, **champs}
     poser_la_demande(arguments, [message])
     await poser_la_retouche(arguments, db_session, "fil", message)
-    assert "mis en valeur" in arguments["_retouche_ecran"]["bilan"] or "aspects" in arguments["_retouche_ecran"], arguments["_retouche_ecran"]
-    assert "couleurs passées" not in arguments["_retouche_ecran"]["bilan"]
+    assert arguments["_retouche_ecran"]["bilan"] == "2 passages mis en valeur"
+    pose = arguments[CLE_RETOUCHE]
+    retoucher("xlsx", Path(pose["chemin"]), pose["contenu"], tmp_path / "s.xlsx", message=pose["message"], passages=pose["passages"])
+    feuille = load_workbook(tmp_path / "s.xlsx").active
+    couleurs = {ligne[0].value: [c.font.color.rgb if c.font.color is not None and isinstance(c.font.color.rgb, str) else None for c in ligne] for ligne in feuille.iter_rows()}
+    assert len(set(couleurs["M. Dol"])) == 1 and couleurs["M. Dol"] == couleurs["M. Imbert"] != couleurs["Mme Caire"], "la ligne entière, et elle seule"
+    assert couleurs["Client"] == ["00FFFFFF"] * 3, "l'en-tête garde ses couleurs"
