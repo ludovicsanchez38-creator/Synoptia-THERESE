@@ -12,6 +12,7 @@ import math
 import re
 from typing import Any
 
+from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml.ns import qn
 from docx.shared import Cm, Length, Pt
 from docx.table import Table, _Cell
@@ -57,12 +58,52 @@ def _du_style(style: Any, lire: Any) -> Any:
     return None
 
 
-def _espaces(paragraphe: Any) -> tuple[float, float, Any]:
-    """Avant, après (points) et interligne (un rapport, ou une hauteur fixe), réglage direct puis style."""
+def _reglage(proprietes: Any) -> tuple[Any, Any, Any]:
+    """Avant, après et interligne écrits dans ce `w:pPr`."""
+    espace = proprietes.find(qn("w:spacing")) if proprietes is not None else None
+    if espace is None:
+        return None, None, None
+    avant, apres, ligne = (int(v) if (v := espace.get(qn(a)) or "").isdigit() else None for a in ("w:before", "w:after", "w:line"))
+    fixe = espace.get(qn("w:lineRule")) in ("exact", "atLeast")
+    return (None if avant is None else Pt(avant / 20), None if apres is None else Pt(apres / 20),
+            None if ligne is None else Pt(ligne / 20) if fixe else ligne / 240)
+
+
+def _par_defaut(paragraphe: Any, connus: dict[str, tuple[Any, Any, Any]]) -> tuple[Any, Any, Any]:
+    """`_lire_le_defaut`, une seule fois par style de tableau."""
+    tableau = next(paragraphe._p.iterancestors(qn("w:tbl")), None)
+    nom = tableau.find(f"{qn('w:tblPr')}/{qn('w:tblStyle')}") if tableau is not None else None
+    code = str(nom.get(qn("w:val"))) if nom is not None else ""
+    if code not in connus:
+        connus[code] = _lire_le_defaut(paragraphe, nom)
+    return connus[code]
+
+
+def _lire_le_defaut(paragraphe: Any, nom: Any) -> tuple[Any, Any, Any]:
+    """Ce que le document prévoit quand ni le paragraphe ni son style ne le disent : Word met 8 points après chaque paragraphe, sauf dans un tableau."""
+    styles = paragraphe.part.styles.element
+    general = styles.find(f"{qn('w:docDefaults')}/{qn('w:pPrDefault')}/{qn('w:pPr')}")
+    du_tableau = None
+    vus: set[str] = set()
+    while nom is not None and du_tableau is None and (code := nom.get(qn("w:val"))) not in vus:
+        vus.add(code)
+        style = next((x for x in styles.iterchildren(qn("w:style")) if x.get(qn("w:styleId")) == code), None)
+        siennes = style.find(qn("w:pPr")) if style is not None else None
+        du_tableau = siennes if siennes is not None and siennes.find(qn("w:spacing")) is not None else None
+        nom = style.find(qn("w:basedOn")) if style is not None else None
+    a, b = _reglage(du_tableau), _reglage(general)
+    return a[0] if a[0] is not None else b[0], a[1] if a[1] is not None else b[1], a[2] if a[2] is not None else b[2]
+
+
+def _espaces(paragraphe: Any, connus: dict[str, tuple[Any, Any, Any]]) -> tuple[float, float, Any]:
+    """Avant, après (points) et interligne (un rapport, ou une hauteur fixe) : réglage direct, puis style, puis document."""
     direct, style = paragraphe.paragraph_format, paragraphe.style
     avant = direct.space_before if direct.space_before is not None else _du_style(style, lambda s: s.paragraph_format.space_before)
     apres = direct.space_after if direct.space_after is not None else _du_style(style, lambda s: s.paragraph_format.space_after)
     entre = direct.line_spacing if direct.line_spacing is not None else _du_style(style, lambda s: s.paragraph_format.line_spacing)
+    if avant is None or apres is None or entre is None:
+        defaut = _par_defaut(paragraphe, connus)
+        avant, apres, entre = (defaut[0] if avant is None else avant, defaut[1] if apres is None else apres, defaut[2] if entre is None else entre)
     return _points(avant) or 0.0, _points(apres) or 0.0, entre or 1.0
 
 
@@ -70,9 +111,9 @@ def _taille(run: Any, paragraphe: Any) -> float:
     return _points(run.font.size) or _points(_du_style(paragraphe.style, lambda s: s.font.size)) or 11.0
 
 
-def _hauteur_du_paragraphe(paragraphe: Any, largeur: float) -> tuple[float, float, float]:
+def _hauteur_du_paragraphe(paragraphe: Any, largeur: float, connus: dict[str, tuple[Any, Any, Any]]) -> tuple[float, float, float]:
     """(texte, espace avant, espace après), en points, pour cette largeur."""
-    avant, apres, entre = _espaces(paragraphe)
+    avant, apres, entre = _espaces(paragraphe, connus)
     retrait = paragraphe.paragraph_format.left_indent
     if retrait is None:
         retrait = _du_style(paragraphe.style, lambda s: s.paragraph_format.left_indent)
@@ -96,10 +137,11 @@ def _hauteur_du_paragraphe(paragraphe: Any, largeur: float) -> tuple[float, floa
                     lignes, ligne = lignes + 1, ligne - utile
     plus_grande = plus_grande or _points(_du_style(paragraphe.style, lambda s: s.font.size)) or 11.0
     haute = entre.pt if isinstance(entre, Length) else plus_grande * 1.22 * entre
-    return (lignes + 1) * haute, avant, apres
+    images = [int(e.get("cy") or 0) / Length._EMUS_PER_PT for x in paragraphe._p.iter(qn("wp:inline")) for e in x.iterchildren(qn("wp:extent"))]
+    return (lignes + 1) * haute + max(images, default=0.0), avant, apres
 
 
-def _hauteur_du_tableau(tableau: Any, largeur: float) -> float:
+def _hauteur_du_tableau(tableau: Any, largeur: float, connus: dict[str, tuple[Any, Any, Any]]) -> float:
     total = 0.0
     grille = [int(c.get(qn("w:w")) or 0) / 20 for c in tableau._tbl.tblGrid.iterchildren(qn("w:gridCol"))]
     if not grille or sum(grille) < 40:
@@ -110,8 +152,9 @@ def _hauteur_du_tableau(tableau: Any, largeur: float) -> float:
             etendue = case.grid_span
             place = sum(grille[rang:rang + etendue]) or grille[-1]
             rang += etendue
-            pieces = [_hauteur_du_paragraphe(p, place - 11) for p in _Cell(case, tableau).paragraphs]
+            pieces = [_hauteur_du_paragraphe(p, place - 11, connus) for p in _Cell(case, tableau).paragraphs]
             haute = max(haute, sum(sum(x) for x in pieces))
+        haute = max(haute, _points(ligne.height) or 0.0)
         total += haute + 1.0
     return total
 
@@ -121,13 +164,14 @@ def pages_estimees(document: Any) -> float:
     largeur = (section.page_width - section.left_margin - section.right_margin) / Length._EMUS_PER_PT
     utile = (section.page_height - section.top_margin - section.bottom_margin) / Length._EMUS_PER_PT
     total, dernier = 0.0, 0.0
+    connus: dict[str, tuple[Any, Any, Any]] = {}
     for enfant in document.element.body.iterchildren():
         if enfant.tag == qn("w:p"):
-            texte, avant, apres = _hauteur_du_paragraphe(Paragraph(enfant, document._body), largeur)
+            texte, avant, apres = _hauteur_du_paragraphe(Paragraph(enfant, document._body), largeur, connus)
             total += max(avant, dernier) - dernier + texte + apres
             dernier = apres
         elif enfant.tag == qn("w:tbl"):
-            total += _hauteur_du_tableau(Table(enfant, document._body), largeur)
+            total += _hauteur_du_tableau(Table(enfant, document._body), largeur, connus)
             dernier = 0.0
     return float(total / utile)
 
@@ -145,27 +189,29 @@ def _mesures(document: Any) -> list[tuple[Any, str, int]]:
     return trouvees
 
 
-def tenir_sur_une_page(document: Any) -> str | None:
-    """Resserre le document. Rend l'avis à montrer si rien n'y fait."""
+def tenir_sur_une_page(document: Any, *, echelle: float = 1.0) -> str | None:
+    """Resserre le document. Rend l'avis à montrer si rien n'y fait. `echelle` : ce que le calcul ne voit pas (une image, un en-tête haut)."""
     sauts = [n for n in document.element.body.iter(qn("w:br")) if n.get(qn("w:type")) == "page"]
     for saut in sauts:
         saut.getparent().remove(saut)
     mesures = _mesures(document)
-    corps = _points(_du_style(document.styles["Normal"], lambda s: s.font.size)) or 11.0
+    # Un Word enregistré ailleurs n'a pas toujours de style « Normal ».
+    corps = _points(_du_style(document.styles.default(WD_STYLE_TYPE.PARAGRAPH), lambda s: s.font.size)) or 11.0
     for marge, espace, taille in _PALIERS:
         if corps * taille < _PLUS_PETIT:
             break
         if marge is not None:
             for section in document.sections:
-                section.top_margin = section.bottom_margin = Cm(marge)
-                section.left_margin = section.right_margin = Cm(marge + 0.4)
+                # Le fichier de la personne a parfois déjà des marges plus petites : elles restent.
+                section.top_margin, section.bottom_margin = (min(m or Cm(marge), Cm(marge)) for m in (section.top_margin, section.bottom_margin))
+                section.left_margin, section.right_margin = (min(m or Cm(marge + 0.4), Cm(marge + 0.4)) for m in (section.left_margin, section.right_margin))
                 section.header_distance = section.footer_distance = Cm(0.6)
         for noeud, attribut, valeur in mesures:
             part = taille if noeud.tag in (qn("w:sz"), qn("w:szCs")) else espace
             noeud.set(attribut, str(max(1 if part == taille else 0, round(valeur * part))))
         if marge is not None:
             _elargir_les_tableaux(document)
-        if (pages := pages_estimees(document)) <= 0.95:
+        if (pages := pages_estimees(document) * echelle) <= 0.95:
             return None
     return TROP_LONG.format(pages=max(2, math.ceil(pages)))
 

@@ -16,8 +16,10 @@ import datetime
 import logging
 import math
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
+from types import SimpleNamespace
 from typing import Any
 
 from app.services.skills.apercu_classeur import (
@@ -311,17 +313,99 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
             ws.freeze_panes = f"{'B' if large else 'A'}{entetes[0] + 1}"
 
 
-def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | None) -> bool:
+def _plat(texte: Any) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", str(texte if texte is not None else "").casefold()) if not unicodedata.combining(c)).strip()
+
+
+def _dit(cellule: Any) -> str:
+    """Ce que la case dit : « 68,40 € », « 68.4 » et 68,4 sont le même."""
+    valeur = cellule.value
+    if isinstance(valeur, bool):
+        return "oui" if valeur else "non"
+    if isinstance(valeur, (int, float)):
+        return f"{round(float(valeur), 2):g}"
+    if isinstance(valeur, datetime.date):
+        return valeur.strftime("%d/%m/%Y")
+    texte = _plat(valeur)
+    nombre = re.fullmatch(r"(-?\d[\d\s\u00a0\u202f]*(?:[.,]\d+)?)\s*(?:€|eur|euros?)?", texte)
+    return f"{round(float(re.sub(r'[^0-9.-]', '', nombre[1].replace(',', '.'))), 2):g}" if nombre and nombre[1].count(".") <= 1 else texte
+
+
+def _lignes_du_critere(ws: Any, poses: Sequence[Any], mot: dict[str, Any]) -> tuple[list[int], set[str]]:
+    """Les lignes où la colonne « Payé » dit « non », et tout ce que cette colonne contient. Le total n'est pas une ligne de la liste."""
+    rangees = sorted((p.ligne, p.genre) for p in poses if p.feuille == ws.title)
+    trouvees: list[int] = []
+    vues: set[str] = set()
+    colonne = None
+    voulu = _dit(SimpleNamespace(value=mot["critere"] or None))
+    for ligne, genre in rangees:
+        if genre == "entete":
+            titres = {c: _plat(ws.cell(ligne, c).value) for c in range(1, ws.max_column + 1)}
+            nomme = _plat(mot["colonne"])
+            colonne = next((c for c, t in titres.items() if t == nomme), None) or next((c for c, t in titres.items() if t and nomme and (t in nomme or nomme in t)), None)
+        elif genre == "donnee" and colonne is not None:
+            cases = [ws.cell(ligne, c) for c in range(1, ws.max_column + 1)]
+            if any(isinstance(c.value, str) and _TOTAL_RE.match(c.value) for c in cases) or all(c.value in (None, "") for c in cases):
+                continue
+            dit = _dit(ws.cell(ligne, colonne))
+            vues.add(str(ws.cell(ligne, colonne).value if dit else "vide"))
+            if dit == voulu:
+                trouvees.append(ligne)
+    return trouvees, vues
+
+
+def _lignes_citees(ws: Any, donnees: set[tuple[str, int]], texte: str) -> list[int]:
+    """« 1 | Mme Blanc | Pierrevert | 6 | 68.4 | non », recopiée en entier : cette ligne-là, et pas l'autre commande de Mme Blanc."""
+    voulues = [_dit(SimpleNamespace(value=x.strip())) for x in texte.strip().strip("|").split("|")]
+    voulues = [x for x in voulues if x]
+    return [ligne for feuille, ligne in sorted(donnees) if feuille == ws.title and len(voulues) >= 2
+            and [d for c in range(1, ws.max_column + 1) if (d := _dit(ws.cell(ligne, c)))][:len(voulues)] == voulues]
+
+
+def _garder_ce_qui_est_vu(lues: tuple[list[int], set[str]], vues: set[str] | None) -> list[int]:
+    if vues is not None:
+        vues |= lues[1]
+    return lues[0]
+
+
+def _nom_de_ligne(ws: Any, ligne: int) -> str:
+    """« Mme Blanc », pour le reçu : la première case écrite en lettres."""
+    cases = [ws.cell(ligne, c).value for c in range(1, ws.max_column + 1)]
+    return str(next((v for v in cases if isinstance(v, str) and re.search(r"[^\W\d_]", v)), cases[0] if cases else ligne))
+
+
+def _sous_ce_titre(ws: Any, cellule: Any, titre: str, entetes: set[tuple[str, int]]) -> bool:
+    """La colonne de cette case porte ce titre, ou aucune ne le porte."""
+    rang = max((ligne for feuille, ligne in entetes if feuille == ws.title and ligne < cellule.row), default=0)
+    titres = [str(ws.cell(rang, c).value or "").strip().casefold() for c in range(1, ws.max_column + 1)] if rang else []
+    return titre.casefold() not in titres or titres[cellule.column - 1] == titre.casefold()
+
+
+def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | None, *, dites: list[str] | None = None, vues: set[str] | None = None) -> bool:
     """Les passages colorés et les gros caractères demandés. Un libellé de
     ligne colore sa ligne, un en-tête les valeurs de sa colonne : « mets le
     total en rouge » vise le montant autant que le mot. L'en-tête garde son
     encre, faite pour son bandeau. « Mets sa case en orange » remplit la case.
-    Vrai si un passage a été trouvé."""
+    Vrai si un passage a été trouvé. `dites` reçoit le nom des lignes colorées,
+    `vues` ce que contient la colonne d'un critère."""
     trouve = False
+    tous = (demande or {}).get("mots") or []
+    criteres = [m for m in tous if "critere" in m]
+    demande = {**(demande or {}), "mots": [m for m in tous if "critere" not in m]}
     entetes = {(p.feuille, p.ligne) for p in poses if p.genre == "entete"}
     donnees = {(p.feuille, p.ligne) for p in poses if p.genre == "donnee"}
     for ws in wb.worksheets:
         a_colorer: dict[tuple[int, int], dict[str, Any]] = {}
+        entieres = [(ligne, mot) for mot in criteres for ligne in _garder_ce_qui_est_vu(_lignes_du_critere(ws, poses, mot), vues)]
+        entieres += [(ligne, mot) for mot in demande["mots"] if "|" in mot["texte"] for ligne in _lignes_citees(ws, donnees, mot["texte"])]
+        for ligne, mot in entieres:
+            large = max((c for c in range(1, ws.max_column + 1) if ws.cell(ligne, c).value not in (None, "")), default=1)
+            titres = max((r for f, r in entetes if f == ws.title and r < ligne), default=0)
+            large = max(large, max((c for c in range(1, ws.max_column + 1) if titres and ws.cell(titres, c).value not in (None, "")), default=1))
+            for c in range(1, large + 1):
+                a_colorer.setdefault((ligne, c), mot)
+            if dites is not None:
+                dites.append(_nom_de_ligne(ws, ligne))
         for rangee in ws.iter_rows():
             for cellule in rangee:
                 if not isinstance(cellule.value, str) or _est_formule(cellule.value):
@@ -336,8 +420,11 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
                         while entier and (ws.title, rang) in donnees:
                             cases.add((rang, cellule.column))
                             rang += 1
-                    elif entier and cellule.column == 1 and (ws.title, cellule.row) in donnees and not mot.get("case"):
-                        cases = {(cellule.row, c) for c in range(1, ws.max_column + 1)}
+                    elif entier and (ws.title, cellule.row) in donnees and (mot.get("ligne") or (cellule.column == 1 and not mot.get("case"))):
+                        # « Les pas payées en rouge » : « non » au bout de chaque ligne la colore toute, si c'est bien dans la colonne dite.
+                        if mot.get("colonne") and cellule.column > 1 and not _sous_ce_titre(ws, cellule, mot["colonne"], entetes):
+                            continue
+                        cases = {(cellule.row, c) for c in range(1, ws.max_column + 1) if ws.cell(cellule.row, c).value not in (None, "") or c <= cellule.column}
                     for case in cases:
                         a_colorer.setdefault(case, mot)
         trouve = trouve or bool(a_colorer)

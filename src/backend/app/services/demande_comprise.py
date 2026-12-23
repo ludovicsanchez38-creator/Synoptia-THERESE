@@ -9,6 +9,7 @@ couleurs, les ajouts et les retraits avant l'accord."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 #: Clé posée par le moteur, à la place des champs de l'outil.
@@ -21,20 +22,35 @@ AFFICHE = "Affiche"
 RETOURS = {"origine": "Remets les couleurs d'origine", "avant": "Remets les couleurs d'avant"}
 
 AUTRE_DESTINATAIRE = "autre_destinataire"
-REPRISES = ("corriger", AUTRE_DESTINATAIRE, "reecrire", "raccourcir", "traduire", "vider")
+#: « Il est moche, arrange-moi ça », « modernise », « c'est illisible » : un autre habillage, le même contenu.
+REFAIRE = "refaire_la_presentation"
+#: « Fé un onglé avec le total », « un récap sur une page séparée du classeur ».
+UN_ONGLET = "ajouter_un_onglet"
+REPRISES = ("corriger", AUTRE_DESTINATAIRE, UN_ONGLET, REFAIRE, "reecrire", "raccourcir", "traduire", "vider")
 
 CHAMPS_DU_DOCUMENT: dict[str, dict[str, Any]] = {
     "affiche": {"type": "boolean", "description": "true si le document se lit debout, de loin : affiche, panneau, mot sur une porte."},
     "texte_plus_grand": {"type": "boolean", "description": "true s'il veut des lettres plus grandes."},
+    "une_page": {"type": "boolean", "description": ("true s'il veut que ça tienne sur une page, ou qu'un Excel s'imprime sans être coupé. "
+                                                    "THÉRÈSE resserre elle-même : recopie content sans l'abréger.")},
     "couleur_generale": {
         "type": "string",
         "description": ("S'il veut une autre couleur pour tout le document : « vert », « vert plus foncé ». S'il n'en veut plus et "
                         "revient en arrière : « origine » (comme au début) ou « avant » (la version précédente)."),
     },
+    "a_colorer": {
+        "type": "array",
+        "items": {"type": "object", "properties": {"texte": {"type": "string"}, "colonne": {"type": "string"}, "valeur": {"type": "string"},
+                                                   "couleur": {"type": "string"}, "surligner": {"type": "boolean"}}, "required": ["couleur"]},
+        "description": ("Ce qu'il veut en couleur, sans changer tout le document. Lignes d'un Excel : colonne et valeur, « Payé » et « non » "
+                        "(valeur vide pour les cases vides), et THÉRÈSE les trouve toutes. Sinon texte, tel qu'écrit dans content. "
+                        "surligner : le fond, pas les lettres."),
+    },
     "reprise": {
         "type": "string", "enum": list(REPRISES),
         "description": ("Quand content reprend un fichier du fil. corriger : seuls les changements demandés. autre_destinataire : "
-                        "le même pour quelqu'un d'autre ou une autre fois. vider : le même, à remplir."),
+                        "le même pour quelqu'un d'autre ou une autre fois. ajouter_un_onglet : une feuille de plus dans ce classeur. "
+                        "refaire_la_presentation : il le veut plus beau, plus propre, plus lisible ou plus professionnel ; même contenu, avec ses titres ## et ses tableaux. vider : le même, à remplir."),
     },
     "a_retirer": {
         "type": "array", "items": {"type": "string"},
@@ -47,7 +63,7 @@ def prendre(arguments: dict[str, Any]) -> dict[str, Any]:
     """Retire ces champs des arguments et rend ceux qui se lisent. Un champ mal rempli ne compte pas."""
     bruts = {cle: arguments.pop(cle, None) for cle in CHAMPS_DU_DOCUMENT}
     lus: dict[str, Any] = {}
-    for cle in ("affiche", "texte_plus_grand"):
+    for cle in ("affiche", "texte_plus_grand", "une_page"):
         if str(bruts[cle]).strip().lower() == "true":
             lus[cle] = True
     couleur = bruts["couleur_generale"]
@@ -59,6 +75,25 @@ def prendre(arguments: dict[str, Any]) -> dict[str, Any]:
         passages = [" ".join(str(p).split()) for p in bruts["a_retirer"] if isinstance(p, str)]
         if passages := [p for p in passages if len(p) >= 2][:30]:
             lus["a_retirer"] = passages
+    if colores := _a_colorer(bruts["a_colorer"]):
+        lus["a_colorer"] = colores
+    return lus
+
+
+def _a_colorer(brut: Any) -> list[dict[str, Any]]:
+    """Chaque passage ou groupe de lignes à colorer. Un modèle écrit parfois la liste en texte, ou un seul objet."""
+    if isinstance(brut, str):
+        try:
+            brut = json.loads(brut)
+        except ValueError:
+            return []
+    lus = []
+    for element in (brut if isinstance(brut, list) else [brut])[:200]:
+        if not isinstance(element, dict):
+            continue
+        dit = {c: " ".join(str(v).split()) for c in ("texte", "colonne", "valeur", "couleur") if (v := element.get(c)) is not None and not isinstance(v, (dict, list))}
+        if dit.get("couleur") and (dit.get("colonne") or dit.get("texte")):
+            lus.append({**dit, **({"surligner": True} if str(element.get("surligner")).strip().lower() == "true" else {})})
     return lus
 
 

@@ -360,6 +360,20 @@ def palette(fmt: str, chemin: Path) -> frozenset[str]:
     return frozenset(directes) | frozenset(du_theme)
 
 
+def couleur_principale(fmt: str, chemin: Path) -> str | None:
+    """La couleur de la maison, celle que ce fichier montre le plus. None : il est en noir et blanc, ou ne se lit pas."""
+    if chemin.suffix.lower() in (".csv", ".tsv"):
+        return None
+    try:
+        with ouvrir(chemin) as archive:
+            parties = {n: archive.read(n).decode("utf-8", "replace") for n in archive.namelist() if _motifs(fmt, n)}
+    except (NonRetouchable, OSError, BadZipFile):
+        return None
+    directes, _ = _emploi(fmt, parties, _accents_des_themes(parties), _palette_indexee(parties.get("xl/styles.xml", "")) if fmt == "xlsx" else {})
+    foncees = Counter({c: n for c, n in directes.items() if contraste("FFFFFF", c) >= 3.0})
+    return _dominante(foncees or directes) if directes else None
+
+
 def _accents_des_themes(parties: dict[str, str]) -> dict[str, list[str]]:
     return {n: [m.upper() for m in re.findall(r"<a:accent[1-6]>.*?(?:val|lastClr)=\"([0-9A-Fa-f]{6})\"", bloc[0], re.DOTALL)]
             for n, t in sorted(parties.items()) if "/theme/" in n and (bloc := _THEME_RE.search(t))}

@@ -15,7 +15,13 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 
 from app.models.entities import Message
-from app.services.demande_comprise import AFFICHE, CLE_COMPRISE, couleur_demandee, retour_demande
+from app.services.demande_comprise import (
+    AFFICHE,
+    CLE_COMPRISE,
+    REFAIRE,
+    couleur_demandee,
+    retour_demande,
+)
 from app.services.retouche.commun import (
     Bilan,
     NonRetouchable,
@@ -25,6 +31,15 @@ from app.services.retouche.commun import (
     sans_marques,
 )
 from app.services.retouche.coquilles import rendre_les_mots_du_fichier
+from app.services.retouche.presentation_neuve import (
+    a_recopier,
+    cartes_en_colonnes,
+    ce_qui_manque,
+    couleurs_a_garder,
+    manque_en_clair,
+    rhabiller,
+    se_rhabille,
+)
 from app.services.retouche.recoloriage import (
     CLE_COULEURS,
     CLE_REFUS,
@@ -129,6 +144,12 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
     ecrit = " ".join(cle(sans_marques(contenu)).casefold().split())
     bilan.gardes = [g for g in bilan.gardes if len(lu := " ".join(cle(g).casefold().split())) < 4 or lu not in ecrit]
     verifier(fmt, avant, contenu, sortie, bilan, droits)
+    if fmt == "xlsx" and (comprise or {}).get("reprise") == REFAIRE and se_rhabille(sortie):
+        rhabiller(sortie, bilan, (comprise or {}).get("habit"))
+    if (comprise or {}).get("une_page"):
+        from app.services.retouche.une_page import tenir
+
+        tenir(fmt, sortie, bilan)
     return bilan
 
 
@@ -389,13 +410,48 @@ async def _poser_les_couleurs(
             f"Texte, chiffres{', formules, graphiques' if fmt == 'xlsx' else ''} et mise en page sont gardés, l'original n'est pas touché. {' '.join(reserves(rendu, fmt))} N'annonce que cela.")
 
 
+async def _refaire_la_presentation(arguments: dict[str, Any], sources: Sequence[_Source], fmt: str, contenu: str) -> str | None:
+    """« Arrange-moi ça » : le gabarit prend le relais, dans les couleurs du fichier. None : un Excel, qui se rhabille sur place."""
+    from app.services.skills.demande_de_document import ASPECT_INCHANGE
+
+    source: _Source | None = None
+    for candidate in sources:
+        if await asyncio.to_thread(_meme_document, candidate.chemin, contenu):
+            source = candidate
+            break
+    if source is None:
+        return ""
+    style = await asyncio.to_thread(couleurs_a_garder, arguments.get("_style_demande"), str(arguments.get("style") or ""), fmt,
+                                    None if source.du_gabarit else source.chemin)
+    if style:
+        arguments["_style_demande"] = style
+    if fmt == "xlsx" and not source.du_gabarit and se_rhabille(source.chemin):
+        arguments[CLE_COMPRISE] = {**(arguments.get(CLE_COMPRISE) or {}), "reprise": REFAIRE, "habit": style or None}
+        return None
+    if fmt == "pptx":
+        arguments["content"] = contenu = await asyncio.to_thread(cartes_en_colonnes, source.chemin, contenu)
+    part, lignes = await asyncio.to_thread(ce_qui_manque, source.chemin, contenu)
+    if revoir := a_recopier(part, lignes):
+        arguments[CLE_A_REVOIR] = revoir
+    if source.du_gabarit:
+        return ""
+    avis = f"« {source.nom} » est refait avec une nouvelle mise en page. L'original est intact."
+    arguments[ASPECT_INCHANGE] = " ".join(x for x in (avis, manque_en_clair(lignes) if part > 0.01 else "") if x)
+    return f" À dire à l'utilisateur : {arguments[ASPECT_INCHANGE]} Ses couleurs sont gardées, sauf s'il en a demandé d'autres. N'écris pas que sa mise en page est conservée."
+
+
 async def poser_la_retouche(
     arguments: dict[str, Any], session: Any, conversation_id: str | None, message: str, annonce: str = "",
 ) -> str:
     """Pose sur la carte le fichier à retoucher. Rend ce que le modèle peut en dire.
 
     `annonce` : ce que la réponse a déjà écrit à la personne ; ses montants se comparent à ceux du classeur."""
-    from app.services.retouche.annonce import a_revoir, avis_des_montants, montants_absents
+    from app.services.retouche.annonce import (
+        MARQUE_A_REVOIR,
+        a_revoir,
+        avis_des_montants,
+        montants_absents,
+    )
     from app.services.skills.demande_de_document import ASPECT_INCHANGE
 
     for posee in (CLE_RETOUCHE, CLE_ECRAN, CLE_A_REVOIR, CLE_REFUS):
@@ -413,7 +469,8 @@ async def poser_la_retouche(
     demande = (await _suite_des_couleurs(session, conversation_id, message, noms) if siens else None) or demande_de_couleur(
         message, arguments.get("_style_demande"), noms) or (
         await _couleur_en_attente(session, conversation_id, message, noms) if siens else None)
-    if demande is not None and demande.dites == "à ces couleurs" and not couleur_demandee(comprise) and (arguments.get("_style_demande") or {}).get("mots"):
+    if demande is not None and not couleur_demandee(comprise) and (comprise.get("a_colorer") or (
+            demande.dites == "à ces couleurs" and (arguments.get("_style_demande") or {}).get("mots"))):
         # « Mets-les-moi d'une couleur qui se remarque, du rouge » : le modèle, qui sait dire « tout le document », a cité trois lignes (passe 9).
         demande = None
     if demande is None and siens and (couleur := couleur_demandee(comprise)):
@@ -423,24 +480,28 @@ async def poser_la_retouche(
     if demande is not None and (note := await _poser_les_couleurs(arguments, session, conversation_id, message, fmt, contenu, demande, annonce)) is not None:
         return note
     couleurs_refusees = arguments.pop(CLE_REFUS, None)
-    if _AUTRE_PRESENTATION_RE.search(message) and not _GARDER_RE.search(message):
-        return ""
+    refaire = comprise.get("reprise") == REFAIRE or (_AUTRE_PRESENTATION_RE.search(message) is not None and _GARDER_RE.search(message) is None)
+    if refaire:
+        if (note := await _refaire_la_presentation(arguments, await fichiers_du_fil(session, conversation_id, fmt), fmt, contenu)) is not None:
+            return note
+        comprise = arguments[CLE_COMPRISE]
     style = arguments.get("_style_demande") or {}
-    aspect = any(style.get(x) for x in _ASPECT_DU_DOCUMENT)
+    aspect = not refaire and any(style.get(x) for x in _ASPECT_DU_DOCUMENT)
     # « M. Dol | 207,36 € | non », cité en entier : une ligne se désigne par sa première case.
-    passages = [{**m, "texte": debut} if len(debut := str(m.get("texte") or "").split("|")[0].strip()) >= 2 else m for m in style.get("mots") or [] if isinstance(m, dict)]
+    passages = [{**m, "texte": debut} if len(debut := str(m.get("texte") or "").strip(" |").split("|")[0].strip()) >= 2 and "critere" not in m else m
+                for m in style.get("mots") or [] if isinstance(m, dict)]
     dit_par_elle = any((style_dans(message) or {}).get(x) for x in _ASPECT_DU_DOCUMENT)
     if passages and not couleur_demandee(comprise) and not dit_par_elle:
         aspect = False  # « Fond rouge clair », dans la phrase qui cite trois lignes : l'aspect de ces lignes, pas celui du fichier.
     if couleurs_refusees or not dit_par_elle and await _deja_retouche(session, conversation_id, fmt):
         # « Mets tout en vert », puis « enlève la diapo du graphique » : la copie est déjà verte, il ne reste que la diapositive.
         aspect = False
-    if designees := _lignes_designees(arguments, message, contenu):
+    if not comprise.get("a_colorer") and (designees := _lignes_designees(arguments, message, contenu)):
         passages, aspect = [*passages, *designees], False
     titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
     proche: _Source | None = None
     for source in await fichiers_du_fil(session, conversation_id, fmt):
-        if source.chemin.suffix.lower() in (".csv", ".tsv") and _EN_CLASSEUR_RE.search(message):
+        if source.chemin.suffix.lower() in (".csv", ".tsv") and (_EN_CLASSEUR_RE.search(message) or refaire or comprise.get("une_page")):
             continue
         try:
             bilan = await asyncio.to_thread(_essayer, fmt, source, contenu, titre, message, passages, comprise)
@@ -462,7 +523,11 @@ async def poser_la_retouche(
             break
         absents = montants_absents(annonce, message, bilan)
         avis_annonce = avis_des_montants(absents, bilan)
-        if revoir := a_revoir(absents, bilan, source.nom):
+        if bilan.introuvables:
+            arguments[CLE_A_REVOIR] = (f"{MARQUE_A_REVOIR} : dans « {source.nom} », {' ; '.join(bilan.introuvables[:3])}. Aucune carte n'est posée. "
+                                       "Rappelle generate_document avec, dans a_colorer, le titre de la colonne et la valeur tels que le fichier les écrit.")
+            bilan.avis += [x[0].upper() + x[1:] + "." for x in bilan.introuvables[:2]]
+        elif revoir := a_revoir(absents, bilan, source.nom):
             arguments[CLE_A_REVOIR] = revoir
         arguments[CLE_RETOUCHE] = {
             "chemin": str(source.chemin), "nom": source.nom, "message": message[:2000], "contenu": contenu, "passages": passages,
@@ -477,8 +542,14 @@ async def poser_la_retouche(
             "aspects": [x[:200] for x in bilan.aspects[:8]],
         }
         # Ce qui contredit la réponse se lit sur la carte, pas seulement sous le fichier une fois créé.
-        if a_lire := [x for x in (couleurs_refusees, avis_annonce, bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
+        if a_lire := [x for x in (couleurs_refusees, avis_annonce, bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "", *bilan.avis) if x]:
             arguments[CLE_ECRAN]["avis"] = a_lire
+        if not bilan.change() and comprise.get("une_page"):
+            from app.services.retouche.une_page import rien_a_resserrer
+
+            arguments.pop(CLE_RETOUCHE), arguments.pop(CLE_ECRAN)
+            arguments[CLE_REFUS] = await asyncio.to_thread(rien_a_resserrer, source.nom, fmt, source.chemin, bilan)
+            return ""
         if not bilan.change():
             return (f" Attention : ce contenu est identique à « {source.nom} », le fichier ne changera pas. "
                     f"{bilan.perdus_en_clair() + ' ' if bilan.perdus else ''}Si une "

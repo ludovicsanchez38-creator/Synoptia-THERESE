@@ -13,6 +13,7 @@ from typing import Any
 
 from app.services.demande_comprise import (
     CLE_COMPRISE,
+    REFAIRE,
     RETOURS,
     couleur_demandee,
     prendre,
@@ -23,6 +24,7 @@ from app.services.skills.une_page import une_page_demandee
 from app.services.style_document import (
     aspects_hors_de_portee,
     mise_en_valeur_demandee,
+    mots_a_colorer,
     parle_d_aspect,
     passages_presents,
     retour_aux_couleurs,
@@ -90,6 +92,18 @@ def nombre_de_diapositives(messages: Sequence[str]) -> int | None:
 _CASE_A_REMPLIR_RE = re.compile(r"\b(?:cases?|cellules?)\b[^.;\n]{0,40}\ben\s+\w|\bsurlign\w+", re.IGNORECASE)
 
 
+_LIGNES_DITES_RE = re.compile(r"\blignes?\b", re.IGNORECASE)
+_COLONNE_DITE_RE = re.compile(r"\bcolonne\s+(?:«\s*)?(?P<c>[^«»\n]{2,40}?)(?:\s*»|\s+(?:contient|vaut|est|indique|porte|dit|égale?)\b|\s*[=:])", re.IGNORECASE)
+
+
+def lignes_dites(style: str) -> str | None:
+    """« Les lignes dont la colonne Payé contient « non » en rouge », dans le `style` du modèle : la ligne entière, et la colonne à lire. None : pas de ligne."""
+    if not _LIGNES_DITES_RE.search(style):
+        return None
+    colonne = _COLONNE_DITE_RE.search(style)
+    return " ".join(colonne["c"].split()) if colonne else ""
+
+
 #: « Une affiche pour la vitrine » se lit de loin ; « affiche le total en rouge » est un ordre.
 _AFFICHE_RE = re.compile(r"\b(?:une?|l['’]|cette|mon|ma|notre|des|petite|grande|belle)\s*(?:petite\s+|grande\s+|belle\s+)?(?:affiches?|affichettes?|pancartes?|[ée]criteaux?)\b", re.IGNORECASE)
 #: « Un panneau à coller sur la porte », « un mot à scotcher sur la vitrine » (0.93, passe 8). Un panneau solaire n'en est pas une.
@@ -119,6 +133,8 @@ def demande_lue(messages: Sequence[str], fmt: str, style_du_modele: str | None =
         lues["_style_demande"] = style
     if fmt == "xlsx" and style and any(_CASE_A_REMPLIR_RE.search(m or "") for m in messages):
         lues["_style_demande"] = {**style, "mots": [{**mot, "case": True} for mot in style.get("mots") or []]} if style.get("mots") else style
+    if fmt == "xlsx" and style and style_du_modele and (dites := lignes_dites(style_du_modele)) is not None:
+        lues["_style_demande"] = {**(style := lues["_style_demande"]), "mots": [{**mot, "ligne": True, **({"colonne": dites} if dites else {})} for mot in style.get("mots") or []]}
     if fmt == "pptx" and (nombre := nombre_de_diapositives(messages)):
         lues["_nb_diapositives"] = nombre
     if fmt in ("docx", "pdf") and une_page_demandee(list(messages)):
@@ -144,6 +160,8 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
     style = arguments.get("_style_demande") or {}
     if not parle_d_aspect(dernier_message) and not (style and arguments.get("style")):
         return ""
+    if (arguments.get(CLE_COMPRISE) or {}).get("reprise") == REFAIRE and not style.get("mots"):
+        return ""  # « Plus joli » : ce que le fichier devient se dit avec la retouche, une fois ses couleurs lues.
     if fmt == "pdf":
         arguments[ASPECT_INCHANGE] = "ce PDF garde la mise en page standard, sans l'aspect demandé. Un Word peut le porter."
         return (" Aspect : ce PDF garde la mise en page standard, sans la couleur ni la taille demandées. "
@@ -213,12 +231,23 @@ def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str], *, deja
         lues.pop("_nb_diapositives", None)
     if comprise.get("affiche") and fmt == "docx":
         lues["_affiche"] = True
+    if comprise.get("une_page") and fmt in ("docx", "pdf"):
+        lues["_une_page"] = True
+    elif lues.get("_une_page") and une_page_demandee(messages[:1]):
+        # « Sur une page », lu dans la phrase : le fichier joint se resserre aussi.
+        comprise["une_page"] = True
     if comprise.get("texte_plus_grand") and "grand" not in (lues.get("_style_demande") or {}):
         lues["_style_demande"] = {**(lues.get("_style_demande") or {}), "grand": True}
     if (couleur := couleur_demandee(comprise)) and not any((lues.get("_style_demande") or {}).get(c) for c in ("fond", "accents", "titres", "theme")):
         lues["_style_demande"] = {**(style_dans(f"style : {couleur}") or {}), **(lues.get("_style_demande") or {})}
         if not lues["_style_demande"]:
             del lues["_style_demande"]
+    if siens := mots_a_colorer(comprise.get("a_colorer") or [], fmt):
+        demande = dict(lues.get("_style_demande") or {})
+        if set(demande.get("accents") or []) <= {m["couleur"] for m in siens}:
+            demande.pop("accents", None)  # « Les impayés en rouge » : le rouge est à ces lignes, pas au document.
+        # Le champ nomme ce qui se colore ; ce que la phrase laissait deviner (« lé movais payeur ») n'ajoute rien.
+        lues["_style_demande"] = {**demande, "mots": [*siens, *(m for m in demande.get("mots") or [] if not m.get("couleur"))]}
     if comprise:
         lues[CLE_COMPRISE] = comprise
     arguments.update(lues)

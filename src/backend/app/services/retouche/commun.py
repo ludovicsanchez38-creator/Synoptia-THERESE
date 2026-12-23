@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
 
-from app.services.demande_comprise import AUTRE_DESTINATAIRE
+from app.services.demande_comprise import AUTRE_DESTINATAIRE, UN_ONGLET
 from app.services.skills.markdown_table import sans_balises_de_retour
 
 #: Sous cette part du texte d'origine retrouvée, ce n'est plus une retouche.
@@ -40,6 +40,8 @@ class Bilan:
     deplaces: int = 0
     #: Passages mis en couleur, en gras, en italique ou soulignés à la demande.
     aspects: list[str] = field(default_factory=list)
+    #: Les lignes à colorer que le fichier n'a pas : « aucune ligne où « Payé » est « impayé » ».
+    introuvables: list[str] = field(default_factory=list)
     #: Nom de la ligne, valeur écrite par le modèle, valeur que le classeur calcule et garde.
     ecarts: list[tuple[str, str, str]] = field(default_factory=list)
     #: Ce que le modèle recopie sans le changer, et que les formules du fichier viennent de recalculer : nom, avant, après.
@@ -51,6 +53,10 @@ class Bilan:
     formules_gardees: list[tuple[str, str, str]] = field(default_factory=list)
     valeurs: list[float] = field(default_factory=list)
     valeurs_avant: list[float] = field(default_factory=list)
+    #: « Que ça tienne sur une page » : ce que la copie a de resserré.
+    page: str = ""
+    #: « Plus joli » : la nouvelle mise en forme, valeurs et formules intactes.
+    habit: str = ""
     #: Mots et nombres du texte proposé qui ne sont pas dans la copie (voir `controle`).
     perdus: list[str] = field(default_factory=list)
 
@@ -58,7 +64,7 @@ class Bilan:
         return f"À vérifier : je n'ai pas trouvé où écrire « {' », « '.join(self.perdus)} »."
 
     def change(self) -> bool:
-        return bool(self.modifies or self.ajoutes or self.retires or self.deplaces or self.aspects)
+        return bool(self.modifies or self.ajoutes or self.retires or self.deplaces or self.aspects or self.page or self.habit)
 
     def suivis_en_clair(self) -> str:
         """« Prix d'achat à +3,5 % » dans un classeur à coefficient : les prix de vente montent aussi, et il faut le savoir."""
@@ -83,6 +89,7 @@ class Bilan:
         ) if liste]
         if self.deplaces:
             faits.append(compte(self.deplaces, "diapositive déplacée", "diapositives déplacées"))
+        faits += [dit for dit in (self.habit, self.page) if dit]
         return ", ".join(faits) or "aucun changement"
 
 
@@ -434,5 +441,5 @@ def permis(message: str, passages: Sequence[dict[str, Any]] = (), comprise: dict
     return Permis(bool(_RETRAIT_RE.search(lu)) or reprise == "raccourcir",
                   bool(_REECRITURE_RE.search(lu)) or reprise in ("reecrire", "raccourcir"),
                   bool(_TRADUCTION_RE.search(lu)) or reprise == "traduire",
-                  bool(_FEUILLE_DE_PLUS_RE.search(lu)), bool(_VIDE_RE.search(lu)) or reprise == "vider", lu, mots(lu), tuple(passages),
+                  bool(_FEUILLE_DE_PLUS_RE.search(lu)) or reprise == UN_ONGLET, bool(_VIDE_RE.search(lu)) or reprise == "vider", lu, mots(lu), tuple(passages),
                   bool(_POUR_UN_AUTRE_RE.search(lu)) or reprise == AUTRE_DESTINATAIRE, tuple(dit.get("a_retirer") or ()))

@@ -618,6 +618,38 @@ _COULEUR_ET_GRAS_RE = re.compile(rf"(?<!en )(?<![\w-])(?P<c>{_COULEUR})\s*(?:,|e
 _ENTRE_DEUX_CITES_RE = re.compile(r"(?<=»)(?:\s*\([^()«»\n]{0,60}\))?\s*;\s*(?=«)|(?<=»)\s*\([^()«»\n]{0,60}\)(?=\s*(?:,|et\b|en\b))")
 
 
+def mots_a_colorer(liste: Sequence[dict[str, Any]], fmt: str) -> list[dict[str, Any]]:
+    """Le champ `a_colorer`, comme le reste du moteur attend ses passages. Dans un Excel, « Payé » et « non » visent chaque ligne où c'est le cas."""
+    mots: list[dict[str, Any]] = []
+    for element in liste:
+        dite = _plat(_couleurs_bien_ecrites(f"en {element['couleur']}"))[3:]
+        couleur = next(iter(_couleurs_lues(dite)), None) or _couleur_lue(dite)
+        colonne, valeur, texte = (str(element.get(c) or "").strip(" «»") for c in ("colonne", "valeur", "texte"))
+        if couleur is None:
+            continue
+        if fmt == "xlsx" and colonne and (valeur or not texte):
+            mots.append({"texte": f"{colonne} : {valeur or 'vide'}", "couleur": couleur, "colonne": colonne, "critere": valeur,
+                         **({"case": True} if element.get("surligner") else {})})
+        elif len(dit := texte or valeur) >= 2:
+            mots.append({"texte": dit, "couleur": couleur, **({"case": True, "ligne": True} if element.get("surligner") and fmt == "xlsx" else {})})
+    return mots
+
+
+#: Ce qui parle du document entier, dans la phrase où le modèle cite des passages : la couleur n'est pas la leur.
+_DU_DOCUMENT_ENTIER_RE = re.compile(r"\b(?:accents?|titres?|fonds?|bandeaux?|en-?tetes?|document|partout|general\w*|dominante|theme|palette)\b")
+
+
+def _cites_en_couleur(proposition: str, lu: dict[str, Any]) -> dict[str, Any]:
+    """« Colorer en rouge chacune des 33 lignes suivantes : « … » ; « … » » : la couleur est celle de ce qui est cité, pas du classeur (passe 10)."""
+    cites = [c["t"].strip(" |") for c in _ENTRE_GUILLEMETS_RE.finditer(proposition)]
+    dehors = _plat(_ENTRE_GUILLEMETS_RE.sub(" ", proposition))
+    vives = list(dict.fromkeys(c for m in _UNE_COULEUR_RE.finditer(dehors) if (c := _couleur_lue(m[0]))))
+    if "mots" in lu or len(vives) != 1 or not cites or _DU_DOCUMENT_ENTIER_RE.search(dehors):
+        return lu
+    return {**{c: v for c, v in lu.items() if c not in ("accents", "fond", "titres", "theme")},
+            "mots": [{"texte": t, "couleur": vives[0]} for t in dict.fromkeys(cites) if len(t) > 1]}
+
+
 def _style_propose(proposition: str) -> dict[str, Any]:
     """L'argument `style` ne parle que d'aspect : une couleur vive qu'aucune
     tournure ne place (« vert profond pour les titres ») est l'accent."""
@@ -632,7 +664,7 @@ def _style_propose(proposition: str) -> dict[str, Any]:
         vives = [c for nom in nommees if not _familles(nom) <= _NEUTRES and (c := _couleur_lue(nom)) and c != lu.get("fond")]
         if vives:
             lu["accents"] = list(dict.fromkeys(vives))[:2]
-    return lu
+    return _cites_en_couleur(proposition, lu)
 
 
 def _avec_les_nuances(couleurs: Sequence[str], nuances: Sequence[Nuance]) -> list[str]:
@@ -723,7 +755,8 @@ def passages_presents(demande: dict[str, Any] | None, contenu: str) -> tuple[lis
     presents: list[str] = []
     absents: list[str] = []
     for mot in (demande or {}).get("mots") or []:
-        trouve = _MONTANT_ECRIT_RE.search(contenu) if mot["texte"] == PRIX else _lettre_a_lettre(mot["texte"]) in plat
+        # « Payé : non » : une colonne et une valeur, que le fichier départagera.
+        trouve = _lettre_a_lettre(mot["colonne"]) in plat if "critere" in mot else _MONTANT_ECRIT_RE.search(contenu) if mot["texte"] == PRIX else _lettre_a_lettre(mot["texte"]) in plat
         (presents if trouve else absents).append(mot["texte"])
     return presents, absents
 

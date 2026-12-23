@@ -735,8 +735,14 @@ class _Copie:
         poses = [_Pose(z.feuille.title, ligne, genre) for z in zones for genre, lignes in (
             ("entete", [z.entete]), ("donnee", sorted({*z.lignes, *z.lignes_de.values()} - {z.entete}))) for ligne in lignes]
         for mot in self.permis.mises_en_valeur(contenu):
-            if retoucher_l_aspect(self.classeur, poses, {"mots": [mot]}):
-                self.bilan.aspects.append(mot["texte"])
+            dites: list[str] = []
+            vues: set[str] = set()
+            if retoucher_l_aspect(self.classeur, poses, {"mots": [mot]}, dites=dites, vues=vues):
+                self.bilan.aspects += dites or [mot["texte"]]
+            elif "critere" in mot:
+                # « Payé : impayé », quand la colonne dit « non » : rien ne se colore, et il faut le dire, au modèle d'abord.
+                self.bilan.introuvables.append(f"aucune ligne où « {mot['colonne']} » est « {mot['critere'] or 'vide'} »" + (
+                    f" ; cette colonne contient : {', '.join(sorted(vues)[:8])}" if vues else " ; aucune colonne ne porte ce titre"))
 
     def _texte_seul(self, nom: str, texte: str) -> None:
         """Un titre ou une note recopiés : rien à faire, ou le mot que la personne change."""
