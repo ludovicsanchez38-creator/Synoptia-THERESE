@@ -99,7 +99,8 @@ OUTILS_METIER = [
     # pour les demandes dites autrement.
     _outil('programmer', (
         'Programmer un point du jour qui se répète, un rappel UNIQUE à une date et une heure, ou une alerte si un mail ENVOYÉ reste '
-        'sans réponse. Écriture seulement après Confirmer. Sans heure précise, un rappel est une tâche : create_task.'
+        'sans réponse (« si je n’ai rien de la mairie lundi, dis-le-moi »). Écriture seulement après Confirmer. Sans heure précise, un rappel '
+        'est une tâche : create_task.'
     ), {
         'type': {'type': 'string', 'enum': ['point', 'rappel', 'alerte_sans_reponse'], 'description': (
             'point : agenda, tâches, relances, factures et mails du jour, rien d’autre (ni actualités ni consigne libre).'

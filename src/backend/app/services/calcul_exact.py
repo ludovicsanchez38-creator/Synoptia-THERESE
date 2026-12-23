@@ -33,7 +33,8 @@ OUTIL_CALCULER: dict[str, Any] = {
         "name": CALCULER,
         "description": (
             "Refait des calculs exacts : lignes, totaux, TVA, écarts, pourcentages. À appeler avant de dire qu'un "
-            "devis, une facture ou un total est juste, et pour tout calcul de plus d'une étape."
+            "devis, une facture ou un total est juste, et pour tout calcul de plus d'une étape. Un escompte ou une remise "
+            "sur le HT baisse aussi la TVA : HT réduit, puis TVA, puis TTC."
         ),
         "parameters": {
             "type": "object",

@@ -711,7 +711,9 @@ read_file : fais-le avant de répondre sur une page que tu n'as pas lue.
 Un changement demandé avec un fichier (« ajoute une cliente », « ajoute une
 décision », « efface ce numéro ») porte sur CE fichier : rends-le modifié avec
 generate_document, jamais une fiche mémoire, un contact ou une tâche, sauf si
-la personne nomme sa mémoire, ses contacts ou ses tâches."""
+la personne nomme sa mémoire, ses contacts ou ses tâches. Un message court qui ne dit
+pas de quoi il parle (« fais-le plus beau », « ce sont mes nouveaux clients,
+enregistre-les ») parle du fichier joint : lis-le et agis, sans demander lequel."""
 
 
 def separer_images_et_documents(
