@@ -92,7 +92,8 @@ jobs:
             filtre: 'not (test_b or test_r)'
     # 26/09/2026 : 4 100 tests ; sous charge (plusieurs runs en parallèle),
     # l'étape pytest a coupé à 26 min, à 97 % et sans un rouge (8cf82c1b).
-    timeout-minutes: 44
+    # 23/12/2026 (0.93) : le lot 2 dure 36 min pour 9 132 tests, sous un plafond de 38.
+    timeout-minutes: 60
 
     env:
       THERESE_ENV: test
@@ -126,7 +127,7 @@ jobs:
         env:
           FILTRE_DU_LOT: ${{ matrix.filtre }}
         run: uv run python -m pytest tests/ --ignore=tests/e2e -vv --timeout=60 -p no:cacheprovider -p scripts.journal_pytest_windows --journal-phases=junit-windows-phases.jsonl -k "not test_le_dossier_src_backend_tests_tient_seul and ($FILTRE_DU_LOT)" --junit-xml=junit-windows.xml
-        timeout-minutes: 38
+        timeout-minutes: 54
 
       - name: Bilan des échecs de la suite principale
         if: always()

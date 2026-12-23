@@ -114,7 +114,7 @@ def test_la_suite_principale_repartit_les_tests_en_deux_partitions_complementair
     assert '--timeout=60' in commande
     assert '${{ matrix.lot }}' in _nom_artifact_suite_principale(suite)
     etape = next(e for e in suite['steps'] if 'pytest' in e.get('name', ''))
-    assert etape['timeout-minutes'] == 38
+    assert etape['timeout-minutes'] == 54 < suite['timeout-minutes'] == 60
 
 
 def _nom_artifact_suite_principale(suite):
