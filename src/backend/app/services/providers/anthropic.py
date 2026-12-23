@@ -20,6 +20,7 @@ from .base import (
     ToolCall,
     ToolResult,
     ToolTurn,
+    arguments_relus,
     message_erreur_http,
     plafond_sortie_a_envoyer,
 )
@@ -390,7 +391,7 @@ class AnthropicProvider(BaseProvider):
                     "type": "tool_use",
                     "id": tc.id,
                     "name": tc.name,
-                    "input": tc.arguments_relus,
+                    "input": arguments_relus(tc.arguments),
                 })
         messages.append({
             "role": "assistant",
