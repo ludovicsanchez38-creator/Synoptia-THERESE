@@ -614,22 +614,8 @@ def _couleurs_bien_ecrites(proposition: str) -> str:
 _CITE_DEUX_POINTS_RE = re.compile(rf"[»”]\s*:\s*(?={_COULEUR}\b)", re.IGNORECASE)
 #: « Rouge vif et gras pour « M. Dol » » : la même chose que « en rouge vif et en gras ».
 _COULEUR_ET_GRAS_RE = re.compile(rf"(?<!en )(?<![\w-])(?P<c>{_COULEUR})\s*(?:,|et)?\s+(?=(?:en )?gras\b)", re.IGNORECASE)
-#: Un passage cité peut l'être pour être laissé tranquille : la règle de l'aspect unique ne vaut plus.
-_CITE_POUR_AUTRE_CHOSE_RE = re.compile(r"\b(?:sauf|excepte|hormis|hors|sans|pas|aucun\w*|comme|garde\w*|conserve\w*|laisse\w*|remplace\w*|devient|au lieu)\b")
-
-
-def _un_seul_aspect_pour_tous(proposition: str, lu: dict[str, Any]) -> None:
-    """« En rouge vif et en gras : « M. Dol » ; « M. Imbert » ; « Mme Veran » » : une seule couleur nommée vaut pour tous les
-    passages cités, comment que le modèle les sépare. Un seul des trois impayés était coloré (passe 9)."""
-    mots = lu.get("mots") or []
-    aspects = {tuple(sorted((cle, valeur) for cle, valeur in mot.items() if cle != "texte")) for mot in mots}
-    hors_citations = _plat(_ENTRE_GUILLEMETS_RE.sub(" ", proposition))
-    nommees = {_couleur_lue(m[0]) for m in _UNE_COULEUR_RE.finditer(hors_citations)}
-    if len(aspects) != 1 or len(nommees) > 1 or _CITE_POUR_AUTRE_CHOSE_RE.search(hors_citations):
-        return
-    lus = {mot["texte"] for mot in mots}
-    cites = dict.fromkeys(m["t"].strip() for m in _ENTRE_GUILLEMETS_RE.finditer(proposition))
-    mots.extend({"texte": cite, **dict(next(iter(aspects)))} for cite in cites if cite not in lus)
+#: « En rouge : « M. Dol » (207,36 €) ; « M. Imbert » (144 €) » : ce que le modèle glisse entre deux passages d'une même liste.
+_ENTRE_DEUX_CITES_RE = re.compile(r"(?<=»)(?:\s*\([^()«»\n]{0,60}\))?\s*;\s*(?=«)|(?<=»)\s*\([^()«»\n]{0,60}\)(?=\s*(?:,|et\b|en\b))")
 
 
 def _style_propose(proposition: str) -> dict[str, Any]:
@@ -637,8 +623,9 @@ def _style_propose(proposition: str) -> dict[str, Any]:
     tournure ne place (« vert profond pour les titres ») est l'accent."""
     proposition = _CITE_DEUX_POINTS_RE.sub("» en ", _couleurs_bien_ecrites(proposition))
     proposition = _COULEUR_ET_GRAS_RE.sub(lambda m: f"en {m['c']} et ", proposition)
+    # Un seul des trois impayés était coloré quand le modèle séparait les noms par des points-virgules (passe 9).
+    proposition = _ENTRE_DEUX_CITES_RE.sub(lambda m: ", " if ";" in m[0] else "", proposition)
     lu = style_dans(proposition) or style_dans(f"style : {proposition}") or {}
-    _un_seul_aspect_pour_tous(proposition, lu)
     if "accents" not in lu and "titres" not in lu and "mots" not in lu:
         # « Rosé », cité, est un vin : la feuille de tarifs entière en devenait rose (passe 9).
         nommees = [m[0] for m in _UNE_COULEUR_RE.finditer(_plat(_ENTRE_GUILLEMETS_RE.sub(" ", proposition)))]

@@ -57,7 +57,7 @@ async def test_d_une_couleur_qui_se_remarque_vise_ces_lignes(db_session, salon, 
     "En rouge vif et en gras : « M. Dol » ; « M. Imbert » ; « Mme Veran »",
     "« M. Dol » : rouge vif, gras ; « M. Imbert » : rouge vif, gras ; « Mme Veran » : rouge vif, gras",
     "Rouge vif et gras pour les noms « M. Dol » (207,36 €), « M. Imbert » (144,00 €) et « Mme Veran » (51,84 €)",
-    "« M. Dol » en rouge vif et gras ; idem pour « M. Imbert » et « Mme Veran »"])
+    "« M. Dol » (207,36 €), « M. Imbert » (144,00 €) et « Mme Veran » (51,84 €) en rouge vif et gras"])
 def test_les_trois_impayes_et_pas_le_premier_seulement(style):
     """À l'écran, la carte n'annonçait que « M. Dol » : « ceux qui m'ont pas payée, mets-les-moi d'une couleur qui saute aux yeux »."""
     from app.services.style_document import style_demande
@@ -70,7 +70,10 @@ def test_les_trois_impayes_et_pas_le_premier_seulement(style):
 @pytest.mark.parametrize("style", [
     "« M. Dol » en rouge ; « Total » reste comme il est, sans couleur",
     "« M. Dol » en rouge, sauf « Mme Caire »",
-    "« M. Dol » en rouge ; les en-têtes « Client » sur fond vert clair"])
+    "« M. Dol » en rouge ; les en-têtes « Client » sur fond vert clair",
+    "Colonne « Client » : « M. Dol » en rouge",
+    "Pour les lignes où la colonne « Réglé » vaut « non » : « M. Dol » en rouge",
+    "Titre « Tarifs 2027 » centré ; « M. Dol » en rouge"])
 def test_un_passage_cite_pour_autre_chose_reste_tranquille(style):
     from app.services.style_document import style_demande
 
