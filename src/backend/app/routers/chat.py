@@ -6401,7 +6401,7 @@ async def _executer_outils_et_continuer(
     for tc in allowed_calls:
         tc.arguments = redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name))
         lecture = tc.arguments.pop(CLE_LECTURE, None)
-        if (mal_lu := lecture_a_revoir(next(iter(_messages_de_la_personne(context, 1)), ""), lecture)) and remaining_iterations > 1 and not any(
+        if lecture is not None and (mal_lu := lecture_a_revoir(next(iter(_messages_de_la_personne(context, 1)), ""), lecture)) and remaining_iterations > 1 and not any(
                 isinstance(r.result, str) and r.result.startswith(MARQUE_LECTURE) for tour in prior_turns or [] for r in tour.tool_results):
             # 0.93 (Plateau, passe 11) : « dé goché » lu « des gâteaux ». Rendu une fois, avant toute carte.
             logger.info("Lecture rendue au modèle")
