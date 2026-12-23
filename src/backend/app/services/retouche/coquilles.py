@@ -19,8 +19,27 @@ def _jetons(texte: str) -> list[str]:
     return [m[0].casefold() for m in _JETON_RE.finditer(texte)]
 
 
+def _rendre_les_rangs(avant: str, contenu: str) -> str:
+    """« Pour l'atelier — Pour la boutique », écrit en une ligne par le modèle, est le rang de tableau du fichier : il s'imprimait en plus, au-dessus
+    des signatures (Mistral Large, passe 10)."""
+    def lettres(texte: str) -> str:
+        return " ".join(re.findall(r"\w+", texte.casefold()))
+
+    rangs = {cle_: cases for x in avant.split("\n") if "\t" in x and len(cases := [c.strip() for c in x.split("\t") if c.strip()]) >= 2
+             and len(cle_ := lettres(" ".join(cases))) >= 8}
+    lignes = contenu.split("\n")
+    for r, ligne in enumerate(lignes):
+        if "|" in ligne or "\t" in ligne or not re.search(r"\s(?:[-–—/•·]|\s{2,})\s*", ligne):
+            continue
+        cases = rangs.get(lettres(re.sub(r"[*_#]", "", ligne)))
+        if cases and not any(lettres(" ".join(cases)) == lettres(x) for k, x in enumerate(lignes) if k != r):
+            lignes[r] = "| " + " | ".join(cases) + " |\n| " + " | ".join("---" for _ in cases) + " |"
+    return "\n".join(lignes)
+
+
 def rendre_les_mots_du_fichier(avant: str, contenu: str, permis: Permis) -> str:
     """`contenu`, où un mot du fichier recopié de travers retrouve son orthographe."""
+    contenu = _rendre_les_rangs(avant, contenu)
     if permis.traduction or permis.reecriture:
         return contenu
     du_fichier = [m[0] for m in _JETON_RE.finditer(avant)]
