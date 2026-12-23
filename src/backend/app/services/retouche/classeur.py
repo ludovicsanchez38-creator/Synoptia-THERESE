@@ -72,6 +72,9 @@ _FEUILLE_RE = re.compile(r"^(?:feuille|onglet)\s*(?:\d+\s*)?[:–-]\s*", re.IGNO
 _NOMBRE_RE = re.compile(r"^(?P<signe>[-–+]?)\s*(?P<n>\d[\d\s\u00a0\u202f.,]*)\s*(?P<unite>€|euros?|%|[A-Za-zÀ-ÿ²³/]{0,8})$")
 _DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _DATE_ISO_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T]00:00(?::00)?)?$")
+_INSTANT_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$")
+#: « +33612345678 », collé : un numéro de téléphone, que son plus et son zéro distinguent d'un montant.
+_TELEPHONE_COLLE_RE = re.compile(r"^\+\d{9,15}$")
 _ANNEE_RE = re.compile(r"^(?:19|20)\d\d$")
 _LIGNES_MAX, _COLONNES_MAX = 5000, 80
 _TOTAL_RE = re.compile(r"^\W*(?:sous-?\s?)?total\b", re.IGNORECASE)
@@ -414,7 +417,8 @@ class _Copie:
                                  for b, x in zip(reperes, textes, strict=True)).casefold()
 
         def ancienne(ligne: int) -> list[str]:
-            return [self._texte(zone.feuille, ligne, zone.colonnes_de[b]) for b in reperes]
+            # « 1 500 € » tapé en toutes lettres se lit comme la proposition, qui le rend tel quel.
+            return [_valeur_lue(self._texte(zone.feuille, ligne, zone.colonnes_de[b])) for b in reperes]
 
         def nouvelle(rang: list[str]) -> list[str]:
             return [_valeur_lue(rang[b]) for b in reperes]
@@ -894,7 +898,7 @@ class _Copie:
         if fusion is None or fusion.min_row != fusion.max_row or propose.startswith("="):
             return None
         porteuse = feuille.cell(ligne, fusion.min_col)
-        if _valeur_lue(propose).casefold() == self._texte_actuel(porteuse).casefold():
+        if _valeur_lue(propose).casefold() == _valeur_lue(self._texte_actuel(porteuse)).casefold():
             return None
         colonnes = range(fusion.min_col, fusion.max_col + 1)
         feuille.unmerge_cells(str(fusion))
@@ -918,7 +922,7 @@ class _Copie:
     def _ecrit_a_cote(self, zone: _Zone, ligne: int, propose: str) -> bool:
         """« Lot 1 - Préparation » recopié dans la colonne voisine : la ligne le porte déjà."""
         voulu = _valeur_lue(propose).casefold()
-        return any(self._texte_actuel(zone.feuille.cell(x, c)).casefold() == voulu
+        return any(_valeur_lue(self._texte_actuel(zone.feuille.cell(x, c))).casefold() == voulu
                    for x in (ligne, zone.entete) for c in range(1, min(zone.feuille.max_column, _COLONNES_MAX) + 1))
 
     def _texte_actuel(self, cellule: Any) -> str:
@@ -947,8 +951,15 @@ class _Copie:
             avant = _montre(actuelle, format_) or "vide"
             self.devenues.append((f"{nom} : {avant}" if nom else avant, _nom_de_la_ligne(ecrits) or nom or "une case", cellule))
             return
+        if isinstance(actuelle, datetime) and (instant := _instant(propose)) is not None:
+            if instant != actuelle.replace(microsecond=0):
+                cellule.value = instant
+                self.bilan.modifies.append((f"{nom} : {actuelle:%d/%m/%Y %H:%M}", f"{instant:%d/%m/%Y %H:%M}"))
+            return
         if _valeur_lue(propose).casefold() == _affiche(actuelle, format_).casefold():
             return
+        if isinstance(actuelle, str) and cle(sans_marques(propose)).casefold() == cle(actuelle).casefold():
+            return  # « 1 500 € » tapé en toutes lettres et rendu tel quel : la case garde son texte.
         nombre = lire_un_nombre(propose)
         if isinstance(actuelle, int | float) and not isinstance(actuelle, bool) and nombre is not None:
             # « 8 » dans une case qui montre « 5 % » vaut 8 %, écrit avec ou sans son signe.
@@ -1807,6 +1818,16 @@ def _jour(texte: str) -> str:
     return f"{iso[3]}/{iso[2]}/{iso[1]}" if iso else texte
 
 
+def _instant(texte: str) -> datetime | None:
+    """« 2025-12-01 20:13:04 », une date et son heure telles que lues dans le fichier."""
+    if not (lu := _INSTANT_RE.match(sans_marques(texte).strip())):
+        return None
+    try:
+        return datetime(*(int(x or 0) for x in lu.groups()))  # type: ignore[arg-type]
+    except ValueError:
+        return None
+
+
 def _est_un_resultat(texte: str) -> bool:
     """Ce qu'une formule peut montrer : un nombre, un montant, une heure, une durée."""
     return texte.startswith("=") or lire_un_nombre(texte) is not None or lire_une_heure(texte) is not None
@@ -1814,6 +1835,8 @@ def _est_un_resultat(texte: str) -> bool:
 
 def _valeur_lue(texte: str) -> str:
     texte = _jour(sans_marques(texte).strip())
+    if (instant := _instant(texte)) is not None:
+        return f"{instant:%d/%m/%Y}"
     if (heure := lire_une_heure(texte)) is not None:
         return heure_affichee(heure) or texte
     if (ecrite := _DATE_RE.match(texte)):
@@ -1828,6 +1851,10 @@ def _valeur_a_ecrire(texte: str, format_: str = "") -> Any:
     texte = _jour(sans_marques(texte).strip())
     if jour := _DATE_RE.match(texte):
         return datetime(int(jour[3]), int(jour[2]), int(jour[1]))
+    if _TELEPHONE_COLLE_RE.match(texte):
+        return texte
+    if (instant := _instant(texte)) is not None:
+        return instant
     if est_une_heure(format_) and (heure := lire_une_heure(texte)) is not None:
         return heure
     if masque_de_chiffres(1, format_) is not None and re.fullmatch(r"[\d\s\u00a0\u202f/.-]+", texte):
@@ -1847,7 +1874,7 @@ def _poser(cellule: Any, propose: str) -> None:
     if format_ != "General":
         return
     if isinstance(cellule.value, datetime):
-        cellule.number_format = "dd/mm/yyyy"
+        cellule.number_format = "dd/mm/yyyy hh:mm" if cellule.value.hour or cellule.value.minute else "dd/mm/yyyy"
     elif isinstance(cellule.value, int | float):
         lu = sans_marques(propose).strip()
         if lu.endswith("%"):

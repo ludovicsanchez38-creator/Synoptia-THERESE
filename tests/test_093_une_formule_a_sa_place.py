@@ -207,3 +207,15 @@ def test_une_carte_de_douze_lignes_a_puces_se_remplit():
     modele = ["FORGER", "290 € HT", "Trois heures", "•", "Installation", "•", "Connexion", "•", "Prompts", "•", "Premier agent", "•", "Suivi"]
     assert repartir(["SOLO", "Une heure", "150 € HT", "Un appel"], modele)[:5] == ["SOLO", "150 € HT", "Une heure", "•", "Un appel"] or repartir(["SOLO", "150 € HT", "Une heure", "Un appel"], modele)[:5] == ["SOLO", "150 € HT", "Une heure", "•", "Un appel"]
     assert repartir(["SOLO", "150 € HT", "Une heure", "Un appel"], modele)[5:] == [""] * 8
+
+
+def test_le_numero_de_page_ne_descend_pas_dans_la_carte_neuve(tmp_path):
+    source = _dessiner(tmp_path, ronds=True)
+    p = Presentation(str(source))
+    p.slides[0].shapes.add_textbox(Cm(31), Cm(18), Cm(1.5), Cm(0.8)).text_frame.text = "2"
+    p.save(source)
+    voulues = [NEUVE, *FORMULES]
+    contenu = "## Nos formules\n" + "\n".join(f"{k + 1}\n**{n}**\n{x}\n{y}" for k, (n, x, y) in enumerate(voulues)) + "\n2"
+    retoucher("pptx", source, contenu, tmp_path / "s.pptx", message="ajoute une formule Prestige à 35 €, en premier")
+    textes = [f.text_frame.text for f in Presentation(str(tmp_path / "s.pptx")).slides[0].shapes if f.has_text_frame and f.text_frame.text.strip()]
+    assert not any("\n" in t for t in textes) and sorted(t for t in textes if t.isdigit()) == ["1", "2", "2", "3", "4"]

@@ -31,7 +31,7 @@ from app.services.retouche.commun import (
     sans_marques,
 )
 from app.services.retouche.coquilles import rendre_les_mots_du_fichier
-from app.services.retouche.couleurs import couleur_principale
+from app.services.retouche.couleurs import couleur_principale, meme_teinte
 from app.services.retouche.presentation_neuve import (
     a_recopier,
     cartes_en_colonnes,
@@ -280,6 +280,19 @@ async def _couleurs_d_avant(
             + (f" À dire à l'utilisateur : {avis}" if avis else ""))
 
 
+async def _redemande_sa_couleur(siens: Sequence[_Source], demande: DemandeDeCouleur, fmt: str) -> bool:
+    """« Oh là non, remets mon vert », après un essai en orange : sa couleur à elle, pas un vert de catalogue posé sur l'orange (passe 11). Le fichier d'origine
+    le dit : sa couleur dominante est de cette teinte, celle de la copie n'en est plus."""
+    precise = demande.titres or demande.titres_en or demande.tableaux or demande.nuance or demande.anciennes or len(demande.cibles) != 1
+    if not siens or not siens[0].produit or precise:
+        return False
+    origine = next((s for s in reversed(siens) if s.nom == siens[0].nom and not s.produit), None)
+    if origine is None:
+        return False
+    sienne, actuelle = [await asyncio.to_thread(couleur_principale, fmt, s.chemin) for s in (origine, siens[0])]
+    return bool(sienne and actuelle and meme_teinte(sienne, demande.cibles[0]) and not meme_teinte(actuelle, demande.cibles[0]))
+
+
 def _meme_texte(a: Path, b: Path) -> bool:
     from app.services.file_parser import extract_text
 
@@ -483,6 +496,9 @@ async def poser_la_retouche(
         # « Met sa dan les ton vert », « assorti à mes étiquettes » : le modèle a compris la couleur. Le texte qu'il écrit est essayé aussi.
         demande = suite_de_couleur(f"un {couleur}", [], noms) or demande_de_couleur(f"Mets tout en {couleur}", None, noms)
         demande = replace(demande, seule=False) if demande is not None else None
+    if demande is not None and await _redemande_sa_couleur(siens, demande, fmt) and (
+            note := await _couleurs_d_avant(arguments, session, conversation_id, message, fmt, contenu, "origine")) is not None:
+        return note
     if demande is not None and (note := await _poser_les_couleurs(arguments, session, conversation_id, message, fmt, contenu, demande, annonce)) is not None:
         return note
     couleurs_refusees = arguments.pop(CLE_REFUS, None)

@@ -23,6 +23,7 @@ from app.services.retouche.commun import (
     blocs,
     cle,
     morceaux_en_gras,
+    rendre_la_case_vide,
     ressemblance,
     sans_marques,
     une_case,
@@ -187,7 +188,8 @@ def _tableaux_d_une_ligne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
     """Le bloc des signatures, recopié au fil du texte, reste le tableau d'une ligne qu'il est."""
     rendus = list(nouveaux)
     for ancien in anciens:
-        if len(ancien.grille) != 1 or len(ancien.grille[0]) < 2:
+        # Un encadré, une seule case à plusieurs lignes, se recopie au fil du texte : il s'imprimait dans la case, puis dessous.
+        if len(ancien.grille) != 1 or (len(ancien.grille[0]) < 2 and "\n" not in ancien.grille[0][0]):
             continue
         rang = ancien.grille[0]
         suivi, seul = cle(" ".join(rang)), _ligne_lue(rang)
@@ -200,12 +202,15 @@ def _tableaux_d_une_ligne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
             if bloc.genre == "texte" and len(lignes[0]) == len(rang) and (note := ressemblance(seul, _ligne_lue(lignes[0]))) >= 0.75:
                 deplies.append((note, -debut, debut + 1, lignes))
             for fin in range(debut + 1, min(len(rendus), debut + 2 + sum(x.count("\n") + 1 for x in rang)) + 1):
-                if any(x.genre != "texte" for x in rendus[debut:fin]):
+                # « # PROCÈS-VERBAL », dans la case de droite de l'en-tête : le modèle en fait un titre, et l'en-tête s'imprimait deux fois (passe 11).
+                # Trois cases à deux lignes, recopiées telles quelles, se lisaient comme un petit tableau.
+                if any(x.genre not in ("texte", "titre", "tableau", "puce") for x in rendus[debut:fin]):
                     break
-                if cle(" ".join(x.texte for x in rendus[debut:fin])) == suivi:
+                fragments = [y.strip() for x in rendus[debut:fin] for y in ([z for r in x.lignes for z in r] if x.genre == "tableau" else re.split(r"\t|\|", x.texte)) if y.strip()]
+                if cle(" ".join(fragments)) == suivi or [_sans_marques_tapees(y) for y in fragments] == [_sans_marques_tapees(y) for x in rang for y in x.split("\n") if y.strip()]:
                     deplies.append((0.99, -debut, fin, [list(rang)]))
-                elif (replie := _replier([y.strip() for x in rendus[debut:fin] for y in re.split(r"\t|\|", x.texte) if y.strip()], rang))[0] >= 0.7:
-                    deplies.append((0.9 * replie[0], -debut, fin, [replie[1]]))
+                elif (replie := _replier(fragments, rang))[0] >= 0.7:
+                    deplies.append((0.9 * replie[0], -debut, fin, [_avec_ses_puces(replie[1], rang)]))
         if deplies:
             _, debut, fin, lignes = max(deplies, key=lambda x: x[:2])
             rendus[-debut:fin] = [Bloc("tableau", lignes=lignes)]
@@ -305,7 +310,7 @@ def _tableaux_dits_en_lignes(nouveaux: list[Bloc], anciens: list[_Unite]) -> lis
     rendus = list(nouveaux)
     paragraphes = [cle(a.texte) for a in anciens if a.genre == "paragraphe"]
     for ancien in anciens:
-        rangs = [x for x in ancien.grille if len(x) == 2 and x[0].strip() and x[1].strip() and "\n" not in x[0]]
+        rangs = [x for x in ancien.grille if len(x) == 2 and x[0].strip() and "\n" not in x[0]]
         if ancien.genre != "tableau" or len(rangs) < 2 or len(rangs) < len(ancien.grille):
             continue
         for debut in range(len(rendus)):
@@ -315,6 +320,14 @@ def _tableaux_dits_en_lignes(nouveaux: list[Bloc], anciens: list[_Unite]) -> lis
                 suite = rendus[place:place + hauteur]
                 if any(b.genre == "tableau" for b in suite) or not suite:
                     break
+                if not valeur.strip():
+                    # « Nom ⇥ », « Prénom ⇥ » : une fiche à remplir. Chaque intitulé s'imprimait dans sa case, puis sous le tableau (passe 11).
+                    vide = re.fullmatch(rf"{re.escape(cle(intitule).rstrip(' :'))}\s*:?\s*(.*)", cle(suite[0].texte), re.IGNORECASE)
+                    if vide is None:
+                        break
+                    trouves.append([intitule, vide[1] if re.search(r"\w", vide[1]) else ""])
+                    place += 1
+                    continue
                 if cle(suite[0].texte).rstrip(" :").casefold() == cle(intitule).rstrip(" :").casefold():
                     # « Service », et « Restauration » à la ligne d'après.
                     valeurs = rendus[place + 1:place + 1 + hauteur]
@@ -371,33 +384,53 @@ def _rentrer_la_ligne_sortie(nouveaux: list[Bloc], anciens: list[_Unite]) -> lis
     return rendus
 
 
+def _nom_et_valeur(cases: Sequence[str]) -> tuple[str, str] | None:
+    """« | | | Total HT | 3 200,00 € » : un intitulé et son montant, dans deux cases quelconques d'un rang par ailleurs vide."""
+    pleines = [sans_marques(x).strip() for x in cases if sans_marques(x).strip()]
+    return (pleines[0], pleines[1]) if len(pleines) == 2 and not re.fullmatch(r"[\d\s\u00a0\u202f.,€%]+", pleines[0]) and re.search(r"\d", pleines[1]) else None
+
+
 def _rentrer_les_totaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
-    """« Total HT | | | 1 020,00 € », au bas du tableau : le modèle l'écrit dessous, « Total HT : 528,00 € ». Les totaux du bon refait pour un autre client
-    sortaient du tableau, en trois lignes de texte (passe 11)."""
+    """« Total HT | | | 1 020,00 € », au bas du tableau : le modèle l'écrit dessous, « Total HT : 528,00 € », dans un second tableau, ou dans une autre colonne.
+    Les totaux du bon refait pour un autre client sortaient du tableau, ou s'y imprimaient sous l'ancien intitulé (passe 11)."""
     rendus = list(nouveaux)
     ecrits = {cle(a.texte) for a in anciens if a.genre == "paragraphe"}
     for ancien in anciens:
         if ancien.genre != "tableau" or not ancien.grille or len(ancien.grille[0]) < 3:
             continue
-        totaux: list[list[str]] = []
+        large = len(ancien.grille[0])
+        noms: list[str] = []
         for rang in reversed(ancien.grille[1:]):
-            if len(rang) != len(ancien.grille[0]) or not rang[0].strip() or not rang[-1].strip() or any(x.strip() for x in rang[1:-1]):
+            if len(rang) != large or not rang[0].strip() or not rang[-1].strip() or any(x.strip() for x in rang[1:-1]):
                 break
-            totaux.insert(0, rang)
+            noms.insert(0, cle(rang[0]).casefold())
         tete = _ligne_lue(ancien.grille[0])
-        place = next((r for r, b in enumerate(rendus) if b.genre == "tableau" and b.lignes and len(b.lignes[0]) == len(ancien.grille[0])
+        place = next((r for r, b in enumerate(rendus) if b.genre == "tableau" and b.lignes and len(b.lignes[0]) == large
                       and ressemblance(_ligne_lue(b.lignes[0]), tete) >= 0.75), None)
-        if not totaux or place is None:
+        if not noms or place is None:
             continue
-        rentres: list[list[str]] = []
-        for bloc in rendus[place + 1:place + 1 + len(totaux)]:
-            nom, separe, valeur = sans_marques(bloc.texte).partition(" : ") if bloc.genre != "tableau" else ("", "", "")
-            attendu = totaux[len(rentres)][0]
-            if not separe or cle(bloc.texte) in ecrits or not re.search(r"\d", valeur) or ressemblance(cle(nom).casefold(), cle(attendu).casefold()) < 0.6:
+
+        def est_un_total(paire: tuple[str, str] | None, connus: list[str] = noms) -> bool:
+            return paire is not None and max(ressemblance(cle(paire[0]).casefold(), n) for n in connus) >= 0.6
+
+        corps = list(rendus[place].lignes)
+        trouves: list[tuple[str, str]] = []
+        while len(corps) > 1 and (paire := _nom_et_valeur(corps[-1])) is not None and est_un_total(paire):
+            trouves.insert(0, paire)
+            corps.pop()
+        fin = place + 1
+        for bloc in rendus[place + 1:]:
+            if bloc.genre == "tableau":
+                paires = [_nom_et_valeur(x) for x in bloc.lignes]
+            else:
+                nom, separe, valeur = sans_marques(bloc.texte).partition(" : ")
+                paires = [(nom.strip(), valeur.strip()) if separe and re.search(r"\d", valeur) and cle(bloc.texte) not in ecrits else None]
+            if not all(est_un_total(p) for p in paires):
                 break
-            rentres.append([nom.strip(), *[""] * (len(ancien.grille[0]) - 2), valeur.strip()])
-        if len(rentres) == len(totaux):
-            rendus[place:place + 1 + len(totaux)] = [Bloc("tableau", lignes=[*rendus[place].lignes, *rentres])]
+            trouves += [p for p in paires if p is not None]
+            fin += 1
+        if len(trouves) == len(noms):
+            rendus[place:fin] = [Bloc("tableau", lignes=[*corps, *([nom, *[""] * (large - 2), valeur] for nom, valeur in trouves)])]
     return rendus
 
 
@@ -489,6 +522,46 @@ def _score(ancien: _Unite, nouveau: Bloc) -> float:
         if (len(ancien.grille) > 1 and _ligne_lue(ancien.grille[0]) == _ligne_lue(nouveau.lignes[0])) or 2 * len(communs) >= max(2, len(noms)):
             note = max(note, 0.6 + 0.4 * note)
     return note
+
+
+def _tableaux_d_une_colonne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
+    """Une colonne de lignes encadrées, « Compétences validées » : le modèle en fait des lignes ou des puces, et elles s'imprimaient sous l'encadré."""
+    rendus = list(nouveaux)
+    for ancien in anciens:
+        if ancien.genre != "tableau" or len(ancien.grille) < 2 or any(len(x) != 1 for x in ancien.grille):
+            continue
+        rangs = [x[0] for x in ancien.grille]
+        hauteurs = [sum(bool(y.strip()) for y in x.split("\n")) for x in rangs]
+        total, connues = sum(hauteurs), [_sans_marques_tapees(y) for x in rangs for y in x.split("\n") if y.strip()]
+        for debut in range(len(rendus) - total + 1):
+            suite = rendus[debut:debut + total]
+            if any(b.genre == "tableau" for b in suite):
+                continue
+            lues = [_sans_marques_tapees(b.texte) for b in suite]
+            if sum(ressemblance(a, b) >= 0.85 for a, b in zip(connues, lues, strict=True)) < max(2, 0.6 * total):
+                continue
+            lignes, place = [], 0
+            for texte, hauteur in zip(rangs, hauteurs, strict=True):
+                lignes.append(_avec_ses_puces(["\n".join(sans_marques(b.texte) for b in suite[place:place + hauteur])], [texte]))
+                place += hauteur
+            rendus[debut:debut + total] = [Bloc("tableau", lignes=lignes)]
+            break
+    return rendus
+
+
+def _avec_ses_puces(cases: list[str], rang: Sequence[str]) -> list[str]:
+    """« • Savoir l'utiliser », tapé dans l'encadré : le Markdown du modèle avale la puce, l'encadré la garde."""
+    rendues = []
+    for neuve, ancienne in zip(cases, rang, strict=True):
+        lignes, avant = neuve.split("\n"), ancienne.split("\n")
+        if len(lignes) == len(avant):
+            lignes = [(m[0] if (m := PUCE_RE.match(a)) and not PUCE_RE.match(x) else "") + x for x, a in zip(lignes, avant, strict=True)]
+        rendues.append("\n".join(lignes))
+    return rendues
+
+
+def _sans_marques_tapees(texte: str) -> str:
+    return re.sub(r"^(?:[•·▪◦‣*#>–—-]\s*)+", "", cle(texte))
 
 
 def _style(paragraphe: Any) -> str:
@@ -596,8 +669,10 @@ class _Copie:
         for bloc in nouveaux:
             while len(bloc.lignes) > 1 and not any(x.strip() for x in bloc.lignes[0]):
                 bloc.lignes = bloc.lignes[1:]  # « | | | » : un tableau sans en-tête, comme le Markdown l'exige.
+        rendre_la_case_vide(nouveaux, [a.grille[0] for a in anciens if a.genre == "tableau" and a.grille])
         nouveaux = _lignes_a_tabulations(nouveaux, anciens)
         self._sans_numeros(nouveaux, anciens)
+        nouveaux = _tableaux_d_une_colonne(nouveaux, anciens)
         nouveaux = _tableaux_dits_en_lignes(nouveaux, anciens)
         nouveaux = _separer_les_tableaux(nouveaux, anciens)
         nouveaux = _recoller_les_tableaux(nouveaux, anciens)
@@ -697,7 +772,10 @@ class _Copie:
                     self._cases(cible, dict(zip(pleines, cases, strict=True)))
                 return
             avant = _texte(cible)
-            if cle(avant) != cle(" ".join(cases)) and poser_le_texte(_noeuds(cible), ("" if avant == avant.lstrip() else " ") + "\t".join(cases)):
+            # « Tél : … | SIRET : … » : les barres sont les siennes. Prises pour des colonnes, elles disparaissaient du pied à chaque retouche (passe 11).
+            barres = "|" in avant and "\t" not in avant
+            if cle(avant) != cle((" | " if barres else " ").join(cases)) and poser_le_texte(
+                    _noeuds(cible), ("" if avant == avant.lstrip() else " ") + (" | " if barres else "\t").join(cases)):
                 self.bilan.modifies.append((avant.strip(), _texte(cible).strip()))
 
         #: « Paraphes : __ ⇥ Page 2 » ou deux cases côte à côte : le modèle en fait deux lignes.
@@ -848,6 +926,8 @@ class _Copie:
             ancien, nouveau = anciens[i], nouveaux[j]
             if ancien.genre == "tableau":
                 self._tableau(ancien, nouveau)
+            elif _sans_marques_tapees(ancien.texte) == _sans_marques_tapees(nouveau.texte):
+                continue  # « > Installation », « # Ajouter dans… », tapés à la main : ces signes restent, le Markdown du modèle les avait avalés (passe 11).
             elif cle(ancien.texte) != cle(ecrit := _comme_a_l_origine(ancien.texte, nouveau.texte)):
                 nouveau.texte = ecrit
                 par_paragraphe.setdefault(ancien.element, []).append((ancien.ligne, nouveau.texte))

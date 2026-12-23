@@ -95,14 +95,18 @@ _EN_CLIENT_RE = re.compile(
     re.IGNORECASE)
 _PAS_ENCORE_RE = re.compile(r"\bprospects?\b|\bclient(?:e|s|es)?\s+potentiel|\bfutur(?:e|s|es)?\s+client|\bpas\s+(?:encore\s+)?(?:un\s+|une\s+)?client", re.IGNORECASE)
 CLIENT = "client actif"
+_MOTS_DE_CLIENT = ("nouveau", "nouvelle", "nouveaux", "nouvelles", "client", "clients", "cliente", "clientes", "dans", "mes", "prospect", "prospects", "futur", "pas", "encore")
 
 
 def noter_l_etape(arguments: dict[str, Any], message: str) -> dict[str, Any]:
     """L'étape dite par la personne, jamais celle qu'un modèle ajouterait de lui-même. « Garde-les avec ma clientèle », « ils m'ont acheté
     du vin au salon », « dan mes client » : le champ `deja_client` porte ce qu'il a compris, et la carte montre l'étape (passe 9)."""
+    from app.services.oreille import entendu
+
     ranges = {k: v for k, v in arguments.items() if k not in ("stage", "etape", "deja_client")}
     compris = str(arguments.get("deja_client")).strip().lower() == "true"
-    if (compris or _EN_CLIENT_RE.search(message or "")) and not _PAS_ENCORE_RE.search(message or ""):
+    # « Sé dé nouvo clien de la foire, met lé dan mon carné » : la même phrase, entendue (passe 11). La carte montre l'étape.
+    if (compris or entendu(_EN_CLIENT_RE, message or "", _MOTS_DE_CLIENT)) and not entendu(_PAS_ENCORE_RE, message or "", _MOTS_DE_CLIENT):
         ranges["etape"] = CLIENT
     return ranges
 

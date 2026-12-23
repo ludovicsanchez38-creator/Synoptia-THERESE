@@ -5729,6 +5729,42 @@ def _outils_pour_relancer_l_annonce(
     return disponibles if any(_nom_d_outil(outil) == "create_task" for outil in disponibles) else []
 
 
+_CONSIGNE_ANNONCE_APRES_LECTURE = (
+    "\n\n[Suite] Après cette lecture, tu as écrit ta réponse et annoncé une carte, sans appeler d'outil : aucune carte n'existe. "
+    "Appelle maintenant l'outil de l'action annoncée, avec le texte que tu as écrit, mot pour mot :\n"
+)
+
+
+async def _reprendre_l_annonce(
+    llm: LLMService, context: ContextWindow, contenu: str, appels: list[ToolCall], resultats: list[ToolResult],
+    outils: list[dict[str, Any]], brut: Any, usage: dict[str, Any] | None, prior_turns: list[ToolTurn] | None, annonce: str,
+) -> tuple[list[ToolCall], Any]:
+    """0.93 (Plateau, passe 11) : « mais il faut bien que je le lui rappelle ». Le modèle lit la fiche, la facture, écrit le mail dans sa réponse, dit
+    « Valide la carte » et s'arrête. La carte n'existe pas. Une seule reprise, avec les seuls outils d'action, avant de le dire."""
+    actions = [o for o in outils if _nom_d_outil(o) in _ACTIONS_QUI_S_ENCHAINENT | {"generate_document"}]
+    if not actions or not resultats:
+        return [], None
+    reprise = [*resultats[:-1], ToolResult(tool_call_id=resultats[-1].tool_call_id, is_error=resultats[-1].is_error,
+                                           result=resultats[-1].result + _CONSIGNE_ANNONCE_APRES_LECTURE + annonce[-3000:])]
+    if not _controle_du_prompt(llm, context, _jetons_de_continuation(context, contenu, appels, reprise, prior_turns))["allowed"]:
+        return [], None
+    recus: list[ToolCall] = []
+    trace: Any = None
+    async for evenement in llm.continue_with_tool_results(
+        context, contenu, appels, reprise, actions, prior_turns=prior_turns, assistant_content_brut=brut,
+    ):
+        if evenement.type == "tool_call" and evenement.tool_call:
+            recus.append(evenement.tool_call)
+            trace = evenement.assistant_content_brut if evenement.assistant_content_brut is not None else trace
+        elif evenement.type == "error":
+            return [], None
+        elif evenement.type == "done":
+            if usage is not None:
+                _noter_usage_d_appel(usage, evenement)
+            return (recus, trace) if evenement.stop_reason in ("tool_calls", "tool_use") else ([], None)
+    return [], None
+
+
 async def _reprendre_rappel_annonce(
     llm: LLMService, context: ContextWindow, contenu: str, appels: list[ToolCall], lecture: ToolResult,
     outils: list[dict[str, Any]], brut: Any, usage: dict[str, Any] | None,
@@ -7768,6 +7804,23 @@ async def _executer_outils_et_continuer(
                 tools = outils_rappel
                 continued_content = ""
                 fin_outils = True
+
+            if (not new_tool_calls and event.stop_reason in _FIN_TEXTE_COMPLETE and remaining_iterations > 1 and conversation_id
+                    and not sensitive_pending and page_projet is None and accord is None and not tableur_demande and not apres_une_carte
+                    and echec_suite is not None and not echec_suite.get("annonce_reprise")
+                    and exec_records and all(nom in _LECTURES_D_UNE_SUITE and not erreur for nom, _, erreur in exec_records)
+                    and not en_attente_du_fil(conversation_id) and _annonce_sans_outil(continued_content) and not annulation_observee()):
+                echec_suite["annonce_reprise"] = True
+                logger.info("Carte annoncée après une lecture, sans appel : une reprise")
+                new_tool_calls, trace_reprise = await _reprendre_l_annonce(
+                    llm_service, context, assistant_content, tool_calls, tool_results, tools, assistant_content_brut, usage_totals, prior_turns, continued_content)
+                if annulation_observee():
+                    return
+                if new_tool_calls:
+                    new_assistant_brut, fin_outils = trace_reprise, True
+                else:
+                    chunk = StreamChunk(type="text", conversation_id=conversation_id, content="\n\n" + _PHRASE_ANNONCE_SANS_OUTIL)
+                    yield f"data: {json.dumps(chunk.model_dump())}\n\n"
 
             # Check if more tools need to be called
             # BUG-121 : si une action sensible attend confirmation, on NE relance

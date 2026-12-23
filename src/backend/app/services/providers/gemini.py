@@ -462,7 +462,7 @@ class GeminiProvider(BaseProvider):
         for tc in tool_calls:
             # Nom re-sanitisé : il doit matcher les functionDeclarations
             # redéclarées (sanitisées), sinon Gemini ne corrèle pas le tour.
-            fc: dict[str, Any] = {"name": _sanitize_function_name(tc.name), "args": tc.arguments or {}}
+            fc: dict[str, Any] = {"name": _sanitize_function_name(tc.name), "args": tc.arguments_relus}
             if tc.id and not tc.id.startswith(_SYNTHETIC_ID_PREFIX):
                 fc["id"] = tc.id
             part: dict[str, Any] = {"functionCall": fc}

@@ -47,6 +47,7 @@ from app.services.retouche.commun import (
     cle,
     morceaux_en_gras,
     mots,
+    rendre_la_case_vide,
     ressemblance,
     sans_marques,
 )
@@ -219,6 +220,9 @@ class _Copie:
         self.schemas = ouvrir(diapos)
         lues = [list(_lignes(d.shapes._spTree)) for d in diapos]
         proposees = _proposees(contenu)
+        tetes = [[_texte_de_case(tc) for tc in next(t.iterchildren(qn("a:tr"))).iterchildren(qn("a:tc"))]
+                 for d in self.presentation.slides for t in d.shapes._spTree.iter(qn("a:tbl")) if t.find(qn("a:tr")) is not None]
+        rendre_la_case_vide([b for p in proposees for b in p.corps], tetes)
         if not proposees or not any(lues):
             raise NonRetouchable("présentation sans texte")
         graphiques = [[f.chart for f in d.shapes if f.has_chart] for d in diapos]
@@ -491,9 +495,11 @@ class _Copie:
         siennes = [[x for x in _lignes(arbre) if cartes.carte_de(x.element) == c and _NUMERO_RE.match(x.texte)] for c in range(cartes.nombre)]
         if any(len(x) != 1 for x in siennes) or [int(re.sub(r"\D", "", x[0].texte)) for x in siennes] != list(range(1, cartes.nombre + 1)):
             return False
-        ailleurs = {cle(x.texte) for x in _lignes(arbre) if cartes.carte_de(x.element) is None}
-        proposee.corps = [b for b in proposee.corps if b.genre == "tableau" or not _NUMERO_RE.match(b.texte) or cle(b.texte) in ailleurs]
-        self.immobiles += [x[0].element for x in siennes]
+        # Le « 2 » du pied de page n'est pas celui de la carte : gardé pour lui, il s'imprimait au bas de la carte neuve (passe 11).
+        places = {str(r) for r in range(1, cartes.nombre + 3)}
+        ailleurs = [x for x in _lignes(arbre) if cartes.carte_de(x.element) is None and _NUMERO_RE.match(x.texte) and re.sub(r"\D", "", x.texte).lstrip("0") in places]
+        proposee.corps = [b for b in proposee.corps if b.genre == "tableau" or not _NUMERO_RE.match(b.texte) or re.sub(r"\D", "", b.texte).lstrip("0") not in places]
+        self.immobiles += [*(x[0].element for x in siennes), *(x.element for x in ailleurs)]
         return True
 
     def _renumeroter(self, arbre: Any, cartes: Grille, neuves: list[Any]) -> None:
