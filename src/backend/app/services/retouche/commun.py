@@ -254,14 +254,19 @@ def cellules(ligne: str, *, bordee: bool = True) -> list[str]:
     return [une_case(x) for x in re.split(r"(?<!\\)\|", ligne)]
 
 
+def _premiere_case_vide(ligne: str, autres: list[str]) -> bool:
+    """« | Janvier | Février » au-dessus de « Atelier | 6000 | 5500 » : la case en haut à gauche est vide, la barre
+    n'est pas un bord. Lue comme un bord, elle décalait toutes les colonnes d'un cran."""
+    return any("|" in x and not x.lstrip().startswith("|") and x.count("|") == ligne.count("|") for x in autres)
+
+
 def _tableau_recopie(lignes: list[str], rang: int) -> tuple[list[list[str]], int]:
     """Un tableau écrit comme le moteur l'a lu : des tabulations, ou des barres
     sans ligne de tirets, et parfois une ligne vide entre deux rangs."""
     signe = "\t" if "\t" in lignes[rang].strip() else "|"
     nombre = lignes[rang].count(signe)
     tabule = signe == "\t"  # Une fin de ligne vide n'est pas écrite : les rangs n'ont pas tous le même compte.
-    bordee = lignes[rang].lstrip().startswith("|")
-    grille: list[list[str]] = []
+    rangs: list[str] = []
     suivante = fin = rang
     while suivante < len(lignes):
         ligne = lignes[suivante]
@@ -270,8 +275,10 @@ def _tableau_recopie(lignes: list[str], rang: int) -> tuple[list[list[str]], int
             continue
         if (not ligne.count(signe) or _SEPARATEUR_RE.match(ligne)) if tabule else ligne.count(signe) != nombre:
             break
-        grille.append([une_case(x) for x in ligne.split("\t")] if tabule else cellules(ligne, bordee=bordee))
+        rangs.append(ligne)
         fin = suivante
+    bordee = lignes[rang].lstrip().startswith("|") and not _premiere_case_vide(lignes[rang], rangs)
+    grille = [[une_case(x) for x in ligne.split("\t")] if tabule else cellules(ligne, bordee=bordee) for ligne in rangs]
     largeur = max(len(x) for x in grille)
     return [[*x, *[""] * (largeur - len(x))] for x in grille], fin
 
@@ -309,12 +316,11 @@ def blocs(contenu: str) -> list[Bloc]:
         if not ligne.strip():
             continue
         if "|" in ligne and rang < len(lignes) and _SEPARATEUR_RE.match(lignes[rang]) and "-" in lignes[rang]:
-            tableau = [cellules(ligne)]
-            rang += 1
+            debut = rang = rang + 1
             while rang < len(lignes) and "|" in lignes[rang] and lignes[rang].strip():
-                tableau.append(cellules(lignes[rang]))
                 rang += 1
-            lus.append(Bloc("tableau", lignes=tableau))
+            suite = lignes[debut:rang]
+            lus.append(Bloc("tableau", lignes=[cellules(x, bordee=not _premiere_case_vide(x, suite)) for x in [ligne, *suite]]))
         # « # ⇥ Livrable ⇥ Format » : la colonne des numéros, pas un titre. L'en-tête du tableau s'imprimait une seconde fois (passe 11).
         elif ("\t" in ligne.strip() or "|" in ligne) and not re.match(r"\s*#(?!\t)", ligne) and len(
                 (recopie := _tableau_recopie(lignes, rang - 1))[0]) > 1:
@@ -331,6 +337,17 @@ def blocs(contenu: str) -> list[Bloc]:
         else:
             lus.append(Bloc("texte", re.sub(r"^\s*>\s?", "", ligne).strip()))
     return lus
+
+
+def rendre_la_case_vide(nouveaux: Sequence[Bloc], tetes: Sequence[Sequence[str]]) -> None:
+    """« Janvier | Février » recopié sans la case vide qui les précédait dans le fichier : l'en-tête la retrouve."""
+    connues = {tuple(cle(x) for x in tete) for tete in tetes}
+    for bloc in nouveaux:
+        if bloc.genre != "tableau" or len(bloc.lignes) < 2 or not bloc.lignes[0] or bloc.lignes[0][-1].strip():
+            continue
+        remise = ["", *bloc.lignes[0][:-1]]
+        if tuple(cle(x) for x in remise) in connues and tuple(cle(x) for x in bloc.lignes[0]) not in connues:
+            bloc.lignes[0] = remise
 
 
 def morceaux_en_gras(texte: str) -> list[tuple[str, bool]]:

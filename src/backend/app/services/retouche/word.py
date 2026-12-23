@@ -23,6 +23,7 @@ from app.services.retouche.commun import (
     blocs,
     cle,
     morceaux_en_gras,
+    rendre_la_case_vide,
     ressemblance,
     sans_marques,
     une_case,
@@ -397,7 +398,8 @@ def _rentrer_les_totaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Blo
     for ancien in anciens:
         if ancien.genre != "tableau" or not ancien.grille or len(ancien.grille[0]) < 3:
             continue
-        large, noms = len(ancien.grille[0]), []
+        large = len(ancien.grille[0])
+        noms: list[str] = []
         for rang in reversed(ancien.grille[1:]):
             if len(rang) != large or not rang[0].strip() or not rang[-1].strip() or any(x.strip() for x in rang[1:-1]):
                 break
@@ -411,8 +413,9 @@ def _rentrer_les_totaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Blo
         def est_un_total(paire: tuple[str, str] | None, connus: list[str] = noms) -> bool:
             return paire is not None and max(ressemblance(cle(paire[0]).casefold(), n) for n in connus) >= 0.6
 
-        corps, trouves = list(rendus[place].lignes), []
-        while len(corps) > 1 and est_un_total(paire := _nom_et_valeur(corps[-1])):
+        corps = list(rendus[place].lignes)
+        trouves: list[tuple[str, str]] = []
+        while len(corps) > 1 and (paire := _nom_et_valeur(corps[-1])) is not None and est_un_total(paire):
             trouves.insert(0, paire)
             corps.pop()
         fin = place + 1
@@ -424,7 +427,7 @@ def _rentrer_les_totaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Blo
                 paires = [(nom.strip(), valeur.strip()) if separe and re.search(r"\d", valeur) and cle(bloc.texte) not in ecrits else None]
             if not all(est_un_total(p) for p in paires):
                 break
-            trouves += paires
+            trouves += [p for p in paires if p is not None]
             fin += 1
         if len(trouves) == len(noms):
             rendus[place:fin] = [Bloc("tableau", lignes=[*corps, *([nom, *[""] * (large - 2), valeur] for nom, valeur in trouves)])]
@@ -666,6 +669,7 @@ class _Copie:
         for bloc in nouveaux:
             while len(bloc.lignes) > 1 and not any(x.strip() for x in bloc.lignes[0]):
                 bloc.lignes = bloc.lignes[1:]  # « | | | » : un tableau sans en-tête, comme le Markdown l'exige.
+        rendre_la_case_vide(nouveaux, [a.grille[0] for a in anciens if a.genre == "tableau" and a.grille])
         nouveaux = _lignes_a_tabulations(nouveaux, anciens)
         self._sans_numeros(nouveaux, anciens)
         nouveaux = _tableaux_d_une_colonne(nouveaux, anciens)
