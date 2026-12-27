@@ -56,3 +56,27 @@ def test_retrouver_le_solde_sur_le_devis():
     aide = note_du_mode_d_emploi(["Où je peux facturer le solde de mon devis ?"])
     assert "ouvrir le devis puis « Facturer le solde »" in aide
     assert "Le montant facturé est déduit" in aide and "reste à encaisser sur l’acompte" in aide
+
+
+@pytest.mark.parametrize(("question", "indication"), [
+    ("Comment déplacer un rendez-vous qui se répète ?", "Ce jour seulement"),
+    ("Comment je décale une série de rendez-vous ?", "dates passées"),
+    ("Comment rouvrir une tâche terminée ?", "La tâche garde son échéance"),
+    ("Comment choisir mon premier numéro de facture ?", "Confirmer ce numéro"),
+])
+def test_expliquer_le_geste(question, indication):
+    assert indication in note_du_mode_d_emploi([question])
+
+
+@pytest.mark.parametrize("demande", [
+    "Décale la réunion du lundi à 11 h.",
+    "Remets la tâche Appeler la scierie à faire.",
+    "Commence mes factures au numéro 42.",
+    "Comment choisir entre deux fournisseurs ?",
+    "Comment déplacer un meuble fragile ?",
+    "Comment déplacer une armoire chez mon client ?",
+    "Comment rouvrir mon atelier aux clients après les travaux ?",
+    "Comment choisir entre deux factures à relancer ?",
+])
+def test_laisser_travailler(demande):
+    assert note_du_mode_d_emploi([demande]) == ""

@@ -571,7 +571,11 @@ Si une mise à la corbeille est refusée, le message reste dans la boîte. Pour 
 
 Dans le volet **Mail**, ouvre un message contenant une invitation iCalendar (.ics). Dans **Pièces jointes**, clique sur **Voir l’invitation**. Vérifie le rendez-vous et ses horaires, choisis dans **Agenda local** si plusieurs agendas sont proposés, puis clique sur **Ajouter à l’agenda**. En l’absence d’agenda local, l’ajout crée **Mon calendrier**. Si tu ajoutes de nouveau la même invitation au même agenda, THÉRÈSE te signale que le rendez-vous y figure déjà. Elle affiche un message si l’agenda local ne peut pas conserver les horaires, par exemple pour une série horaire dans un autre fuseau que celui de Paris.
 
-Dans le volet **Agenda** (picto **Agenda**, `Ctrl+2` ou `⌘2` sur Mac), sélectionne ton adresse Microsoft 365 ou Outlook.com dans **Compte de l’agenda** si ce menu apparaît, puis ton calendrier dans **Agenda affiché**, pour consulter les calendriers et gérer les rendez-vous ponctuels. Pour modifier une série, ouvre Outlook.
+Dans le volet **Agenda** (picto **Agenda**, `Ctrl+2` ou `⌘2` sur Mac), sélectionne ton adresse Microsoft 365 ou Outlook.com dans **Compte de l’agenda** si ce menu apparaît, puis ton calendrier dans **Agenda affiché**, pour consulter les calendriers et gérer les rendez-vous ponctuels. Pour une série que THÉRÈSE ne peut pas modifier, ouvre Outlook.
+
+**Déplacer un rendez-vous qui se répète.** Dis « Décale la réunion du lundi à 11 h ». Sur la carte, vérifie le jour et l’agenda. Choisis **Ce jour seulement** ou, si la carte le propose, **Toute la série**. Ce dernier choix inclut les dates passées. Dans l’agenda local, les dates déjà modifiées séparément restent à part. Clique sur **Confirmer** après avoir vérifié ton choix.
+
+**Rouvrir une tâche terminée.** Dis « Remets la tâche Appeler la scierie à faire ». Vérifie la tâche et son échéance sur la carte, puis confirme. La tâche retrouve son état **À faire** avec la même échéance.
 
 Dans le volet **Agenda**, active **Échéances et relances** pour les voir avec tes rendez-vous. Ouvre une entrée pour retrouver sa tâche, sa relance ou sa fiche d’origine.
 
@@ -613,6 +617,8 @@ puis clique sur **Enregistrer**. Le logo apparaît sur tes devis et factures en 
 les nouveaux fichiers Word, Excel et PowerPoint. Les pièces déjà émises et les fichiers
 que tu joins pour les retoucher gardent leur logo d’origine. Pour remplacer ou enlever le logo,
 clique sur **Changer le logo** ou **Retirer le logo**, puis sur **Enregistrer**.
+
+**Reprendre ta numérotation.** Avant ta première émission, dis « Commence mes factures au numéro 42 ». Si ta dernière facture portait le numéro 41, vérifie que la carte propose bien le 42 avant de confirmer. Tu peux aussi ouvrir **Devis et factures > Premier numéro de facture**, saisir 42, puis cliquer sur **Vérifier le numéro** et **Confirmer ce numéro**. Ce choix est définitif pour la série de cette année. Il ne crée aucune facture et ne change pas la série des devis.
 
 **Recevoir un virement.** Dans **Paramètres > Profil**, remplis **IBAN pour les virements (facultatif)**,
 puis clique sur **Enregistrer**. THÉRÈSE vérifie le format et la clé de contrôle sur ton poste.
