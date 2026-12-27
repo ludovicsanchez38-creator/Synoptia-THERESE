@@ -1,6 +1,5 @@
 import React from 'react';
-import { LISTES_A_RELIRE } from '../../lib/listesARelire';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { InvoicesPanel } from './InvoicesPanel';
 import { useInvoiceStore } from '../../stores/invoiceStore';
@@ -66,16 +65,6 @@ describe('InvoicesPanel suppression', () => {
       isInvoicePanelOpen: true,
       draftInvoice: null,
     });
-  });
-
-  it('relit le montant du même brouillon après un changement accepté dans la conversation', async () => {
-    render(<InvoicesPanel standalone />);
-    await screen.findAllByText('FAC-001');
-    expect(useInvoiceStore.getState().invoices[0].total_ttc).toBe(120);
-    mockListInvoices.mockResolvedValue([{ ...invoice, subtotal_ht: 90, total_tax: 18, total_ttc: 108 }]);
-    await act(async () => { window.dispatchEvent(new CustomEvent(LISTES_A_RELIRE)); });
-    expect(useInvoiceStore.getState().invoices.map(p => [p.id, p.total_ttc])).toEqual([['inv-1', 108]]);
-    expect(screen.getByText(/108,00/)).toBeInTheDocument();
   });
 
   it('n appelle pas l API de suppression avant la confirmation explicite', async () => {

@@ -52,13 +52,11 @@ vi.mock('./services/api', async (importOriginal) => ({
   initializeAuth: vi.fn(),
   getStats: vi.fn(),
   getOnboardingStatus: vi.fn(),
-  setPreference: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { installLocalStorageStub } from './test/localStorage-stub';
 import App from './App';
 import * as api from './services/api';
-import { servicesAncienAccord, synchroniserConsentements } from './lib/consentSync';
+import { synchroniserConsentements } from './lib/consentSync';
 import { isolateDataProfilePersistence } from './lib/profileStorageIsolation';
 import { lireRappelCourrier } from './services/api/courrierEnAttente';
 
@@ -74,7 +72,7 @@ describe('Démarrage : la synchronisation des accords ne bloque jamais la mise e
     vi.mocked(api.initializeAuth).mockResolvedValue(undefined);
     vi.mocked(api.getStats).mockResolvedValue({ data_dir: '/profils/test' } as Awaited<ReturnType<typeof api.getStats>>);
     isolation.mockReturnValue('unchanged');
-    synchro.mockResolvedValue([]);
+    synchro.mockResolvedValue(undefined);
     statut.mockResolvedValue({ completed: true } as Awaited<ReturnType<typeof api.getOnboardingStatus>>);
     avertissements = vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
@@ -201,52 +199,4 @@ describe('Démarrage : la synchronisation des accords ne bloque jamais la mise e
     expect(screen.queryByRole('button', { name: 'Terminer la configuration' })).not.toBeInTheDocument();
     erreurs.mockRestore();
   }, 15_000);
-});
-
-describe('Relecture unique de l’accord de mise en route', () => {
-  function preparer(version: string, purpose: 'llm' | 'documents' = 'llm', provider = 'mistral') {
-    const accord = { purpose, provider, timestamp: '2026-12-01', dataCategories: ['messages', 'contexte utile'], textVersion: version };
-    localStorage.setItem('therese-cloud-consent', JSON.stringify({ version: '2', grants: { choix: accord } }));
-    return servicesAncienAccord({ grants: [accord], history: [{ purpose, provider, granted: true,
-      text_version: version, data_categories: JSON.stringify(accord.dataCategories) }] });
-  }
-  beforeEach(() => {
-    installLocalStorageStub();
-    vi.clearAllMocks();
-    vi.mocked(api.initializeAuth).mockResolvedValue(undefined);
-    vi.mocked(api.getStats).mockResolvedValue({ data_dir: '/profils/test' } as Awaited<ReturnType<typeof api.getStats>>);
-    isolation.mockReturnValue('unchanged');
-    synchro.mockResolvedValue([]);
-    statut.mockResolvedValue({ completed: true, completed_at: null });
-  });
-
-  it.each(['2', '3'])('montre le texte après synchronisation de la version %s sans valider à nouveau', async version => {
-    synchro.mockImplementation(async () => preparer(version));
-    const premier = render(<App />);
-    const avis = await screen.findByRole('dialog', { name: 'Ton accord pour les services d’IA' });
-    expect(avis).toHaveTextContent("J'accepte que THÉRÈSE envoie mes demandes à Mistral");
-    expect(avis).toHaveTextContent('Tu peux retirer cet accord dans Paramètres, Sécurité et confidentialité.');
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    const cache = localStorage.getItem('therese-cloud-consent');
-    expect(api.setPreference).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Fermer' }));
-    await waitFor(() => expect(avis).not.toBeInTheDocument());
-    expect(api.setPreference).toHaveBeenCalledTimes(1);
-    expect(api.setPreference).toHaveBeenCalledWith('accord_messages_4_lu', true, 'onboarding');
-    expect(localStorage.getItem('therese-cloud-consent')).toBe(cache);
-    premier.unmount();
-    statut.mockResolvedValue({ completed: true, completed_at: null, accord_messages_4_lu: true });
-    render(<App />);
-    await screen.findByTestId('canevas-double');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
-
-  it.each([['4', 'llm', 'mistral'], ['3', 'documents', 'mistral'], ['3', 'llm', 'board']] as const)(
-    'ne sollicite pas le profil pour la version %s, finalité %s et service %s', async (version, purpose, service) => {
-      synchro.mockImplementationOnce(async () => preparer(version, purpose, service));
-      render(<App />);
-      await screen.findByTestId('canevas-double');
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(api.setPreference).not.toHaveBeenCalled();
-    });
 });

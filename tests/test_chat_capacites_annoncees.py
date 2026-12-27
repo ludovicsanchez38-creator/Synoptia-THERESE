@@ -135,12 +135,18 @@ def test_la_consigne_utile_de_bug_148_est_conservee():
     assert "recreer" in ligne or "recréer" in ligne, (
         "la consigne « ne propose JAMAIS de recréer un document existant » a disparu"
     )
-    # j-factures-002 : le repli manuel reste vrai sans outil d'envoi.
-    assert "sans send_email, envoi impossible" in ligne and "télécharger le pdf" in ligne
-    from app.services.tool_capabilities import capacites_outils
-
-    assert "piece_facturation" not in capacites_outils(["search_invoices"])
-    assert "piece_facturation" in capacites_outils(["search_invoices", "send_email"])
+    # B1 (28/08) : ce test exigeait le mot « pièce jointe ». La consigne dit
+    # désormais l'impossibilité PLUS LARGEMENT — l'envoi n'existe nulle part,
+    # y compris depuis la vue Facturation, où l'ancienne rédaction orientait
+    # l'utilisateur dans un cul-de-sac. La propriété protégée (le modèle sait
+    # qu'il ne peut pas envoyer, et ne doit pas l'affirmer) est conservée et
+    # élargie ; seul le mot change.
+    assert "impossible" in ligne, (
+        "la consigne sur l'envoi impossible a disparu"
+    )
+    assert "send_email" in ligne, (
+        "le modèle doit savoir explicitement de ne pas détourner send_email"
+    )
 
 
 # ---------------------------------------------------------------------------

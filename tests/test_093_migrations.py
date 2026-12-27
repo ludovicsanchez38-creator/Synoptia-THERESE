@@ -69,8 +69,7 @@ def test_une_seule_tete_et_le_courrier_avant_les_documents() -> None:
     cfg = Config(str(BACKEND / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND / "alembic"))
     scripts = ScriptDirectory.from_config(cfg)
-    assert scripts.get_heads() == [ALEMBIC_HEAD_REVISION] == ["c094envoipdf"]
-    assert scripts.get_revision(ALEMBIC_HEAD_REVISION).down_revision == "c093origine"
+    assert scripts.get_heads() == ["c093origine"]
     chaine = [revision.revision for revision in scripts.iterate_revisions("c093origine", "c092fil")]
     assert chaine == ["c093origine", "c093quotidien"]
 

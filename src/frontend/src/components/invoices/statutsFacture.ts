@@ -16,8 +16,7 @@ export const STATUS_CONFIG: Record<string, { label: string }> = {
 };
 
 
-export function libelleStatutPiece(statut: string, type: string, envoiNonConfirme = false): string {
-  if (statut === 'sent' && envoiNonConfirme) return 'Envoi non confirmé';
+export function libelleStatutPiece(statut: string, type: string): string {
   const feminin = type === 'facture';
   const accords: Record<string, string> = {
     sent: feminin ? 'Envoyée' : 'Envoyé',

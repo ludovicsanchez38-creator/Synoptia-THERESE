@@ -14,7 +14,7 @@ import {
 import { cn } from '../../lib/utils';
 import { grantCloudConsent, TOOL_READ_DATA_CATEGORY } from '../../lib/consent';
 import type { LLMProvider } from '../../services/api';
-import { TexteAccord } from './TexteAccord';
+import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import { POLITIQUE_SYNTHETIC } from '../../lib/catalogueModeles';
 import { TEXTES_ONBOARDING } from './textes';
 import { Alerte } from '../ui/Alerte';
@@ -85,6 +85,8 @@ export function SecurityStep({ provider, destinationCompte, onNext, onBack }: Se
     risquesRef.current[expanded]?.scrollIntoView?.({ block: 'nearest' });
   }, [expanded]);
   const cloudEnabled = provider !== null && provider !== 'ollama';
+  // #294 : la table partagée couvre tous les fournisseurs (glm, kimi, qwen, minimax compris).
+  const providerLabel = provider ? libelleDuFournisseur(provider) : null;
 
   return (
     <motion.div
@@ -223,9 +225,18 @@ export function SecurityStep({ provider, destinationCompte, onNext, onBack }: Se
           aria-describedby="security-consent-details"
           checked={acknowledged}
           onChange={(e) => setAcknowledged(e.target.checked)}
-          className="mt-1 w-5 h-5 shrink-0 rounded-sm border-border bg-transparent text-accent-cyan-ink focus:ring-2 focus:ring-ring focus:ring-offset-0"
+          className="mt-1 w-5 h-5 rounded-sm border-border bg-transparent text-accent-cyan-ink focus:ring-2 focus:ring-ring focus:ring-offset-0"
         />
-        <TexteAccord services={[provider]} />
+        <div className="text-sm">
+          <p id="security-consent-titre" className="text-text font-medium">
+            Je consens au transfert de mes données vers {providerLabel}
+          </p>
+          <p id="security-consent-details" className="text-text-muted mt-1">
+            {provider === 'chatgpt' ? 'Mes messages et le contexte utile sont transmis.' : <>Données transmises : mes messages, le contexte utile et {TOOL_READ_DATA_CATEGORY}.</>} J'accepte que ces données soient envoyées à {providerLabel}{' '}
+            pour traitement. Je comprends les risques et m'engage à ne pas partager de données sensibles
+            (mots de passe, données clients, informations confidentielles).
+          </p>
+        </div>
       </label> : (
         <Carte className="flex items-start gap-3 p-4" data-testid="local-security-notice">
           <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-accent-cyan-ink" />
@@ -254,9 +265,9 @@ export function SecurityStep({ provider, destinationCompte, onNext, onBack }: Se
               // jointe ; l'annoncer ici serait enregistrer un accord que la clé
               // écrite ne porte pas.
               if (provider === 'chatgpt') {
-                if (destinationCompte) grantCloudConsent('llm', destinationCompte, ['messages', 'contexte utile'], undefined, '4');
+                if (destinationCompte) grantCloudConsent('llm', destinationCompte, ['messages', 'contexte utile']);
               } else {
-                grantCloudConsent('llm', provider, ['messages', 'contexte utile', TOOL_READ_DATA_CATEGORY], undefined, '4');
+                grantCloudConsent('llm', provider, ['messages', 'contexte utile', TOOL_READ_DATA_CATEGORY]);
               }
             }
             onNext();

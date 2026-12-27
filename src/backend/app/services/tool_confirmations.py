@@ -352,8 +352,6 @@ def _arguments_de_la_carte(nom: str, arguments: dict[str, Any]) -> dict[str, Any
     # montre déjà ; sans lui, la carte reprise disait « un contact de ton carnet ».
     carte = {cle: deepcopy(valeur) for cle, valeur in source.items()
              if not cle.startswith("_") or cle in ("_confirmation_destination", "_contact_ecran", "_champs_a_valider", "_documents_d_origine")}
-    if nom == "send_email" and "_piece_ecran" in arguments:
-        carte["_piece_ecran"] = deepcopy(arguments["_piece_ecran"])
     # Lot odoo4 : la phrase de la carte d'Odoo, posée par le moteur à côté des arguments publics.
     if isinstance(arguments.get("_resume_ecran"), str):
         carte["_resume_ecran"] = arguments["_resume_ecran"]
@@ -472,12 +470,6 @@ def empreinte_action(tool_name: str, arguments: dict[str, Any]) -> str | None:
         # Faute d'identité connue, garder une carte par appel.
         return None
 
-    from app.services.pdf_au_mail import ECRAN, PRIVE, PdfConfirme
-
-    piece = None
-    if isinstance(pdf := arguments.get(PRIVE), PdfConfirme):
-        piece = (pdf.identifiant, pdf.empreinte, pdf.emission)
-        arguments = {cle: valeur for cle, valeur in arguments.items() if cle not in (PRIVE, ECRAN)}
     connus = {
         "to", "cc", "subject", "is_html", *_ALIAS_CORPS,
         "_compte_ecran", "_confirmation_destination", "_ai_provenance", "_provenance_documents",
@@ -527,7 +519,7 @@ def empreinte_action(tool_name: str, arguments: dict[str, Any]) -> str | None:
         return json.dumps([
             tool_name, destinataires, copies, (objet or "").strip(), corps or "", html,
             arguments.get("_compte_ecran"), arguments.get("_confirmation_destination"),
-            provenance, arguments.get("_provenance_documents"), piece, arguments.get("prevenir_sans_reponse_le"),
+            provenance, arguments.get("_provenance_documents"),
         ], sort_keys=True, ensure_ascii=False)
     except (TypeError, ValueError):
         return None

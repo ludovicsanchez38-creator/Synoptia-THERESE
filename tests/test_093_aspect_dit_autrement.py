@@ -90,7 +90,7 @@ async def test_centrer_le_titre_laisse_le_texte_a_gauche(tmp_path: Path):
 
 @pytest.mark.parametrize(("fmt", "message", "sur_le_recu"), [
     ("docx", "Mets les plats en rouge foncé", "« plats » n'est pas écrit ainsi"),
-    ("docx", "Ajoute mon logo en haut et passe en paysage", "aucun logo enregistré"),
+    ("docx", "Ajoute mon logo en haut et passe en paysage", "les images et les logos"),
     ("pptx", "Centre tout", "centrage ne change pas dans un PowerPoint"),
     ("docx", "Souligne les dates", "n'a pas été comprise"),
     ("pdf", "Mets les titres en vert", "mise en page standard"),
@@ -124,7 +124,7 @@ async def test_l_affiche_du_marche_a_tout_ce_qui_se_dit_en_passant(tmp_path: Pat
     poser_la_demande(carte, [EN_PASSANT])
     note = note_sur_l_aspect(carte, EN_PASSANT)
     assert "« les prix » souligné" in note and "centré" in note
-    assert carte["_aspect_inchange"] == "aucun logo enregistré. Dans Paramètres, Profil, clique sur « Choisir un logo », puis sur « Enregistrer »."
+    assert carte["_aspect_inchange"] == "les images et les logos s'ajoutent dans le fichier, THÉRÈSE ne sait pas encore les y mettre."
     resultat = await DocxSkill(output_dir=tmp_path).execute(
         SkillParams(title="Affiche", content=AFFICHE, metadata={cle: carte[cle] for cle in ("_style_demande", "_demande_lue")}))
     doc = Document(str(resultat.file_path))

@@ -18,13 +18,13 @@ _NOTES_DE_THERESE = (
 )
 
 
-_CHANGER_UN_BROUILLON = (
-    "  Pour changer un brouillon déjà enregistré, appelle modifier_ou_annuler, quoi devis ou facture, geste modifier. "
-    "cible=ce_brouillon pour celui créé dans ce fil, sinon référence exacte lue avec search_invoices ou client. « Ajoute 10 % de remise » : "
-    "remise_pourcent=10, sans refaire les lignes. Pour changer le prix ou la quantité, désigne la ligne et donne "
-    "seulement ce qui change. Ne crée jamais de double. Ne fais jamais saisir une ligne à prix négatif.\n")
-
 #: L'analyse d'un dossier n'a pas de fichier joint, et son prompt est déjà ajusté à la fenêtre du modèle : elle s'en passe.
+# 0.93 (Plateau, passe 5) : « Ajoute 10 % de remise », devis à peine créé : THÉRÈSE dictait une ligne à −50,40 €
+# que l'écran refuse, puis tous les totaux à recopier.
+_CHANGER_UN_BROUILLON = (
+    "  Changer un brouillon déjà créé (remise, ligne, prix, quantité) : prépare tout de suite un nouveau brouillon complet, avec les "
+    "mêmes lignes, les mêmes taux et le changement, puis dis que l'ancien, par sa référence, reste à supprimer dans Devis et factures. "
+    "Ne fais jamais saisir une ligne à prix négatif : cet écran la refuse.\n")
 _FICHIER_JOINT = (
     " Pour modifier un fichier joint, même un devis ou une facture (« 8 volets au lieu de 6 », « la même pour Mme X », « trie-le », « ajoute un client », « mets-le en vert » (tout le fichier), de nouvelles valeurs données avec le fichier) : "
     "prépare-le avec cet outil sans attendre, pas avec create_invoice ni create_contact ; "
@@ -91,10 +91,6 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
         capabilities += (
             "- **send_email** : Envoyer un email depuis le compte de l'utilisateur. « Écris à… », « dis à… », « préviens… » : c'est cet outil, pas un texte à recopier.\n"
             + ("" if dossier else "  « Untel, rappel facture » : un mail de relance à Untel, qui tient compte de ce qu'il a promis ; ni tâche ni rappel. « Ma comptable », « le plombier » : cherche-le avec read_contact avant de demander son adresse.\n"))
-        if "search_invoices" in tool_names:
-            capabilities += ("  « Envoie-lui le devis » ou la facture : send_email avec to=client et piece_facturation=ce_brouillon "
-                             "pour la pièce créée dans ce fil, sinon sa référence exacte lue avec search_invoices. En cas de doute, demande laquelle. "
-                             "Une seule carte pour émettre le brouillon puis envoyer son PDF. Ne recopie pas un numéro provisoire.\n")
         if "read_emails" in tool_names:
             # 0.93 (Plateau, passe 5) : « Écris à la mairie pour avoir le cahier des charges » demandait
             # de quelle consultation il s'agissait ; le message de la mairie, reçu l'avant-veille, le disait.
@@ -153,14 +149,10 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
             "mémoire (« oublie ce que je t'ai dit sur… »), arrêter le point. Appelle-le au lieu de renvoyer la personne vers un écran, et au "
             "lieu de créer un second élément à côté du premier. « Même heure » : donne seulement la date. Plusieurs éléments : un appel "
             "chacun, dans la même réponse. « C'est fait » : cherche la tâche ouverte qui correspond. Un numéro ou une adresse qui change se "
-            "corrige sur la fiche du contact, pas dans une fiche mémoire. Une facture émise, un projet, un mail déjà envoyé ne se changent pas ici.\n"
-            + _CHANGER_UN_BROUILLON
+            "corrige sur la fiche du contact, pas dans une fiche mémoire. Une facture, un projet, un mail déjà envoyé ne se changent pas ici.\n"
         )
-    if "create_invoice" in tool_names and "modifier_ou_annuler" not in tool_names:
-        capabilities += ("  Un brouillon existant se modifie dans Devis et factures. Ne crée jamais de double. "
-                         "Ne fais jamais saisir une ligne à prix négatif.\n")
     if "create_invoice" in tool_names:
-        capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et aucun réglage ne permet de choisir le premier numéro, dis-le au lieu de le retenir comme une préférence. Le PDF est toujours en français, même pour un client étranger : dis-le.\n"
+        capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et aucun réglage ne permet de choisir le premier numéro, dis-le au lieu de le retenir comme une préférence. Le PDF est toujours en français, même pour un client étranger : dis-le.\n" + _CHANGER_UN_BROUILLON
         if "create_contact" in tool_names:
             capabilities += (
                 "  Client sans fiche : prépare create_contact et create_invoice dans le même tour, avec "
@@ -171,7 +163,7 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
             # combien de personnes ; son mail de l'avant-veille l'écrivait.
             capabilities += "  Il manque une quantité, une date ou une adresse ? Lis d'abord le dernier mail de ce client, puis demande ce qui n'y est pas.\n"
     if "search_invoices" in tool_names:
-        capabilities += "- **search_invoices** : Retrouver une facture, un devis ou un avoir LOCAL par sa reference (ex: FACT-2026-001) ou par client. Chiffre d'affaires, TVA, encaissements ou export d'une periode : sans query, avec du et au ; il donne HT, TVA par taux et totaux exacts. Utilise-le des qu'une facture ou un devis est mentionne, AU LIEU de dire que tu ne peux pas les chercher, et ne propose JAMAIS de recreer un document existant. Il ne couvre QUE la facturation : ne l'utilise pas pour des fichiers ou des documents indexes. Sans send_email, envoi impossible : propose de télécharger le PDF. « Untel m'a paye » : retrouve la facture et dis de l'ouvrir dans Devis et factures pour « Marquer comme payee » ; tant que ce n'est pas fait, elle reste due. Un paiement partiel ne s'enregistre pas. Une fiche memoire n'y change rien." + ("" if dossier else " « Ce qu'il me doit » dans un document : les factures non payées seulement, et le reste dû en total.") + "\n"
+        capabilities += "- **search_invoices** : Retrouver une facture, un devis ou un avoir LOCAL par sa reference (ex: FACT-2026-001) ou par client. Chiffre d'affaires, TVA, encaissements ou export d'une periode : sans query, avec du et au ; il donne HT, TVA par taux et totaux exacts. Utilise-le des qu'une facture ou un devis est mentionne, AU LIEU de dire que tu ne peux pas les chercher, et ne propose JAMAIS de recreer un document existant. Il ne couvre QUE la facturation : ne l'utilise pas pour des fichiers ou des documents indexes. L'envoi d'une facture par email est impossible dans l'application, y compris depuis la vue Facturation : n'utilise pas send_email pour ca et n'affirme jamais un envoi. Le parcours reel, dans Devis et factures : passer la facture a « Envoyee » (elle prend alors son numero), telecharger le PDF, l'envoyer soi-meme. « Untel m'a paye » : retrouve la facture et dis de l'ouvrir dans Devis et factures pour « Marquer comme payee » ; tant que ce n'est pas fait, elle reste due. Un paiement partiel ne s'enregistre pas. Une fiche memoire n'y change rien." + ("" if dossier else " « Ce qu'il me doit » dans un document : les factures non payées seulement, et le reste dû en total.") + "\n"
     if "invoice_totals" in tool_names:
         capabilities += "- **invoice_totals** : Totalise ce qu'il RESTE A ENCAISSER (factures emises non payees, part en retard, avoirs deduits). Utilise-le pour toute question de tresorerie SANS nom ni reference : « combien il me reste a encaisser », « quelles factures ne sont pas payees », « combien on me doit ». N'utilise PAS search_invoices pour ca : il cherche UN document, il ne totalise rien. `encours_ttc` vaut null des qu'il y a plusieurs devises OU que le net devient negatif (zero est un chiffre valide, pas une absence) : il n'y a alors AUCUN total global, cite `encours_par_devise` montant par montant (le detail est dans `documents`, avoirs compris) sans en fabriquer un. Aucun champ nomme encours ou retard ne porte de negatif ; ce qui est du AU client est dans `du_au_client_par_devise` et ne se presente jamais comme une somme a encaisser.\n"
     if "search_files" in tool_names:

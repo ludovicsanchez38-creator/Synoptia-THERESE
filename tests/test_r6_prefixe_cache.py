@@ -61,7 +61,7 @@ def test_budget_des_descriptions_sans_changer_les_outils():
     totaux = INVOICE_TOTALS_TOOL['function']['description']
     assert all(mot in totaux for mot in ('du_au_client_par_devise', 'encours_par_devise', 'NEGATIF', 'BRUT'))
     recherche = SEARCH_INVOICES_TOOL['function']['description']
-    assert all(mot in recherche for mot in ('impossible sans accord', 'send_email', 'PDF', 'Envoyée', 'piece_facturation'))
+    assert all(mot in recherche for mot in ('impossible', 'send_email', 'PDF', 'Envoyee'))
 
 
 @pytest.fixture

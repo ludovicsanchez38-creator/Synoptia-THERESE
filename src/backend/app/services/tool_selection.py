@@ -17,17 +17,15 @@ GROUPES = {
 MOTS = {
  'programmation': r'rappel|previen|alerte|programm|tous les|chaque|quotidien|sans reponse|pas de reponse',
  'changement': (r'annul|report|repouss|decal|deplac|avanc|termin|\bfini|c.est fait|supprim|efface|enleve|retire|oubli|corrig|modifi|chang|'
-                r'finalement|renomm|remise|rabais|%\s*(?:de )?moins|quantite|(?:ajout|rajout).*ligne'),
+                r'finalement|renomm'),
  'agenda': r'agenda|calendrier|rendez|rdv|reunion|demain|aujourd',
  'courrier': r'mail|courrier|message|envoy|boite|pieces? jointes?|\bpj\b',
  'taches': r'tache|todo|a faire',
- 'factures': r'factur|devis|encaisser|tresorerie|avoir|remise|rabais|%\s*(?:de )?moins',
+ 'factures': r'factur|devis|encaisser|tresorerie|avoir',
  'fichiers': r'fichier|document|pdf|word|excel|powerpoint',
  'memoire': r'retiens|memor|souviens|contact|client|dossier',
  'web': r'internet|site|actualite|https?://',
 }
-
-VERBE_ENVOI_PIECE = r"\b(?:r?envoi\w*|r?envoy\w*|transmet\w*|transmis|expedi\w*|join\w*)"
 
 
 def groupe_outil(outil: dict[str, Any]) -> str:
@@ -42,9 +40,6 @@ def domaines_demandes(messages: list[Any]) -> set[str]:
     texte = ' '.join(str(m.content) for m in demandes).lower()
     texte = ''.join(c for c in unicodedata.normalize('NFKD', texte) if not unicodedata.combining(c))
     groupes = {g for g, motif in MOTS.items() if re.search(motif, texte)}
-    # « Transmets-lui ce devis » nécessite les deux familles pour préparer une seule carte.
-    if 'factures' in groupes and re.search(VERBE_ENVOI_PIECE, texte):
-        groupes.add('courrier')
     for m in messages[-6:]:
         for appel in getattr(m, 'tool_calls', None) or []:
             nom = appel.get('function', {}).get('name', '') if isinstance(appel, dict) else appel.name

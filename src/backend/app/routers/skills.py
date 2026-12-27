@@ -23,7 +23,7 @@ from app.services.skills.base import SkillOutputType
 from app.services.skills.code_executor import CodeGenSkill
 from app.services.skills.model_capability import get_model_capability
 from app.services.token_tracker import enregistrer_usage_llm
-from app.services.user_profile import get_cached_profile, get_user_profile
+from app.services.user_profile import get_cached_profile
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -109,10 +109,8 @@ async def execute_skill(
     try:
         # 1. Récupérer le profil utilisateur
         user_profile = get_cached_profile()
-        if user_profile is None and isinstance(skill, CodeGenSkill):
-            user_profile = await get_user_profile(session)
         user_profile_dict = {
-            'name': user_profile.display_name() if user_profile else '',
+            'name': user_profile.display_name if user_profile else '',
             'company': user_profile.company if user_profile else '',
             'role': user_profile.role if user_profile else '',
         }

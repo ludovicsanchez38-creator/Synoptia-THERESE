@@ -40,7 +40,7 @@ vi.mock('./components/ui/SidecarStatusBanner', () => ({
 vi.mock('./hooks/useHealthCheck', () => ({ useHealthCheck: vi.fn() }));
 vi.mock('./lib/capacites/generation', () => ({ controlerGenerationAuDemarrage: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('./lib/profileStorageIsolation', () => ({ isolateDataProfilePersistence: vi.fn(() => 'unchanged') }));
-vi.mock('./lib/consentSync', () => ({ synchroniserConsentements: vi.fn().mockResolvedValue([]) }));
+vi.mock('./lib/consentSync', () => ({ synchroniserConsentements: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('./services/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('./services/api')>(),
   initializeAuth: vi.fn().mockResolvedValue(undefined),

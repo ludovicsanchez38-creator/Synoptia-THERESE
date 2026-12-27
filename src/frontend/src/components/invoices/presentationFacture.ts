@@ -93,23 +93,11 @@ function masculin(type: Invoice['document_type'] | undefined): boolean {
   return type === 'devis' || type === 'avoir';
 }
 
-type CellulesStatut = {
+export function cellulesStatut(invoice: Invoice): {
   envoi: CelluleEnvoi;
   paiement: CellulePaiement;
   echeance: CelluleEcheance;
-};
-
-export function cellulesStatut(invoice: Invoice): CellulesStatut {
-  const cellules = cellulesDeLaPiece(invoice);
-  // Conserver l’échéance et le paiement réels indépendamment de la remise du mail.
-  if (invoice.envoi_non_confirme) {
-    const accord = masculin(invoice.document_type) ? 'Émis' : 'Émise';
-    cellules.envoi = { ton: 'attention', texte: 'Envoi non confirmé', sous: `${accord} le ${dateListe(invoice.issue_date)}` };
-  }
-  return cellules;
-}
-
-function cellulesDeLaPiece(invoice: Invoice): CellulesStatut {
+} {
   const issue = dateListe(invoice.issue_date);
   const due = dateListe(invoice.due_date);
   // P-139 : la date du premier envoi quand le moteur la connaît ; sinon,

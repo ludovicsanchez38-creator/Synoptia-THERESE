@@ -605,18 +605,15 @@ def _reprendre_preuve_pdf(chemin: Path, invoice: Invoice, verifier: Callable[[Pa
 def _publier_pdf_atteste(
     output_dir: str, invoice: Invoice, details: dict[str, Any], numero: str, *,
     donnees: dict[str, Any], contact: dict[str, str | None], profil: dict[str, Any], currency: str,
-    verifier: Callable[[Path], object], empreinte_archive: str | None = None, contenu_confirme: bytes | None = None,
+    verifier: Callable[[Path], object], empreinte_archive: str | None = None,
 ) -> str:
     generateur = InvoicePDFGenerator(output_dir=output_dir)
     chemin = Path(output_dir).expanduser().resolve() / f"{numero}.pdf"
     numero_provisoire = f"{_prefixe_publication_pdf(invoice, chemin)}{uuid.uuid4().hex}"
-    if contenu_confirme is not None:
-        provisoire = Path(generateur.publier_pdf(numero_provisoire, contenu_confirme))
-    else:
-        provisoire = Path(generateur.generate_invoice_pdf(
-            invoice_data=donnees, contact_data=contact, user_profile=profil, currency=currency,
-            conserver_existant=True, numero_fichier=numero_provisoire, empreinte_archive=empreinte_archive,
-        ))
+    provisoire = Path(generateur.generate_invoice_pdf(
+        invoice_data=donnees, contact_data=contact, user_profile=profil, currency=currency,
+        conserver_existant=True, numero_fichier=numero_provisoire, empreinte_archive=empreinte_archive,
+    ))
     try:
         _enregistrer_preuve_pdf(provisoire, invoice, details)
         verifier(provisoire)
@@ -770,18 +767,6 @@ def _montants_de_ligne(
     return total_ht, total_ttc
 
 
-def _lignes_calculees(invoice: Invoice, lignes: list[InvoiceLineRequest]) -> list[InvoiceLine]:
-    """La carte avant accord et l'écriture du brouillon partagent les mêmes arrondis."""
-    resultat = []
-    for ligne in lignes:
-        ht, ttc = _montants_de_ligne(ligne, invoice.tva_applicable)
-        resultat.append(InvoiceLine(
-            invoice_id=invoice.id, description=ligne.description, quantity=ligne.quantity,
-            unit_price_ht=ligne.unit_price_ht, tva_rate=ligne.tva_rate, total_ht=ht, total_ttc=ttc,
-        ))
-    return resultat
-
-
 def _calculate_invoice_totals(lines: list[InvoiceLine]) -> tuple[float, float, float]:
     """
     Calcule les totaux d'une facture, a partir de lignes DEJA arrondies.
@@ -857,7 +842,6 @@ def _invoice_to_response(invoice: Invoice) -> InvoiceResponse:
         converted_from_id=invoice.converted_from_id,
         validite_jours=invoice.validite_jours,
         payment_date=invoice.payment_date.isoformat() if invoice.payment_date else None,
-        envoi_non_confirme=invoice.envoi_non_confirme,
         # P-139 : toujours en UTC explicite (relue de SQLite, la date perd son fuseau).
         sent_at=(invoice.sent_at if invoice.sent_at.tzinfo else invoice.sent_at.replace(tzinfo=UTC)).isoformat() if invoice.sent_at else None,
         created_at=invoice.created_at.isoformat(),
@@ -1168,7 +1152,7 @@ async def update_invoice(
     invoice_id: str,
     request: UpdateInvoiceRequest,
     session: AsyncSession = Depends(get_session),
-) -> InvoiceResponse:
+):
     """
     Met à jour une facture.
 
@@ -1180,29 +1164,6 @@ async def update_invoice(
     if not invoice:
         raise HTTPException(status_code=404, detail="Pièce introuvable.")
 
-    return await _modifier_piece_verrouillee(invoice, request, session)
-
-
-async def _modifier_piece_verrouillee(
-    invoice: Invoice, request: UpdateInvoiceRequest, session: AsyncSession,
-) -> InvoiceResponse:
-    """L'écran et la carte écrivent après la même réservation et la lecture de la pièce à jour."""
-    invoice = await _appliquer_modification(invoice, request, session)
-    await session.commit()
-
-    # Recharger avec eager loading
-    relue = await _get_invoice_with_lines(session, invoice.id)
-    if relue is None:
-        raise HTTPException(status_code=404, detail="Pièce introuvable après la mise à jour.")
-    logger.info(f"Invoice updated: {relue.invoice_number}")
-
-    return _invoice_to_response(relue)
-
-
-async def _appliquer_modification(
-    invoice: Invoice, request: UpdateInvoiceRequest, session: AsyncSession,
-) -> Invoice:
-    """L'appelant détient la réservation et valide la transaction après ses contrôles."""
     # 0.55 : `status` etait une chaine LIBRE sur cette route generique. Poser
     # « accepted » (un statut de DEVIS) sur une facture la sortait de l'encours,
     # qui ne regarde que `sent` et `overdue` : une creance de 1 200 EUR
@@ -1389,8 +1350,21 @@ async def _appliquer_modification(
         await session.flush()
 
         # Créer les nouvelles lignes
-        db_lines = _lignes_calculees(invoice, request.lines)
-        session.add_all(db_lines)
+        db_lines = []
+        for line_req in request.lines:
+            total_ht, total_ttc = _montants_de_ligne(line_req, invoice.tva_applicable)
+
+            line = InvoiceLine(
+                invoice_id=invoice.id,
+                description=line_req.description,
+                quantity=line_req.quantity,
+                unit_price_ht=line_req.unit_price_ht,
+                tva_rate=line_req.tva_rate,
+                total_ht=total_ht,
+                total_ttc=total_ttc,
+            )
+            session.add(line)
+            db_lines.append(line)
 
         # La session tourne en expire_on_commit=False : la relecture finale
         # repasse par l'identity map et ne repeuple PAS une relation déjà
@@ -1410,7 +1384,14 @@ async def _appliquer_modification(
     invoice.updated_at = datetime.now(UTC)
 
     session.add(invoice)
-    return invoice
+    await session.commit()
+
+    # Recharger avec eager loading
+    invoice = await _get_invoice_with_lines(session, invoice.id)
+
+    logger.info(f"Invoice updated: {invoice.invoice_number}")
+
+    return _invoice_to_response(invoice)
 
 
 @router.delete("/{invoice_id}")
@@ -1496,7 +1477,7 @@ def _dater_le_premier_envoi(
 ) -> None:
     """P-139 : la date du premier passage à « envoyé » est gardée, jamais
     réécrite (un renvoi ou un aller-retour de statut ne la déplace pas)."""
-    if nouveau_statut == "sent" and invoice.sent_at is None and not invoice.envoi_non_confirme:
+    if nouveau_statut == "sent" and invoice.sent_at is None:
         invoice.sent_at = emission if emission is not None else datetime.now(UTC)
 
 
@@ -1766,49 +1747,6 @@ async def generate_invoice_pdf(
                 _verifier_edition_pdf(edition, invoice, archive, statut)
             return {"pdf_path": str(edition), "invoice_number": invoice.invoice_number}
 
-    donnees = await _donnees_du_pdf(session, invoice)
-    invoice_data = donnees["invoice_data"]
-    contact_data = donnees["contact_data"]
-    user_profile_data = donnees["user_profile"]
-    # Générer le PDF (dans le dossier de travail si configuré)
-    try:
-        details_archive = donnees if _facture_emise(invoice) else None
-        if details_archive:
-            pdf_path = _publier_pdf_atteste(
-                output_dir, invoice, details_archive, invoice.invoice_number,
-                donnees=invoice_data, contact=contact_data, profil=user_profile_data, currency=invoice.currency,
-                verifier=lambda chemin: _verifier_archive_pdf(chemin, invoice),
-                empreinte_archive=_empreinte_donnees_pdf(invoice, details_archive),
-            )
-        else:
-            pdf_path = InvoicePDFGenerator(output_dir=output_dir).generate_invoice_pdf(
-                invoice_data=invoice_data, contact_data=contact_data, user_profile=user_profile_data,
-                currency=invoice.currency, conserver_existant=True,
-                numero_fichier=(
-                    f"{_prefixe_apercu_pdf(invoice.id, invoice.invoice_number)}{time.time_ns():020d}-{uuid.uuid4().hex}"
-                ),
-            )
-    except HTTPException:
-        raise
-    except FileExistsError as e:
-        raise HTTPException(409, "Un fichier existe déjà : conserve-le et consulte ton archive d'origine.") from e
-    except Exception as e:
-        # B-334 (05/09/2026) : le détail HTTP recopiait l'exception brute
-        # (adresses mémoire ReportLab, chemins du poste). À la limite de
-        # l'écran, seuls les messages localisés passent.
-        logger.error(f"Erreur génération PDF facture {invoice_id}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail=message_pour_ecran(e, ou="pendant la génération du PDF de la facture"),
-        ) from e
-
-    logger.info(f"PDF generated for invoice: {invoice.invoice_number}")
-
-    return {"pdf_path": pdf_path, "invoice_number": invoice.invoice_number}
-
-
-async def _donnees_du_pdf(session: AsyncSession, invoice: Invoice) -> dict[str, Any]:
-    """Données imprimées, garde du profil et liste blanche communes au mail et à l'export."""
     # Récupérer le profil utilisateur (dataclass → dict pour .get())
     _profile = get_cached_profile()
     if _profile is None:
@@ -1852,7 +1790,6 @@ async def _donnees_du_pdf(session: AsyncSession, invoice: Invoice) -> dict[str, 
         "service_date": invoice.service_date.isoformat() if invoice.service_date else None,
         "purchase_order": invoice.purchase_order,
         "due_date": invoice.due_date.isoformat(),
-        "envoi_non_confirme": invoice.envoi_non_confirme,
         # B-468 : le PDF porte le statut EFFECTIF (une facture envoyée et
         # échue est « En retard »), comme la liste et l'encours.
         "status": statut_effectif_facture(invoice.status, invoice.document_type, invoice.due_date),
@@ -1900,20 +1837,47 @@ async def _donnees_du_pdf(session: AsyncSession, invoice: Invoice) -> dict[str, 
         "regime_tva": user_profile.get("regime_tva", "normal"),
     }
 
-    # Le logo fait partie de l'identité archivée. Une réédition après
-    # paiement reprend celui de la pièce, même si le profil a changé.
-    if invoice.document_type in ("devis", "facture") and user_profile.get("logo_png"):
-        user_profile_data["logo_png"] = user_profile["logo_png"]
-
     # Générer le PDF (dans le dossier de travail si configuré)
-    # et le joindre à un mail exigent les mêmes informations d'identité.
-    return {
-        "statut": invoice_data["status"],
-        "invoice_data": invoice_data,
-        "contact_data": contact_data,
-        "user_profile": user_profile_data,
-        "currency": invoice.currency,
-    }
+    try:
+        details_archive = {
+            "statut": invoice_data["status"],
+            "invoice_data": invoice_data,
+            "contact_data": contact_data,
+            "user_profile": user_profile_data,
+            "currency": invoice.currency,
+        } if _facture_emise(invoice) else None
+        if details_archive:
+            pdf_path = _publier_pdf_atteste(
+                output_dir, invoice, details_archive, invoice.invoice_number,
+                donnees=invoice_data, contact=contact_data, profil=user_profile_data, currency=invoice.currency,
+                verifier=lambda chemin: _verifier_archive_pdf(chemin, invoice),
+                empreinte_archive=_empreinte_donnees_pdf(invoice, details_archive),
+            )
+        else:
+            pdf_path = InvoicePDFGenerator(output_dir=output_dir).generate_invoice_pdf(
+                invoice_data=invoice_data, contact_data=contact_data, user_profile=user_profile_data,
+                currency=invoice.currency, conserver_existant=True,
+                numero_fichier=(
+                    f"{_prefixe_apercu_pdf(invoice.id, invoice.invoice_number)}{time.time_ns():020d}-{uuid.uuid4().hex}"
+                ),
+            )
+    except HTTPException:
+        raise
+    except FileExistsError as e:
+        raise HTTPException(409, "Un fichier existe déjà : conserve-le et consulte ton archive d'origine.") from e
+    except Exception as e:
+        # B-334 (05/09/2026) : le détail HTTP recopiait l'exception brute
+        # (adresses mémoire ReportLab, chemins du poste). À la limite de
+        # l'écran, seuls les messages localisés passent.
+        logger.error(f"Erreur génération PDF facture {invoice_id}: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=message_pour_ecran(e, ou="pendant la génération du PDF de la facture"),
+        ) from e
+
+    logger.info(f"PDF generated for invoice: {invoice.invoice_number}")
+
+    return {"pdf_path": pdf_path, "invoice_number": invoice.invoice_number}
 
 
 @router.get("/{invoice_id}/pdf-ouverture")
@@ -2184,9 +2148,18 @@ async def send_invoice_by_email(
     if not contact or not contact.email:
         raise HTTPException(status_code=400, detail="Le contact n’a pas d’adresse e-mail.")
 
-    # Un appel direct ne remplace jamais l'accord sur le mail et le PDF dans le fil.
+    # TODO: Intégration avec le service email (Phase 1)
+    # L'envoi par email n'est pas encore implémenté.
+    # Ne PAS changer le statut de la facture tant que l'email n'est pas réellement envoyé.
     raise HTTPException(
         status_code=501,
-        detail="Dans la conversation, demande l’envoi de cette pièce pour vérifier le mail et le PDF avant de confirmer. "
-        "Télécharge le PDF si tu préfères l’envoyer toi-même.",
+        detail="L'envoi de factures par email n'est pas encore disponible. "
+        "Télécharge le PDF et envoie-le manuellement.",
     )
+
+    return {
+        "message": "Invoice send functionality not yet implemented (Phase 1 - Email required)",
+        "invoice_number": invoice.invoice_number,
+        "recipient": contact.email,
+        "pdf_path": str(invoice.id),
+    }

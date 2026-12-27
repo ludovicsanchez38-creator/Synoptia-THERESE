@@ -568,14 +568,11 @@ def _reprend_ses_couleurs(proposition: str, siennes: set[str]) -> bool:
 
 
 _PAYSAGE_AILLEURS = "l'orientation paysage se règle dans le fichier, THÉRÈSE ne sait pas encore la changer"
-_AJOUT_D_IMAGE = r"\b(?:ajoute|mets|mettre|insere|place|colle|integre)\w*\s+[^.;\n]{0,24}?\b"
 #: Ce que THÉRÈSE ne sait pas faire dans un fichier, à dire plutôt qu'à promettre.
 _HORS_DE_PORTEE: tuple[tuple[str, re.Pattern[str]], ...] = (
     (_PAYSAGE_AILLEURS, _PAYSAGE_RE),
-    ("les photos et les illustrations s'ajoutent directement dans le fichier", re.compile(
-        _AJOUT_D_IMAGE + r"(?:photos?|images?|illustrations?)\b(?!\s+de\s+marque)")),
-    ("le logo de l'entreprise se choisit dans Paramètres, Profil. Les autres logos s'ajoutent dans le fichier", re.compile(
-        _AJOUT_D_IMAGE + r"logos?\b(?!\s+de\s+marque)")),
+    ("les images et les logos s'ajoutent dans le fichier, THÉRÈSE ne sait pas encore les y mettre", re.compile(
+        r"\b(?:ajoute|mets|mettre|insere|place|colle|integre)\w*\s+[^.;\n]{0,24}?\b(?:logos?|photos?|images?|illustrations?)\b(?!\s+de\s+marque)")),
     ("les marges et l'interligne se règlent dans le fichier", re.compile(r"\b(?:reduis|reduire|augmente|elargis|agrandi|change|diminue)\w*\s+[^.;\n]{0,16}?\b(?:marges|interlignes?)\b")),
     ("les cadres et les bordures s'ajoutent dans le fichier", re.compile(r"\bencadre[rz]?\s+(?:le|la|les|«|\")|\b(?:ajoute|mets|mettre)\w*\s+(?:un|une|des)\s+(?:cadres?|bordures?|filigranes?)\b")),
     ("le texte en colonnes se règle dans le fichier", re.compile(r"\b(?:texte|menu|page|le|tout|ca)\s+(?:en|sur)\s+(?:deux|trois|2|3)\s+colonnes\b")),

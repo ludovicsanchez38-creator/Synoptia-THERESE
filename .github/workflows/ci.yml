@@ -455,8 +455,7 @@ jobs:
           # 16/12/2026, j-integration-008. Les plafonds du Board retirent six diagnostics.
           # Mesure à froid sous Linux sur le lot intégré, 891 diagnostics.
           # Les flux des neuf fournisseurs sont typés en D10. Mesure à froid sous Linux, 873 diagnostics.
-          # 27/12/2026, brouillons. Deux diagnostics retirés dans routers/invoices.py, 871 à froid sous Linux.
-          MYPY_BASELINE: "871"
+          MYPY_BASELINE: "873"
         run: |
           # `--no-sync` est indispensable : sans lui, `uv run` resynchronise
           # le projet complet et réintroduit les dépendances CUDA évitées à

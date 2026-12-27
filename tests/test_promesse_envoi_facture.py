@@ -1,7 +1,18 @@
-"""B1 et j-factures-002. Seule la carte du mail peut émettre puis envoyer le PDF.
+"""B1 — cesser de promettre un envoi qui n'existe pas.
 
-Le formulaire et la route directe ne valent jamais accord. Le téléchargement
-reste disponible quand on préfère envoyer soi-même.
+Campagne dix personas : l'artisan fait son devis et ne peut pas l'envoyer.
+`POST /invoices/{id}/send` répond 501 en toutes circonstances.
+
+Décision de la relecture de design : NE PAS implémenter l'envoi dans ce lot.
+« Il faut attacher le PDF, vérifier que le contact a un e-mail, et ne poser
+`sent` qu'après acceptation du fournisseur. Un échec Gmail sans PJ enverrait un
+devis SANS le devis. Pire que le 501. » Deux jours minimum, et ce n'est pas la
+rupture vécue.
+
+Ce que B fait : retirer la promesse restante. Le chat orientait encore vers
+« la vue Facturation » pour envoyer — or cette vue n'envoie pas non plus. Le
+vrai repli existe et fonctionne : télécharger le PDF, l'envoyer par ses propres
+moyens, puis marquer la facture « Envoyée » à la main dans le formulaire.
 """
 
 
@@ -14,9 +25,9 @@ class TestLeChatNOrientePlusVersUneVueQuiNEnvoiePas:
             "la vue Facturation n'envoie pas non plus : l'orientation est un "
             "cul-de-sac de plus"
         )
-        assert "impossible sans accord" in description
-        assert "piece_facturation" in description and "send_email" in description
-        assert "ne prouve pas l’envoi" in description
+        assert "IMPOSSIBLE" in description or "impossible" in description, (
+            "le modèle doit continuer de savoir que l'envoi n'existe pas"
+        )
 
     def test_le_resultat_de_recherche_dit_le_vrai_repli(self):
         import inspect
@@ -35,5 +46,5 @@ class TestLeChatNOrientePlusVersUneVueQuiNEnvoiePas:
         from app.routers import invoices
 
         source = inspect.getsource(invoices.send_invoice_by_email)
-        assert "501" in source and "conversation" in source
+        assert "501" in source
         assert "Télécharge le PDF" in source or "telecharge" in source.lower()

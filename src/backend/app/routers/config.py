@@ -1103,7 +1103,6 @@ async def get_profile(session: AsyncSession = Depends(get_session)):
         share_capital=profile.share_capital,
         billing_address=profile.billing_address,
         regime_tva=profile.regime_tva,
-        logo_png=profile.logo_png,
         display_name=profile.display_name(),
     )
 
@@ -1119,7 +1118,6 @@ async def set_profile(
     This is used to personalize THÉRÈSE responses and fix the
     issue where the assistant might call the user by wrong names.
     """
-    from app.services.logo import preparer_logo
     from app.services.user_profile import (
         ProfilIllisible,
         UserProfile,
@@ -1127,15 +1125,7 @@ async def set_profile(
         set_user_profile,
     )
 
-    logo = request.logo
-    if logo:
-        try:
-            logo = await run_in_threadpool(preparer_logo, logo)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
     profile = UserProfile(
-        logo_png=logo,
         name=request.name,
         nickname=request.nickname,
         company=request.company,
@@ -1186,7 +1176,6 @@ async def set_profile(
         share_capital=saved_profile.share_capital,
         billing_address=saved_profile.billing_address,
         regime_tva=saved_profile.regime_tva,
-        logo_png=saved_profile.logo_png,
         display_name=saved_profile.display_name(),
     )
 
@@ -1327,7 +1316,6 @@ async def import_claude_md(
         share_capital=profile.share_capital,
         billing_address=profile.billing_address,
         regime_tva=profile.regime_tva,
-        logo_png=profile.logo_png,
         display_name=profile.display_name(),
     )
 
@@ -2000,21 +1988,15 @@ async def get_onboarding_status(session: AsyncSession = Depends(get_session)):
     """
     from app.models.entities import Contact, Conversation
     from sqlalchemy import func
-    from sqlmodel import col
 
-    # Le repère de lecture reste dans ce profil, indépendant des accords et de leurs retraits.
     result = await session.execute(
-        select(Preference).where(col(Preference.key).in_(("onboarding_completed", "accord_messages_4_lu")))
+        select(Preference).where(Preference.key == "onboarding_completed")
     )
-    etapes = {p.key: p for p in result.scalars()}
-    pref = etapes.get("onboarding_completed")
-    lecture = etapes.get("accord_messages_4_lu")
-    deja_lu = lecture is not None and lecture.value == "true"
+    pref = result.scalar_one_or_none()
 
     if pref and pref.value == "true":
         return {
             "completed": True,
-            "accord_messages_4_lu": deja_lu,
             "completed_at": pref.updated_at.isoformat() if pref.updated_at else None,
         }
 
@@ -2037,7 +2019,6 @@ async def get_onboarding_status(session: AsyncSession = Depends(get_session)):
         repaired_pref = await _mark_onboarding_completed(session)
         return {
             "completed": True,
-            "accord_messages_4_lu": deja_lu,
             "completed_at": repaired_pref.updated_at.isoformat()
             if repaired_pref.updated_at
             else None,

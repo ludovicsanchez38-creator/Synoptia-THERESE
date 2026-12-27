@@ -115,12 +115,9 @@ async def realisations(
     )).scalars().all()
     noter_lecture("invoice", [f.id for f in pieces])
     if pieces:
-        from app.services.releve_facturation import libelle_de_la_piece
-
         rendu["devis_et_factures"] = [
             {"numero": f.invoice_number, "type": f.document_type, "total_ttc": f"{f.total_ttc:.2f} {f.currency}",
-             "statut": libelle_de_la_piece(f).lower() if f.envoi_non_confirme else _STATUTS_DE_PIECE.get(f.status, f.status),
-             "date": _jour(f.issue_date)} for f in pieces
+             "statut": _STATUTS_DE_PIECE.get(f.status, f.status), "date": _jour(f.issue_date)} for f in pieces
         ]
     documents, autres = await _documents(session, noms, ids, scope, scope_id, conversation_id)
     if documents:

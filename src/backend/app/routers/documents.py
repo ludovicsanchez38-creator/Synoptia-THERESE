@@ -1124,13 +1124,10 @@ async def export_document(
 
     if fmt == "docx":
         from app.services.export_profile import load_export_profile
-        from app.services.user_profile import get_cached_profile, get_user_profile
 
         profile, profile_warning = load_export_profile()
         if profile_warning:
             logger.warning("Export DOCX : %s", profile_warning)
-        if get_cached_profile() is None:
-            await get_user_profile(session)  # Logo après un démarrage ou une restauration.
         render_markdown_docx(markdown, output_path, profile=profile)
         from app.services.marquage_ia import marquer_document
         from app.services.provenance_store import provenance_sections

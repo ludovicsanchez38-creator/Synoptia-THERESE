@@ -216,7 +216,7 @@ export function InvoiceWorkspaceCard({
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-2">
                     <strong className="text-sm text-text">{numeroAffiche(invoice.invoice_number)}</strong>
-                    <span className="rounded-full bg-bg px-2 py-0.5 text-xs font-semibold text-text-muted">{libelleStatutPiece(invoice.status, invoice.document_type, invoice.envoi_non_confirme)}</span>
+                    <span className="rounded-full bg-bg px-2 py-0.5 text-xs font-semibold text-text-muted">{libelleStatutPiece(invoice.status, invoice.document_type)}</span>
                   </span>
                   <span className="mt-0.5 block truncate text-xs text-text-muted">{nomDuClient(invoice, contact, resource.data.unavailableSources.includes('contacts'))} · {invoice.document_type}</span>
                 </span>
@@ -249,7 +249,7 @@ function ExistingInvoiceDetail({ data, invoice }: { data: InvoiceWorkspaceData; 
             <p className="mt-1 flex items-center gap-1.5 text-xs text-text-muted"><Users className="h-3.5 w-3.5" />{nomDuClient(invoice, contact, data.unavailableSources.includes('contacts'))}</p>
           </div>
           <div className="text-right">
-            <span className="rounded-full bg-bg px-2.5 py-1 text-xs font-semibold text-text-muted">{libelleStatutPiece(invoice.status, invoice.document_type, invoice.envoi_non_confirme)}</span>
+            <span className="rounded-full bg-bg px-2.5 py-1 text-xs font-semibold text-text-muted">{libelleStatutPiece(invoice.status, invoice.document_type)}</span>
             <div className="mt-2 text-xl font-bold text-text">{formatMoney(invoice.total_ttc, invoice.currency)}</div>
           </div>
         </div>

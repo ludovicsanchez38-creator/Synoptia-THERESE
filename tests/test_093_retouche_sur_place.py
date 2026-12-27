@@ -374,13 +374,14 @@ async def test_un_contenu_identique_est_signale_au_modele(db_session, contrat):
     assert "le fichier ne changera pas" in note
 
 
-async def test_ecrire_plus_gros_garde_le_contrat(db_session, contrat):
-    """CAP-094 demande que l'agrandissement garde le document joint."""
+async def test_un_autre_aspect_passe_par_le_gabarit_et_le_dit(db_session, contrat):
+    """« Écris plus gros » : la copie ne sait pas le faire, le reçu dit que l'original n'est pas repris.
+    « Tout en vert » garde le fichier depuis la décision de Ludo du 22/12 : `test_093_couleurs_d_un_fichier_joint`."""
     await _fil(db_session, ("user", {"attachments": [{"path": str(contrat), "name": "contrat.docx"}]}))
     arguments = {"format": "docx", "content": TEXTE, "_style_demande": {"grand": True}}
     note = await poser_la_retouche(arguments, db_session, "fil-retouche", "Écris plus gros")
-    assert arguments[CLE_RETOUCHE]["chemin"] == str(contrat) and "agrandi" in note
-    assert "agrandi" in arguments["_retouche_ecran"]["bilan"] and "_aspect_inchange" not in arguments
+    assert CLE_RETOUCHE not in arguments and "est refait avec la mise en page de THÉRÈSE" in note
+    assert "« contrat.docx » est refait" in arguments["_aspect_inchange"]
 
 
 @pytest.mark.parametrize("message,reprise", [

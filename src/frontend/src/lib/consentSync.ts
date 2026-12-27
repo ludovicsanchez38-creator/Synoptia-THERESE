@@ -27,7 +27,7 @@ interface Decision {
   purpose: CloudPurpose;
   provider: string;
   granted: boolean;
-  text_version: '3' | '4';
+  text_version: '3';
   data_categories: string[];
   occurred_at: string;
 }
@@ -61,13 +61,12 @@ export function revokePendingConsentGrants(): void {
 }
 
 export function queueConsentDecision(purpose: CloudPurpose, provider: string, granted: boolean,
-  dataCategories: string[] = [], occurredAt = new Date().toISOString(), enregistrerCache?: () => void,
-  textVersion: Decision['text_version'] = '3'): void {
+  dataCategories: string[] = [], occurredAt = new Date().toISOString(), enregistrerCache?: () => void): void {
   const id = profile();
   const file = id ? outbox(id) : CONSENT_OUTBOX_PREFIX;
   const decisions = pending(id);
   const decision: Decision = { event_id: crypto.randomUUID(), purpose, provider: provider.trim().toLowerCase(),
-    granted, text_version: textVersion, data_categories: dataCategories, occurred_at: occurredAt };
+    granted, text_version: '3', data_categories: dataCategories, occurred_at: occurredAt };
   // Invalider une relecture en cours avant la dernière écriture. Si la révision
   // échoue, aucun accord annoncé en échec ne doit pouvoir partir plus tard.
   const revisionKey = `${outbox(id)}:revision`;
@@ -113,36 +112,6 @@ export async function flushConsentDecisions(): Promise<void> {
   return flight;
 }
 
-interface EtatAccords {
-  grants: CloudGrant[];
-  history?: { purpose: CloudPurpose; provider: string; granted: boolean; text_version: string; data_categories: string }[];
-}
-
-/** Une décision sur la mémoire peut avoir pris la place de l'accord de mise en route.
- * On ne relit que celui des services encore autorisés, depuis leur dernier retrait. */
-export function servicesAncienAccord({ grants, history }: EtatAccords): string[] {
-  const actifs = new Set(grants.filter(g => g.purpose === 'llm' && !g.provider.startsWith('board')).map(g => g.provider));
-  const anciens = new Set<string>();
-  for (const ligne of history ?? []) {
-    if (ligne.purpose !== 'llm' || !actifs.has(ligne.provider)) continue;
-    if (!ligne.granted || ligne.text_version === '4') {
-      anciens.delete(ligne.provider);
-    } else if (ligne.text_version === '2' || ligne.text_version === '3') {
-      // La mise en route enregistrait « messages ». Le chat écrit « message saisi ».
-      try {
-        const categories: unknown = JSON.parse(ligne.data_categories);
-        if (Array.isArray(categories) && (!categories.length || categories.includes('messages'))) {
-          anciens.add(ligne.provider);
-        }
-      } catch {
-        // Un ancien détail illisible ne bloque ni le démarrage ni les autres décisions.
-        continue;
-      }
-    }
-  }
-  return [...anciens];
-}
-
 /**
  * Appelé après l'isolation du profil local, avant de monter les écrans métier.
  *
@@ -151,7 +120,7 @@ export function servicesAncienAccord({ grants, history }: EtatAccords): string[]
  * remonte sans toucher au cache : les accords anciens restent en place et la
  * reprise est retentée au démarrage suivant. L'appelant ne bloque pas dessus.
  */
-export async function synchroniserConsentements(): Promise<string[]> {
+export async function synchroniserConsentements(): Promise<void> {
   const id = profile();
   const { request } = await import('../services/api/core');
   checkProfile(id);
@@ -163,10 +132,10 @@ export async function synchroniserConsentements(): Promise<string[]> {
     checkProfile(id);
     const revision = localStorage.getItem(`${outbox(id)}:revision`);
     const result = importer
-      ? await request<EtatAccords>('/api/consents/import', {
+      ? await request<{ grants: CloudGrant[] }>('/api/consents/import', {
         method: 'POST', body: JSON.stringify({ grants: legacy, data_profile: id }),
       })
-      : await request<EtatAccords>('/api/consents');
+      : await request<{ grants: CloudGrant[] }>('/api/consents');
     // Import acquitté : si une décision est arrivée entre-temps, une relecture suffit.
     importer = false;
     checkProfile(id);
@@ -175,6 +144,6 @@ export async function synchroniserConsentements(): Promise<string[]> {
     const retraits = new Set(pending(id).filter(d => !d.granted).map(d => `${d.purpose}:${d.provider}`));
     const grants = Object.fromEntries(result.grants.filter(g => !retraits.has(`${g.purpose}:${g.provider.toLowerCase()}`)).map(g => [`${g.purpose}:${g.provider.toLowerCase()}`, g]));
     localStorage.setItem(CLOUD_CONSENT_KEY, JSON.stringify({ version: '2', grants }));
-    return servicesAncienAccord({ grants: Object.values(grants), history: result.history });
+    return;
   }
 }

@@ -6,7 +6,6 @@ import { ouvrirPdfFacture } from '../../lib/pdfLocaux';
  * Phase 4 - Invoicing
  */
 
-import { useRelireApresUnGeste } from '../../lib/listesARelire';
 import { montantAvecDevise } from '../../lib/devise';
 import { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -131,8 +130,6 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
     }
     return () => { derniereLecture.current += 1; };
   }, [effectiveOpen, filters.status, filters.document_type, filters.contact_id]);
-
-  useRelireApresUnGeste(effectiveOpen, loadInvoices);
 
   async function loadInvoices() {
     // Une lecture précédente ne peut ni remplacer la liste du filtre

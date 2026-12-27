@@ -899,8 +899,6 @@ class Invoice(SQLModel, table=True):
     payment_date: datetime | None = None
     # P-139 : date du premier passage à « envoyé », jamais réécrite.
     sent_at: datetime | None = None
-    # Émission par mail. La pièce est figée même si le fournisseur ne répond pas.
-    envoi_non_confirme: bool = Field(default=False, sa_column_kwargs={"server_default": "0"})
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 

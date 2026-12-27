@@ -578,39 +578,10 @@ Quand le bouton **Rechercher dans Odoo** a le focus, appuie sur **Tab** pour att
 
 Pour ajouter une note ou une opportunité, choisis le type dans **Écriture à préparer**, saisis le texte, puis clique sur **Relire avant envoi**. Vérifie le serveur, la base, le client et le texte. Clique sur **Annuler l’envoi** pour revenir au brouillon ou sur **Confirmer l’envoi à Odoo**. Une fois l’écriture enregistrée, THÉRÈSE affiche son numéro. Odoo peut notifier les abonnés internes de la fiche quand tu ajoutes une note.
 
-**Retoucher un fichier joint.** Joins ton fichier Word, Excel ou PowerPoint, puis précise ce qui doit changer.
-Dans Excel, essaie « Colore seulement les en-têtes en bleu ». Pour garder une partie des couleurs,
-demande « Tout en vert, sauf les titres ». Tu peux aussi demander « Mets un fond bleu nuit »
-ou « Écris plus gros ». Relis la carte puis vérifie la copie, surtout la pagination de Word.
-Dans Excel, le fond change sur les cellules remplies qui n’avaient pas de fond.
-Dans PowerPoint, la taille du texte dépend de la place dans chaque forme.
-
-**Mettre ton logo sur tes documents.** Dans **Paramètres > Profil**, clique sur **Choisir un logo**.
-Choisis une image PNG ou JPEG de 5 Mo et 12 millions de pixels au maximum. Vérifie l’aperçu,
-puis clique sur **Enregistrer**. Le logo apparaît sur tes devis et factures en PDF et sur
-les nouveaux fichiers Word, Excel et PowerPoint. Les pièces déjà émises et les fichiers
-que tu joins pour les retoucher gardent leur logo d’origine. Pour remplacer ou enlever le logo,
-clique sur **Changer le logo** ou **Retirer le logo**, puis sur **Enregistrer**.
-
-**Corriger un brouillon de devis ou de facture.** Dans la conversation où tu viens de le créer,
-écris « Ajoute 10 % de remise ». Dans un autre fil, indique la référence de la pièce.
-Vérifie le client, les lignes et les totaux avant et après sur la carte. Clique sur **Confirmer**
-pour modifier le même brouillon, ou sur **Annuler** pour le garder tel quel.
-La correction ne déclenche ni émission ni envoi. Pour corriger une facture déjà émise, demande un avoir.
-
 **Générer un devis en PDF**. Ouvre **Rubriques > Devis et factures**, enregistre ton
 brouillon, puis repère le bouton **PDF** sur sa ligne. Les mentions manquantes
 s’affichent près du bouton. Complète celles de l’émetteur dans
 **Paramètres > Profil** et celles du destinataire dans le brouillon.
-
-**Envoyer le PDF par mail.** Demande « Envoie-lui le devis » ou précise la référence de la facture.
-Vérifie le compte d’envoi, le destinataire, le texte du mail et le montant sur la carte.
-Clique sur **Voir le PDF** pour relire la pièce. Pour un brouillon, **Émettre et envoyer**
-émet la pièce avant de tenter l’envoi. Tu peux encore cliquer sur **Annuler** tant que tu n’as pas confirmé.
-Pour une pièce déjà émise, **Envoyer** réutilise la même pièce.
-
-Si tu vois **Envoi non confirmé**, la pièce reste émise. Vérifie les messages envoyés
-du compte choisi avant de réessayer, pour éviter un double envoi.
 
 ---
 

@@ -168,7 +168,6 @@ export interface UserProfile {
   legal_form?: string;
   share_capital?: string;
   billing_address?: string;
-  logo_png?: string | null;
   display_name: string;
 }
 
@@ -190,7 +189,6 @@ export interface UserProfileUpdate {
   legal_form?: string;
   share_capital?: string;
   billing_address?: string;
-  logo?: string;
 }
 
 export interface WorkingDirectory {
@@ -347,7 +345,6 @@ export async function getSystemResources(): Promise<SystemResources> {
 
 // Onboarding
 export interface OnboardingStatus {
-  accord_messages_4_lu?: boolean;
   completed: boolean;
   completed_at: string | null;
 }

@@ -47,7 +47,6 @@ from app.services.retouche.recoloriage import (
     DemandeDeCouleur,
     a_poser,
     choisir,
-    demande_d_aspect,
     demande_de_couleur,
     en_clair,
     pour_l_ecran,
@@ -284,7 +283,7 @@ async def _couleurs_d_avant(
 async def _redemande_sa_couleur(siens: Sequence[_Source], demande: DemandeDeCouleur, fmt: str) -> bool:
     """« Oh là non, remets mon vert », après un essai en orange : sa couleur à elle, pas un vert de catalogue posé sur l'orange (passe 11). Le fichier d'origine
     le dit : sa couleur dominante est de cette teinte, celle de la copie n'en est plus."""
-    precise = demande.exceptes or demande.titres or demande.titres_en or demande.tableaux or demande.nuance or demande.anciennes or len(demande.cibles) != 1
+    precise = demande.titres or demande.titres_en or demande.tableaux or demande.nuance or demande.anciennes or len(demande.cibles) != 1
     if not siens or not siens[0].produit or precise:
         return False
     origine = next((s for s in reversed(siens) if s.nom == siens[0].nom and not s.produit), None)
@@ -383,15 +382,6 @@ async def _poser_les_couleurs(
     titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
     comprise: dict[str, Any] = arguments.get(CLE_COMPRISE) or {}
 
-    if not demande.seule:
-        from app.services.retouche.couleurs import ouvrir
-
-        try:
-            with await asyncio.to_thread(ouvrir, source.chemin):
-                pass  # Une copie de travail aurait déjà perdu la signature.
-        except NonRetouchable as motif:
-            arguments[CLE_REFUS] = refus(source.nom, demande, str(motif))
-            return ""
     if not demande.seule and await asyncio.to_thread(_memes_mots, source.chemin, contenu):
         demande = replace(demande, seule=True)
     texte = False
@@ -434,9 +424,6 @@ async def _poser_les_couleurs(
         if a_lire := [x for x in (avis_des_montants(absents, bilan), bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
             arguments[CLE_ECRAN]["avis"] = a_lire
             arguments[CLE_RETOUCHE]["avis"] = " ".join(a_lire)
-    if demande.fond or demande.grand:
-        return (f" Le fichier « {source.nom} » est repris en copie avec {en_clair(demande, rendu, bilan, fmt)}. "
-                f"L'original est intact. {' '.join(reserves(rendu, fmt))} N'annonce que cela.")
     return (f" Le fichier « {source.nom} » de l'utilisateur est repris tel quel, avec : {en_clair(demande, rendu, bilan, fmt)}. "
             f"Texte, chiffres{', formules, graphiques' if fmt == 'xlsx' else ''} et mise en page sont gardés, l'original n'est pas touché. {' '.join(reserves(rendu, fmt))} N'annonce que cela.")
 
@@ -498,10 +485,10 @@ async def poser_la_retouche(
     if siens and (retour := retour_aux_couleurs(message) or retour_demande(comprise)) and (
             note := await _couleurs_d_avant(arguments, session, conversation_id, message, fmt, contenu, retour)) is not None:
         return note
-    demande = (demande_d_aspect(message, noms) or await _suite_des_couleurs(session, conversation_id, message, noms) if siens else None) or demande_de_couleur(
+    demande = (await _suite_des_couleurs(session, conversation_id, message, noms) if siens else None) or demande_de_couleur(
         message, arguments.get("_style_demande"), noms) or (
         await _couleur_en_attente(session, conversation_id, message, noms) if siens else None)
-    if demande is not None and not (demande.grand or demande.fond) and not couleur_demandee(comprise) and (comprise.get("a_colorer") or (
+    if demande is not None and not couleur_demandee(comprise) and (comprise.get("a_colorer") or (
             demande.dites == "à ces couleurs" and (arguments.get("_style_demande") or {}).get("mots"))):
         # « Mets-les-moi d'une couleur qui se remarque, du rouge » : le modèle, qui sait dire « tout le document », a cité trois lignes (passe 9).
         demande = None
