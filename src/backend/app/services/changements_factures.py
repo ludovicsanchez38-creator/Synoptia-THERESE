@@ -1,0 +1,316 @@
+"""Modifier le brouillon désigné, à partir de ses prix en base. Aucune émission."""
+
+from __future__ import annotations
+
+import json
+import re
+from decimal import ROUND_HALF_UP, Decimal
+from typing import TYPE_CHECKING, Any
+
+from app.models.entities import Conversation, Invoice, InvoiceLine, Message, Project
+from app.models.schemas import InvoiceLineRequest, UpdateInvoiceRequest
+from app.services.memory_cards import normaliser
+from app.services.origines_documentaires import noter_lecture
+from pydantic import ValidationError
+from sqlalchemy import func
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+from sqlmodel import col, select
+
+if TYPE_CHECKING:
+    from app.services.changements import _Carte
+
+PROPRIETES: dict[str, Any] = {
+    "remise_pourcent": {"type": "number", "description": (
+        "Brouillon de devis ou facture : 10 pour 10 % sur le tout, ou sur la seule ligne désignée. "
+        "Ne recalcule aucun prix. Pour le brouillon qui vient d’être créé dans ce fil, cible=ce_brouillon.")},
+    "ligne": {"type": "string", "description": "Libellé actuel de la ligne à changer, ou son rang à partir de 1."},
+    "operation_ligne": {"type": "string", "enum": ["modifier", "ajouter", "retirer"]},
+    "description": {"type": "string", "description": "Nouveau libellé de la ligne du brouillon."},
+    "quantity": {"type": "number"},
+    "unit_price_ht": {"type": "number"},
+    "unit_price_ttc": {"type": "number", "description": "Au lieu du prix HT quand le prix est donné TTC."},
+    "tva_rate": {"type": "number", "description": "Taux en pourcentage. Indispensable sur une ligne ajoutée avec TVA."},
+}
+_CHAMPS = {"description", "quantity", "unit_price_ht", "unit_price_ttc", "tva_rate"}
+_CENTIME = Decimal("0.01")
+
+
+def refus_de_double(message: str, arguments: dict[str, Any]) -> str | None:
+    """Une demande de retouche seule n'autorise jamais une seconde création."""
+    if arguments.get("document_type") not in ("devis", "facture"):
+        return None
+    plat = normaliser(message).strip()
+    if (re.search(r"\b(?:modifi\w*|corrig\w*|chang\w*)\b.{0,30}\b(?:le|la|ce|cette|mon|ma) (?:brouillon|devis|facture)\b", plat)
+            or re.fullmatch(r"(?:ajoute|applique|mets|fais|accorde|rajoute)(?:[- ]lui)? (?:une? )?(?:(?:remise|rabais) (?:de )?)?"
+                            r"\d+(?:[.,]\d+)? *%(?: (?:de )?(?:remise|moins|rabais))?(?: sur (?:le tout|le devis|la facture))?[. !?]*", plat)):
+        return ("La demande corrige un brouillon. Aucune création. Appelle modifier_ou_annuler avec geste=modifier, "
+                "quoi=devis ou facture, cible=ce_brouillon pour celui du fil, sinon sa référence. Pour une remise, donne remise_pourcent.")
+    return None
+
+
+def repere_du_recu(resultat: str) -> str | None:
+    """Le reçu garde localement la pièce créée, même sans numéro définitif."""
+    try:
+        recu = json.loads(resultat)
+    except (ValueError, TypeError):
+        return None
+    if isinstance(recu, dict) and recu.get("success") is True and isinstance(recu.get("invoice_id"), str):
+        return json.dumps({"brouillon_id": recu["invoice_id"]})
+    return None
+
+
+async def _piece_du_fil(session: AsyncSession, fil: str | None) -> str:
+    from app.routers.chat import MODELE_RECU_CONFIRME
+    from app.services.changements import Refus
+
+    if fil:
+        recus = await session.execute(select(Message.extra_data).where(
+            Message.conversation_id == fil, Message.role == "assistant", Message.model == MODELE_RECU_CONFIRME,
+            col(Message.extra_data).is_not(None),
+        ).order_by(col(Message.created_at).desc()))
+        for extra in recus.scalars():
+            try:
+                donnees = json.loads(extra or "{}")
+            except ValueError:
+                continue
+            if isinstance(donnees, dict) and isinstance(donnees.get("brouillon_id"), str):
+                return str(donnees["brouillon_id"])
+    raise Refus("Aucun brouillon créé dans ce fil. Retrouve la pièce avec search_invoices ou demande sa référence.")
+
+
+def _verifier_brouillon(piece: Invoice) -> None:
+    from app.services.changements import Refus
+
+    if piece.status == "draft" and piece.sent_at is None and piece.payment_date is None:
+        return
+    if piece.document_type == "facture" and (piece.status != "cancelled" or piece.sent_at):
+        raise Refus("Cette facture est déjà émise. Elle ne se modifie plus. Pour la corriger, prépare un avoir.")
+    raise Refus("Cette pièce n’est plus un brouillon. Aucune modification possible, rien n’a été créé.")
+
+
+async def _client(session: AsyncSession, projet: str | None, fil: str | None) -> str | None:
+    """La cloison est vérifiée aussi au clic, après une éventuelle réaffectation du dossier."""
+    from app.services.changements import Refus
+
+    if fil:
+        conversation = await session.get(Conversation, fil, populate_existing=True)
+        if not conversation or conversation.project_id != projet:
+            raise Refus("Le dossier de cette conversation a changé ou est introuvable. Rien n’a été fait.")
+    if not projet:
+        return None
+    dossier = await session.get(Project, projet, populate_existing=True)
+    if not dossier or not isinstance(dossier.contact_id, str) or not dossier.contact_id:
+        raise Refus("Ce dossier n’est rattaché à aucun client. Aucun brouillon accessible.")
+    return dossier.contact_id
+
+
+async def _retrouver(arguments: dict[str, Any], session: AsyncSession, client: str | None, fil: str | None) -> Invoice:
+    from app.services import changements, releve_facturation
+    from app.services.civilite_contact import retirer_civilite
+
+    cible = str(arguments.get("cible") or "").strip()
+    quoi = arguments["quoi"]
+    requete = select(Invoice).where(Invoice.document_type == quoi)
+    if client:
+        requete = requete.where(Invoice.contact_id == client)
+    if cible == "ce_brouillon":
+        requete = requete.where(Invoice.id == await _piece_du_fil(session, fil))
+    else:
+        requete = requete.where((Invoice.id == cible) | (func.upper(Invoice.invoice_number) == cible.upper()))
+    candidates = list((await session.execute(requete.limit(2))).scalars())
+    if not candidates and cible and cible != "ce_brouillon" and not re.search(r"(?i)^(?:dev|fact|prov)-|^\d+$", cible):
+        # Aucune référence partielle : DEV-2026-01 ne doit jamais désigner DEV-2026-010.
+        nom = re.sub(r"\b(?:brouillon|devis|facture|le|la|de|du|pour)\b", " ", normaliser(cible))
+        mots = set(re.findall(r"\w+", retirer_civilite(" ".join(nom.split()))))
+        pieces = select(Invoice).where(Invoice.document_type == quoi).options(selectinload(Invoice.contact))
+        if client:
+            pieces = pieces.where(Invoice.contact_id == client)
+        if mots:
+            for piece in (await session.execute(pieces)).scalars():
+                client_facture = normaliser(releve_facturation.nom_du_client(piece, piece.contact))
+                if mots <= set(re.findall(r"\w+", client_facture)):
+                    candidates.append(piece)
+                    if len(candidates) > 1:
+                        break
+    if len(candidates) > 1:
+        raise changements.Refus("Plusieurs pièces correspondent. Retrouve les références avec search_invoices "
+                                "et demande laquelle modifier. Ne crée aucun double.")
+    trouvee = next(iter(candidates), None)
+    if trouvee is None:
+        raise changements.Refus("Pièce introuvable. Vérifie le client et la référence exacte avec search_invoices, sans rien créer.")
+    noter_lecture("invoice", [trouvee.id])
+    _verifier_brouillon(trouvee)
+    await session.refresh(trouvee, ["lines", "contact"])
+    return trouvee
+
+
+def _nombre(valeur: Decimal | float) -> str:
+    return f"{Decimal(str(valeur)).normalize():f}".replace(".", ",")
+
+
+def _montant(valeur: float | Decimal, piece: Invoice) -> str:
+    from app.services.brouillon_facture import _euros
+
+    montant: str = _euros(Decimal(str(valeur)), piece.currency)
+    return montant
+
+
+def _resume(piece: Invoice, lignes: list[InvoiceLine]) -> str:
+    from app.routers.invoices import _calculate_invoice_totals
+
+    ht, taxe, ttc = _calculate_invoice_totals(lignes)
+    texte = (f"{_montant(ttc, piece)} TTC ({_montant(ht, piece)} HT, TVA {_montant(taxe, piece)})"
+             if piece.tva_applicable else f"{_montant(ttc, piece)} sans TVA")
+    for ligne in lignes:
+        taux = f", TVA {_nombre(ligne.tva_rate)} %" if piece.tva_applicable else ""
+        prix = _montant(ligne.unit_price_ht, piece)
+        if round(ligne.unit_price_ht, 2) != ligne.unit_price_ht:
+            prix = f"{_nombre(ligne.unit_price_ht)} {'€' if piece.currency == 'EUR' else piece.currency}"
+        nature = " HT" if piece.tva_applicable else ""
+        texte += f"\n{ligne.description}, {_nombre(ligne.quantity)} × {prix}{nature}{taux} : {_montant(ligne.total_ttc, piece)}"
+    return texte
+
+
+def _rangs(lignes: list[InvoiceLine], cible: Any) -> list[int]:
+    from app.services.changements import Refus
+
+    if cible is None:
+        return list(range(len(lignes)))
+    nom = normaliser(str(cible).strip())
+    indices = [i for i, ligne in enumerate(lignes) if nom == normaliser(ligne.description.strip()) or nom == str(i + 1)]
+    if not indices and nom and not nom.isdigit():
+        mots = set(re.findall(r"\w+", nom))
+        indices = [i for i, ligne in enumerate(lignes) if mots and mots <= set(re.findall(r"\w+", normaliser(ligne.description)))]
+    if len(indices) != 1:
+        raise Refus("La ligne à modifier est introuvable ou ambiguë. Vérifie son libellé ou son rang avec search_invoices.")
+    return indices
+
+
+def _remiser(piece: Invoice, lignes: list[InvoiceLineRequest], rangs: list[int], brut: Any) -> None:
+    from app.routers.invoices import DECIMALES_D_UN_PRIX_SAISI, _montants_de_ligne
+    from app.services.brouillon_facture import _prix_marque, repartir_au_centime
+    from app.services.changements import Refus
+
+    texte = str(brut).strip().removesuffix("%").strip().replace(",", ".")
+    if not re.fullmatch(r"\d{1,3}(?:\.\d{1,6})?", texte) or not 0 < (taux := Decimal(texte)) <= 100:
+        raise Refus("La remise doit être un pourcentage positif de 100 % au maximum.")
+    visees = [i for i in rangs if piece.lines[i].total_ttc > 0]
+    # Les prix convertis d'un TTC gardent plus de quatre décimales (même règle que le formulaire).
+    ttc = piece.tva_applicable and all(round(lignes[i].unit_price_ht, DECIMALES_D_UN_PRIX_SAISI) != lignes[i].unit_price_ht for i in visees)
+    bases = [Decimal(str(piece.lines[i].total_ttc if ttc else piece.lines[i].total_ht)) for i in visees]
+    montant = (sum(bases, Decimal(0)) * taux / 100).quantize(_CENTIME, ROUND_HALF_UP)
+    if not montant:
+        raise Refus("Cette remise est inférieure à un centime. Le brouillon reste inchangé.")
+    nature = (" TTC" if ttc else " HT") if piece.tva_applicable else ""
+    for i, avant, part in zip(visees, bases, repartir_au_centime(montant, bases), strict=True):
+        if not part:
+            continue
+        ligne = lignes[i]
+        prix = (avant - part) / Decimal(str(ligne.quantity))
+        if ttc:
+            prix /= 1 + Decimal(str(ligne.tva_rate)) / 100
+        ligne.unit_price_ht = float(_prix_marque({"unit_price_ht": prix, "_du_ttc": ttc}))
+        if Decimal(str(_montants_de_ligne(ligne, piece.tva_applicable)[int(ttc)])) != avant - part:
+            raise Refus("Cette remise ne tombe pas au centime avec cette quantité. Vérifie la ligne avant de la modifier.")
+        ligne.description += f" ({_montant(avant, piece)}{nature}, remise {_nombre(taux)} % : -{_montant(part, piece)})"
+
+
+def _corriger(piece: Invoice, arguments: dict[str, Any]) -> list[InvoiceLineRequest]:
+    from app.services.brouillon_facture import _lire_les_lignes, _prix_marque
+    from app.services.changements import Refus
+
+    lignes = [InvoiceLineRequest.model_validate(ligne, from_attributes=True) for ligne in piece.lines]
+    rangs = _rangs(piece.lines, arguments.get("ligne"))
+    operation = arguments.get("operation_ligne", "modifier")
+    valeurs = {cle: arguments[cle] for cle in _CHAMPS if arguments.get(cle) is not None}
+    if "description" in valeurs and not isinstance(valeurs["description"], str):
+        raise Refus("Indique le nouveau libellé de la ligne en toutes lettres.")
+    if operation == "modifier" and any(re.search(r"\b(?:remise|rabais|ristourne|reduction)\b.*: *-",
+                                                 normaliser(lignes[i].description)) for i in rangs):
+        # La remise déjà imprimée fait partie du libellé, sans prix d’origine structuré.
+        # Ni cumul implicite ni nouvelle quantité sous l'ancien montant de remise.
+        raise Refus("Une ligne porte déjà une remise. Pour la remplacer, ouvre le brouillon dans Devis et factures "
+                    "et corrige ensemble son libellé et son prix. Aucun changement.")
+    if "remise_pourcent" in arguments:
+        if valeurs or operation != "modifier":
+            raise Refus("Pour une remise, indique seulement remise_pourcent et éventuellement la ligne, sans recalculer les prix.")
+        _remiser(piece, lignes, rangs, arguments["remise_pourcent"])
+        return lignes
+    if operation == "ajouter":
+        if "ligne" in arguments or ("tva_rate" not in valeurs and piece.tva_applicable):
+            raise Refus("Pour ajouter, donne le libellé, la quantité, le prix et le taux de TVA sans désigner une ligne existante.")
+        ligne: dict[str, Any] = {}
+    elif len(rangs) != 1:
+        raise Refus("Indique la ligne à changer par son libellé ou son rang.")
+    elif operation == "retirer":
+        if len(lignes) < 2 or valeurs:
+            raise Refus("Pour retirer une ligne, donne seulement son rang ou son libellé. Il doit rester au moins une ligne.")
+        lignes.pop(rangs[0])
+        return lignes
+    elif operation == "modifier":
+        ligne = lignes[rangs[0]].model_dump()
+    else:
+        raise Refus("Une ligne peut être ajoutée, modifiée ou retirée.")
+    if "unit_price_ttc" in valeurs:
+        if "unit_price_ht" in valeurs:
+            raise Refus("Indique un seul prix, HT ou TTC.")
+        ligne.pop("unit_price_ht", None)
+        if valeurs["unit_price_ttc"] == 0:
+            valeurs["unit_price_ht"] = 0
+    if not piece.tva_applicable:
+        if valeurs.get("tva_rate", 0) != 0:
+            raise Refus("Ce brouillon est sans TVA. Aucun taux ne peut y être ajouté.")
+        valeurs["tva_rate"] = 0
+    lues, motif = _lire_les_lignes([ligne | valeurs])
+    if motif:
+        raise Refus(motif)
+    nouvelle = InvoiceLineRequest.model_validate({**lues[0], "unit_price_ht": _prix_marque(lues[0])})
+    if operation == "ajouter":
+        lignes.append(nouvelle)
+    else:
+        lignes[rangs[0]] = nouvelle
+    return lignes
+
+
+async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
+    from app.routers import invoices
+    from app.services.changements import Refus, _Carte
+    from app.services.releve_facturation import nom_du_client
+
+    projet = perimetre.scope_id if perimetre.scope == "project" else None
+    if perimetre.scope == "project" and not projet:
+        raise Refus("Dossier introuvable. Aucun brouillon accessible.")
+    fil = perimetre.conversation_id
+    client = await _client(session, projet, fil)
+    piece = await _retrouver(arguments, session, client, fil)
+    numero = "" if invoices._numero_provisoire(piece.invoice_number) else f" {piece.invoice_number}"
+    nom = f"Brouillon de {piece.document_type}{numero} pour {nom_du_client(piece, piece.contact)}"
+    cible = {"id": piece.id, "version": piece.updated_at.isoformat(), "projet": projet, "fil": fil}
+    try:
+        lignes = _corriger(piece, arguments)
+    except (ValidationError, ArithmeticError, ValueError) as erreur:
+        raise Refus("Vérifie la quantité, le prix et le taux de TVA. Aucun montant négatif n’est accepté.") from erreur
+    apres = invoices._lignes_calculees(piece, lignes)
+    return _Carte(nom, cible, avant=_resume(piece, piece.lines), apres=_resume(piece, apres),
+                  valeurs={"lines": [ligne.model_dump() for ligne in lignes]})
+
+
+async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], carte: dict[str, Any], session: AsyncSession) -> str:
+    from app.routers import invoices
+    from app.services.changements import _A_CHANGE, Refus
+
+    await invoices._verrouiller_emission(session)
+    client = await _client(session, cible["projet"], cible["fil"])
+    piece = (await session.execute(select(Invoice).where(Invoice.id == cible["id"])
+             .options(selectinload(Invoice.lines)).execution_options(populate_existing=True))).scalar_one_or_none()
+    if not piece or (client and client != piece.contact_id) or piece.document_type != cible["quoi"]:
+        raise Refus("Ce brouillon n’est plus accessible. Rien n’a été fait.")
+    _verifier_brouillon(piece)
+    if piece.updated_at.isoformat() != cible["version"] or _resume(piece, piece.lines) != carte["avant"]:
+        raise Refus(f"{carte['element']} {_A_CHANGE}")
+    demande = UpdateInvoiceRequest(lines=valeurs["lines"])
+    if not demande.lines or _resume(piece, invoices._lignes_calculees(piece, demande.lines)) != carte["apres"]:
+        raise Refus("Le calcul du brouillon a changé. Vérifie une nouvelle carte.")
+    resultat = await invoices._modifier_piece_verrouillee(piece, demande, session)
+    return f"{carte['element']} modifié. Total : {_montant(resultat.total_ttc, piece)}. Il reste en brouillon."

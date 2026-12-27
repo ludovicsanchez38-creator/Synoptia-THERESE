@@ -53,6 +53,7 @@ INVOICE_LEGACY_COLUMN_DEFINITIONS: dict[str, str] = {
     "payment_date": "TIMESTAMP",
     # P-139 : date du premier envoi.
     "sent_at": "TIMESTAMP",
+    "envoi_non_confirme": "BOOLEAN NOT NULL DEFAULT 0",
 }
 
 BOARD_HISTORY_COLUMN_DEFINITIONS: dict[str, str] = {
@@ -426,6 +427,15 @@ def completer_le_schema_093(conn: Any) -> None:
         conn.execute(f'CREATE INDEX IF NOT EXISTS ix_programmations_{colonne} ON programmations ({colonne})')
     conn.execute(ORIGINES_DOCUMENTAIRES_TABLE)
     conn.commit()
+
+
+def completer_le_schema_094(conn: Any) -> None:
+    """Le démarrage du poste et la migration Alembic gardent le même schéma."""
+    colonnes = {row[1] for row in conn.execute("PRAGMA table_info(invoices)")}
+    if colonnes and "envoi_non_confirme" not in colonnes:
+        definition = INVOICE_LEGACY_COLUMN_DEFINITIONS["envoi_non_confirme"]
+        conn.execute(f"ALTER TABLE invoices ADD COLUMN envoi_non_confirme {definition}")
+        conn.commit()
 
 
 def apply_adhoc_migrations(db_path) -> None:
@@ -843,6 +853,7 @@ def apply_adhoc_migrations(db_path) -> None:
             conn.execute("ALTER TABLE memory_cards ADD COLUMN provenance_documents TEXT NOT NULL DEFAULT 'inconnue'")
             conn.commit()
         completer_le_schema_093(conn)
+        completer_le_schema_094(conn)
         from app.models.activity_migration import migrer_activites
         migrer_activites(conn)
         from app.models.meeting_note_migration import lier_notes_heritees
@@ -856,7 +867,7 @@ def apply_adhoc_migrations(db_path) -> None:
 # Le test tests/test_alembic_stamp.py vérifie que cette constante suit la
 # vraie tête de src/backend/alembic/versions (épinglée en dur pour que
 # l'app PACKAGÉE puisse estampiller sans embarquer le dossier alembic/).
-ALEMBIC_HEAD_REVISION = "c093origine"
+ALEMBIC_HEAD_REVISION = "c094envoipdf"
 
 
 def tables_de_synchronisation() -> tuple[str, ...]:
@@ -918,6 +929,7 @@ def ensure_alembic_stamp(db_path) -> None:
             # Même raison pour la 0.93 : une base 0.92 estampillée à la tête
             # sans ces tables ferait sauter les deux migrations.
             completer_le_schema_093(conn)
+            completer_le_schema_094(conn)
             inv_cols = {
                 row[1]
                 for row in conn.execute("PRAGMA table_info(invoices)")
