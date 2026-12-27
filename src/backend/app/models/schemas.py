@@ -850,6 +850,8 @@ class UserProfileUpdate(BaseModel):
     legal_form: str = ""
     share_capital: str = ""
     billing_address: str = ""
+    # Omission pour garder le logo enregistré, chaîne vide pour le retirer.
+    logo: str | None = Field(default=None, repr=False)
     # P-119 : régime de TVA déclaré, qui choisit la mention légale du PDF.
     regime_tva: Literal["normal", "franchise", "exoneration_formation"] = "normal"
 
@@ -874,6 +876,7 @@ class UserProfileResponse(BaseModel):
     share_capital: str = ""
     billing_address: str = ""
     regime_tva: str = "normal"
+    logo_png: str | None = Field(default=None, repr=False)
     display_name: str
 
 
@@ -1343,6 +1346,7 @@ class InvoiceResponse(BaseModel):
     validite_jours: int | None = None  # Duree de validite en jours (devis)
     payment_date: str | None  # ISO datetime
     sent_at: str | None = None  # P-139 : premier envoi, ISO datetime
+    envoi_non_confirme: bool = False
     documents_d_origine: list[str] = []  # 0.93 : brouillon tiré de ces documents (lecture et liste)
     created_at: str  # ISO datetime
     updated_at: str  # ISO datetime

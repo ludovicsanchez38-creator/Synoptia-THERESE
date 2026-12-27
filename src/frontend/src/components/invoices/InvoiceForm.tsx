@@ -616,7 +616,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
       && invoice.status !== status
       && (premiereEmission || status === 'paid' || status === 'accepted' || status === 'refused');
     if (sensitiveStatusChange) {
-      const statusLabel = libelleStatutPiece(status, documentType);
+      const statusLabel = libelleStatutPiece(status, documentType, invoice.envoi_non_confirme);
       requestExternalAction({
         title: `Confirmer le passage au statut « ${statusLabel} »`,
         description: premiereEmission
@@ -625,7 +625,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
         confirmLabel: 'Confirmer le changement de statut',
         details: [
           { label: 'Document', value: numeroAffiche(invoice.invoice_number) },
-          { label: 'Statut actuel', value: libelleStatutPiece(invoice.status, invoice.document_type) },
+          { label: 'Statut actuel', value: libelleStatutPiece(invoice.status, invoice.document_type, invoice.envoi_non_confirme) },
           { label: 'Nouveau statut', value: statusLabel },
           ...(passagePaye ? [{
             label: documentType === 'avoir' ? 'Date du remboursement' : 'Date du paiement',
@@ -918,7 +918,10 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                   value={status}
                   onChange={(e) => setStatus(e.target.value as typeof status)}
                   options={(documentType === 'devis' ? OPTIONS_STATUT_DEVIS : OPTIONS_STATUT_FACTURE).map(
-                    (option) => ({ ...option, label: libelleStatutPiece(option.value, documentType) }),
+                    (option) => ({
+                      ...option,
+                      label: libelleStatutPiece(option.value, documentType, invoice.envoi_non_confirme),
+                    }),
                   ).filter(
                     (option) => {
                       if (pieceEmise && option.value === 'draft') return false;

@@ -22,6 +22,7 @@ from app.services.skills.code_executor import (
 )
 from app.services.skills.guides_de_format import GUIDE_WORD
 from app.services.skills.lettre_docx import est_une_lettre, rendre_la_lettre
+from app.services.skills.logo_office import logo_word
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
 from app.services.skills.marques_document import SEPARATEUR, meme_titre, montants_insecables
 from app.services.skills.prompts_de_code import PROMPTS
@@ -216,7 +217,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         if affiche and avis is None and (style or {}).get("grand"):
             remplir_la_page(doc)
 
-        # Sauvegarder
+        logo_word(doc)
         doc.save(str(output_path))
 
         # Calculer la taille
@@ -388,7 +389,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         if not du_code:
             return []
         doc = Document(str(chemin))
-        modifie = False
+        modifie = logo_word(doc)
         for paragraphe in list(doc.paragraphs):
             if _SEPARATEUR_LITTERAL_RE.match(paragraphe.text) and not paragraphe.runs[1:]:
                 paragraphe._element.getparent().remove(paragraphe._element)

@@ -95,3 +95,27 @@ describe('B-1615 : la carte de facturation masque le jeton provisoire', () => {
     expect(confirmation).not.toHaveTextContent('PROV-abc123');
   });
 });
+
+it('la liste et le détail signalent une émission sans confirmation du fournisseur', () => {
+  const facture: Invoice = {
+    ...brouillon, status: 'sent', invoice_number: 'FACT-2026-001', envoi_non_confirme: true,
+  };
+  const data = { ...donnees(), invoices: [facture] };
+  render(
+    <InvoiceWorkspaceCard
+      resource={{ status: 'ready', data, error: null }}
+      onRetry={vi.fn()} onOpenInvoice={vi.fn()} onCreateDevis={vi.fn()} onOpenClassic={vi.fn()}
+    />,
+  );
+  expect(screen.getByText('Envoi non confirmé')).toBeInTheDocument();
+  render(
+    <InvoiceWorkspaceCanvas
+      resource={{ status: 'ready', data, error: null }}
+      invoiceResource={{ status: 'ready', data: facture, error: null }}
+      selection={facture.id} onRetry={vi.fn()} onRetryInvoice={vi.fn()}
+      onCreateDraft={vi.fn()} onCreateContact={vi.fn()} onOpenClassic={vi.fn()}
+    />,
+  );
+  expect(screen.getByTestId('invoice-detail')).toHaveTextContent('Envoi non confirmé');
+  expect(screen.queryByText(/Envoyée/)).not.toBeInTheDocument();
+});

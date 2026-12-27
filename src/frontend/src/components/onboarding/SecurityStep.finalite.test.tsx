@@ -36,7 +36,7 @@ describe('SecurityStep — le consentement de mise en route reste dans sa finali
 
     const consentement = screen.getByRole('checkbox').closest('label');
     expect(consentement).not.toBeNull();
-    expect(consentement?.textContent ?? '').toMatch(ACCORD_DOCUMENTS_DISTINCT);
+    expect(consentement?.textContent ?? '').toContain('Ce qui demande un autre accord, la première fois : le contenu de tes documents, tes fiches mémoire, ta voix, les images.');
   });
 
   it('n’enregistre sous « llm » aucune catégorie qui relève de « documents »', () => {

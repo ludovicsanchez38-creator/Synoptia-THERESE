@@ -9,7 +9,7 @@ from app.services.consentements import (
     importer_accords,
 )
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 router = APIRouter()
 Purpose = Literal['llm', 'documents', 'images', 'voice']
@@ -22,8 +22,16 @@ class Decision(BaseModel):
     purpose: Purpose
     provider: str = Field(min_length=1, max_length=64, pattern=r'^[a-zA-Z0-9_-]+$')
     granted: bool
-    text_version: Literal['3']
+    text_version: Literal['3', '4']
     data_categories: list[str] = Field(default_factory=list, max_length=40)
+
+    @field_validator('text_version')
+    @classmethod
+    def texte_des_messages(cls, valeur: str, info: ValidationInfo) -> str:
+        # Les décisions déjà en attente dans la file gardent le texte lu.
+        if valeur == '4' and info.data.get('purpose') != 'llm':
+            raise ValueError("Le nouvel accord ne concerne que les messages.")
+        return valeur
 
 
 class LegacyGrant(BaseModel):

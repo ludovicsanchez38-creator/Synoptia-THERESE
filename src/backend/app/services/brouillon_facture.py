@@ -138,6 +138,16 @@ def _lignes_visees(deduction: dict[str, Any], lignes: list[dict[str, Any]], mont
     return du_taux if sum(map(_total, du_taux)) >= montant else lignes
 
 
+def repartir_au_centime(montant: Decimal, avants: list[Decimal]) -> list[Decimal]:
+    """Prorata sur les lignes visées. Les plus grands restes reçoivent les derniers centimes."""
+    base = sum(avants, Decimal(0))
+    parts = [(montant * avant / base).quantize(_CENTIME, ROUND_FLOOR) for avant in avants]
+    reste = int((montant - sum(parts)) / _CENTIME)
+    for rang in sorted(range(len(avants)), key=lambda r: montant * avants[r] / base - parts[r], reverse=True)[:reste]:
+        parts[rang] += _CENTIME
+    return parts
+
+
 def _deduire(deduction: dict[str, Any], lignes: list[dict[str, Any]], devise: str, hors_taxe: str) -> str | None:
     """Répartit une ligne négative au prorata, au centime près, et l'écrit sur chaque ligne touchée."""
     montant = -_total(deduction)
@@ -155,10 +165,7 @@ def _deduire(deduction: dict[str, Any], lignes: list[dict[str, Any]], devise: st
         dit = _TAUX_DIT_RE.search(deduction["description"])
         if dit and (part_dite := _nombre(dit[1])) and abs(base * part_dite / 100 - montant) <= Decimal("0.03"):
             montant = (base * part_dite / 100).quantize(_CENTIME, ROUND_HALF_UP)
-    parts = [(montant * avant / base).quantize(_CENTIME, ROUND_FLOOR) for avant in avants]
-    reste = int((montant - sum(parts)) / _CENTIME)
-    for rang in sorted(range(len(visees)), key=lambda r: montant * avants[r] / base - parts[r], reverse=True)[:reste]:
-        parts[rang] += _CENTIME
+    parts = repartir_au_centime(montant, avants)
     # « Remise de 10 % sur la pose d'une borne » : la ligne dit déjà la pose. Un acompte garde sa référence.
     entier = deduction["description"].strip(" .")
     libelle = re.split(r"\s+(?:sur|appliquée|appliqué|accordée|accordé)\b|\s+[—–-]\s+", entier, flags=re.IGNORECASE)[0].strip(" :,-") or entier

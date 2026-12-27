@@ -536,6 +536,50 @@ def _carte_neuve_d_une_ligne(nom: str, reste: str, modele: list[str]) -> list[st
     return [nom, *([prix[0][0].strip(_BORDS), *autres] if places[0] == 0 and len(modele) > 1 else [*autres, prix[0][0].strip(_BORDS)])]
 
 
+def carte_restante(corps: list[Bloc], cartes: list[list[str]]) -> list[Bloc]:
+    """Après un retrait parmi deux, une seule formule ne suffit plus à
+    reconnaître un tableau. Exiger que la ligne entière soit celle d'origine.
+    """
+    if len(cartes) != 2 or len(corps) != 1 or corps[0].genre != "tableau" or len(corps[0].lignes) != 2:
+        return corps
+    tete, ligne = corps[0].lignes
+    if not any(_PRIX_RE.search(x) for x in ligne) or any(_PRIX_RE.search(x) for x in tete):
+        return corps
+    correspondances = [carte for carte in cartes if [cle(x) for x in carte] == [cle(x) for x in ligne]]
+    if len(correspondances) != 1:
+        return corps
+    return [Bloc("texte", x) for x in correspondances[0]]
+
+
+def formules_en_colonnes(corps: list[Bloc], lignes: list[list[str]]) -> list[Bloc]:
+    """Ajouter une formule dans un tableau dessiné en colonnes, même si
+    le modèle a recopié chaque formule sur une ligne ou en liste.
+
+    Les noms et les tarifs de toutes les offres précédentes doivent revenir
+    ensemble, sans déplacement ni réécriture. Sinon, laisser le contrôle
+    ordinaire du tableau décider.
+    """
+    if len(lignes) < 2 or len(lignes[0]) < 2 or any(len(ligne) != len(lignes[0]) for ligne in lignes):
+        return corps
+    cartes = [list(c) for c in zip(*lignes, strict=True)]
+    if not all(all(c) and _PRIX_RE.search(c[-1]) for c in cartes):
+        return corps
+    blocs = une_carte_par_ligne(corps, cartes)
+    taille = len(lignes)
+    if len(blocs) != taille * (len(cartes) + 1) or any(b.genre == "tableau" for b in blocs):
+        return corps
+    textes = [sans_marques(b.texte) for b in blocs]
+    proposees = [textes[i:i + taille] for i in range(0, len(textes), taille)]
+    noms = {cle(c[0]).casefold() for c in proposees}
+    if len(noms) != len(proposees) or not all(all(c) and _PRIX_RE.search(c[-1]) for c in proposees):
+        return corps
+    connues = [[cle(x) for x in c] for c in cartes]
+    relues = [[cle(x) for x in c] for c in proposees]
+    if not any(relues[:i] + relues[i + 1:] == connues for i in range(len(proposees))):
+        return corps
+    return [Bloc("tableau", lignes=[list(ligne) for ligne in zip(*proposees, strict=True)])]
+
+
 def une_carte_par_ligne(corps: list[Bloc], cartes: list[list[str]]) -> list[Bloc]:
     """Un modèle récrit parfois chaque carte sur une ligne, ou toutes dans un tableau : « Découverte : trois vins, 8 € ». Chacune retrouve ses lignes,
     sinon son prix s'imprime deux fois (passe 11). `cartes` : les lignes de chaque carte de la diapositive, numéro à part."""

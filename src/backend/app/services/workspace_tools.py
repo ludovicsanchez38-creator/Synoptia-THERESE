@@ -131,11 +131,8 @@ SEND_EMAIL_TOOL = {
     "function": {
         "name": "send_email",
         "description": (
-            "Envoie un email TEXTE depuis le compte connecte de l'utilisateur. "
-            "Utilise cet outil quand l'utilisateur demande d'envoyer un email. "
-            "Cet outil ne peut PAS envoyer de piece jointe : ne l'utilise "
-            "jamais pour transmettre une facture, un devis ou un fichier, et "
-            "ne pretends jamais avoir joint un document."
+            "Prépare le mail à confirmer depuis le compte connecté. Pour joindre un devis ou une facture locale, "
+            "donne piece_facturation. Aucun autre fichier ne peut être joint. N’annonce aucun envoi avant le reçu."
         ),
         "parameters": {
             "type": "object",
@@ -162,6 +159,13 @@ SEND_EMAIL_TOOL = {
                 "is_html": {
                     "type": "boolean",
                     "description": "Si true, le body est du HTML (defaut: false)",
+                },
+                "piece_facturation": {
+                    "type": "string",
+                    "description": (
+                        "PDF à joindre sur demande : référence exacte de search_invoices ou ce_brouillon pour le dernier "
+                        "créé dans ce fil. to=client utilise sa fiche. Le brouillon sera émis à la confirmation."
+                    ),
                 },
                 "prevenir_sans_reponse_le": {
                     "type": "string",
@@ -343,11 +347,9 @@ SEARCH_INVOICES_TOOL = {
     "function": {
         "name": "search_invoices",
         "description": (
-            "Recherche les factures, devis et avoirs LOCAUX par reference (meme partielle) "
-            "ou client ; utilise-le des qu'un document est mentionne ainsi. L'envoi par "
-            "email est impossible, meme dans Facturation : n'utilise pas send_email et "
-            "n'affirme jamais un envoi. Passer la facture a « Envoyee » (elle prend "
-            "son numero), telecharger le PDF, l'envoyer soi-meme."
+            "Recherche les factures, devis et avoirs LOCAUX par référence ou client. Pour joindre un devis "
+            "ou une facture en PDF, send_email avec piece_facturation et la référence exacte. "
+            "Envoi impossible sans accord. Le statut « Envoyée » ne prouve pas l’envoi."
         ),
         "parameters": {
             "type": "object",
@@ -1085,12 +1087,10 @@ async def _search_invoices(
     listing = get_prompt_security().sanitize_for_context(
         "\n".join(lines) + releve.totaux(pieces, noms, sur_paiement=sur_paiement) + relances, source="factures")
     guidance = (
-        "\n\nL'envoi par email n'existe nulle part dans l'application — ni "
-        "depuis le chat, ni depuis la vue Facturation. N'appelle PAS send_email "
-        "pour transmettre ce document et ne prétends jamais l'avoir envoyé. Le "
-        "parcours qui aboutit, dans Devis et factures : passer la facture à « Envoyée » dans "
-        "son formulaire, ce qui lui donne son numéro définitif, puis télécharger le PDF et "
-        "l'envoyer par ses propres moyens. Un devis a déjà son numéro.\nCes montants sont exacts et portent leurs taux : cite-les, ne suppose jamais un taux de TVA. "
+        "\n\nPour envoyer le devis ou la facture, si send_email est disponible : piece_facturation avec la référence exacte "
+        "ou le repère interne, to=client. Le brouillon sera émis avant l’envoi, sur une seule carte. Sinon, proposer le PDF "
+        "dans Devis et factures. Ne jamais annoncer un envoi sans reçu. "
+        "Ces montants sont exacts et portent leurs taux : cite-les, ne suppose jamais un taux de TVA. "
         "Une facture pas encore échue ne se relance pas."
     )
     reste = f" (les {len(rows)} plus récents sont listés)" if len(toutes) > len(rows) else ""
@@ -2205,12 +2205,19 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
     import asyncio
     import re
 
+    from app.services import pdf_au_mail
+    from app.services.email.base_provider import SendEmailRequest
     from app.services.tool_result import ResultatOutil
 
-    def echec(message: str, indetermine: bool = False) -> str:
-        return ResultatOutil(message, {'success': None if indetermine else False})
+    emission = ""
 
-    from app.services.email.base_provider import SendEmailRequest
+    def echec(message: str, indetermine: bool = False) -> str:
+        return ResultatOutil(emission + message, {'success': None if indetermine else False})
+
+    pdf = args.get(pdf_au_mail.PRIVE)
+    if (any(cle in args for cle in (pdf_au_mail.CHAMP, "attachments", "attachment", "piece_jointe"))
+            or ((pdf_au_mail.ECRAN in args or pdf_au_mail.PRIVE in args) and not isinstance(pdf, pdf_au_mail.PdfConfirme))):
+        return echec("PDF non vérifié. Aucun mail envoyé. Demande une nouvelle carte.")
 
     # 0.93 : « un mail à Mme Delorme et à Paolo Rossi » était refusé après l'accord, adresse « non valide ».
     demandes = args.get("to") or ""
@@ -2255,15 +2262,32 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
         )
         if (origine := await _message_auquel_repondre(provider, destinataires[0], subject)) is not None:
             request.in_reply_to, request.references, request.reply_to_message_id = origine
+        if pdf is not None:
+            try:
+                await pdf_au_mail.valider(session, args, pdf)
+            except Exception as erreur:
+                return echec(f"{pdf_au_mail.explication(erreur)} Aucun mail envoyé.")
+            request.attachments = [(pdf.nom, pdf.contenu, "application/pdf")]
+            if pdf.emission:
+                emission = f"Pièce émise ({pdf.nom}). "
         depuis = datetime.now(UTC)
         # BUG-085 : timeout de 30s pour l'envoi (evite les spinners infinis)
         recu = await asyncio.wait_for(provider.send_message(request), timeout=30.0)
         if not recu:
             return echec("Envoi demandé ; accusé non reçu. Vérifie avant de réessayer.", indetermine=True)
+        avertissement = ""
+        if pdf is not None:
+            try:
+                await pdf_au_mail.noter_recu(session, pdf)
+            except Exception:
+                logger.exception("Accusé reçu mais date d'envoi non enregistrée")
+                await session.rollback()
+                avertissement = " Le fournisseur a accepté le mail. Date d’envoi non enregistrée, ne renvoie pas le mail."
         constat = await _constater_l_envoi(
             session, provider, to_addr, subject, recu, depuis, args.get("prevenir_sans_reponse_le"),
         )
-        return ResultatOutil(f"E-mail envoyé à {to_addr} (objet : {subject}){constat}",
+        joint = f" avec {pdf.nom}" if pdf is not None else ""
+        return ResultatOutil(f"E-mail envoyé à {to_addr}{joint} (objet : {subject}){constat}{avertissement}",
                              {"success": True, "message_id": recu})
     except asyncio.TimeoutError:
         logger.error("Timeout envoi email a %s", to_addr)

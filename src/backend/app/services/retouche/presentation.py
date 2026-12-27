@@ -22,9 +22,11 @@ from app.services.retouche.cartes_composees import (
     Grille,
     ajouter_une_carte,
     cadres_a_part,
+    carte_restante,
     cartes_neuves,
     decouper,
     ecrit_carte_par_carte,
+    formules_en_colonnes,
     garder_les_mots_entiers,
     glisser_les_numeros,
     grille,
@@ -220,9 +222,9 @@ class _Copie:
         self.schemas = ouvrir(diapos)
         lues = [list(_lignes(d.shapes._spTree)) for d in diapos]
         proposees = _proposees(contenu)
-        tetes = [[_texte_de_case(tc) for tc in next(t.iterchildren(qn("a:tr"))).iterchildren(qn("a:tc"))]
-                 for d in self.presentation.slides for t in d.shapes._spTree.iter(qn("a:tbl")) if t.find(qn("a:tr")) is not None]
-        rendre_la_case_vide([b for p in proposees for b in p.corps], tetes)
+        tableaux = [[[_texte_de_case(tc) for tc in r.iterchildren(qn("a:tc"))] for r in t.iterchildren(qn("a:tr"))]
+                    for d in diapos for t in d.shapes._spTree.iter(qn("a:tbl"))]
+        rendre_la_case_vide([b for p in proposees for b in p.corps], [t[0] for t in tableaux if t])
         if not proposees or not any(lues):
             raise NonRetouchable("présentation sans texte")
         graphiques = [[f.chart for f in d.shapes if f.has_chart] for d in diapos]
@@ -230,6 +232,11 @@ class _Copie:
                            for x, gs in zip(lues, graphiques, strict=True)]
         modeles = [m for d in diapos for m in self._cartes_lues(d.shapes._spTree)]
         for proposee in proposees:
+            if self.permis.retrait:
+                for cartes in modeles:
+                    proposee.corps = carte_restante(proposee.corps, cartes)
+            for lignes in tableaux:
+                proposee.corps = formules_en_colonnes(proposee.corps, lignes)
             proposee.corps = max((une_carte_par_ligne(proposee.corps, m) for m in modeles), key=len, default=proposee.corps)
             proposee.corps = next((x for lue in lues if len(x := _deplier_les_colonnes(lue, proposee.corps)) > len(proposee.corps)), proposee.corps)
             proposee.corps = max((deplier_les_paires([(x.texte, _cadre_de(x)) for x in lue if not x.tableau], proposee.corps) for lue in lues), key=len)

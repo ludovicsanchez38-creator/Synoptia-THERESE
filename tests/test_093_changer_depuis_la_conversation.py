@@ -213,7 +213,8 @@ async def test_une_serie_ne_se_change_pas_d_ici(agenda):
     ({"quoi": "rappel", "geste": "modifier", "heure": "10h"}, "HH:MM"),
     ({"quoi": "rappel", "geste": "modifier"}, "Rien ne change"),
     ({"quoi": "contact", "geste": "annuler"}, "Clients"),
-    ({"quoi": "facture", "geste": "annuler"}, "quoi vaut"),
+    ({"quoi": "facture", "geste": "annuler"}, "Seul le geste modifier est possible sur un brouillon"),
+    ({"quoi": "inconnu", "geste": "annuler"}, "quoi vaut"),
 ])
 async def test_une_demande_impossible_repart_au_modele(client, arguments, motif):
     await ranger(rappel("Appeler Karim"))

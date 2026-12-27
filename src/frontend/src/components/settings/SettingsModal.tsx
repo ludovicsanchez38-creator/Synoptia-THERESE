@@ -678,8 +678,10 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
         legal_form: profileForm.legal_form,
         share_capital: profileForm.share_capital,
         billing_address: profileForm.billing_address,
+        logo: profileForm.logo?.split(',').pop(),
       });
       setProfile(savedProfile);
+      setProfileForm(prev => ({ ...prev, logo: undefined }));
       setProfileSaved(true);
       setTimeout(() => setProfileSaved(false), 3000);
       // Le formulaire de facture peut être resté ouvert derrière les Réglages
@@ -1115,7 +1117,7 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
                   variant="primary"
                   size="md"
                   onClick={handleSaveProfile}
-                  disabled={profileSaving || !profileForm.name.trim()}
+                  disabled={profileSaving || profileForm.lectureLogo || !profileForm.name.trim()}
                   data-testid="settings-save-btn"
                 >
                   {profileSaving ? (

@@ -181,7 +181,17 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
             appliques.append("tout le texte centré" if centre == "tout" else "le titre centré")
         else:
             absents.append(f"le centrage ne change pas dans un {'PowerPoint' if fmt == 'pptx' else 'Excel'}")
-    absents += aspects_hors_de_portee(dernier_message, fmt)
+    demandes = dernier_message
+    if fmt in ("docx", "xlsx", "pptx") and re.search(r"\b(mon|notre|le) logo\b", dernier_message, re.I):
+        from app.services.user_profile import get_cached_profile
+
+        demandes = re.sub(r"\b(mon|notre|le) logo\b", "", dernier_message, flags=re.I)
+        profil = get_cached_profile()
+        if profil and profil.logo_png:
+            appliques.append("le logo du profil sur les nouvelles créations, sans changer celui d’un fichier joint")
+        else:
+            absents.append("aucun logo enregistré. Dans Paramètres, Profil, clique sur « Choisir un logo », puis sur « Enregistrer »")
+    absents += aspects_hors_de_portee(demandes, fmt)
     if style.get("paysage") and fmt == "docx":
         appliques.append("la page en paysage")
     presents, manquants = passages_presents(style, str(arguments.get("content") or ""))

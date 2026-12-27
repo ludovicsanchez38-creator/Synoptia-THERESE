@@ -23,13 +23,11 @@ describe('SecurityStep - consentement cloud conditionnel', () => {
     const onNext = vi.fn();
     render(<SecurityStep provider="openai" onNext={onNext} onBack={vi.fn()} />);
 
-    expect(screen.getByText(/vers OpenAI/)).toBeInTheDocument();
-    // B-1986 : l'ancienne phrase « messages et le contexte utile » sous-estimait
-    // l'envoi. Le libellé nomme toujours les messages et le contexte, puis accepte
-    // l'ensemble annoncé.
+    expect(screen.getByText("J'accepte que THÉRÈSE envoie mes demandes à OpenAI")).toBeInTheDocument();
+    // B-1986, le texte du 22 décembre détaille à la fois le fil et les lectures.
     const accord = screen.getByRole('checkbox').closest('label')?.textContent ?? '';
-    expect(accord).toMatch(/mes messages, le contexte utile/);
-    expect(accord).toMatch(/ces données soient envoyées à OpenAI/);
+    expect(accord).toContain("ta demande, le fil de la conversation, ton profil et tes consignes s'ils sont remplis");
+    expect(accord).toContain('ce que THÉRÈSE lit pour te répondre (mails, fiches contacts, factures, agenda, tâches)');
     const next = screen.getByTestId('onboarding-next-btn');
     expect(next).toBeDisabled();
 
@@ -61,7 +59,7 @@ it('P-008 : décrit le premier Bonjour observé avec Claude sans modifier l’ac
   expect(exemple).toHaveTextContent('Ce premier envoi précède tout résultat d’outil.');
   expect(exemple?.querySelector('p')).toHaveTextContent(/Si tu as rempli ton profil, il accompagne aussi ton message\.$/);
 
-  const accord = screen.getByRole('checkbox', { name: /Je consens au transfert de mes données vers Anthropic/ });
+  const accord = screen.getByRole('checkbox', { name: "J'accepte que THÉRÈSE envoie mes demandes à Anthropic" });
   expect(accord).not.toHaveAccessibleName(/Exemple avec Claude/);
   const continuer = screen.getByTestId('onboarding-next-btn');
   expect(continuer).toBeDisabled();
