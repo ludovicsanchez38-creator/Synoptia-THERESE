@@ -2221,6 +2221,7 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
         return echec("PDF non vérifié. Aucun mail envoyé. Demande une nouvelle carte.")
 
     from . import mail_aux_clients
+    from .email.base_provider import EnvoiPartiel
 
     cci = args.get(mail_aux_clients.PRIVE)
     if mail_aux_clients.PRIVE in args or mail_aux_clients.ECRAN in args:
@@ -2295,6 +2296,14 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
                 logger.exception("Accusé reçu mais date d'envoi non enregistrée")
                 await session.rollback()
                 avertissement = " Le fournisseur a accepté le mail. Date d’envoi non enregistrée, ne renvoie pas le mail."
+        if cci and isinstance(recu, EnvoiPartiel):
+            total = len(cci.adresses)
+            acceptees = total - len(recu.refusees)
+            return echec(
+                f"Le serveur a accepté {acceptees} adresse{'s' if acceptees != 1 else ''} sur {total} "
+                f"et refusé {', '.join(recu.refusees)}. Ne renvoie pas le mail à tout le monde. "
+                "Vérifie les adresses refusées dans Clients.", indetermine=True,
+            )
         constat = await _constater_l_envoi(
             session, provider, "" if cci else to_addr, subject, recu, depuis, args.get("prevenir_sans_reponse_le"),
         )

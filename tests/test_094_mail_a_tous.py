@@ -344,3 +344,23 @@ async def test_deux_messageries_sans_choix_ne_donnent_pas_de_carte(client, carne
         outils(("send_email", MAIL)), flux_texte("Choisis un compte.")])
     assert not cartes
     carnet.send_message.assert_not_called()
+
+
+async def test_un_refus_partiel_ne_vaut_pas_un_envoi_complet(client, carnet, monkeypatch):
+    from app.services.email.imap_smtp_provider import ImapSmtpProvider
+
+    _, fil, carte = await proposer(client, monkeypatch)
+    fournisseur = ImapSmtpProvider(MOI, "fictif", "i.test", smtp_host="s.test")
+    fournisseur.resolve_folder_for_label = AsyncMock(return_value=None)
+    smtp = AsyncMock(return_value=({DESTINATAIRES[0]: (550, "Adresse inconnue")}, "OK"))
+    monkeypatch.setattr("aiosmtplib.send", smtp)
+    monkeypatch.setattr(wt, "_get_email_provider", AsyncMock(return_value=(fournisseur, None)))
+    rendu = (await accord(client, fil, carte)).json()["result"]
+    assert "2 adresses sur 3" in rendu and "refus" in rendu and "Ne renvoie pas" in rendu
+    assert "E-mail envoyé" not in rendu
+    assert DESTINATAIRES[0] in rendu and all(a not in rendu for a in DESTINATAIRES[1:])
+    assert (await accord(client, fil, carte)).status_code == 404
+    smtp.assert_awaited_once()
+    async with get_session_context() as session:
+        trace = (await session.execute(select(Activity).where(Activity.execution_id == carte["confirmation_id"]))).scalar_one()
+        assert json.loads(trace.extra_data)["outcome"] == "indeterminee"

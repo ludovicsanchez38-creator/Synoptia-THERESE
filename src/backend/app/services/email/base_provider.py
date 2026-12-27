@@ -120,6 +120,12 @@ class SendEmailRequest:
     ai_provenance: dict[str, str] | None = None
 
 
+class EnvoiPartiel(str):
+    """Identifiant de l'envoi accepté, accompagné des seules adresses refusées par le serveur."""
+
+    refusees: tuple[str, ...]
+
+
 class LimiteTailleCourriel(Exception):
     """Le serveur SMTP a refusé la taille du message."""
 
