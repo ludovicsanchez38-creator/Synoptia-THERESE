@@ -554,7 +554,7 @@ def _cartes(toile: Toile, colonnes: list[tuple[str, list[str]]], haut: float) ->
         toile.bloc(x, haut, largeur, hauteur, p.surface)
         toile.bloc(x, haut, largeur, 0.06, p.accent)
         toile.texte(x + 0.325, haut + 0.32, utile, h_chef, chef[:1].upper() + chef[1:], chef_pt, gras=True,
-                    teinte=p.titre if p.titres_uniformes else lisible_sur(p.accent, p.surface), titre=True)
+                    teinte=p.titre if getattr(p, "titres_uniformes", False) else lisible_sur(p.accent, p.surface), titre=True)
         zone = toile.texte(x + 0.325, haut + 0.47 + h_chef, utile, max(0.3, hauteur - 0.6 - h_chef),
                            "\n".join(corps), taille)
         if len(corps) > 1:
