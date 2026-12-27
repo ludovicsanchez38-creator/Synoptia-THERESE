@@ -70,20 +70,27 @@ PROPRIETES: dict[str, Any] = {
 }
 
 
-# Le moteur de facturation peut être livré séparément. Ne masquer aucune erreur de ses propres imports.
-_factures: ModuleType | None
-try:
-    _factures = import_module('app.services.changements_factures')
-except ModuleNotFoundError as erreur:
-    if erreur.name != 'app.services.changements_factures':
-        raise
-    _factures = None
+def _module_facultatif(nom: str) -> ModuleType | None:
+    """Le métier peut arriver séparément. Ne masquer aucune erreur de ses propres imports."""
+    try:
+        return import_module(nom)
+    except ModuleNotFoundError as erreur:
+        if erreur.name != nom:
+            raise
+        return None
 
+
+_factures = _module_facultatif('app.services.changements_factures')
+_paiements = _module_facultatif('app.services.changements_paiements')
 _BROUILLONS = ('devis', 'facture')
 if _factures is not None:
     DESCRIPTION += ' Corriger un brouillon de devis ou de facture avec modifier.'
     PROPRIETES['quoi']['enum'].extend(_BROUILLONS)
     PROPRIETES.update(_factures.PROPRIETES)
+if _paiements is not None:
+    DESCRIPTION += ' Enregistrer un règlement de facture avec modifier, quoi=paiement.'
+    PROPRIETES['quoi']['enum'].append('paiement')
+    PROPRIETES.update(_paiements.PROPRIETES)
 
 
 class Refus(Exception):
@@ -294,12 +301,15 @@ async def preparer(
               'point': ('modifier', 'annuler'), 'contact': ('modifier',), 'fiche_memoire': ('annuler',)}
     if _factures is not None:
         permis.update(dict.fromkeys(_BROUILLONS, ('modifier',)))
+    if _paiements is not None:
+        permis['paiement'] = ('modifier',)
     if quoi not in permis:
         raise Refus(f'quoi vaut {", ".join(permis)}.')
     if geste not in permis[quoi]:
         if quoi in _BROUILLONS:
             raise Refus('Seul le geste modifier est possible sur un brouillon de devis ou de facture.')
         raise Refus({
+            'paiement': 'Pour enregistrer un règlement de facture, seul le geste modifier est possible.',
             'point': 'Pour un point, geste=modifier change l’heure ou les jours et geste=annuler l’arrête.',
             'contact': 'La fiche d’un contact ne se supprime pas d’ici : dis à la personne de l’ouvrir dans Clients. Une coordonnée se corrige avec geste=modifier.',
             'fiche_memoire': 'Une fiche mémoire se corrige avec upsert_memory_card (son identifiant et sa version) ; ici, elle s’efface avec geste=annuler.',
@@ -311,6 +321,8 @@ async def preparer(
         'contact': _preparer_contact, 'fiche_memoire': _preparer_fiche}
     if _factures is not None:
         preparations.update(dict.fromkeys(_BROUILLONS, _factures.preparer))
+    if _paiements is not None:
+        preparations['paiement'] = _paiements.preparer
     perimetre = SimpleNamespace(conversation_id=conversation_id, scope=scope or 'global', scope_id=scope_id)
     carte: _Carte = await preparations[quoi](arguments, geste, session, perimetre)
     if geste == 'modifier' and carte.avant == carte.apres:
@@ -661,6 +673,8 @@ async def executer(arguments: dict[str, Any], session: AsyncSession) -> str:
                               'contact': _faire_contact, 'fiche_memoire': _faire_fiche}
     if _factures is not None and arguments.get('geste') == 'modifier':
         gestes.update(dict.fromkeys(_BROUILLONS, _factures.faire))
+    if _paiements is not None and arguments.get('geste') == 'modifier':
+        gestes['paiement'] = _paiements.faire
     try:
         if cible.get('quoi') not in gestes:
             raise Refus('Cette carte ne désigne aucun élément. Rien n’a été fait.')
