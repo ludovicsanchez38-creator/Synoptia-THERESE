@@ -344,13 +344,15 @@ export async function enregistrerPieceRecue(
   accountId: string, messageId: string, piece: PieceRecue, signal: AbortSignal,
 ): Promise<boolean> {
   const fichier = await lirePieceRecue(accountId, messageId, piece, signal);
-  const resultat = await enregistrerFichierEmail(fichier, piece.filename, signal);
+  const resultat = await enregistrerFichierEmail(fichier, piece.filename, signal, 'documents');
   return resultat !== 'annule';
 }
 
 type ResultatFichierEmail = 'enregistre' | 'telechargement' | 'annule';
 
-async function enregistrerFichierEmail(fichier: Blob, nom: string, signal: AbortSignal): Promise<ResultatFichierEmail> {
+async function enregistrerFichierEmail(
+  fichier: Blob, nom: string, signal: AbortSignal, dossier?: 'documents',
+): Promise<ResultatFichierEmail> {
   if (signal.aborted) return 'annule';
   if ('__TAURI__' in window || '__TAURI_INTERNALS__' in window) {
     const [{ save }, { writeFile }] = await Promise.all([
@@ -358,8 +360,18 @@ async function enregistrerFichierEmail(fichier: Blob, nom: string, signal: Abort
       import('@tauri-apps/plugin-fs'),
     ]);
     if (signal.aborted) return 'annule';
-    const destination = await save({ defaultPath: nom });
-    if (!destination) return 'annule';
+    let defaultPath = nom;
+    if (dossier === 'documents') {
+      try {
+        const { documentDir, join } = await import('@tauri-apps/api/path');
+        defaultPath = await join(await documentDir(), nom);
+      } catch {
+        // Si le poste ne fournit pas de dossier Documents, proposer le nom seul.
+      }
+    }
+    if (signal.aborted) return 'annule';
+    const destination = await save({ defaultPath });
+    if (!destination || signal.aborted) return 'annule';
     const octets = new Uint8Array(await fichier.arrayBuffer());
     if (signal.aborted) return 'annule';
     await writeFile(destination, octets);
