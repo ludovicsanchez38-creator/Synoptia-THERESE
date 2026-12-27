@@ -461,7 +461,11 @@ async def _refaire_la_presentation(arguments: dict[str, Any], sources: Sequence[
         arguments[CLE_COMPRISE] = {**(arguments.get(CLE_COMPRISE) or {}), "reprise": REFAIRE, "habit": style or None}
         return None
     if fmt == "pptx":
-        arguments["content"] = contenu = await asyncio.to_thread(cartes_en_colonnes, source.chemin, contenu)
+        if style and not source.du_gabarit:
+            style["titres_uniformes"] = True
+        arguments["content"] = contenu = await asyncio.to_thread(
+            cartes_en_colonnes, source.chemin, contenu, style_repris=style if siennes else None,
+        )
     part, lignes = await asyncio.to_thread(ce_qui_manque, source.chemin, contenu)
     if revoir := a_recopier(part, lignes):
         arguments[CLE_A_REVOIR] = revoir
