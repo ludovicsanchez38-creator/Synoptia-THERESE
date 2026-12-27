@@ -16,6 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
 OUVERTES = ("sent", "overdue", "partial")
+# Sur le texte normalisé (accents, capitales et espaces insécables repliés).
+MONTANTS = re.compile(r"(?<![\w.,])([-+]?\d+(?: \d{3})*(?:[.,]\d+)?)\s*(€|euros?\b|eur\b|chf\b|usd\b|gbp\b|cad\b|ca\$|\$|£)")
+
+
+def devise_de(symbole: str) -> str:
+    return {"€": "EUR", "euro": "EUR", "euros": "EUR", "£": "GBP", "$": "USD", "ca$": "CAD"}.get(symbole, symbole.upper())
 
 
 def centimes(valeur: Any) -> int:

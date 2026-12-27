@@ -2215,7 +2215,7 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
     import asyncio
     import re
 
-    from app.services import pdf_au_mail
+    from app.services import pdf_au_mail, relances_factures
     from app.services.email.base_provider import SendEmailRequest
     from app.services.tool_result import ResultatOutil
 
@@ -2272,6 +2272,12 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
         )
         if (origine := await _message_auquel_repondre(provider, destinataires[0], subject)) is not None:
             request.in_reply_to, request.references, request.reply_to_message_id = origine
+        # La lecture du fil peut prendre plusieurs secondes. Revoir le solde juste avant l’envoi.
+        if relances_factures.GARDE in args:
+            try:
+                await relances_factures.verifier(session, args[relances_factures.GARDE])
+            except Exception:
+                return echec("Le solde de la facture a changé ou n’a pas pu être vérifié. Aucun mail envoyé. Redemande la relance.")
         if pdf is not None:
             try:
                 await pdf_au_mail.valider(session, args, pdf)

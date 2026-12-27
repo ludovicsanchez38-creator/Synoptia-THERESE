@@ -52,6 +52,7 @@ from app.services import (
     programmations,
     project_sync_service,
     projet_du_contact,
+    relances_factures,
     resultats_fichiers,
     taches_du_projet,
 )
@@ -6946,6 +6947,7 @@ async def _executer_outils_et_continuer(
                 demande_mail = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 try:
                     await pdf_au_mail.preparer(pending_arguments, session, conversation_id, demande_mail)
+                    await relances_factures.preparer(pending_arguments, session, conversation_id, demande_mail)
                 except Exception as erreur:
                     refus_pdf = pdf_au_mail.explication(erreur)
                     tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_pdf, is_error=True))

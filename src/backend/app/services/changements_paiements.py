@@ -23,41 +23,71 @@ PROPRIETES = {
 }
 
 
+_MOIS = ("janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre")
+_JOUR = re.compile(
+    r"\b(?:avant[- ]hier|hier|aujourd.hui|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{4})?|"
+    rf"\d{{1,2}}(?:er)? (?:{'|'.join(_MOIS)})(?: \d{{4}})?)\b"
+)
+_REFERENCE = re.compile(r"\bfact-\d{4}-\d+\b")
+
+
+def _jour_lu(expression: str, annee: int) -> date:
+    if "hier" in expression:
+        return date.today() - timedelta(days=2 if expression.startswith("avant") else 1)
+    if expression.startswith("aujourd"):
+        return date.today()
+    if "-" in expression:
+        return date.fromisoformat(expression)
+    jour, mois, *annees = expression.replace("/", " ").split()
+    return date(int(annees[0]) if annees else annee, int(mois) if mois.isdigit() else _MOIS.index(mois) + 1,
+                int(jour.removesuffix("er")))
+
+
 def verifier_demande(arguments: dict[str, Any], message: str) -> None:
-    """Un montant ou une date lisible dans la demande prime sur le choix du modèle."""
+    """Contrôler la proposition du modèle avant de présenter un montant ou une date."""
     from app.services.changements import Refus
 
-    texte = normaliser(message)
-    montants = re.findall(r"(?<![\w.,])([-+]?\d+(?: \d{3})*(?:[.,]\d+)?)\s*(€|euros?\b|eur\b|chf\b|usd\b|gbp\b|cad\b|\$|£)", texte)
+    texte = " ".join(normaliser(message).split())
+    if re.search(r"\b(?:pas|jamais|rien) (?:encore |tout )?(?:paye|regle|recu|verse)|\bimpaye|"
+                 r"\b(?:demain|(?:va|doit|devrait) (?:me )?(?:payer|regler|verser))\b", texte):
+        raise Refus("La demande ne confirme pas de règlement reçu. N’enregistre aucun paiement.")
+    references = set(_REFERENCE.findall(texte))
+    if references and references != {normaliser(str(arguments.get("cible") or ""))}:
+        raise Refus("Vérifie le numéro de la facture indiquée avant de préparer le règlement.")
+    arguments.pop("_devise_dite", None)
+    arguments.pop("_sans_montant", None)
     try:
+        jour = reglements.jour_du_paiement(arguments.get("date"))
+        dates = _JOUR.findall(texte)
+        if dates:
+            if len(dates) != 1 or _jour_lu(dates[0], jour.year) != jour:
+                raise Refus("La date ne correspond pas à la demande. Vérifie la date du versement.")
+        elif not re.search(r"\b(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|semaine|mois|le \d{1,2}\b)", texte):
+            if jour != date.today():
+                raise Refus("Sans date indiquée, propose la date du jour.")
+        # Une référence et un jour ne sont pas des sommes, même en l'absence du symbole €.
+        sans_date = _JOUR.sub(" ", _REFERENCE.sub(" ", texte))
+        montants = reglements.MONTANTS.findall(sans_date)
+        if not montants:
+            montants = [(brut, "") for brut in re.findall(
+                r"(?<![\w.,])([-+]?\d+(?: \d{3})*(?:[.,]\d+)?)\b", re.sub(r"\ble \d{1,2}\b", "", sans_date))]
+        if len(montants) > 1 or re.search(r"\d\s*%|\bpour cent\b", texte):
+            raise Refus("Précise le montant reçu sur cette facture, un paiement à la fois.")
         if montants:
             montant = reglements.centimes(arguments.get("montant"))
-            if not any(reglements.centimes(brut.replace(" ", "")) == montant for brut, _ in montants):
+            brut, devise = montants[0]
+            if devise:
+                arguments["_devise_dite"] = reglements.devise_de(devise)
+            if reglements.centimes(brut.replace(" ", "")) != montant:
                 raise Refus("Le montant ne correspond pas à la demande. Vérifie le versement, sans solder la facture.")
-        elif "montant" not in arguments and re.search(
-            r"\b(?:acompte|partie|partiel\w*|moitie|avance)\b|\d\s*%|\b(?:regle|paye|verse|recu)\s+\d", texte
-        ):
-            raise Refus("Quel montant a été reçu ? Donne montant pour ce paiement partiel, sans solder la facture.")
-        jour = reglements.jour_du_paiement(arguments.get("date"))
+        elif re.search(r"\b(?:acompte|partie|partiel\w*|moitie|avance|euros?|eur|chf|usd|gbp|cad)\b|[€£$]", texte):
+            raise Refus("Quel montant a été reçu ? Demande le montant en chiffres avant de préparer la carte.")
+        else:
+            arguments["_sans_montant"] = True
     except HTTPException as erreur:
         raise Refus(str(erreur.detail)) from erreur
-    attendu = None
-    if re.search(r"\bavant[- ]hier\b", texte):
-        attendu = date.today() - timedelta(days=2)
-    elif re.search(r"\bhier\b", texte):
-        attendu = date.today() - timedelta(days=1)
-    elif re.search(r"\baujourd.hui\b", texte):
-        attendu = date.today()
-    elif lu := re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", texte):
-        try:
-            attendu = date(int(lu[3]), int(lu[2]), int(lu[1]))
-        except ValueError as erreur:
-            raise Refus("Vérifie la date du versement.") from erreur
-    if attendu and attendu != jour:
-        raise Refus("La date ne correspond pas à la demande. Vérifie la date du versement.")
-    if len(montants) == 1:
-        devise = montants[0][1]
-        arguments["_devise_dite"] = {"€": "EUR", "euro": "EUR", "euros": "EUR", "£": "GBP", "$": "USD"}.get(devise, devise.upper())
+    except ValueError as erreur:
+        raise Refus("Vérifie la date du versement.") from erreur
 
 
 def _texte(piece: Invoice, jour: date, montant: int, avant: int) -> tuple[str, str, str]:
@@ -99,6 +129,8 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
         avant = reglements.centimes(reglements.reste_du(piece))
         montant = reglements.centimes(arguments["montant"]) if "montant" in arguments else avant
         jour = reglements.jour_du_paiement(arguments.get("date"))
+        if arguments.get("_sans_montant") and montant != avant:
+            raise Refus("Aucun montant n’est précisé. Propose le solde de la facture ou demande le montant reçu.")
         reglements.verifier(piece, montant, avant)
     except HTTPException as erreur:
         raise Refus(str(erreur.detail)) from erreur
@@ -113,6 +145,7 @@ async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], cart
     from app.services.changements import _A_CHANGE, Refus
 
     await invoices._verrouiller_emission(session)
+    session.expire_all()
     client = await changements_factures._client(session, cible["projet"], cible["fil"])
     piece = await invoices._get_invoice_with_lines(session, cible["id"])
     if not piece or (client and client != piece.contact_id) or piece.contact_id != cible["client"]:
