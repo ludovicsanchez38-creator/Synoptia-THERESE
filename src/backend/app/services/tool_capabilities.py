@@ -91,6 +91,10 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
         capabilities += (
             "- **send_email** : Envoyer un email depuis le compte de l'utilisateur. « Écris à… », « dis à… », « préviens… » : c'est cet outil, pas un texte à recopier.\n"
             + ("" if dossier else "  « Untel, rappel facture » : un mail de relance à Untel, qui tient compte de ce qu'il a promis ; ni tâche ni rappel. « Ma comptable », « le plombier » : cherche-le avec read_contact avant de demander son adresse.\n"))
+        if "read_contact" in tool_names:
+            capabilities += ("  « Préviens tous mes clients » : un seul appel send_email avec to=tous_mes_clients. "
+                             "Texte commun, sans adresse. La carte compte les destinataires en copie cachée dans le carnet. "
+                             "Jamais pour un sous-groupe.\n")
         if "search_invoices" in tool_names:
             capabilities += ("  « Envoie-lui le devis » ou la facture : send_email avec to=client et piece_facturation=ce_brouillon "
                              "pour la pièce créée dans ce fil, sinon sa référence exacte lue avec search_invoices. En cas de doute, demande laquelle. "

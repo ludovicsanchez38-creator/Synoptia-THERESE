@@ -141,7 +141,8 @@ SEND_EMAIL_TOOL = {
                     "type": "string",
                     "description": (
                         "Adresse du destinataire. Plusieurs : separees par des virgules, et chacun voit les autres. "
-                        "A des clients qui ne se connaissent pas, un envoi par personne"
+                        "Pour toute la clientèle, donne uniquement tous_mes_clients. Un seul mail en copie cachée, "
+                        "aucune adresse à recopier. Ne l’utilise jamais pour une sélection."
                     ),
                 },
                 "subject": {
@@ -526,7 +527,7 @@ async def execute_workspace_tool(
     elif tool_name == "summarize_emails":
         return await _summarize_emails(arguments, session)
     elif tool_name == "send_email":
-        return await _send_email(arguments, session)
+        return await _send_email(arguments, session, conversation_id)
     elif tool_name == "search_emails":
         return await _search_emails(arguments, session)
     elif tool_name == pieces_recues.OUTIL:
@@ -2196,7 +2197,7 @@ def _refus_du_serveur_d_envoi(erreur: BaseException) -> str | None:
     return f"Le mail n'est pas parti : le serveur d'envoi l'a refusé ({cause.code} {motif}). {suite} Rien n'a été envoyé."
 
 
-async def _send_email(args: dict, session: AsyncSession) -> str:
+async def _send_email(args: dict, session: AsyncSession, conversation_id: str | None = None) -> str:
     """Send an email.
 
     BUG-085 : Validation rapide des parametres et du provider AVANT
@@ -2219,11 +2220,18 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
             or ((pdf_au_mail.ECRAN in args or pdf_au_mail.PRIVE in args) and not isinstance(pdf, pdf_au_mail.PdfConfirme))):
         return echec("PDF non vérifié. Aucun mail envoyé. Demande une nouvelle carte.")
 
+    from . import mail_aux_clients
+
+    cci = args.get(mail_aux_clients.PRIVE)
+    if mail_aux_clients.PRIVE in args or mail_aux_clients.ECRAN in args:
+        if not isinstance(cci, mail_aux_clients.CopieCachee) or pdf is not None or args.get("cc") or args.get("to"):
+            return echec("Aucun mail envoyé. Vérifie les destinataires sur une nouvelle carte.")
+
     # 0.93 : « un mail à Mme Delorme et à Paolo Rossi » était refusé après l'accord, adresse « non valide ».
     demandes = args.get("to") or ""
     demandes = ", ".join(map(str, demandes)) if isinstance(demandes, list) else str(demandes).strip()
     destinataires = [a.strip() for a in re.split(r"[,;]", demandes) if a.strip()]
-    to_addr = ", ".join(destinataires)
+    to_addr = cci.destinataires() if cci else ", ".join(destinataires)
     subject = args.get("subject", "").strip()
     body = args.get("body", "")
     cc = [addr.strip() for addr in args.get("cc", "").split(",") if addr.strip()] if args.get("cc") else []
@@ -2257,10 +2265,11 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
             subject=subject,
             body=body,
             cc=cc,
+            bcc=list(cci.adresses) if cci else [],
             is_html=is_html,
             ai_provenance=args.get('_ai_provenance'),
         )
-        if (origine := await _message_auquel_repondre(provider, destinataires[0], subject)) is not None:
+        if destinataires and (origine := await _message_auquel_repondre(provider, destinataires[0], subject)) is not None:
             request.in_reply_to, request.references, request.reply_to_message_id = origine
         if pdf is not None:
             try:
@@ -2270,6 +2279,9 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
             request.attachments = [(pdf.nom, pdf.contenu, "application/pdf")]
             if pdf.emission:
                 emission = f"Pièce émise ({pdf.nom}). "
+        # La connexion au compte peut prendre quelques secondes. Ne jamais substituer une nouvelle liste.
+        if cci and not await mail_aux_clients.toujours_valide(session, args, conversation_id):
+            return echec("Aucun mail envoyé. Vérifie la liste de clients et l’expéditeur sur une nouvelle carte.")
         depuis = datetime.now(UTC)
         # BUG-085 : timeout de 30s pour l'envoi (evite les spinners infinis)
         recu = await asyncio.wait_for(provider.send_message(request), timeout=30.0)
@@ -2284,7 +2296,7 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
                 await session.rollback()
                 avertissement = " Le fournisseur a accepté le mail. Date d’envoi non enregistrée, ne renvoie pas le mail."
         constat = await _constater_l_envoi(
-            session, provider, to_addr, subject, recu, depuis, args.get("prevenir_sans_reponse_le"),
+            session, provider, "" if cci else to_addr, subject, recu, depuis, args.get("prevenir_sans_reponse_le"),
         )
         joint = f" avec {pdf.nom}" if pdf is not None else ""
         return ResultatOutil(f"E-mail envoyé à {to_addr}{joint} (objet : {subject}){constat}{avertissement}",
@@ -2335,7 +2347,7 @@ async def _constater_l_envoi(
 
     phrase = ""
     try:
-        cherche = suivi_reponses.EnvoiCherche(tuple(a.strip() for a in destinataire.split(",")), objet, depuis, str(recu))
+        cherche = suivi_reponses.EnvoiCherche(tuple(a.strip() for a in destinataire.split(",") if a.strip()), objet, depuis, str(recu))
         async with asyncio.timeout(20):
             constat = await suivi_reponses.retrouver_envoi(provider, cherche)
             for attente in ATTENTES_DE_LA_COPIE_S:
