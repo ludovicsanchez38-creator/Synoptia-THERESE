@@ -249,3 +249,14 @@ def test_un_logo_blanc_transparent_se_lit_sur_le_papier_sans_modifier_le_profil(
     assert papier.getpixel((40, 30)) == (255, 255, 255, 255)
     assert max(papier.getpixel((5, 5))[:3]) < 100
     assert profil.logo_png == b64encode(flux.getvalue()).decode("ascii")
+
+
+@pytest.mark.parametrize("fmt", ["docx", "xlsx", "pptx"])
+def test_la_carte_distingue_la_photo_et_le_logo_dans_une_meme_demande(fmt):
+    _profil()
+    demande = "Ajoute mon logo et une photo du port"
+    carte = {"format": fmt, "content": TEXTE}
+    poser_la_demande(carte, [demande])
+    assert "logo du profil" in note_sur_l_aspect(carte, demande)
+    assert "photo" in carte["_aspect_inchange"]
+    assert "logo" not in carte["_aspect_inchange"]
