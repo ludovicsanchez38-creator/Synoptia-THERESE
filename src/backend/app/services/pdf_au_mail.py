@@ -19,6 +19,7 @@ from app.services.invoice_status import statut_effectif_facture
 from app.services.memory_cards import normaliser
 from app.services.origines_documentaires import noter_lecture
 from app.services.releve_facturation import nom_du_client
+from app.services.tool_selection import VERBE_ENVOI_PIECE
 from fastapi import HTTPException
 from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -71,9 +72,12 @@ class _Rendu:
             return self.contenu
         d = self.donnees
         empreinte = invoices._empreinte_donnees_pdf(piece, d) if piece.document_type == "facture" and not self.original else None
-        return InvoicePDFGenerator(output_dir=dossier, creer_dossier=False).composer_pdf(
+        contenu = InvoicePDFGenerator(output_dir=dossier, creer_dossier=False).composer_pdf(
             d["invoice_data"], d["contact_data"], d["user_profile"], d["currency"], empreinte,
         )
+        if not isinstance(contenu, bytes) or not contenu.startswith(b"%PDF-"):
+            raise Refus("La pièce n’a pas pu être générée au format PDF. Vérifie-la dans Devis et factures.")
+        return contenu
 
     def archiver(self, piece: Invoice, pdf: PdfConfirme) -> None:
         from app.routers import invoices
@@ -185,8 +189,8 @@ async def _projection(session: AsyncSession, piece: Invoice) -> Invoice:
 def _demande_de_piece(demande: str, mail: dict[str, Any]) -> bool:
     texte = normaliser(demande)
     # « Envoie un rappel pour la facture » reste un mail simple, tout comme un transfert de mail reçu.
-    if re.search(r"\b(?:r?envoi\w*|r?envoy\w*|transmet\w*|transmis|expedi\w*|join\w*)"
-                 r"(?:[- ](?:lui|leur))?\s+(?:a [\w.@+-]+(?: [\w.@+-]+){0,3} )?"
+    if re.search(VERBE_ENVOI_PIECE
+                 + r"(?:[- ](?:lui|leur))?\s+(?:a [\w.@+-]+(?: [\w.@+-]+){0,3} )?"
                  r"(?:(?:le|la|un|une|mon|ma|ce|cette|son|sa) )?"
                  r"(?:pdf (?:du |de la )?)?(?:facture|devis|(?:dev|fact)-\d)", texte):
         return True

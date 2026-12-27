@@ -483,3 +483,22 @@ def test_migration_de_la_093_identique_avec_alembic_et_au_demarrage(tmp_path):
             assert conn.exec_driver_sql("SELECT envoi_non_confirme FROM invoices").scalar() == 0
     finally:
         moteur.dispose()
+
+
+@pytest.mark.parametrize("demande", [
+    "Transmets-lui ce devis", "Expédie la facture", "Joins le devis à mon message", "Envoie-lui le devis",
+])
+def test_la_piece_garde_le_courrier_et_la_facturation(demande):
+    assert {"courrier", "factures"} <= domaines_demandes([SimpleNamespace(role="user", content=demande)])
+
+
+async def test_un_rendu_invalide_ne_pose_pas_de_carte(client, boite, monkeypatch):
+    from app.services.invoice_pdf import InvoicePDFGenerator
+
+    piece = await creer()
+    monkeypatch.setattr(InvoicePDFGenerator, "composer_pdf", lambda *args: b"page introuvable")
+    _, cartes, _ = await _jouer(client, monkeypatch, "Envoie la facture", [
+        outils(("send_email", {**MESSAGE, "piece_facturation": piece.invoice_number})), flux_texte("Vérifie le PDF.")])
+    assert not cartes
+    assert (await lire(piece.id)).status == "draft"
+    boite.send_message.assert_not_called()

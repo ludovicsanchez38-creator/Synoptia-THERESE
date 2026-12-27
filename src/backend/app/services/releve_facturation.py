@@ -140,7 +140,7 @@ def statut_reel(piece: Any) -> str:
 
 def _libelle(piece: Any) -> str:
     statut = statut_reel(piece)
-    libelle = libelle_statut_pdf(statut, piece.document_type)
+    libelle: str = libelle_statut_pdf(statut, piece.document_type)
     if getattr(piece, "envoi_non_confirme", False):
         if statut == "sent":
             libelle = "Émis" if piece.document_type == "devis" else "Émise"
