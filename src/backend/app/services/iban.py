@@ -33,3 +33,29 @@ def normaliser_iban(saisie: str) -> str:
 def iban_sur_papier(valeur: str) -> str:
     compact = normaliser_iban(valeur)
     return " ".join(compact[i:i + 4] for i in range(0, len(compact), 4))
+
+
+IBAN_DU_PROFIL = (
+    "Retire le numéro de compte. L’IBAN se saisit dans Paramètres, rubrique Profil. "
+    "THÉRÈSE l’imprime sur les prochaines factures, jamais sur un devis. "
+    "Ne le demande pas dans la conversation et ne le recopie ni dans le brouillon ni dans le mail."
+)
+
+
+def compte_dans_le_texte(texte: str) -> bool:
+    """Refuser aussi un numéro inventé dont la clé est fausse, avant la carte."""
+    from app.services.memory_card_security import _contient_iban
+
+    if _contient_iban(texte):
+        return True
+    # Une mention comme « l’IBAN figure sur la facture » reste possible.
+    texte = texte.upper()
+    if re.search(r"\bIBAN\s*[:=]?\s*[A-Z]{2}[\s.-]*[0-9]{2}", texte):
+        return True
+    for debut in re.finditer(r"(?<![A-Z0-9])([A-Z]{2})[0-9]{2}", texte):
+        motif = FORMATS.get(debut[1])
+        if motif:
+            suite = re.sub(r"[\s.-]", "", texte[debut.end():debut.end() + 128])
+            if re.match(motif, suite):
+                return True
+    return False

@@ -19,6 +19,7 @@ from typing import Any
 from app.models.entities import InvoiceLine
 from app.models.schemas import CreateInvoiceRequest, InvoiceLineRequest
 from app.services.civil_time import date_civile_paris
+from app.services.iban import IBAN_DU_PROFIL, compte_dans_le_texte
 from app.services.outils_metier import regime_du_profil
 from pydantic import ValidationError
 from sqlalchemy import func, select
@@ -103,6 +104,8 @@ def _lire_les_lignes(brutes: Any) -> tuple[list[dict[str, Any]], str | None]:
             return [], (f"« {inconnu} » n’existe pas. Écris la remise comme une ligne de plus, à prix négatif, "
                         "avec son taux de TVA ; THÉRÈSE la répartit.")
         nom = str(brute.get("description") or "").strip()
+        if compte_dans_le_texte(nom):
+            return [], IBAN_DU_PROFIL
         quantite = _nombre(brute.get("quantity", 1))
         taux = _nombre(brute.get("tva_rate", 20))
         ht, ttc = _nombre(brute.get("unit_price_ht")), _nombre(brute.get("unit_price_ttc"))
@@ -180,6 +183,9 @@ def _deduire(deduction: dict[str, Any], lignes: list[dict[str, Any]], devise: st
 def preparer(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     """(arguments prêts pour la carte, None), ou (arguments, ce qu'il faut dire au modèle)."""
     demande = regime_du_profil(arguments)
+    champs_imprimes = ("notes", "purchase_order", "client_address")
+    if "iban" in demande or any(compte_dans_le_texte(str(demande.get(cle, ""))) for cle in champs_imprimes):
+        return demande, REFUS.format(motif=IBAN_DU_PROFIL)
     if inconnu := next((cle for cle in demande if not cle.startswith("_") and _REMISE_RE.search(_plat(cle))), None):
         return demande, REFUS.format(motif=(f"« {inconnu} » n’existe pas. Écris la remise comme une ligne de plus dans lines, à prix "
                                             "négatif, avec son taux de TVA ; THÉRÈSE la répartit."))

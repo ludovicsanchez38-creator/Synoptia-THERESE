@@ -432,7 +432,7 @@ def _iban_emis(invoice: Invoice) -> str:
         return ""
     try:
         compte = normaliser_iban(decrypt_value(invoice.iban_emission))
-        if not compte:
+        if not isinstance(compte, str) or not compte:
             raise ValueError
         return compte
     except Exception as exc:

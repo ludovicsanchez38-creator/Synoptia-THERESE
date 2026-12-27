@@ -14,6 +14,7 @@ from app.models.entities import Conversation, Invoice, InvoiceLine
 from app.models.schemas import UpdateInvoiceRequest
 from app.services import changements_factures, reglements, relances_factures
 from app.services.changements import Refus
+from app.services.iban import IBAN_DU_PROFIL, compte_dans_le_texte
 from app.services.invoice_pdf import InvoicePDFGenerator, chemin_pdf_a_ouvrir
 from app.services.invoice_status import statut_effectif_facture
 from app.services.memory_cards import normaliser
@@ -217,6 +218,8 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
         raise Refus("Précise l’objet et le texte du mail avant de joindre la pièce.")
     if any(not isinstance(mail.get(cle, ""), str) or re.search(r"[\r\n]", mail.get(cle, "")) for cle in ("subject", "cc")):
         raise Refus("Vérifie l’objet et les adresses en copie avant l’envoi.")
+    if any(compte_dans_le_texte(mail[cle]) for cle in ("subject", "body")):
+        raise Refus(IBAN_DU_PROFIL)
     reference = mail.pop(CHAMP)
     if not fil or not isinstance(reference, str) or not reference.strip():
         raise Refus(_MANQUE)
