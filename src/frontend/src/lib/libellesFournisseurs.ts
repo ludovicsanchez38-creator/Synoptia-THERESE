@@ -8,6 +8,7 @@
  * Le type `Record<LLMProvider, string>` oblige à compléter la table à chaque
  * ajout de fournisseur.
  */
+import { nomCourtImage } from './fournisseurImage';
 import type { LLMProvider } from '../services/api/config';
 
 export const LIBELLES_FOURNISSEURS: Record<LLMProvider, string> = {
@@ -31,10 +32,10 @@ export const LIBELLES_FOURNISSEURS: Record<LLMProvider, string> = {
 
 /** B-1216 : libellés des moteurs d'images, comme à l'écran de génération. */
 const MOTEURS_D_IMAGES: Record<string, string> = {
-  'gpt-image-2': 'GPT Image 2',
-  'fal-flux-pro': 'Fal Flux Pro',
+  'gpt-image-2': nomCourtImage('gpt-image-2'),
+  'fal-flux-pro': nomCourtImage('fal-flux-pro'),
   // B-1226 : le nom de l'écran Images, où cet accord est donné.
-  'nanobanan-pro': 'Nano Banana',
+  'nanobanan-pro': nomCourtImage('nanobanan-pro'),
 };
 
 /** Le libellé d'un fournisseur ; l'identifiant lui-même s'il est inconnu. */

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LISTES_A_RELIRE } from '../../lib/listesARelire';
 import type { Project } from '../../services/api';
 import { ProjectsPanel } from './ProjectsPanel';
 
@@ -51,6 +52,17 @@ describe('Lectures concurrentes de la vue Projets', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it('relit le projet renommé dans le fil quand sa carte est confirmée', async () => {
+    const nouveau = { ...premier, name: 'Cour des Tilleuls' };
+    api.listProjects.mockResolvedValueOnce([premier]).mockResolvedValueOnce([nouveau]);
+    render(<ProjectsPanel />);
+    expect(await screen.findByText(premier.name)).toBeVisible();
+    await act(async () => { window.dispatchEvent(new CustomEvent(LISTES_A_RELIRE)); });
+    expect(api.listProjects).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText(nouveau.name)).toBeVisible();
+    expect(screen.queryByText(premier.name)).not.toBeInTheDocument();
   });
 
   it('conserve la seconde carte quand la première liste arrive en retard', async () => {

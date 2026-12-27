@@ -1,3 +1,4 @@
+import { moteursImage } from '../../lib/fournisseurImage';
 import { ConnexionChatGPT } from '../llm/ConnexionChatGPT';
 import { GuidePremierServiceIA } from '../llm/GuidePremierServiceIA';
 // Onglet configuration LLM - Paramètres THERESE
@@ -52,8 +53,8 @@ export interface ImageProviderConfig {
 export const IMAGE_PROVIDERS: ImageProviderConfig[] = [
   {
     id: 'gpt-image-2',
-    name: 'GPT Image 2',
-    description: 'Génération d\'images OpenAI (gpt-image-2)',
+    name: moteursImage['gpt-image-2'].nom,
+    description: `Génération d'images OpenAI (${moteursImage['gpt-image-2'].modele})`,
     apiKeyId: 'openai_image',
     keyName: 'OpenAI (Image)',
     keyPrefix: 'sk-',
@@ -62,7 +63,7 @@ export const IMAGE_PROVIDERS: ImageProviderConfig[] = [
   },
   {
     id: 'nanobanan-pro',
-    name: 'Nano Banana 2',
+    name: moteursImage['nanobanan-pro'].nom,
     description: 'Génération d\'images Google Gemini',
     apiKeyId: 'gemini_image',
     keyName: 'Gemini (Image)',
@@ -73,8 +74,8 @@ export const IMAGE_PROVIDERS: ImageProviderConfig[] = [
   },
   {
     id: 'fal-flux-pro',
-    name: 'Fal Flux Pro',
-    description: 'Génération d\'images rapide (Flux Pro v1.1)',
+    name: moteursImage['fal-flux-pro'].nom,
+    description: `Génération d'images rapide (${moteursImage['fal-flux-pro'].version})`,
     apiKeyId: 'fal',
     keyName: 'Fal',
     keyPrefix: '',

@@ -1,3 +1,4 @@
+import { moteursImage } from '../../lib/fournisseurImage';
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -41,20 +42,20 @@ const providerConfig: Record<ImageProvider, {
   'gpt-image-2': {
     color: 'text-agent-green',
     bgTint: 'bg-agent-green/15',
-    label: 'GPT Image 2',
+    label: moteursImage['gpt-image-2'].nom,
     description: 'Image générée par OpenAI'
   },
   'nanobanan-pro': {
     color: 'text-agent-purple',
     bgTint: 'bg-agent-purple/15',
-    label: 'Nano Banana 2',
+    label: moteursImage['nanobanan-pro'].nom,
     description: 'Image générée par Gemini'
   },
   'fal-flux-pro': {
     color: 'text-agent-amber',
     bgTint: 'bg-agent-amber/15',
-    label: 'Fal Flux Pro',
-    description: 'Image générée par Fal (Flux Pro v1.1)'
+    label: moteursImage['fal-flux-pro'].nom,
+    description: `Image générée par Fal (${moteursImage['fal-flux-pro'].version})`
   },
 };
 

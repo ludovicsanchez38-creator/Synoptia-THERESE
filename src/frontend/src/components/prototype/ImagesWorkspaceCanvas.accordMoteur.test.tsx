@@ -81,6 +81,17 @@ describe('Studio Images : l’accord part au moteur avant la génération', () =
     moteur();
   });
 
+  it('une clé indique un moteur configuré, sans garantir la disponibilité du modèle', async () => {
+    refusGeneration = { status: 400, corps: { detail: 'Choisis un autre moteur dans Images.' } };
+    await preparer();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirmer et générer' })); });
+
+    expect(await screen.findByText('Choisis un autre moteur dans Images.')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'GPT Image 2 configuré' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Nano Banana non configuré' })).toBeDisabled();
+    expect(ecritures()).toEqual(['POST /api/consents', 'POST /api/images/generate']);
+  });
+
   it('premier usage : un seul accord « images » complet, puis la génération', async () => {
     await preparer();
     expect(screen.getByText(/tu consens à transmettre ces données à GPT Image 2/)).toBeInTheDocument();

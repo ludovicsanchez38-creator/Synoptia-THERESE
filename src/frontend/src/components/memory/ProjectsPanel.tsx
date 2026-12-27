@@ -17,6 +17,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Search } from '../../lib/icones';
+import { useRelireApresUnGeste } from '../../lib/listesARelire';
 import * as api from '../../services/api';
 import type { Project } from '../../services/api';
 import { Alerte } from '../ui/Alerte';
@@ -93,6 +94,8 @@ export function ProjectsPanel() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useRelireApresUnGeste(true, load);
 
   // F2 (revue) : la modale projet GLOBALE (⌘K « Ajouter un projet », palette) est
   // pilotée par panelStore, hors de cette vue. On se resynchronise quand elle signale
