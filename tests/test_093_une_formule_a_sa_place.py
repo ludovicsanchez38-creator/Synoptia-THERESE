@@ -219,3 +219,44 @@ def test_le_numero_de_page_ne_descend_pas_dans_la_carte_neuve(tmp_path):
     retoucher("pptx", source, contenu, tmp_path / "s.pptx", message="ajoute une formule Prestige à 35 €, en premier")
     textes = [f.text_frame.text for f in Presentation(str(tmp_path / "s.pptx")).slides[0].shapes if f.has_text_frame and f.text_frame.text.strip()]
     assert not any("\n" in t for t in textes) and sorted(t for t in textes if t.isdigit()) == ["1", "2", "2", "3", "4"]
+
+
+@pytest.mark.parametrize("place", [0, 1, 2])
+@pytest.mark.parametrize("facon", ["table", "colonnes", "cartes", "ligne"])
+def test_deux_formules_dans_un_vrai_tableau(tmp_path, place, facon):
+    """Le modèle peut recopier chaque colonne en ligne. Les prix restent sous les bonnes formules."""
+    anciennes = FORMULES[:2]
+    attendues = [*anciennes[:place], NEUVE, *anciennes[place:]]
+    lues = _jouer(tmp_path, anciennes, attendues, "Ajoute la formule Prestige à 35 €", facon, tableau=True, combien=2)
+    assert lues == attendues
+    diapo = Presentation(tmp_path / "s.pptx").slides[0]
+    assert len(diapo.shapes) == 2 and diapo.shapes[1].has_table
+    assert abs(sum(c.width for c in diapo.shapes[1].table.columns) - Cm(29)) <= 3
+    assert [f.text for f in diapo.shapes if f.has_text_frame] == ["Nos formules"]
+
+
+@pytest.mark.parametrize("retiree", [0, 1])
+def test_deux_cartes_recopiees_en_tableau_moins_une(tmp_path, retiree):
+    """Les deux refus de la passe 11 en mode table sont les retraits de la première ou de la seconde formule."""
+    avant = FORMULES[:2]
+    gardee = avant[1 - retiree]
+    source = _dessiner(tmp_path, combien=2)
+    sortie = tmp_path / "moins.pptx"
+    bilan = retoucher("pptx", source, _ecrire([gardee], "table"), sortie, message=f"Enlève la formule {avant[retiree][0]}")
+    diapo = Presentation(sortie).slides[0]
+    assert [f.text for f in diapo.shapes if f.has_text_frame and f.text.strip()] == ["Nos formules", *gardee]
+    assert len([f for f in diapo.shapes if f.shape_type == 1 and f.height > Cm(5)]) == 1
+    assert bilan.retires and not bilan.ajoutes
+
+
+def test_ne_pas_reconnaitre_une_offre_dont_le_prix_a_change():
+    from app.services.retouche.cartes_composees import carte_restante, formules_en_colonnes
+
+    avant = [list(f) for f in FORMULES[:2]]
+    fausse = [*avant[0][:-1], "80 €"]
+    seule = [Bloc("tableau", lignes=[["Formule", "Contenu", "Prix"], fausse])]
+    assert carte_restante(seule, avant) is seule
+    grille = [list(rang) for rang in zip(*avant, strict=True)]
+    for formules in ((fausse, avant[1], NEUVE), (avant[1], avant[0], NEUVE), (avant[0], avant[1], avant[1])):
+        proposees = [Bloc("texte", valeur) for f in formules for valeur in f]
+        assert formules_en_colonnes(proposees, grille) is proposees
