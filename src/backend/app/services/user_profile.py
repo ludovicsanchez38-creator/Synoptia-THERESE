@@ -79,6 +79,7 @@ class UserProfile:
     # légale du PDF quand aucune TVA n'est facturée.
     regime_tva: str = "normal"
     logo_png: str | None = field(default=None, repr=False)
+    iban: str | None = field(default=None, repr=False)
 
     def to_dict(self) -> dict:
         """Convert to dictionary."""
@@ -106,6 +107,7 @@ class UserProfile:
             billing_address=data.get("billing_address", ""),
             regime_tva=data.get("regime_tva") or "normal",
             logo_png=data.get("logo_png"),
+            iban=data.get("iban"),
         )
 
     def is_billing_complete(self) -> bool:
@@ -344,6 +346,8 @@ async def set_user_profile(
                 ancien = _lire_valeur_profil(pref.value)
                 if ancien and profile.logo_png is None:
                     profile.logo_png = ancien.logo_png
+                if ancien and profile.iban is None:
+                    profile.iban = ancien.iban
             except Exception as e:
                 raise ProfilIllisible from e
 
@@ -737,7 +741,7 @@ def parse_claude_md(content: str) -> UserProfile:
 
 # B-1328 : la raison sociale va avec le SIRET sur la facture ; perdue seule,
 # la facture sortait au nom de la personne avec le SIRET de la société.
-_CHAMPS_DE_FACTURATION = frozenset({"company", "address", "siren", "tva_intra", "siret", "code_ape", "nda", "regime_tva", "logo_png"})
+_CHAMPS_DE_FACTURATION = frozenset({"company", "address", "siren", "tva_intra", "siret", "code_ape", "nda", "regime_tva", "logo_png", "iban"})
 
 
 def _meme_personne(a: str, b: str) -> bool:

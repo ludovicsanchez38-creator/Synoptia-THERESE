@@ -55,6 +55,9 @@ INVOICE_LEGACY_COLUMN_DEFINITIONS: dict[str, str] = {
     "sent_at": "TIMESTAMP",
     "envoi_non_confirme": "BOOLEAN NOT NULL DEFAULT 0",
     "versements": "TEXT",
+    "iban_emission": "TEXT",
+    "acompte_sur_id": "TEXT",
+    "solde_devis": "TEXT",
 }
 
 BOARD_HISTORY_COLUMN_DEFINITIONS: dict[str, str] = {
@@ -433,7 +436,7 @@ def completer_le_schema_093(conn: Any) -> None:
 def completer_le_schema_094(conn: Any) -> None:
     """Le démarrage du poste et la migration Alembic gardent le même schéma."""
     colonnes = {row[1] for row in conn.execute("PRAGMA table_info(invoices)")}
-    for nom in ("envoi_non_confirme", "versements"):
+    for nom in ("envoi_non_confirme", "versements", "iban_emission", "acompte_sur_id", "solde_devis"):
         if colonnes and nom not in colonnes:
             definition = INVOICE_LEGACY_COLUMN_DEFINITIONS[nom]
             conn.execute(f"ALTER TABLE invoices ADD COLUMN {nom} {definition}")
@@ -869,7 +872,7 @@ def apply_adhoc_migrations(db_path) -> None:
 # Le test tests/test_alembic_stamp.py vérifie que cette constante suit la
 # vraie tête de src/backend/alembic/versions (épinglée en dur pour que
 # l'app PACKAGÉE puisse estampiller sans embarquer le dossier alembic/).
-ALEMBIC_HEAD_REVISION = "c094reglements"
+ALEMBIC_HEAD_REVISION = "c094solde"
 
 
 def tables_de_synchronisation() -> tuple[str, ...]:

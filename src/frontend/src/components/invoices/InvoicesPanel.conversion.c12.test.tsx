@@ -13,10 +13,10 @@ import { useInvoiceStore } from '../../stores/invoiceStore';
 import { useStatusStore } from '../../stores/statusStore';
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
 
-const { listInvoices } = vi.hoisted(() => ({ listInvoices: vi.fn() }));
+const { listInvoices, deleteInvoice } = vi.hoisted(() => ({ listInvoices: vi.fn(), deleteInvoice: vi.fn() }));
 vi.mock('../../services/api', async () => ({
   ...await vi.importActual<typeof import('../../services/api')>('../../services/api'),
-  listInvoices,
+  listInvoices, deleteInvoice,
 }));
 const retour = vi.hoisted(() => ({ piece: null as Invoice | null }));
 vi.mock('./InvoiceForm', () => ({
@@ -73,5 +73,29 @@ describe('cycle 12 : la liste des pièces suit la conversion et la première cr�
     fireEvent.click(enregistrer);
     await screen.findAllByText('DEV-2026-002');
     await waitFor(() => expect(screen.getByRole('button', { name: /^Nouveau devis ou facture/ })).toHaveFocus());
+  });
+
+  it('après émission de l’acompte, le devis retrouve aussitôt la possibilité de facturer le solde', async () => {
+    const devis = { ...piece('dev', 'DEV-2026-001', 'devis', 'accepted'), solde: { erreur: 'Acompte à émettre' } };
+    const avant = { ...piece('ac', 'PROV-1', 'facture', 'draft'), acompte_sur_id: 'dev' };
+    const apres = { ...avant, invoice_number: 'FACT-2026-001', status: 'sent' as const };
+    const solde = { empreinte: 'après', total_ttc: 60, subtotal_ht: 50, total_tax: 10, deductions: [] };
+    listInvoices.mockResolvedValueOnce([devis, avant]).mockResolvedValue([{ ...devis, solde }, apres]);
+    retour.piece = apres;
+    render(<InvoicesPanel standalone />);
+    fireEvent.click((await screen.findAllByText(/Brouillon, numéro/))[0]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Enregistrer factice' }));
+    await waitFor(() => expect(useInvoiceStore.getState().invoices.find(p => p.id === 'dev')?.solde).toEqual(solde));
+  });
+
+  it('quand on retire le brouillon de solde, le devis revient à son état précédent', async () => {
+    const devis = piece('dev', 'DEV-2026-001', 'devis', 'converted');
+    const solde = { ...piece('solde', 'PROV-2', 'facture', 'draft'), converted_from_id: 'dev', acomptes_deduits: ['ac'] };
+    listInvoices.mockResolvedValueOnce([devis, solde]).mockResolvedValue([{ ...devis, status: 'accepted' }]);
+    deleteInvoice.mockResolvedValue(undefined);
+    render(<InvoicesPanel standalone />);
+    fireEvent.click(await screen.findByRole('button', { name: /Supprimer.*Facture.*Brouillon/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Supprimer' }));
+    await waitFor(() => expect(useInvoiceStore.getState().invoices.map(p => p.status)).toEqual(['accepted']));
   });
 });

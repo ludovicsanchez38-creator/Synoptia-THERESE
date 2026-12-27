@@ -215,6 +215,14 @@ describe('InvoiceForm - confirmations métier 0.40', () => {
     updateInvoiceMock.mockResolvedValue(invoice);
   });
 
+  it.each(['EUR', 'CHF'])('associe le montant reçu à son libellé et à la devise %s', async (currency) => {
+    render(<InvoiceForm invoice={{ ...invoice, currency }} onClose={vi.fn()} onSave={vi.fn()} />);
+    const nom = `Montant reçu (${currency})`;
+    const champ = await screen.findByRole('textbox', { name: nom });
+    expect(champ.id).not.toBe('');
+    expect(screen.getByText(nom)).toHaveAttribute('for', champ.id);
+  });
+
   it('ventile le reste et la date sur une seule carte de paiement', async () => {
     const onSave = vi.fn();
     const piece = { ...invoice, status: 'partial' as const, reste_du: 90.01, montant_regle: 29.99,

@@ -17,6 +17,15 @@ export interface InvoiceLine {
   total_ttc: number;
 }
 
+export type ApercuSolde = { erreur: string } | {
+  empreinte: string;
+  suivi_acomptes?: string;
+  deductions: Omit<InvoiceLine, 'id' | 'invoice_id'>[];
+  subtotal_ht: number;
+  total_tax: number;
+  total_ttc: number;
+};
+
 export interface Invoice {
   id: string;
   invoice_number: string;
@@ -41,6 +50,9 @@ export interface Invoice {
   late_penalty_rate: number | null;
   legal_mentions: string | null;
   converted_from_id: string | null;
+  acompte_sur_id?: string | null;
+  acomptes_deduits?: string[];
+  solde?: ApercuSolde | null;
   validite_jours: number | null;
   payment_date: string | null;
   montant_regle?: number | null;
@@ -69,6 +81,7 @@ export interface InvoiceLineRequest {
 }
 
 export interface ConvertDevisRequest {
+  solde_attendu?: string;
   payment_terms?: string;
   payment_method?: string;
 }

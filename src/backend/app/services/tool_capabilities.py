@@ -168,6 +168,12 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
                          "Ne fais jamais saisir une ligne à prix négatif.\n")
     if "create_invoice" in tool_names:
         capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et aucun réglage ne permet de choisir le premier numéro, dis-le au lieu de le retenir comme une préférence. Le PDF est toujours en français, même pour un client étranger : dis-le.\n"
+        capabilities += (
+            "  Facture d’acompte sur devis : acompte_sur et pourcentage_acompte ou une ligne par taux de TVA. Pour facturer le solde, "
+            "donne seulement document_type=facture et solde_devis avec la référence du devis, sans lines ni calcul.\n"
+            "  L’IBAN se saisit dans Paramètres, rubrique Profil. Il figure sur les prochaines factures, jamais sur un devis. "
+            "Ne le demande pas dans le fil et ne recopie aucun compte dans le brouillon ni dans le mail.\n"
+        )
         if "create_contact" in tool_names:
             capabilities += (
                 "  Client sans fiche : prépare create_contact et create_invoice dans le même tour, avec "

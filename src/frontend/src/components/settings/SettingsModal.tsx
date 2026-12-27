@@ -8,6 +8,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Button } from '../ui/Button';
 import { modalVariants, overlayVariants } from '../../lib/animations';
+import { erreurIban, ibanCompact } from '../../lib/iban';
+import { useDemoStore } from '../../stores/demoStore';
 import { nettoyerCle } from '../../lib/cleApi';
 import { ETATS_CLE_BLOQUANTS } from '../../services/api/config';
 import * as api from '../../services/api';
@@ -185,6 +187,8 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
     regime_tva: 'normal',
     legal_form: '', share_capital: '', billing_address: '',
   });
+  const demo = useDemoStore(s => s.enabled);
+  const erreurCompte = demo ? undefined : erreurIban(profileForm.iban);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
 
@@ -651,6 +655,7 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
   }
 
   async function handleSaveProfile() {
+    if (erreurCompte) return;
     if (!profileForm.name.trim()) {
       setError('Le nom est obligatoire');
       return;
@@ -678,10 +683,11 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
         legal_form: profileForm.legal_form,
         share_capital: profileForm.share_capital,
         billing_address: profileForm.billing_address,
+        ...(!demo && profileForm.iban !== undefined ? { iban: ibanCompact(profileForm.iban) } : {}),
         logo: profileForm.logo?.split(',').pop(),
       });
       setProfile(savedProfile);
-      setProfileForm(prev => ({ ...prev, logo: undefined }));
+      setProfileForm(prev => ({ ...prev, logo: undefined, iban: undefined }));
       setProfileSaved(true);
       setTimeout(() => setProfileSaved(false), 3000);
       // Le formulaire de facture peut être resté ouvert derrière les Réglages
@@ -1117,7 +1123,7 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
                   variant="primary"
                   size="md"
                   onClick={handleSaveProfile}
-                  disabled={profileSaving || profileForm.lectureLogo || !profileForm.name.trim()}
+                  disabled={profileSaving || profileForm.lectureLogo || !!erreurCompte || !profileForm.name.trim()}
                   data-testid="settings-save-btn"
                 >
                   {profileSaving ? (

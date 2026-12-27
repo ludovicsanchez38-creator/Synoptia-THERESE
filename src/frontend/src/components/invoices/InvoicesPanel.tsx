@@ -199,6 +199,13 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
     }
   }
 
+  // Le devis affiché change aussi quand on émet, règle ou retire l’une des pièces liées.
+  function modifieUnSolde(piece: Invoice) {
+    return Boolean(piece.solde || piece.acompte_sur_id || piece.acomptes_deduits?.length
+      || (piece.document_type === 'avoir' && piece.converted_from_id)
+      || (piece.document_type === 'facture' && piece.lines.some(l => /acompte/i.test(l.description))));
+  }
+
   function handleDeleteInvoice(invoice: Invoice) {
     setDeletingInvoice(invoice);
   }
@@ -214,6 +221,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
       retourSuppressionRef.current = origine?.isConnected && origine === deleteDialogRef.current
         && origine.contains(document.activeElement) ? origine : null;
       removeInvoice(deletingInvoice.id);
+      if (modifieUnSolde(deletingInvoice)) void loadInvoices();
       setDeletingInvoice(null);
     } catch (error) {
       console.error('Failed to delete invoice:', error);
@@ -262,6 +270,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
     // remplacée en place ; tout le reste recharge la liste.
     if (editingInvoice && invoice.id === editingInvoice.id) {
       updateInvoiceInStore(invoice);
+      if (modifieUnSolde(editingInvoice) || modifieUnSolde(invoice)) void loadInvoices();
     } else {
       // B-569 : un document créé sous un filtre de statut qui l'exclut
       // disparaissait aussitôt de la liste. On lève le filtre pour le montrer.

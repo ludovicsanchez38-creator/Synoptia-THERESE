@@ -169,6 +169,7 @@ export interface UserProfile {
   share_capital?: string;
   billing_address?: string;
   logo_png?: string | null;
+  iban?: string | null;
   display_name: string;
 }
 
@@ -191,6 +192,7 @@ export interface UserProfileUpdate {
   share_capital?: string;
   billing_address?: string;
   logo?: string;
+  iban?: string;
 }
 
 export interface WorkingDirectory {

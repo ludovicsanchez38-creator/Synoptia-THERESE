@@ -18,6 +18,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+from app.services.iban import iban_sur_papier
 from app.services.logo import sur_papier
 from app.services.pdf_theme import SYNOPTIA_THEME, PDFTheme
 from app.services.signes_pdf import signes_imprimables
@@ -707,6 +708,7 @@ class InvoicePDFGenerator:
         invoice_data: dict[str, Any],
         tva_applicable: bool,
         currency_symbol: str,
+        iban: str | None = None,
     ) -> list[Any]:
         """Construit le bloc des totaux, aligne a droite."""
         theme = self.theme
@@ -784,8 +786,18 @@ class InvoicePDFGenerator:
             ])
         )
 
-        # Wrapper pour aligner a droite
-        wrapper = Table([[t]], colWidths=[170 * mm])
+        # Le compte tient à gauche des totaux sans repousser les conditions en page suivante.
+        if self._current_document_type == "facture" and iban:
+            compte = [
+                Paragraph("Règlement · IBAN", ParagraphStyle(
+                    "TitreCompte", parent=s["normal_bold"], textColor=theme.c_primary, spaceAfter=3,
+                )),
+                Paragraph(iban_sur_papier(iban), ParagraphStyle("Compte", parent=s["normal"], fontSize=10)),
+            ]
+            largeur_totaux = (largeur_libelle + 35) * mm
+            wrapper = Table([[compte, t]], colWidths=[170 * mm - largeur_totaux, largeur_totaux])
+        else:
+            wrapper = Table([[t]], colWidths=[170 * mm])
         wrapper.setStyle(
             TableStyle([
                 ("ALIGN", (0, 0), (-1, -1), "RIGHT"),
@@ -1090,7 +1102,7 @@ class InvoicePDFGenerator:
 
         # 5. Totaux
         story.extend(
-            self._build_totals_block(invoice_data, tva_applicable, currency_symbol)
+            self._build_totals_block(invoice_data, tva_applicable, currency_symbol, user_profile.get("iban"))
         )
 
         # 6. Notes

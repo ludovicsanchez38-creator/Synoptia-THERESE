@@ -16,13 +16,17 @@ from datetime import timedelta
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
-from app.models.entities import InvoiceLine
+from app.models.entities import Invoice, InvoiceLine
 from app.models.schemas import CreateInvoiceRequest, InvoiceLineRequest
+from app.services import solde_devis
 from app.services.civil_time import date_civile_paris
+from app.services.iban import IBAN_DU_PROFIL, compte_dans_le_texte
 from app.services.outils_metier import regime_du_profil
+from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 _CENTIME = Decimal("0.01")
 _REMISE_RE = re.compile(r"remise|rabais|reduction|ristourne|geste|promo|discount|offert", re.IGNORECASE)
@@ -103,6 +107,8 @@ def _lire_les_lignes(brutes: Any) -> tuple[list[dict[str, Any]], str | None]:
             return [], (f"« {inconnu} » n’existe pas. Écris la remise comme une ligne de plus, à prix négatif, "
                         "avec son taux de TVA ; THÉRÈSE la répartit.")
         nom = str(brute.get("description") or "").strip()
+        if compte_dans_le_texte(nom):
+            return [], IBAN_DU_PROFIL
         quantite = _nombre(brute.get("quantity", 1))
         taux = _nombre(brute.get("tva_rate", 20))
         ht, ttc = _nombre(brute.get("unit_price_ht")), _nombre(brute.get("unit_price_ttc"))
@@ -180,6 +186,9 @@ def _deduire(deduction: dict[str, Any], lignes: list[dict[str, Any]], devise: st
 def preparer(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     """(arguments prêts pour la carte, None), ou (arguments, ce qu'il faut dire au modèle)."""
     demande = regime_du_profil(arguments)
+    champs_imprimes = ("notes", "purchase_order", "client_address")
+    if "iban" in demande or any(compte_dans_le_texte(str(demande.get(cle, ""))) for cle in champs_imprimes):
+        return demande, REFUS.format(motif=IBAN_DU_PROFIL)
     if inconnu := next((cle for cle in demande if not cle.startswith("_") and _REMISE_RE.search(_plat(cle))), None):
         return demande, REFUS.format(motif=(f"« {inconnu} » n’existe pas. Écris la remise comme une ligne de plus dans lines, à prix "
                                             "négatif, avec son taux de TVA ; THÉRÈSE la répartit."))
@@ -229,24 +238,157 @@ def preparer(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     return prets, None
 
 
+def _lignes_acompte(devis: Invoice, taux: Decimal) -> list[dict[str, Any]]:
+    """Ventiler le pourcentage demandé sur les bases HT par taux, avec le même arrondi que le devis."""
+    from app.services.changements import Refus
+    from app.services.releve_facturation import tva_par_taux
+
+    if not 0 < taux < 100 or devis.subtotal_ht <= 0:
+        raise Refus("Indique un pourcentage d’acompte entre 0 et 100, hors limites.")
+    groupes = tva_par_taux([devis])
+    montant = (Decimal(str(devis.subtotal_ht)) * taux / 100).quantize(_CENTIME, ROUND_HALF_UP)
+    parts = repartir_au_centime(montant, [h for h, _ in groupes.values()])
+    dit = format(taux.normalize(), "f").replace(".", ",")
+    return [{"description": f"Acompte de {dit} % sur {devis.invoice_number}", "quantity": 1,
+             "unit_price_ht": _simple(part), "tva_rate": _simple(tva)}
+            for tva, part in zip(groupes, parts, strict=True) if part]
+
+
+def _preparer_acompte(
+    arguments: dict[str, Any], devis: Invoice, demande: str,
+) -> None:
+    from app.services.changements import Refus
+
+    if (arguments.get("currency", devis.currency) != devis.currency
+            or arguments.get("tva_applicable", devis.tva_applicable) != devis.tva_applicable):
+        raise Refus("Vérifie la devise et le régime de TVA du devis avant de préparer l’acompte.")
+    partie = arguments.pop("pourcentage_acompte", None)
+    pourcents = _TAUX_DIT_RE.findall(demande)
+    if partie is not None or (len(pourcents) == 1 and "acompte" in _plat(demande) and "tva" not in _plat(demande)):
+        taux = _nombre(partie if partie is not None else pourcents[0])
+        if taux is None or (pourcents and taux not in [_nombre(v) for v in pourcents]):
+            raise Refus("Le pourcentage d’acompte ne correspond pas à la demande.")
+        arguments["lines"] = _lignes_acompte(devis, taux)
+    arguments.pop("devis_origine", None)
+    arguments.pop("lier_au_contact_en_attente", None)
+    arguments.update(acompte_sur=devis.invoice_number, contact_id=devis.contact_id, currency=devis.currency,
+                     tva_applicable=devis.tva_applicable, _version_acompte=[devis.id, devis.updated_at.isoformat()])
+    if devis.client_address:
+        arguments["client_address"] = devis.client_address
+
+
+async def preparer_dans_le_fil(
+    bruts: dict[str, Any], session: AsyncSession | None, demande: str, fil: str | None,
+) -> tuple[dict[str, Any], str | None]:
+    """La référence désigne le devis. Les montants du solde viennent exclusivement de la base."""
+    from app.models.entities import Conversation
+    from app.services.changements import Refus
+    from app.services.changements_factures import _client, refus_de_double
+    from app.services.origines_documentaires import noter_lecture
+
+    arguments = {k: v for k, v in bruts.items() if not k.startswith("_") and k != "converted_from_id"}
+    if refus := refus_de_double(demande, arguments):
+        return arguments, refus
+    facture = arguments.get("document_type") == "facture"
+    solde = "solde_devis" in arguments or (facture and re.search(
+        r"\b(?:le|du|un|de|mon) (?:solde|reliquat)\b|\breste a facturer\b", _plat(demande)))
+    brutes = arguments.get("lines")
+    noms = [str(ligne.get("description", "")) for ligne in brutes if isinstance(ligne, dict)] if isinstance(brutes, list) else []
+    acompte = arguments.get("acompte_sur")
+    # « Facture 30 % d’acompte » reste une demande d’acompte même si le modèle
+    # a recopié toutes les prestations et leur prix au lieu de libeller l’avance.
+    demande_acompte = re.search(
+        r"\bfactur(?:e|er)\s+(?:(?:\d+(?:[.,]\d+)?\s*%\s*)?d['’]|un\s+|l['’])acompte\b", _plat(demande))
+    if facture and not solde and not acompte and (demande_acompte or solde_devis.est_acompte(noms) or "pourcentage_acompte" in arguments):
+        refs = solde_devis.references(" ".join(noms)) | solde_devis.references(demande)
+        if len(refs) > 1:
+            return arguments, REFUS.format(motif="Précise un seul devis pour cet acompte.")
+        acompte = arguments.get("devis_origine") or (refs.pop() if len(refs) == 1 else None)
+    if not acompte and ("pourcentage_acompte" in arguments or (demande_acompte and re.search(r"\bdevis\b", _plat(demande)) and not solde)):
+        return arguments, REFUS.format(motif="Indique la référence du devis dans acompte_sur.")
+    if (solde or acompte) and (not facture or not session or (solde and acompte)):
+        return arguments, REFUS.format(motif="Distingue la facture d’acompte et la facture de solde du devis.")
+    try:
+        if facture and session and (solde or acompte or arguments.get("devis_origine")):
+            conversation = await session.get(Conversation, fil) if fil else None
+            if conversation and conversation.memory_scope == "project" and not conversation.project_id:
+                raise Refus("Ce dossier n’est plus accessible.")
+            projet = conversation.project_id if conversation else None
+            client = await _client(session, projet, fil)
+            numeros = {str(r).strip().upper() for r in (arguments.get("devis_origine"), arguments.get("solde_devis"),
+                                                       acompte) if r} | solde_devis.references(demande)
+            if len(numeros) != 1 or (client and arguments.get("contact_id") not in (None, client)):
+                raise Refus("Précise un seul devis pour ce client. Cherche sa référence avec search_invoices.")
+            numero = numeros.pop()
+            if acompte:
+                devis = await solde_devis.chercher(session, numero, client or arguments.get("contact_id"))
+                _preparer_acompte(arguments, devis, demande)
+            if solde:
+                devis = await solde_devis.chercher(session, numero, client or arguments.get("contact_id"))
+                lot = await solde_devis.facturation(session, devis)
+                apercu = lot.calculer(devis)
+                if not apercu:
+                    raise Refus("Aucun acompte facturé à déduire sur ce devis. Vérifie la référence et les factures d’acompte.")
+                if devis.tva_applicable and regime_du_profil({}).get("tva_applicable") is False:
+                    raise Refus("Le régime de TVA du profil a changé depuis ce devis. Vérifie-le avant de facturer le solde.")
+                lignes = [*solde_devis.lignes_devis(devis), *apercu.deductions]
+                noter_lecture("invoice", [devis.id, *(a.id for a in lot.acomptes)])
+                return {
+                    "document_type": "facture", "solde_devis": devis.invoice_number, "contact_id": devis.contact_id,
+                    "currency": devis.currency, "tva_applicable": devis.tva_applicable,
+                    "client_address": devis.client_address, "notes": devis.notes,
+                    "suivi_acomptes": apercu.suivi_acomptes, "purchase_order": devis.purchase_order,
+                    "service_date": devis.service_date.date().isoformat() if devis.service_date else None,
+                    "lines": [ligne.model_dump() for ligne in lignes],
+                    "_devis_origine_id": devis.id, "_solde_attendu": apercu.empreinte,
+                }, None
+            if client:
+                arguments["contact_id"] = client
+        prets, refus = preparer(arguments)
+        if refus or not session:
+            return prets, refus
+        if not prets.get("lines"):
+            raise Refus("Il manque les lignes du brouillon.")
+        rattacher = rattacher_l_avoir if prets.get("document_type") == "avoir" else rattacher_le_devis
+        return prets, await rattacher(prets, session)
+    except (HTTPException, Refus) as erreur:
+        motif = erreur.detail if isinstance(erreur, HTTPException) else str(erreur)
+        return arguments, REFUS.format(motif=motif)
+
+
 async def rattacher_le_devis(arguments: dict[str, Any], session: AsyncSession) -> str | None:
     """La facture d'un devis entier : le devis visé, vérifié avant la carte. Un acompte n'y touche pas."""
-    from app.models.entities import Invoice
-    from app.routers.invoices import _au_centime, _montants_de_ligne
+    from app.routers.invoices import (
+        _au_centime,
+        _calculate_invoice_totals,
+        _lignes_calculees,
+        _montants_de_ligne,
+    )
 
     arguments.pop("_devis_origine_id", None)
-    reference = str(arguments.get("devis_origine") or "").strip()
+    reference = str(arguments.get("acompte_sur") or arguments.get("devis_origine") or "").strip()
     if arguments.get("document_type") != "facture" or not reference:
         arguments.pop("devis_origine", None)
         return None
     devis = (await session.execute(
-        select(Invoice).where(func.lower(Invoice.invoice_number) == reference.lower(), Invoice.document_type == "devis"))).scalar_one_or_none()
-    if devis is None:
+        select(Invoice).where(func.lower(Invoice.invoice_number) == reference.lower(), Invoice.document_type == "devis")
+        .options(selectinload(Invoice.lines)))).scalar_one_or_none()
+    if devis is None or arguments.get("contact_id") not in (None, devis.contact_id):
         return REFUS.format(motif=f"« {reference} » n’est pas un devis enregistré. Cherche sa référence avec search_invoices, ou retire devis_origine.")
     if devis.status in ("converted", "cancelled"):
         etat = "déjà converti en facture" if devis.status == "converted" else "annulé"
         return REFUS.format(motif=f"le devis {devis.invoice_number} est {etat}. Dis-le ; retire devis_origine seulement si la personne veut quand même une facture.")
     total = _au_centime(sum(_montants_de_ligne(InvoiceLineRequest(**ligne), arguments.get("tva_applicable") is not False)[1] for ligne in arguments["lines"]))
+    if arguments.get("acompte_sur"):
+        if not 0 < total < _au_centime(devis.total_ttc):
+            return REFUS.format(motif="Vérifie le montant de l’acompte.")
+        simulation = Invoice(invoice_number="Acompte", contact_id=devis.contact_id, currency=devis.currency,
+                             tva_applicable=arguments["tva_applicable"], due_date=devis.due_date, acompte_sur_id=devis.id)
+        simulation.lines = _lignes_calculees(simulation, [InvoiceLineRequest(**ligne) for ligne in arguments["lines"]])
+        simulation.subtotal_ht, simulation.total_tax, simulation.total_ttc = _calculate_invoice_totals(simulation.lines)
+        await solde_devis.verifier_facture(session, simulation)
+        return None
+    await solde_devis.sans_acompte(session, devis)
     if total < _au_centime(devis.total_ttc) - 0.02:
         # Acompte ou facture partielle : le devis garde son statut, il reste à facturer.
         arguments.pop("devis_origine")
@@ -263,7 +405,6 @@ async def rattacher_l_avoir(arguments: dict[str, Any], session: AsyncSession) ->
 
     « Fais un avoir de 100 € à Mme Delmas » finissait par un Word à la place, sans numéro ni lien
     avec la facture. Les vérifications sont celles de l'émission, faites avant la carte."""
-    from app.models.entities import Invoice
     from app.routers.invoices import _au_centime, _facture_citee_emise, _montants_de_ligne
 
     reference = str(arguments.get("facture_origine") or "").strip()
@@ -295,6 +436,10 @@ def note_pour_le_modele(ecrits: dict[str, Any], prets: dict[str, Any]) -> str:
     incorrecte, ne la valide pas » devant la seule carte, qui était juste."""
     from app.routers.invoices import _calculate_invoice_totals, _montants_de_ligne
 
+    if prets.get("solde_devis"):
+        ttc_solde = sum((Decimal(str(ligne["total_ttc"])) for ligne in prets["lines"]), Decimal(0))
+        return (f" Solde du devis {prets['solde_devis']} sur la carte : {_euros(ttc_solde, prets['currency'])} TTC. "
+                "Les factures d’acompte y sont déjà déduites. Ne recalcule rien.")
     try:
         montants = [_montants_de_ligne(InvoiceLineRequest(**ligne), prets.get("tva_applicable") is not False) for ligne in prets["lines"]]
         ht, _, ttc = _calculate_invoice_totals([InvoiceLine(description="", unit_price_ht=0, tva_rate=0, invoice_id="", total_ht=h, total_ttc=t)

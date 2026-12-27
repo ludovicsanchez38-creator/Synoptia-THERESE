@@ -12,6 +12,7 @@ import { Select } from '../ui/Select';
 import { Textarea } from '../ui/Textarea';
 import { useDemoStore } from '../../stores/demoStore';
 import * as api from '../../services/api';
+import { erreurIban, ibanCompact, ibanSurPapier } from '../../lib/iban';
 import { remarqueSiret } from '../../lib/siret';
 import { ConsignesDialog } from './ConsignesDialog';
 
@@ -37,6 +38,8 @@ export interface ProfileFormData {
   // URL de données du nouvel aperçu. Une chaîne vide demande le retrait.
   logo?: string;
   lectureLogo?: boolean;
+  // Non renseigné tant que la personne n’a pas touché au champ.
+  iban?: string;
 }
 
 export interface ProfileTabProps {
@@ -65,6 +68,10 @@ export function ProfileTab({
 }: ProfileTabProps) {
   const fichierLogo = useRef<HTMLInputElement>(null);
   const apercu = profileForm.logo ?? (profile?.logo_png ? `data:image/png;base64,${profile.logo_png}` : '');
+  const demo = useDemoStore(s => s.enabled);
+  const iban = profileForm.iban ?? ibanSurPapier(profile?.iban);
+  const erreur = demo ? undefined : erreurIban(iban);
+  const [saisieIban, setSaisieIban] = useState(false);
   const logoOccupe = saving || profileForm.lectureLogo;
 
   function choisirLogo(fichier: File) {
@@ -329,6 +336,37 @@ export function ProfileTab({
             />
           </FormField>
         </div>
+
+        <FormField
+          className="px-4 pb-4"
+          htmlFor="settings-profile-iban"
+          label="IBAN pour les virements (facultatif)"
+          description={demo
+            ? 'Compte masqué en mode démo.'
+            : 'Sur les prochaines factures, jamais sur les devis. Vide le champ pour le retirer.'}
+          error={saisieIban ? undefined : erreur}
+        >
+          <Input
+            id="settings-profile-iban"
+            value={demo ? '' : iban}
+            disabled={demo || saving}
+            autoComplete="off"
+            spellCheck={false}
+            className="font-mono"
+            onFocus={() => setSaisieIban(true)}
+            onChange={e => {
+              const valeur = e.target.value;
+              setProfileForm(prev => ({ ...prev, iban: valeur }));
+              setError(null);
+            }}
+            onBlur={() => {
+              setSaisieIban(false);
+              if (!erreur && profileForm.iban !== undefined) {
+                setProfileForm(prev => ({ ...prev, iban: ibanSurPapier(ibanCompact(iban)) }));
+              }
+            }}
+          />
+        </FormField>
 
         {/* P-119 : sans régime déclaré, la mention légale (franchise ou
             exonération) ne pouvait pas s'imprimer sur les factures. */}

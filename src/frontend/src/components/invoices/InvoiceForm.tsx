@@ -194,6 +194,14 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
   // B-1537 : une facture ou un avoir émis ne repasse pas en brouillon (B-1506,
   // numérotation continue) ; le moteur le refuse, la modale ne le propose plus.
   const pieceEmise = Boolean(invoice && pieceEstEmise(invoice));
+  const estSolde = Boolean(invoice?.acomptes_deduits?.length);
+  const solde = invoice?.solde && 'empreinte' in invoice.solde ? invoice.solde : null;
+  const refusSolde = invoice?.solde && 'erreur' in invoice.solde ? invoice.solde.erreur : null;
+  const deductions = estSolde && invoice ? invoice.lines.filter(l => l.total_ttc < 0).map((l, i) => ({
+    label: `Déduction ${i + 1}`,
+    value: [l.description, invoice.tva_applicable && `TVA ${String(l.tva_rate).replace('.', ',')} %`,
+      montantAvecDevise(l.total_ttc, invoice.currency)].filter(Boolean).join(' · '),
+  })) : [];
   const [notes, setNotes] = useState(invoice?.notes || '');
   const [clientAddress, setClientAddress] = useState(invoice?.client_address || '');
   const [clientBillingAddress, setClientBillingAddress] = useState(invoice?.client_billing_address || '');
@@ -411,6 +419,9 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
   }
 
   function calculateInvoiceTotals() {
+    if (estSolde && invoice) {
+      return { subtotalHT: invoice.subtotal_ht, totalTax: invoice.total_tax, totalTTC: invoice.total_ttc };
+    }
     let subtotalHT = 0;
     let sommeTTC = 0;
 
@@ -435,6 +446,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
         return null;
       }
 
+      if (estSolde) return [];
       if (lines.length === 0) {
         setErreurValidation('Ajoute au moins une ligne de facturation.');
         return null;
@@ -516,7 +528,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
         client_billing_address: clientBillingAddress || null,
         service_date: serviceDate || null,
         purchase_order: purchaseOrder || null,
-        lines: validLines,
+        ...(estSolde ? {} : { lines: validLines }),
         notes: notes || undefined,
         status: statut,
         validite_jours: documentType === 'devis' && validiteJours !== '' ? validiteJours : undefined,
@@ -604,7 +616,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
           addNotification({ type: 'success', title: libellesDeLaPiece(documentType).misAJour, message: numeroAffiche(savedInvoice.invoice_number) });
         } else {
           // Creation
-          savedInvoice = await createInvoice(data);
+          savedInvoice = await createInvoice({ ...data, lines: validLines });
           addNotification({ type: 'success', title: libellesDeLaPiece(documentType).cree, message: numeroAffiche(savedInvoice.invoice_number) });
         }
 
@@ -639,6 +651,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
             label: documentType === 'avoir' ? 'Date du remboursement' : 'Date du paiement',
             value: datePaiement.split('-').reverse().join('/'),
           }] : []),
+          ...deductions,
           { label: 'Montant TTC', value: montantAvecDevise(totalTTC, currency) },
         ],
       }, persistInvoice);
@@ -683,6 +696,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
       confirmLabel: estAvoir ? 'Confirmer le remboursement' : 'Confirmer le paiement',
       details: [
         { label: estAvoir ? 'Avoir' : 'Facture', value: numeroAffiche(invoice.invoice_number) },
+        ...deductions,
         { label: 'Montant TTC', value: montantDesActions() },
         { label: estAvoir ? 'Date du remboursement' : 'Date du paiement', value: `${jour}/${mois}/${annee}` },
         ...(versement ? [
@@ -758,6 +772,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
       const newInvoice = await convertDevisToInvoice(invoice.id, {
         payment_terms: '30 jours',
         payment_method: 'Virement bancaire',
+        ...(solde ? { solde_attendu: solde.empreinte } : {}),
       });
       addNotification({
         type: 'success',
@@ -923,7 +938,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                     setFacturesDuClient([]);
                     setFactureOrigineId('');
                   }}
-                  disabled={pieceEmise}
+                  disabled={pieceEmise || estSolde || Boolean(invoice?.acompte_sur_id)}
                   required
                   options={[
                     { value: '', label: 'Sélectionner un contact' },
@@ -982,7 +997,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                 id="currency"
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value)}
-                disabled={pieceEmise}
+                disabled={pieceEmise || estSolde || Boolean(invoice?.acompte_sur_id)}
                 options={CURRENCIES}
               />
             </FormField>
@@ -1074,7 +1089,17 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
 
           {/* B-1614 : lignes et notes d'une pièce émise sont figées. */}
           <fieldset disabled={pieceEmise} className="m-0 min-w-0 space-y-6 border-0 p-0">
-          <div>
+          {estSolde && invoice ? (
+            <div className="space-y-2 text-sm tabular-nums">
+              <h3 className="font-semibold">Facture de solde</h3>
+              {invoice.lines.map(l => (
+                <div key={l.id} className="flex flex-wrap justify-between gap-2">
+                  <span>{l.description}{invoice.tva_applicable && ` · TVA ${String(l.tva_rate).replace('.', ',')} %`}</span>
+                  <span>{montantAvecDevise(l.total_ttc, invoice.currency)} TTC</span>
+                </div>
+              ))}
+            </div>
+          ) : <div>
             <p className="text-sm font-medium text-text mb-3">Lignes de facturation *</p>
             {/* B-1387 (Nathalie, cycle 13) : en disposition automatique, les
                 champs numériques gardaient leur largeur naturelle et la
@@ -1189,7 +1214,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                 Ajouter une ligne
               </Button>
             </div>
-          </div>
+          </div>}
 
           <FormField label="Notes" htmlFor="notes" description="Imprimées sur le PDF que reçoit ton client.">
             <Textarea
@@ -1263,9 +1288,10 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
             {invoice && invoice.document_type !== 'devis' && invoice.status !== 'paid' && invoice.status !== 'cancelled' && invoice.status !== 'converted' && (
               <div className="flex flex-wrap items-center gap-2 [&>button]:shrink-0 [&>button]:whitespace-nowrap">
                 {saisiePaiement && (
-                  <label className="text-sm text-text-muted">
+                  <label htmlFor="invoiceform-montant-recu" className="text-sm text-text-muted">
                     Montant reçu ({currency}){' '}
                     <input
+                      id="invoiceform-montant-recu"
                       type="text" inputMode="decimal" value={montantRecu}
                       placeholder={montantAvecDevise(resteDu, currency)}
                       onChange={(e) => { setMontantRecu(e.target.value); setErreurValidation(null); }}
@@ -1299,16 +1325,21 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
               </div>
             )}
 
-            {canConvert && (
+            {canConvert && refusSolde && <p role="alert" className="text-sm text-warning">{refusSolde}</p>}
+            {canConvert && !refusSolde && (
               <Button
                 variant="secondary"
                 size="md"
                 type="button"
-                onClick={() => { if (retouchesPretes()) setShowConvertDialog(true); }}
+                onClick={() => {
+                  if (solde && formulaireModifie) {
+                    setErreurValidation('Enregistre tes modifications puis rouvre le devis pour vérifier le nouveau solde.');
+                  } else if (retouchesPretes()) setShowConvertDialog(true);
+                }}
                 disabled={isConverting}
               >
                 <FileCheck className="h-[18px] w-[18px]" />
-                {isConverting ? 'Conversion...' : 'Convertir en facture'}
+                {isConverting ? 'Conversion...' : solde ? 'Facturer le solde' : 'Convertir en facture'}
               </Button>
             )}
           </div>
@@ -1344,14 +1375,25 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
               role="dialog"
               aria-modal="true"
               aria-label="Confirmer la conversion"
-              className="relative w-full max-w-md mx-4 p-6 bg-surface border border-border rounded-md shadow-sm space-y-4"
+              className="relative w-full max-w-md max-h-[90vh] overflow-y-auto mx-4 p-6 bg-surface border border-border rounded-md shadow-sm space-y-4"
               onClick={(e) => e.stopPropagation()}
             >
-              <h3 className="text-lg font-semibold text-text">Convertir en facture ?</h3>
-              <p className="text-sm text-text-muted">
+              <h3 className="text-lg font-semibold text-text">{solde ? 'Facturer le solde ?' : 'Convertir en facture ?'}</h3>
+              {solde && invoice ? (
+                <div className="space-y-2 text-sm tabular-nums">
+                  <p>{invoice.contact_name} · {invoice.invoice_number} · {montantAvecDevise(invoice.total_ttc, currency)} TTC</p>
+                  {solde.deductions.map((l, i) => (
+                    <p key={i}>{l.description}{invoice.tva_applicable && ` · TVA ${String(l.tva_rate).replace('.', ',')} %`} · {montantAvecDevise(l.total_ttc, currency)} TTC</p>
+                  ))}
+                  <p className="font-semibold">Solde {montantAvecDevise(solde.total_ttc, currency)} TTC</p>
+                  {invoice.tva_applicable && <p>{montantAvecDevise(solde.subtotal_ht, currency)} HT + {montantAvecDevise(solde.total_tax, currency)} de TVA</p>}
+                  {solde.suivi_acomptes && <p>{solde.suivi_acomptes}</p>}
+                  <p>Le devis passera à « Converti ». La facture restera en brouillon.</p>
+                </div>
+              ) : <p className="text-sm text-text-muted">
                 Une facture sera créée à partir du devis <strong>{invoice ? numeroAffiche(invoice.invoice_number) : ''}</strong> avec
                 les mêmes lignes et montants. Le devis sera marqué comme converti.
-              </p>
+              </p>}
               <div className="p-3 rounded-md bg-surface-2 border border-border text-sm space-y-1">
                 <p className="text-text-muted">
                   <span className="font-medium text-text">Conditions :</span> 30 jours, virement bancaire
@@ -1366,7 +1408,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                 </Button>
                 <Button variant="primary" size="md" type="button" onClick={handleConvertToInvoice}>
                   <FileCheck className="h-[18px] w-[18px]" />
-                  Convertir
+                  {solde ? 'Créer le brouillon' : 'Convertir'}
                 </Button>
               </div>
             </div>

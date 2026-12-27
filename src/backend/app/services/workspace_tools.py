@@ -1089,6 +1089,15 @@ async def _search_invoices(
 
     noter_lecture("invoice", [piece.id for piece, _ in toutes])
     lines = [releve.en_une_ligne(piece, contact, detail=len(toutes) <= releve.DETAILLEES) for piece, contact in rows]
+    origines = [p.acompte_sur_id for p, _ in rows if p.acompte_sur_id]
+    if origines:
+        from sqlmodel import col
+
+        devis = (await session.execute(select(Invoice).where(col(Invoice.id).in_(origines), Invoice.document_type == "devis"))).scalars()
+        numeros = {(d.id, d.contact_id): d.invoice_number for d in devis}
+        for rang, (piece, _) in enumerate(rows):
+            if numero := numeros.get((piece.acompte_sur_id, piece.contact_id)):
+                lines[rang] += f"\n    · Acompte sur le devis {numero}. Pour le solde, utilise solde_devis avec cette référence."
     pieces = [piece for piece, _ in toutes]
     noms = {piece.id: releve.nom_du_client(piece, contact) for piece, contact in toutes}
     # F9 revue : les noms/sociétés des contacts sont des données NON FIABLES

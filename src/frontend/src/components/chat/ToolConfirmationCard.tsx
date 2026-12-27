@@ -306,7 +306,7 @@ const TITRES_DES_OUTILS: Record<string, string> = {
   poursuivre_la_tache: 'Continuer la tâche : 25 étapes de plus',
 };
 
-const GESTES_QUI_CHANGENT_UNE_LISTE = new Set(['modifier_ou_annuler', 'create_task', 'create_calendar_event', 'programmer']);
+const GESTES_QUI_CHANGENT_UNE_LISTE = new Set(['modifier_ou_annuler', 'create_task', 'create_calendar_event', 'programmer', 'create_invoice']);
 
 /** 0.93 : changer ou annuler ce qui existe. Le titre dit le geste, la carte dit l'élément, avant et après. */
 const TITRES_DU_CHANGEMENT: Record<string, string> = {
@@ -338,6 +338,9 @@ const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   project_name: 'Projet',
   document_type: 'Type de document',
   facture_origine: 'Facture corrigée',
+  suivi_acomptes: 'Suivi des acomptes',
+  acompte_sur: 'Acompte sur le devis',
+  solde_devis: 'Solde du devis, qui passera à « Converti »',
   devis_origine: 'Devis facturé, qui passera à « Converti »',
   service_date: 'Date des travaux ou de la livraison',
   purchase_order: 'Bon de commande',
@@ -430,7 +433,10 @@ function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>):
   if (key === 'lines' && Array.isArray(raw)) {
     const sansTva = args.tva_applicable === false;
     const lues = lignesDuBrouillon(args);
-    const montants = lues.map((ligne) => montantsDeLigne(Number(ligne.quantity ?? 1), Number(ligne.unit_price_ht), Number(ligne.tva_rate ?? 20), !sansTva));
+    // Le solde reprend les centimes établis sur les pièces, même pour les déductions.
+    const montants = lues.map((ligne) => args.solde_devis && typeof ligne.total_ht === 'number' && typeof ligne.total_ttc === 'number'
+      ? { ht: ligne.total_ht, ttc: ligne.total_ttc }
+      : montantsDeLigne(Number(ligne.quantity ?? 1), Number(ligne.unit_price_ht), Number(ligne.tva_rate ?? 20), !sansTva));
     const ht = auCentime(montants.reduce((somme, m) => somme + m.ht, 0));
     const ttc = auCentime(montants.reduce((somme, m) => somme + m.ttc, 0));
     // Le montant qu'on accepte se lit sur la carte : la réponse au-dessus est celle du modèle.
@@ -443,7 +449,9 @@ function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>):
     );
     return [libelle, [...lues.map((ligne, i) => (
       <div key={i}>
-        {String(ligne.description ?? '')} : {String(ligne.quantity ?? 1).replace('.', ',')} × {montant(ligne.unit_price_ht ?? 0, args.currency)} HT
+        {String(ligne.description ?? '')} : {args.solde_devis
+          ? <>{montant(montants[i].ttc, args.currency)} TTC ({montant(montants[i].ht, args.currency)} HT)</>
+          : <>{String(ligne.quantity ?? 1).replace('.', ',')} × {montant(ligne.unit_price_ht ?? 0, args.currency)} HT</>}
         {sansTva ? '' : ` ; TVA ${tauxDeLigne(ligne)} %`}
       </div>
     )), total]];
@@ -910,6 +918,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
     : ouvrirDossier ? 'Ouvrir ce dossier à THÉRÈSE ?' : 'Confirmer la création du dossier';
   const Titre = creerDossier ? 'h2' : 'span';
   const idChemin = creerDossier ? `chemin-confirmation-${confirmation.confirmation_id}` : undefined;
+  const titreSolde = toolName === 'create_invoice' && confirmation.arguments.solde_devis
+    ? 'Confirmer le brouillon de facture de solde' : null;
   const title = cheminPage
     ? 'Enregistrer la page du projet'
     : isCalendar
@@ -920,7 +930,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           ? 'Confirmer la création du document'
           : requetesDuLotDeRecherches && requetesDuLotDeRecherches.length > 1
             ? `Confirmer ${requetesDuLotDeRecherches.length} recherches sur le web`
-            : resumeDeCarte(confirmation)
+            : titreSolde
+              ?? resumeDeCarte(confirmation)
               ?? titreConnecteur
               ?? (estOutilDeConnecteur(confirmation.tool_name)
                 ? `Confirmer l’outil « ${toolName} » d’un connecteur`
