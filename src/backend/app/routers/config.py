@@ -1119,14 +1119,13 @@ async def set_profile(
     This is used to personalize THÉRÈSE responses and fix the
     issue where the assistant might call the user by wrong names.
     """
+    from app.services.logo import preparer_logo
     from app.services.user_profile import (
         ProfilIllisible,
         UserProfile,
         set_cached_profile,
         set_user_profile,
     )
-
-    from app.services.logo import preparer_logo
 
     logo = request.logo
     if logo:
