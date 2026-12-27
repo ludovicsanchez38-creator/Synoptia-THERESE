@@ -1501,9 +1501,9 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                 p.space_before = Pt(geometrie["espace_avant"])
                 p.level = 0
                 if sous_titre:
-                    # Quatrième vague : le sous-titre d'une partie, en accent.
+                    # Une refonte distingue la couleur des titres de celle des ornements.
                     for run in p.runs:
-                        run.font.color.rgb = couleur(palette.accent_texte)
+                        run.font.color.rgb = couleur(palette.titre if palette.titres_uniformes else palette.accent_texte)
                 elif len(points) > 1 and not _libelle_d_introduction(point):
                     poser_puce(p, min(corps, 20), palette.accent)
 

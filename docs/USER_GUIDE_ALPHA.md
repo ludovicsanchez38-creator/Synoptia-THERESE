@@ -130,13 +130,17 @@ Une pression sur Entrée envoie ta demande une seule fois. La demande tapée sur
 
 Pour confirmer ou annuler une action, retourne à la conversation qui l’a proposée. Si un connecteur rend un refus, vérifie son accès avant de réessayer.
 
-**Un point qui revient.** Écris « Prépare-moi un point tous les matins à 8 h ». Une carte reprend l’heure et les jours : ajuste-les, puis clique sur **Programmer ce point**. Le point rassemble tes rendez-vous, tes tâches, tes relances, tes factures en retard et, si ta boîte est branchée, les mails sans réponse. Il s’écrit sur ton ordinateur, sans service d’IA, dans une seule conversation, **Point du matin**. L’accueil indique le prochain passage ; **Régler** permet de changer l’heure ou les jours, de voir le point tout de suite ou de l’arrêter.
+**Un point qui revient.** Écris « Prépare-moi un point tous les matins à 8 h ». Vérifie l’heure et les jours sur la carte, puis clique sur **Programmer ce point**. THÉRÈSE rassemble tes rendez-vous, tes tâches, tes relances, tes factures en retard et, si ta boîte est branchée, les mails sans réponse. Elle prépare le point sur ton ordinateur, sans service d’IA. Chaque horaire a sa conversation.
+
+**Garder le matin et ajouter le vendredi.** Écris « Prépare-moi un autre point chaque vendredi à 17 h » et confirme ce nouvel horaire avec **Programmer ce point**. L’accueil indique le prochain passage de chaque point.
+
+Sur la carte **Ta journée**, clique sur **Recevoir le point du matin** pour commencer, ou sur **Régler** si tu as déjà un point ou un rappel. **Ajouter un point** garde tes horaires existants. Pour décaler le vendredi, choisis **Changer l’heure ou les jours** sur sa ligne, puis **Enregistrer**. Sur cette même ligne, tu peux choisir **Voir le point maintenant** ou **Arrêter** sans toucher au point du matin.
 
 **Un rappel à l’heure dite.** Écris « Rappelle-moi demain à 10 h d’appeler Mme Garcia », vérifie le texte, le jour et l’heure, puis clique sur **Programmer ce rappel**. Il s’affiche dans THÉRÈSE, sans sonner. Les rappels à venir se retrouvent et s’annulent sur l’accueil, sous **Régler**.
 
-**Si l’ordinateur est éteint ou THÉRÈSE fermée à l’heure prévue**, rien ne part et rien ne s’affiche. À la prochaine ouverture, le point ou le rappel manqué est rattrapé une seule fois, avec l’heure à laquelle il était prévu. Après une semaine d’absence, tu trouves un point, celui du jour. Si l’heure du jour est encore à venir, THÉRÈSE l’attend.
+**Si l’ordinateur est éteint ou THÉRÈSE fermée à l’heure prévue**, rien ne part et rien ne s’affiche. À la prochaine ouverture, tu retrouves le rappel manqué avec l’heure prévue. Pour chaque point, THÉRÈSE rattrape seulement le dernier passage manqué. Si un passage est prévu plus tard dans la journée pour ce point, elle l’attend.
 
-Seul ce point revient tout seul. THÉRÈSE ne répète pas d’elle-même une recherche, un document ou un envoi, et ne relit pas les consignes d’un projet à chaque conversation.
+Seuls les points programmés reviennent régulièrement. THÉRÈSE ne répète pas d’elle-même une recherche, un document ou un envoi, et ne relit pas les consignes d’un projet à chaque conversation.
 
 Une pièce jointe au chat reste dans son brouillon jusqu’à l’envoi. Pour la rendre retrouvable dans **Fichiers**, ouvre le picto **Fichiers** en haut à droite et utilise **Indexer ce fichier**.
 
@@ -518,6 +522,13 @@ Pour écrire un nouveau mail avec l’IA, clique sur **Nouveau message** dans le
 
 Après **Confirmer et envoyer**, un reçu te dit si THÉRÈSE a retrouvé le mail dans tes messages envoyés. Si le serveur l’a déjà renvoyé, le reçu l’indique. Ce constat ne dit pas que ton destinataire l’a lu.
 
+**Écrire à tous tes clients.** Dans la conversation, demande « Préviens tous mes clients que l’atelier sera fermé vendredi ».
+Une seule carte indique le nombre d’adresses distinctes en copie cachée dans le carnet de ce fil.
+Chaque adresse reste invisible aux autres clients. Clique sur **Vérifier les adresses** pour voir la liste
+et les clients sans adresse valide. Relis le compte d’envoi, l’objet et le texte avant de confirmer.
+Si le serveur ne refuse qu’une partie des destinataires, vérifie les adresses refusées sur le reçu
+pour éviter de renvoyer le message à ceux qui l’ont déjà reçu.
+
 **Attendre une réponse.** Sur ce reçu, choisis une date sous **Me prévenir si je n’ai pas de réponse avant**. Tu peux aussi écrire « Préviens-moi si je n’ai pas de réponse vendredi » dans une conversation, ou ouvrir **En attente** dans le volet **Mail** et cliquer sur **Suivre un mail envoyé**. À la date choisie, à 9 h, THÉRÈSE cherche une réponse dans ta boîte, en lecture seule. Si rien n’est arrivé, elle te prévient et l’accueil affiche le mail. **Relire la relance** ouvre un brouillon qui rappelle l’objet et la date : tu le corriges, puis tu confirmes l’envoi. Une relance ne part jamais seule, et THÉRÈSE la refuse si une réponse vient d’arriver. **Attendre encore** choisit une autre date, **Ne plus suivre** arrête le suivi. Tout reste sur ton ordinateur. THÉRÈSE fermée à la date prévue regarde ta boîte à l’ouverture suivante.
 
 Pour être rappelé chaque jour de tous les mails sans réponse, coche **Activer le rendez-vous courrier** dans **En attente**. **Paramètres du rappel** règle ensuite l’heure locale et le délai après un envoi. THÉRÈSE distingue **Envoyés sans réponse** et **Reçus auxquels répondre**. Clique sur **Traité** pour retirer une ligne du suivi ou sur **Préparer la relance** pour relire le brouillon avant de confirmer l’envoi dans le composeur.
@@ -585,6 +596,11 @@ ou « Écris plus gros ». Relis la carte puis vérifie la copie, surtout la pag
 Dans Excel, le fond change sur les cellules remplies qui n’avaient pas de fond.
 Dans PowerPoint, la taille du texte dépend de la place dans chaque forme.
 
+**Reprendre une affiche Word.** Dans la même conversation, demande « Écris bien plus gros, je veux le lire de loin ».
+Si THÉRÈSE reconnaît l’affiche et peut mesurer son titre, la carte indique sa taille en points avant la copie.
+Le reçu compare les deux fichiers. Sur une page déjà pleine, la taille peut rester inchangée.
+Si THÉRÈSE ne peut pas mesurer le titre de la copie, elle te le signale.
+
 **Mettre ton logo sur tes documents.** Dans **Paramètres > Profil**, clique sur **Choisir un logo**.
 Choisis une image PNG ou JPEG de 5 Mo et 12 millions de pixels au maximum. Vérifie l’aperçu,
 puis clique sur **Enregistrer**. Le logo apparaît sur tes devis et factures en PDF et sur
@@ -611,6 +627,16 @@ Pour une pièce déjà émise, **Envoyer** réutilise la même pièce.
 
 Si tu vois **Envoi non confirmé**, la pièce reste émise. Vérifie les messages envoyés
 du compte choisi avant de réessayer, pour éviter un double envoi.
+
+**Noter un paiement reçu.** Pour une facture déjà émise, écris « Elle m’a payé 120,35 € le 30 novembre ».
+Si plusieurs factures sont en attente, indique la référence. Sans date, THÉRÈSE propose aujourd’hui.
+Sans montant, elle propose de solder la facture. Vérifie sur la carte la facture, la date, la somme et
+le **Reste dû** avant de confirmer. L’accord enregistre le versement sans déclencher de virement.
+
+Dans **Rubriques > Devis et factures**, le filtre **Partiellement payée** retrouve les factures réglées en partie.
+Ouvre la facture pour voir chaque versement daté sous **Paiements reçus**. Le total de la facture reste le même.
+Pour ajouter un versement, renseigne **Montant reçu** et **Payée le**, clique sur **Enregistrer le paiement**,
+puis vérifie le nouveau solde avant de cliquer sur **Confirmer le paiement**.
 
 ---
 

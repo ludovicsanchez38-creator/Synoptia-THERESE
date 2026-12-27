@@ -20,7 +20,7 @@ export function RelireAccord({ services }: { services: string[] }) {
 
   return (
     <DialogShell open isolateBackground ariaLabel={TITRE} onClose={fermer}
-      className="mx-3 flex max-h-[90vh] w-full max-w-xl flex-col rounded-lg border border-border bg-surface shadow-lg">
+      className="mx-3 flex max-h-[90vh] w-full max-w-xl flex-col rounded-md border border-border bg-surface shadow-lg">
       <div className="min-h-0 overflow-y-auto p-5">
         <h2 tabIndex={-1} data-dialog-autofocus className="text-lg font-semibold">{TITRE}</h2>
         <p className="mb-4 mt-1 text-sm text-text-muted">Le texte a changé. Tes choix restent les mêmes.</p>

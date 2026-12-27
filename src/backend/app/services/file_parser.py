@@ -312,7 +312,16 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
         logger.warning("python-docx not installed, cannot extract DOCX")
         return "[DOCX extraction unavailable - install python-docx]"
 
-    doc = Document(str(file_path) if isinstance(file_path, Path) else file_path)
+    from zipfile import ZipFile
+
+    from app.services.images_word import images_declarees
+
+    # Ouvrir le Word avant de charger les services de retouche. Le pic mémoire
+    # du décodage de milliers de tableaux doit rester sous la limite du lecteur.
+    with ZipFile(file_path) as archive:
+        corrige = images_declarees(archive)
+    doc = Document(corrige or (str(file_path) if isinstance(file_path, Path) else file_path))
+
     from app.services.retouche.numerotation import Numerotation
     from app.services.retouche.texte_xml import cases_du_rang, rangs_du_tableau, zones_de_texte
     from docx.enum.section import WD_HEADER_FOOTER
