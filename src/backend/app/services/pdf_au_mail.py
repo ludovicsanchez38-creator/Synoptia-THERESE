@@ -180,6 +180,7 @@ async def _projection(session: AsyncSession, piece: Invoice) -> Invoice:
                 and await invoices._est_le_dernier_de_sa_serie(session, copie.invoice_number)):
             copie.invoice_number = await invoices._generate_invoice_number(session, emission=maintenant)
         await invoices._verifier_absence_pdf_avant_emission(session, copie)
+        await invoices._figer_iban(session, copie)
         invoices._poser_dates_demission(copie, maintenant)
     copie.status = "sent"
     copie.envoi_non_confirme = True

@@ -899,6 +899,8 @@ class Invoice(SQLModel, table=True):
     payment_date: datetime | None = None
     # Paiements fractionnés, couples (jour civil ISO, centimes reçus).
     versements: str | None = None
+    # Le premier PDF peut être demandé longtemps après l’émission.
+    iban_emission: str | None = Field(default=None, exclude=True, repr=False)
     # P-139 : date du premier passage à « envoyé », jamais réécrite.
     sent_at: datetime | None = None
     # Émission par mail. La pièce est figée même si le fournisseur ne répond pas.

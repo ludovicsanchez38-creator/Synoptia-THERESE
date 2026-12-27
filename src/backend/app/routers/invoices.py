@@ -31,7 +31,9 @@ from app.models.schemas import (
 )
 from app.services import reglements
 from app.services.civil_time import date_civile_paris
+from app.services.encryption import decrypt_value, encrypt_value
 from app.services.error_handler import message_pour_ecran
+from app.services.iban import normaliser_iban
 from app.services.invoice_pdf import (
     PENALITES_DEFAUT_EUR,
     InvoicePDFGenerator,
@@ -407,6 +409,36 @@ def _premiere_emission(invoice: Invoice, nouveau_statut: str | None) -> bool:
     )
 
 
+async def _iban_du_profil(session: AsyncSession) -> str:
+    """Relire le compte sur le poste, y compris au clic après un changement de profil."""
+    from app.services.user_profile import ProfilIllisible, get_user_profile
+
+    try:
+        profil = await get_user_profile(session, erreur_si_illisible=True)
+        return normaliser_iban(profil.iban) if profil and profil.iban else ""
+    except (ProfilIllisible, ValueError, TypeError) as exc:
+        raise HTTPException(409, "Impossible de vérifier l’IBAN. Vérifie ton profil avant de facturer.") from exc
+
+
+async def _figer_iban(session: AsyncSession, invoice: Invoice) -> None:
+    """Seule la première émission fixe les coordonnées, même sans PDF immédiat."""
+    if invoice.document_type == "facture":
+        compte = await _iban_du_profil(session)
+        invoice.iban_emission = encrypt_value(compte) if compte else None
+
+
+def _iban_emis(invoice: Invoice) -> str:
+    if invoice.iban_emission is None:
+        return ""
+    try:
+        compte = normaliser_iban(decrypt_value(invoice.iban_emission))
+        if not compte:
+            raise ValueError
+        return compte
+    except Exception as exc:
+        raise HTTPException(409, "L’IBAN de cette facture ne peut pas être vérifié. Consulte ton original.") from exc
+
+
 def _verifier_adresse_avant_emission(adresse: str | None) -> None:
     if not (adresse or "").strip():
         raise HTTPException(
@@ -480,6 +512,12 @@ def _verifier_preuve_pdf(chemin: Path, invoice: Invoice) -> dict[str, Any]:
 def _verifier_archive_pdf(chemin: Path, invoice: Invoice) -> dict[str, Any]:
     archive = _verifier_preuve_pdf(chemin, invoice)
     try:
+        # Le fichier compagnon ne contient pas une deuxième copie du compte en clair.
+        # L’empreinte du PDF porte sur la valeur exacte, retrouvée dans la pièce émise.
+        if not isinstance(archive["user_profile"], dict) or "iban" in archive["user_profile"]:
+            raise ValueError
+        if compte := _iban_emis(invoice):
+            archive["user_profile"]["iban"] = compte
         empreinte = _empreinte_donnees_pdf(invoice, archive)
         metadonnees = PdfReader(chemin).metadata
         valide = (
@@ -505,6 +543,8 @@ def _enregistrer_preuve_pdf(chemin: Path, invoice: Invoice, details: dict[str, A
         "document_type": invoice.document_type,
         "sha256": hashlib.sha256(chemin.read_bytes()).hexdigest(),
     }
+    if "user_profile" in donnees:
+        donnees["user_profile"] = {k: v for k, v in donnees["user_profile"].items() if k != "iban"}
     # Une preuve antérieure ou un lien ne doit jamais être remplacé.
     descripteur = os.open(_preuve_pdf(chemin), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descripteur, "w", encoding="utf-8") as fichier:
@@ -1426,6 +1466,7 @@ async def _appliquer_modification(
         invoice.total_ttc = total_ttc
 
     if instant_emission is not None:
+        await _figer_iban(session, invoice)
         _poser_dates_demission(invoice, instant_emission)
 
     invoice.updated_at = datetime.now(UTC)
@@ -1578,6 +1619,7 @@ async def mark_invoice_paid(
     if emet_maintenant:
         await _verifier_absence_pdf_avant_emission(session, invoice)
     if instant_emission is not None:
+        await _figer_iban(session, invoice)
         _poser_dates_demission(invoice, instant_emission)
     invoice.status = "paid"
     invoice.payment_date = payment_date
@@ -1830,6 +1872,10 @@ async def generate_invoice_pdf(
 
 async def _donnees_du_pdf(session: AsyncSession, invoice: Invoice) -> dict[str, Any]:
     """Données imprimées, garde du profil et liste blanche communes au mail et à l'export."""
+    compte = ""
+    if invoice.document_type == "facture":
+        compte = _iban_emis(invoice) if _facture_emise(invoice) else await _iban_du_profil(session)
+
     # Récupérer le profil utilisateur (dataclass → dict pour .get())
     _profile = get_cached_profile()
     if _profile is None:
@@ -1921,6 +1967,9 @@ async def _donnees_du_pdf(session: AsyncSession, invoice: Invoice) -> dict[str, 
         # blanche l'oubliait et le PDF sortait toujours « Aucune TVA facturée ».
         "regime_tva": user_profile.get("regime_tva", "normal"),
     }
+
+    if compte:
+        user_profile_data["iban"] = compte
 
     # Le logo fait partie de l'identité archivée. Une réédition après
     # paiement reprend celui de la pièce, même si le profil a changé.

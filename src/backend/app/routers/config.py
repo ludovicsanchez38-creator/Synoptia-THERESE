@@ -1104,6 +1104,7 @@ async def get_profile(session: AsyncSession = Depends(get_session)):
         billing_address=profile.billing_address,
         regime_tva=profile.regime_tva,
         logo_png=profile.logo_png,
+        iban=profile.iban,
         display_name=profile.display_name(),
     )
 
@@ -1119,6 +1120,7 @@ async def set_profile(
     This is used to personalize THÉRÈSE responses and fix the
     issue where the assistant might call the user by wrong names.
     """
+    from app.services.iban import normaliser_iban
     from app.services.logo import preparer_logo
     from app.services.user_profile import (
         ProfilIllisible,
@@ -1126,6 +1128,11 @@ async def set_profile(
         set_cached_profile,
         set_user_profile,
     )
+
+    try:
+        iban = normaliser_iban(request.iban) if request.iban is not None else None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     logo = request.logo
     if logo:
@@ -1136,6 +1143,7 @@ async def set_profile(
 
     profile = UserProfile(
         logo_png=logo,
+        iban=iban,
         name=request.name,
         nickname=request.nickname,
         company=request.company,
@@ -1187,6 +1195,7 @@ async def set_profile(
         billing_address=saved_profile.billing_address,
         regime_tva=saved_profile.regime_tva,
         logo_png=saved_profile.logo_png,
+        iban=saved_profile.iban,
         display_name=saved_profile.display_name(),
     )
 
@@ -1328,6 +1337,7 @@ async def import_claude_md(
         billing_address=profile.billing_address,
         regime_tva=profile.regime_tva,
         logo_png=profile.logo_png,
+        iban=profile.iban,
         display_name=profile.display_name(),
     )
 

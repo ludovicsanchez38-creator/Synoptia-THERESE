@@ -850,6 +850,8 @@ class UserProfileUpdate(BaseModel):
     legal_form: str = ""
     share_capital: str = ""
     billing_address: str = ""
+    # Omission pour préserver le compte, chaîne vide pour le retirer.
+    iban: str | None = Field(default=None, repr=False)
     # Omission pour garder le logo enregistré, chaîne vide pour le retirer.
     logo: str | None = Field(default=None, repr=False)
     # P-119 : régime de TVA déclaré, qui choisit la mention légale du PDF.
@@ -877,6 +879,7 @@ class UserProfileResponse(BaseModel):
     billing_address: str = ""
     regime_tva: str = "normal"
     logo_png: str | None = Field(default=None, repr=False)
+    iban: str | None = Field(default=None, repr=False)
     display_name: str
 
 
