@@ -1055,6 +1055,8 @@ class CalendarResponse(BaseModel):
     description: str | None = None
     timezone: str
     primary: bool
+    # None si le profil n’a qu’un agenda et aucun réglage à proposer.
+    par_defaut: bool | None = None
     provider: str
     synced_at: str | None = None  # ISO datetime
 

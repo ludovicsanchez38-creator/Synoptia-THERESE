@@ -116,6 +116,9 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
   const { accounts, currentAccountId, setAccounts, setCurrentAccount, needsReauth, setNeedsReauth } = useEmailStore();
   const [loading, setLoading] = useState(standalone);
   const [syncing, setSyncing] = useState(false);
+  const [enregistrement, setEnregistrement] = useState(false);
+  const [erreurChoix, setErreurChoix] = useState(false);
+  const revisionChoix = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [reauthing, setReauthing] = useState(false);
   const [reconnexionMicrosoft, setReconnexionMicrosoft] = useState<{
@@ -229,6 +232,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
 
   async function loadCalendars() {
     const lecture = ++lectureAgendasRef.current;
+    const revision = revisionChoix.current;
     const estCourante = () => lecture === lectureAgendasRef.current
       && useEmailStore.getState().currentAccountId === currentAccountId;
     const cacheDisponible = useCalendarStore.getState().calendars.length > 0;
@@ -237,8 +241,13 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
     erreurDesAgendasRef.current = false;
 
     try {
-      const cals = await api.listCalendars(currentAccountId || undefined);
+      let cals = await api.listCalendars(currentAccountId || undefined);
       if (!estCourante()) return;
+      // Ne pas effacer un choix enregistré pendant cette synchronisation.
+      if (revision !== revisionChoix.current) {
+        const choisi = useCalendarStore.getState().calendars.find((cal) => cal.par_defaut);
+        cals = cals.map((cal) => ({ ...cal, par_defaut: cal.id === choisi?.id }));
+      }
       setCalendars(cals);
 
       // BUG-162 : désarmer la bannière « Connexion Google expirée » quand la
@@ -259,7 +268,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
       // BUG-120 : un calendrier local (repli hors Google) n'est pas marqué
       // "primary" ; sans ce fallback, rien n'était sélectionné et la création
       // d'événement restait bloquée sur « Aucun calendrier sélectionné ».
-      const primary = cals.find((c) => c.primary) ?? cals[0];
+      const primary = cals.find((c) => c.par_defaut) ?? cals.find((c) => c.primary) ?? cals[0];
       // Le choix peut changer pendant le rafraîchissement de la liste.
       const agendaChoisi = useCalendarStore.getState().currentCalendarId;
       if (primary && !cals.some((c) => c.id === agendaChoisi)) {
@@ -499,6 +508,20 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
     setCurrentAccount(id);
   }
 
+  async function retenirAgenda(id: string | null) {
+    setEnregistrement(true);
+    setErreurChoix(false);
+    try {
+      await api.choisirAgendaParDefaut(id);
+      revisionChoix.current += 1;
+      setCalendars(useCalendarStore.getState().calendars.map((cal) => ({ ...cal, par_defaut: cal.id === id })));
+    } catch {
+      setErreurChoix(true);
+    } finally {
+      setEnregistrement(false);
+    }
+  }
+
   function choisirAgenda(id: string) {
     if (id === currentCalendarId) return;
 
@@ -657,6 +680,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
   }
 
   if (!effectiveOpen) return null;
+  const agendaCourant = calendars.find((cal) => cal.id === currentCalendarId);
 
   // Contenu interne partagé entre les deux modes.
   // Une SEULE rangée : les deux barres d'hier (titre et navigation) portaient
@@ -711,13 +735,26 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
           palette, la Décision et « Aperçu avant action ». Un `<select>` natif
           ouvre sa liste hors de la pile CSS : aucune couche n'est nécessaire,
           le sélecteur suit l'ordre normal de la barre. */}
-      <div className="relative">
+      <div className="min-w-0 max-w-full">
         <Select
           aria-label="Agenda affiché"
           value={currentCalendarId || ''}
           onChange={(e) => choisirAgenda(e.target.value)}
-          options={calendars.map((cal) => ({ value: cal.id, label: cal.summary }))}
+          options={calendars.map((cal) => ({
+            value: cal.id, label: cal.par_defaut ? `${cal.summary} · par défaut` : cal.summary,
+          }))}
         />
+        {agendaCourant && agendaCourant.par_defaut != null && (
+          <label className="mt-1 flex cursor-pointer items-center gap-2 text-xs text-text-muted">
+            <input type="checkbox" className="h-4 w-4 shrink-0 accent-[var(--color-accent)]"
+              checked={agendaCourant.par_defaut} disabled={!calendarsReady || enregistrement}
+              onChange={(e) => void retenirAgenda(e.target.checked ? agendaCourant.id : null)} />
+            Par défaut pour les rendez-vous du fil
+          </label>
+        )}
+        {erreurChoix && <p role="alert" className="mt-1 text-xs text-error">
+          Impossible de changer l’agenda par défaut. Actualise la liste et réessaie.
+        </p>}
       </div>
 
       {onOuvrirOrigine && (
@@ -867,7 +904,6 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
   // courant : sur une liste vide (premier lancement, BUG-143), annoncer
   // « aucun agenda en ligne branché » nommerait une absence là où il n'y a
   // aucun agenda du tout.
-  const agendaCourant = calendars.find((cal) => cal.id === currentCalendarId);
   const aucunAgendaEnLigne =
     calendars.length > 0 && !calendars.some((cal) => cal.provider !== 'local');
   const piedDeGrille = agendaCourant ? (

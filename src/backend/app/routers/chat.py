@@ -6552,14 +6552,24 @@ async def _executer_outils_et_continuer(
             ))
             continue
 
-        if tc.name == "create_calendar_event" and session is not None:
-            # 0.93 (Plateau, passe 8) : avec deux agendas, la carte partait sans destination, puis « un document a servi » ou une erreur après l'accord.
-            from app.services.workspace_tools import agenda_a_demander
+        destination_agenda = None
+        if tc.name.split("__", 1)[-1] == "create_calendar_event" and session is not None:
+            from app.services.workspace_tools import (
+                agenda_a_demander,
+                get_calendar_confirmation_destination,
+            )
 
-            if question := await agenda_a_demander(session, _messages_de_la_personne(context, 6)):
+            if tc.name == "create_calendar_event" and (question := await agenda_a_demander(session, _messages_de_la_personne(context, 6))):
                 tool_results.append(ToolResult(tool_call_id=tc.id, result=question, is_error=True))
                 exec_records.append((tc.name, question, True))
                 continue
+
+            # Une même destination pour le contrôle documentaire et la carte.
+            try:
+                destination_agenda = await get_calendar_confirmation_destination(session)
+            except Exception:
+                logger.debug("Destination agenda illisible pour la carte")
+                destination_agenda = {"error": "Agenda illisible. Ouvre Agenda et vérifie la destination."}
 
         if tc.name == "programmer" and session is not None:
             from app.services.programmations import rappel_deja_pose
@@ -6572,8 +6582,8 @@ async def _executer_outils_et_continuer(
         if ((tc.name in ECRITURES_SANS_DOCUMENT or (tc.name == changements.OUTIL and changements.texte_venu_d_ailleurs(
                 tc.arguments, "\n".join(_messages_de_la_personne(context, 2)))))
                 and (origine_ecriture := origine_contexte(context)) != "sans_document"
-                and not (origine_ecriture == "documents" and await _origine_conservable(
-                    tc.name, session, context.config_effective or llm_service.config)
+                and not (origine_ecriture == "documents" and _origine_conservable(
+                    tc.name, session, context.config_effective or llm_service.config, destination_agenda)
                     and (documents_d_origine := await origines_documentaires.documents_du_fil(session, conversation_id)))):
             # 0.92 (vague de personas du 16/12, D-03) : pas de carte vouée à
             # l'échec. Cette écriture serait refusée au clic (même règle, même
@@ -6600,6 +6610,12 @@ async def _executer_outils_et_continuer(
             if motif_ecriture not in annonces_non_proposes and not any(r == motif_ecriture for _, r, _ in tool_outcomes):
                 annonces_non_proposes.append(motif_ecriture)
             exec_records.append((tc.name, motif_ecriture, True))
+            continue
+
+        # Le refus documentaire garde sa raison, même si la destination est illisible.
+        if tc.name == "create_calendar_event" and destination_agenda and destination_agenda.get("error"):
+            tool_results.append(ToolResult(tool_call_id=tc.id, result=destination_agenda["error"], is_error=True))
+            exec_records.append((tc.name, "agenda indisponible", True))
             continue
 
         if tc.name == "create_invoice" and (refus_echeance := refus_du_brouillon or _echeance_avant_emission(tc.arguments)) is not None:
@@ -6852,20 +6868,18 @@ async def _executer_outils_et_continuer(
                 from app.services.workspace_tools import normaliser_arguments_agenda
 
                 pending_arguments = normaliser_arguments_agenda(pending_arguments)
-            if outil_base == "create_calendar_event" and session is not None:
-                from app.services.workspace_tools import (
-                    get_calendar_confirmation_destination,
-                )
+                # Seuls le choix de la personne et la base déterminent la destination.
+                for cle_agenda in ("calendar_id", "_agenda_ecran", "_confirmation_destination"):
+                    pending_arguments.pop(cle_agenda, None)
+            if destination_agenda:
+                pending_arguments["_confirmation_destination"] = destination_agenda
+                if destination_agenda.get("calendar_id"):
+                    from app.services.prompt_security import get_prompt_security
 
-                try:
-                    destination = await get_calendar_confirmation_destination(session)
-                    pending_arguments["_confirmation_destination"] = destination
-                    if destination.get("calendar_id"):
-                        pending_arguments["_agenda_ecran"] = destination["calendar_id"]
-                        # « L'outil ne permet pas de choisir l'agenda », disait le modèle d'un rendez-vous rangé dans le bon.
-                        consigne_suite += f" Le rendez-vous ira dans l'agenda « {destination.get('calendar_name') or 'principal'} », comme l'affiche la carte."
-                except Exception:
-                    logger.debug("Destination agenda illisible pour la carte")
+                    nom_agenda = get_prompt_security().sanitize_for_context(
+                        destination_agenda.get("calendar_name") or "principal", source="agenda",
+                    )
+                    consigne_suite += f" Le rendez-vous ira dans l'agenda « {nom_agenda} », comme l'affiche la carte."
             if outil_base == "send_email" and session is not None:
                 from app.services.workspace_tools import (
                     get_email_confirmation_destination,
@@ -8913,22 +8927,11 @@ REFUS_ECRITURE_APRES_DOCUMENT = (
     "Tu peux aussi saisir les informations directement dans le formulaire.")
 
 
-async def _origine_conservable(outil: str, session: Any, config: Any) -> bool:
-    """0.93 : après un document, l'écriture s'ouvre si l'origine peut être
-    gardée (accord « documents » du fournisseur, agenda local)."""
+def _origine_conservable(outil: str, session: Any, config: Any, agenda: dict[str, Any] | None) -> bool:
+    """Après un document, garder l’origine requiert l’accord et, pour un rendez-vous, un agenda local."""
     if not origines_documentaires.ecriture_possible(session, config, outil):
         return False
-    if outil != "create_calendar_event":
-        return True
-    from app.services.workspace_tools import get_calendar_confirmation_destination
-
-    try:
-        destination = await get_calendar_confirmation_destination(session)
-    except Exception:
-        logger.debug("Destination agenda illisible après un document")
-        return False
-    local: bool = origines_documentaires.agenda_local({"_confirmation_destination": destination})
-    return local
+    return outil != "create_calendar_event" or bool(origines_documentaires.agenda_local({"_confirmation_destination": agenda}))
 
 
 def refus_d_ecriture_documentaire(origine: Any) -> str:
@@ -9504,6 +9507,12 @@ async def _executer_action_confirmee(
         result = await execute_workspace_tool(
             tool_name, arguments, session, conversation_id=conversation_id
         )
+    if tool_name == "create_calendar_event":
+        from app.services.calendar.agenda_par_defaut import CARTE_PERIMEE
+
+        if result == CARTE_PERIMEE:
+            await terminer(trace_id, tool_name, '{"success":false}')
+            return {"status": "refused", "tool_name": tool_name, "result": result}
     resultat_brut = result
     if pour_le_modele is not None:
         # 0.92 : sous accord de tâche, le modèle lit le retour entier de l'outil

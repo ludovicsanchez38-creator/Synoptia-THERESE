@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 import pytest_asyncio
-from app.models.entities import Calendar, CalendarEvent, EmailAccount
+from app.models.entities import Calendar, CalendarEvent, EmailAccount, Preference
 from app.services.encryption import decrypt_value, encrypt_value
 
 from tests.test_microsoft_connexion import JETON_SESSION, ouvrir
@@ -27,7 +27,7 @@ async def api_avec_agenda(api_locale):
     client, sessions = api_locale
     async with sessions() as session:
         connexion = await session.connection()
-        for table in (Calendar.__table__, CalendarEvent.__table__):
+        for table in (Calendar.__table__, CalendarEvent.__table__, Preference.__table__):
             await connexion.run_sync(table.create)
         await session.commit()
     return client, sessions
@@ -159,6 +159,15 @@ async def test_agendas_des_deux_comptes_et_occurrences_paginees(agenda_api, monk
                                       params={"account_id": perso, "calendar_id": ids[0]}, json=corps)
         assert refuse.status_code == 404, refuse.text
     assert len(appels) == total
+
+    # Même identifiant distant et deux calendriers principaux, mais un seul choix pour le fil.
+    choix = await client.put(f"{BASE}/agenda-par-defaut", headers=JETON_SESSION, json={"calendar_id": ids[0]})
+    assert choix.status_code == 200 and len(appels) == total
+    for compte in (perso, pro):
+        reponse = await client.get(f"{BASE}/calendars", headers=JETON_SESSION, params={"account_id": compte})
+        calendrier, = reponse.json()
+        assert calendrier["primary"] is True
+        assert calendrier["par_defaut"] is (compte == pro)
 
 
 @pytest.mark.asyncio

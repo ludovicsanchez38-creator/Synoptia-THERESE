@@ -268,13 +268,16 @@ async def _prepare_rdv(
             f"Date invalide : '{date_str}'. Format attendu ISO 8601, ex : 2026-06-03T14:00."
         )
     end = start + timedelta(hours=1)
+    destination = await get_calendar_confirmation_destination(session)
+    if destination.get("error"):
+        return SlashCommandOutcome(destination["error"])
     arguments = {
         "summary": title,
         "start": start.isoformat(),
         "end": end.isoformat(),
         "description": kw.get("description"),
         "timezone": "Europe/Paris",
-        "_confirmation_destination": await get_calendar_confirmation_destination(session),
+        "_confirmation_destination": destination,
         # Directive explicite : aucun contexte documentaire lu par le modèle.
         "_provenance_documents": "sans_document",
     }

@@ -352,6 +352,8 @@ def _arguments_de_la_carte(nom: str, arguments: dict[str, Any]) -> dict[str, Any
     # montre déjà ; sans lui, la carte reprise disait « un contact de ton carnet ».
     carte = {cle: deepcopy(valeur) for cle, valeur in source.items()
              if not cle.startswith("_") or cle in ("_confirmation_destination", "_contact_ecran", "_champs_a_valider", "_documents_d_origine")}
+    if nom == "create_calendar_event" and "_provenance_documents" in source:
+        carte["_provenance_documents"] = source["_provenance_documents"]
     if nom == "send_email":
         from .mail_aux_clients import ECRAN, PRIVE, CopieCachee
 
