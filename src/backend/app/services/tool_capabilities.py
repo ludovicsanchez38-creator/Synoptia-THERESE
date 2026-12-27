@@ -145,9 +145,9 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
             "lieu de créer un second élément à côté du premier. « Même heure » : donne seulement la date. Plusieurs éléments : un appel "
             "chacun, dans la même réponse. « C'est fait » : cherche la tâche ouverte qui correspond. Un numéro ou une adresse qui change se "
             "corrige sur la fiche du contact, pas dans une fiche mémoire. Une facture émise, un projet, un mail déjà envoyé ne se changent pas ici.\n"
+            + _CHANGER_UN_BROUILLON
         )
-        capabilities += _CHANGER_UN_BROUILLON
-    elif "create_invoice" in tool_names:
+    if "create_invoice" in tool_names and "modifier_ou_annuler" not in tool_names:
         capabilities += ("  Un brouillon existant se modifie dans Devis et factures. Ne crée jamais de double. "
                          "Ne fais jamais saisir une ligne à prix négatif.\n")
     if "create_invoice" in tool_names:
