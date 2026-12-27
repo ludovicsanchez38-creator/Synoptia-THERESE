@@ -12,7 +12,7 @@ from app.services.workspace_tools import execute_workspace_tool
     ("2027-01-12T09:30:00", "2027-01-12T10:30:00", "« Dentiste »"),
     # Bout à bout, ou un autre jour : rien à dire.
     ("2027-01-12T11:00:00", "2027-01-12T12:00:00", None), ("2027-01-04T08:00:00", "2027-01-04T09:00:00", None)])
-async def test_le_recu_dit_ce_qui_occupe_deja_ce_moment(client, debut, fin, attendu):
+async def test_le_recu_dit_ce_qui_occupe_deja_ce_moment(client, debut, fin, attendu, poste_a_paris):
     async with get_session_context() as session:
         session.add(Calendar(id="agenda", summary="Mon calendrier", provider="local", primary=True))
         session.add_all([

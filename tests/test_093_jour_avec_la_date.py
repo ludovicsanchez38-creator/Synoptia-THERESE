@@ -8,7 +8,7 @@ from app.models.entities import Calendar, CalendarEvent, Task
 from app.services.workspace_tools import _heure_du_mail, execute_workspace_tool
 
 
-async def test_l_agenda_et_les_taches_disent_le_jour(client):
+async def test_l_agenda_et_les_taches_disent_le_jour(client, poste_a_paris):
     async with get_session_context() as session:
         session.add(Calendar(id="agenda", summary="Mon calendrier", provider="local", primary=True))
         session.add_all([

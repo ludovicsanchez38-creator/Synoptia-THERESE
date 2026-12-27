@@ -30,14 +30,6 @@ JEUDI = date.today() + timedelta(days=(3 - date.today().weekday()) % 7 + 7)
 VENDREDI = JEUDI + timedelta(days=1)
 
 
-@pytest.fixture(autouse=True)
-def poste_a_paris(monkeypatch):
-    """Ces essais disent des heures de Paris ; les machines de GitHub marquent l'heure universelle.
-
-    Le geste fait ailleurs se vérifie dans `test_093_heure_du_poste.py`."""
-    monkeypatch.setattr(changements, "poste_a_l_heure_de_paris", lambda mural: True)
-
-
 async def ranger(*lignes):
     async with get_session_context() as session:
         session.add_all(lignes)
@@ -71,7 +63,7 @@ def rendez_vous(titre, jour=JEUDI, debut=17, duree=1, **champs):
 
 
 @pytest.fixture
-async def agenda(client):
+async def agenda(client, poste_a_paris):
     await ranger(Calendar(id="local", summary="Mon calendrier", provider="local", timezone="Europe/Paris"))
     return client
 

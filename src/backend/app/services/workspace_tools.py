@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
-from app.services.civil_time import PARIS, a_l_heure_du_poste, heure_locale
+from app.services.civil_time import PARIS, a_l_heure_du_poste, heure_agenda_au_poste, heure_locale
 from app.services.contexte_execution import ContexteExecution
 from app.services.demande_comprise import CHAMPS_DU_DOCUMENT
 from app.services.error_handler import ErreurPourEcran
@@ -2619,19 +2619,19 @@ async def _agenda_de_la_periode(
             f"**{len(events)} événement(s) dans {periode} :**\n", *avertissements,
         ])
         for event in events:
-            dernier = (event.end.date() if isinstance(event.end, datetime) else event.end) if event.end else None
+            premier = heure_agenda_au_poste(event.start, journee=event.all_day) if event.start else None
+            dernier = heure_agenda_au_poste(event.end, journee=event.all_day) if event.end else None
+            date_str = _date_et_jour(premier) if premier else ""
             if event.all_day:
-                date_str = _date_et_jour(event.start) if event.start else ""
                 time_str = "(journée)"
-                # 0.93 : des congés du 26 au 3 se relisaient comme la seule journée du 26.
-                if event.start and dernier and dernier > (event.start.date() if isinstance(event.start, datetime) else event.start):
+                if premier and dernier and dernier > premier:
                     date_str, time_str = f"du {date_str} au {_date_et_jour(dernier)} inclus", "(journées entières)"
             else:
-                date_str = _date_et_jour(event.start) if event.start else ""
-                time_str = event.start.strftime("%H:%M") if event.start else ""
-                if event.end:
-                    fin_ailleurs = event.start and dernier and dernier > (event.start.date() if isinstance(event.start, datetime) else event.start)
-                    time_str += f"-{event.end.strftime('%H:%M')}" if not fin_ailleurs else f" jusqu'au {_date_et_jour(event.end)} {event.end.strftime('%H:%M')}"
+                time_str = premier.strftime("%H:%M") if premier else ""
+                if dernier:
+                    autre_jour = isinstance(premier, datetime) and isinstance(dernier, datetime) and dernier.date() > premier.date()
+                    time_str += f" jusqu'au {_date_et_jour(dernier)} " if autre_jour else "-"
+                    time_str += dernier.strftime("%H:%M")
 
             location_str = f" (lieu : {event.location})" if event.location else ""
             attendees_str = f" ({len(event.attendees)} participants)" if event.attendees else ""
@@ -2684,24 +2684,17 @@ def _instant_dit(texte: str, maintenant: datetime) -> datetime:
     return heure
 
 
-def _heure_outil_agenda(texte: str, maintenant: datetime) -> datetime:
-    """L'heure murale de Paris où l'agenda local range cet instant (B-275)."""
-    return _instant_dit(texte, maintenant).astimezone(PARIS).replace(tzinfo=None)
-
-
 def normaliser_arguments_agenda(arguments: dict[str, Any]) -> dict[str, Any]:
     """Fige avant confirmation les heures interprétées par le moteur."""
-    from app.services.civil_time import PARIS
-
     normalises = dict(arguments)
     maintenant = datetime.now().astimezone()
     for champ in ("start", "end"):
         valeur = normalises.get(champ)
         if isinstance(valeur, str) and valeur:
             try:
-                heure = _heure_outil_agenda(valeur, maintenant)
+                heure = _instant_dit(valeur, maintenant)
                 # Z reste absolu à la confirmation, quel que soit le fuseau du poste.
-                normalises[champ] = heure.replace(tzinfo=PARIS).astimezone(UTC).isoformat().replace("+00:00", "Z")
+                normalises[champ] = heure.astimezone(UTC).isoformat().replace("+00:00", "Z")
             except ValueError:
                 pass  # Le moteur conserve son erreur de format existante.
     return normalises
@@ -2755,15 +2748,14 @@ async def _create_calendar_event(
 
     try:
         maintenant = datetime.now().astimezone()
-        start = _heure_outil_agenda(start_str, maintenant)
-        end = _heure_outil_agenda(end_str, maintenant)
+        instants = (_instant_dit(start_str, maintenant), _instant_dit(end_str, maintenant))
     except ValueError as e:
         return f"Erreur de format de date : {e}. Utilise le format ISO 8601 (ex: 2026-03-26T14:00:00)."
 
     # Minuit se lit à l'horloge de la personne, pas à celle de Paris où l'agenda range ses heures :
     # à La Réunion, « en congés du 26 décembre au 3 janvier » posait un rendez-vous le 25 à 21 h.
-    journees = _journees_entieres(*(
-        a_l_heure_du_poste(_instant_dit(texte, maintenant)).replace(tzinfo=None) for texte in (start_str, end_str)))
+    journees = _journees_entieres(*(a_l_heure_du_poste(h).replace(tzinfo=None) for h in instants))
+    start, end = (h.astimezone(PARIS).replace(tzinfo=None) for h in instants)
     if end <= start and journees is None:
         return "Erreur : la fin du rendez-vous doit être postérieure au début."
 
@@ -2782,13 +2774,13 @@ async def _create_calendar_event(
             description=args.get("description"),
             location=args.get("location"),
             attendees=attendees or [],
-            timezone=args.get("timezone") or "Europe/Paris",
+            timezone="Europe/Paris",
         )
         event = await provider.create_event(request)
         return (
             # B-1431 : accents rétablis (le message part tel quel à l'écran).
             f"Événement créé : **{event.summary}** "
-            + (_jours_en_clair(*journees) if journees else f"le {event.start.strftime('%d/%m/%Y %H:%M') if event.start else ''}")
+            + (_jours_en_clair(*journees) if journees else f"le {heure_agenda_au_poste(event.start).strftime('%d/%m/%Y %H:%M') if event.start else ''}")
             + await _rendez_vous_du_meme_nom(provider, cal_id, event)
             + await _deja_pris(provider, cal_id, event)
         )
@@ -2809,14 +2801,24 @@ async def _rendez_vous_du_meme_nom(provider: Any, calendrier: str, cree: Any) ->
         maintenant = datetime.now(UTC)
         prevus, _ = await provider.list_events(calendrier, time_min=maintenant, time_max=maintenant + timedelta(days=365), max_results=250)
         nom = " ".join((cree.summary or "").casefold().split())
-        autres = [e for e in prevus if e.id != cree.id and e.start and " ".join((e.summary or "").casefold().split()) == nom
-                  and abs((e.start.replace(tzinfo=None) - cree.start.replace(tzinfo=None)).total_seconds()) > 60]
+        debut = heure_agenda_au_poste(cree.start, journee=cree.all_day)
+        autres = []
+        for evenement in prevus:
+            if evenement.id == cree.id or not evenement.start or " ".join((evenement.summary or "").casefold().split()) != nom:
+                continue
+            autre = heure_agenda_au_poste(evenement.start, journee=evenement.all_day)
+            if isinstance(debut, datetime) and isinstance(autre, datetime):
+                if abs((autre - debut).total_seconds()) <= 60:
+                    continue
+            elif autre == debut:
+                continue
+            autres.append(autre)
     except Exception as exc:  # noqa: BLE001 - le rendez-vous est créé, ce constat est un plus
         logger.info("Autres rendez-vous non lus (%s)", type(exc).__name__)
         return ""
     if not autres:
         return ""
-    quand = [f"{jour_en_clair(e.start.date())}{'' if getattr(e, 'all_day', False) else ', ' + heure_en_clair(e.start)}" for e in autres[:2]]
+    quand = [jour_en_clair(h) + (", " + heure_en_clair(h) if isinstance(h, datetime) else "") for h in autres[:2]]
     return (f". Un rendez-vous du même nom est toujours dans ton agenda : {' et '.join(quand)}. "
             "S'il est remplacé, supprime-le dans Agenda")
 
@@ -2830,15 +2832,16 @@ async def _deja_pris(provider: Any, calendrier: str, cree: Any) -> str:
 
     def bornes(evenement: Any) -> tuple[datetime, datetime]:
         def mural(quand: Any, *, fin: bool) -> datetime:
-            if isinstance(quand, datetime) and not evenement.all_day:
-                return quand.replace(tzinfo=None)
-            jour = quand.date() if isinstance(quand, datetime) else quand
-            return datetime.combine(jour, time.min) + timedelta(days=1 if fin else 0)
+            local = heure_agenda_au_poste(quand, journee=evenement.all_day)
+            if isinstance(local, datetime):
+                return local
+            return datetime.combine(local, time.min) + timedelta(days=1 if fin else 0)
         return mural(evenement.start, fin=False), mural(evenement.end or evenement.start, fin=True)
 
     try:
         debut, fin = bornes(cree)
-        prevus, _ = await provider.list_events(calendrier, time_min=debut, time_max=fin, max_results=50, expand_recurring=True)
+        prevus, _ = await provider.list_events(
+            calendrier, time_min=a_l_heure_du_poste(debut), time_max=a_l_heure_du_poste(fin), max_results=50, expand_recurring=True)
         genes = [e.summary or "Sans titre" for e in prevus if e.id != cree.id and e.start and bornes(e)[0] < fin and bornes(e)[1] > debut]
     except Exception as exc:  # noqa: BLE001 - le rendez-vous est créé, ce constat est un plus
         logger.info("Chevauchements non lus (%s)", type(exc).__name__)
