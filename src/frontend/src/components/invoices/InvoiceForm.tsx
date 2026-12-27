@@ -1263,9 +1263,10 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
             {invoice && invoice.document_type !== 'devis' && invoice.status !== 'paid' && invoice.status !== 'cancelled' && invoice.status !== 'converted' && (
               <div className="flex flex-wrap items-center gap-2 [&>button]:shrink-0 [&>button]:whitespace-nowrap">
                 {saisiePaiement && (
-                  <label className="text-sm text-text-muted">
+                  <label htmlFor="invoiceform-montant-recu" className="text-sm text-text-muted">
                     Montant reçu ({currency}){' '}
                     <input
+                      id="invoiceform-montant-recu"
                       type="text" inputMode="decimal" value={montantRecu}
                       placeholder={montantAvecDevise(resteDu, currency)}
                       onChange={(e) => { setMontantRecu(e.target.value); setErreurValidation(null); }}
