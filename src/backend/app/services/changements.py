@@ -82,6 +82,7 @@ def _module_facultatif(nom: str) -> ModuleType | None:
 
 _factures = _module_facultatif('app.services.changements_factures')
 _paiements = _module_facultatif('app.services.changements_paiements')
+_projets = _module_facultatif('app.services.changements_projets')
 _BROUILLONS = ('devis', 'facture')
 if _factures is not None:
     DESCRIPTION += ' Corriger un brouillon de devis ou de facture avec modifier.'
@@ -91,6 +92,10 @@ if _paiements is not None:
     DESCRIPTION += ' Enregistrer un règlement de facture avec modifier, quoi=paiement.'
     PROPRIETES['quoi']['enum'].append('paiement')
     PROPRIETES.update(_paiements.PROPRIETES)
+if _projets is not None:
+    DESCRIPTION += ' Renommer un projet avec quoi=projet, modifier et titre, ou le clôturer avec terminer.'
+    PROPRIETES['quoi']['enum'].append('projet')
+    PROPRIETES['geste']['description'] = 'terminer pour une tâche faite ou un projet fini. annuler pour supprimer, jamais un projet.'
 
 
 class Refus(Exception):
@@ -303,12 +308,15 @@ async def preparer(
         permis.update(dict.fromkeys(_BROUILLONS, ('modifier',)))
     if _paiements is not None:
         permis['paiement'] = ('modifier',)
+    if _projets is not None:
+        permis['projet'] = ('modifier', 'terminer')
     if quoi not in permis:
         raise Refus(f'quoi vaut {", ".join(permis)}.')
     if geste not in permis[quoi]:
         if quoi in _BROUILLONS:
             raise Refus('Seul le geste modifier est possible sur un brouillon de devis ou de facture.')
         raise Refus({
+            'projet': 'Un projet peut être renommé avec modifier ou clôturé avec terminer. Aucune suppression.',
             'paiement': 'Pour enregistrer un règlement de facture, seul le geste modifier est possible.',
             'point': 'Pour un point, geste=modifier change l’heure ou les jours et geste=annuler l’arrête.',
             'contact': 'La fiche d’un contact ne se supprime pas d’ici : dis à la personne de l’ouvrir dans Clients. Une coordonnée se corrige avec geste=modifier.',
@@ -323,6 +331,8 @@ async def preparer(
         preparations.update(dict.fromkeys(_BROUILLONS, _factures.preparer))
     if _paiements is not None:
         preparations['paiement'] = _paiements.preparer
+    if _projets is not None:
+        preparations['projet'] = _projets.preparer
     perimetre = SimpleNamespace(conversation_id=conversation_id, scope=scope or 'global', scope_id=scope_id)
     carte: _Carte = await preparations[quoi](arguments, geste, session, perimetre)
     if geste == 'modifier' and carte.avant == carte.apres:
@@ -675,6 +685,8 @@ async def executer(arguments: dict[str, Any], session: AsyncSession) -> str:
         gestes.update(dict.fromkeys(_BROUILLONS, _factures.faire))
     if _paiements is not None and arguments.get('geste') == 'modifier':
         gestes['paiement'] = _paiements.faire
+    if _projets is not None and arguments.get('geste') in ('modifier', 'terminer'):
+        gestes['projet'] = _projets.faire
     try:
         if cible.get('quoi') not in gestes:
             raise Refus('Cette carte ne désigne aucun élément. Rien n’a été fait.')
