@@ -68,6 +68,20 @@ describe('InvoicesPanel suppression', () => {
     });
   });
 
+  it('garde le total et le reste d’une facture partiellement payée même sous le filtre En retard', async () => {
+    const piece = { ...invoice, document_type: 'facture', status: 'partial', montant_regle: 29.99,
+      reste_du: 90.01, en_retard: true, envoi_non_confirme: true };
+    mockListInvoices.mockResolvedValue([piece]);
+    useInvoiceStore.setState({ filters: { status: 'overdue' } });
+    render(<InvoicesPanel standalone />);
+    await screen.findAllByText('FAC-001');
+    expect(screen.getByText(/120,00/)).toBeInTheDocument();
+    expect(screen.getByText(/Reste dû.*90,01/)).toBeInTheDocument();
+    expect(screen.getAllByText('Partiellement payée').length).toBeGreaterThan(0);
+    expect(screen.getByText(/dont 1 pièce échue/)).toBeInTheDocument();
+    expect(screen.getByText('Envoi non confirmé')).toBeInTheDocument();
+  });
+
   it('relit le montant du même brouillon après un changement accepté dans la conversation', async () => {
     render(<InvoicesPanel standalone />);
     await screen.findAllByText('FAC-001');

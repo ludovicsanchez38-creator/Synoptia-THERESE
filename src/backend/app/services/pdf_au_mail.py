@@ -95,7 +95,7 @@ class _Rendu:
                 invoices._verifier_archive_pdf(chemin, piece)
 
         numero = invoices._numero_pdf_pour_statut(piece, original, statut) if original else piece.invoice_number
-        preuve = {"statut": statut, "archive_sha256": original["sha256"]} if original else d
+        preuve = invoices._preuve_edition(piece, original, statut) if original else d
         invoices._publier_pdf_atteste(
             pdf.dossier, piece, preuve, numero, donnees=d["invoice_data"], contact=d["contact_data"],
             profil=d["user_profile"], currency=d["currency"], verifier=verifier, contenu_confirme=pdf.contenu,
@@ -128,7 +128,7 @@ async def _rendu(session: AsyncSession, piece: Invoice, dossier: str, emission: 
             numero = invoices._numero_pdf_pour_statut(piece, archive, statut)
             if numero == piece.invoice_number:
                 return _Rendu(archive, archive, _lire(chemin, archive))
-            edition = {**archive, "statut": statut, "invoice_data": {**donnees, "status": statut}}
+            edition = {**archive, "statut": statut, "invoice_data": invoices._donnees_edition(piece, archive, statut)}
             try:
                 chemin = chemin_pdf_a_ouvrir(dossier, numero)
             except FileNotFoundError:

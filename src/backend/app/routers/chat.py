@@ -42,6 +42,7 @@ from app.services import (
     brouillon_facture,
     changements,
     changements_factures,
+    changements_paiements,
     devis_du_contact,
     dossier_projet,
     dossiers_du_chat,
@@ -6696,6 +6697,8 @@ async def _executer_outils_et_continuer(
                 try:
                     if perimetre_id == _PERIMETRE_INDETERMINE:
                         raise changements.Refus("Le dossier de cette conversation n’a pas pu être lu : aucune carte n’est posée.")
+                    if tc.arguments.get("quoi") == "paiement":
+                        changements_paiements.verifier_demande(tc.arguments, next(iter(_messages_de_la_personne(context, 1)), ""))
                     arguments_appel = await changements.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
                     if any(changements.meme_cible(arguments_appel, deja_posee) for _, outil, deja_posee in
                            cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
