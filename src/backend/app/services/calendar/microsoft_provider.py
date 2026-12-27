@@ -184,6 +184,8 @@ class MicrosoftCalendarProvider(CalendarProvider):
             start=debut, end=fin, all_day=journee, attendees=invites,
             organizer=(donnees.get("organizer") or {}).get("emailAddress", {}).get("address"),
             recurring_event_id=donnees.get("seriesMasterId") or None,
+            version=donnees.get("@odata.etag"), regle_outlook=donnees.get("recurrence"),
+            timezone=_FUSEAUX_COURANTS.get(donnees.get("originalStartTimeZone", ""), donnees.get("originalStartTimeZone") or "UTC"),
             status="cancelled" if donnees.get("isCancelled") else (
                 "tentative" if donnees.get("showAs") == "tentative" else "confirmed"
             ),
@@ -250,6 +252,8 @@ class MicrosoftCalendarProvider(CalendarProvider):
             raise HTTPException(422, "Modifie la règle de récurrence depuis Outlook.")
         chemin = f"{_chemin_agenda(calendar_id)}/events/{segment_graph(event_id)}"
         avant = await self._graph.objet("GET", chemin, preference=_PREFERENCE_TEXTE)
+        if request.version_attendue and avant.get("@odata.etag") != request.version_attendue:
+            raise ConflitDeVersion
         actuel = await self._evenement(calendar_id, avant)
         corps: dict[str, Any] = {}
         if request.summary is not None and request.summary != actuel.summary:
@@ -293,6 +297,15 @@ class MicrosoftCalendarProvider(CalendarProvider):
                 actuel.start, actuel.end, actuel.all_day, fuseau
             ):
                 corps.update(horaires)
+        if request.regle_outlook:
+            # La série suit son horloge civile, y compris au changement d’heure.
+            if not actuel.regle_outlook:
+                raise ConflitDeVersion
+            if request.regle_outlook != actuel.regle_outlook:
+                corps["recurrence"] = request.regle_outlook
+            if isinstance(request.start, datetime) and isinstance(request.end, datetime):
+                for cle, instant in (("start", request.start), ("end", request.end)):
+                    corps[cle] = {"dateTime": instant.replace(tzinfo=None).isoformat(), "timeZone": actuel.timezone}
         if not corps:
             return actuel
         try:

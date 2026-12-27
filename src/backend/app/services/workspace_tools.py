@@ -2795,6 +2795,7 @@ async def _agenda_de_la_periode(
 
             lines.append(
                 f"- **{date_str} {time_str}** - {event.summary}{location_str}{attendees_str}"
+                + (" (série)" if getattr(event, "recurring_event_id", None) else "")
             )
 
         # B-104 : titre, lieu, participants et nom de l'agenda peuvent venir
@@ -2973,7 +2974,8 @@ async def _rendez_vous_du_meme_nom(provider: Any, calendrier: str, cree: Any) ->
         return ""
     try:
         maintenant = datetime.now(UTC)
-        prevus, _ = await provider.list_events(calendrier, time_min=maintenant, time_max=maintenant + timedelta(days=365), max_results=250)
+        prevus, _ = await provider.list_events(calendrier, time_min=maintenant, time_max=maintenant + timedelta(days=365), max_results=250,
+                                           project_id=getattr(cree, "project_id", None))
         nom = " ".join((cree.summary or "").casefold().split())
         debut = heure_agenda_au_poste(cree.start, journee=cree.all_day)
         autres = []
@@ -3016,7 +3018,7 @@ async def _deja_pris(provider: Any, calendrier: str, cree: Any) -> str:
         debut, fin = bornes(cree)
         prevus, _ = await provider.list_events(
             calendrier, time_min=a_l_heure_du_poste(debut), time_max=a_l_heure_du_poste(fin),
-            max_results=50, expand_recurring=True, journees_du_poste=True)
+            max_results=50, expand_recurring=True, journees_du_poste=True, project_id=getattr(cree, "project_id", None))
         genes = [e.summary or "Sans titre" for e in prevus if e.id != cree.id and e.start and bornes(e)[0] < fin and bornes(e)[1] > debut]
     except Exception as exc:  # noqa: BLE001 - le rendez-vous est créé, ce constat est un plus
         logger.info("Chevauchements non lus (%s)", type(exc).__name__)

@@ -312,6 +312,7 @@ const GESTES_QUI_CHANGENT_UNE_LISTE = new Set(['modifier_ou_annuler', 'create_ta
 const TITRES_DU_CHANGEMENT: Record<string, string> = {
   modifier: 'Confirmer la modification',
   terminer: 'Confirmer que c’est terminé',
+  rouvrir: 'Remettre la tâche à faire',
   annuler: 'Confirmer la suppression',
 };
 
@@ -850,6 +851,11 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   const addMessage = useChatStore((state) => state.addMessage);
   const toolName = baseToolName(confirmation.tool_name);
   const isCalendar = toolName === 'create_calendar_event';
+  const serie = toolName === 'modifier_ou_annuler'
+    ? confirmation.arguments._choix_serie as { ensemble?: string; limite?: string } | undefined
+    : undefined;
+  const [portee, choisirPortee] = useState<'jour' | 'serie'>();
+  const porteeManquante = !!serie && !portee;
   const isEmail = toolName === 'send_email';
   const piece = pieceDuMail(confirmation);
   const isDocument = toolName === 'generate_document';
@@ -946,6 +952,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
 
   async function handle(approved: boolean, bouton: HTMLButtonElement, toutLaTache = false, valides = coches) {
     const magasin = useToolConfirmationStore.getState();
+    if (approved && porteeManquante) return;
     if (confirmation.retiree || busy !== null || magasin.enCours[confirmation.confirmation_id]) return;
     let composeur = bouton === document.activeElement ? document.getElementById('chat-input') : null;
     setBusy(approved ? 'approve' : 'cancel');
@@ -975,6 +982,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         dossier_choisi: dossierChoisi,
         ...(approved && toutLaTache && tachePossible ? { accord_tache: true } : {}),
         ...(approved && champs ? { champs_valides: valides } : {}),
+        ...(approved && serie && portee ? { portee_rendez_vous: portee } : {}),
       });
       if (!approved && gesteLocal) {
         addMessage({
@@ -1101,7 +1109,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
             cocherLesChamps(champs);
             void handle(true, event.currentTarget, false, champs);
           }}
-          disabled={busy !== null || lignesPasVues > 0}
+          disabled={busy !== null || lignesPasVues > 0 || porteeManquante}
           aria-describedby={lignesPasVues > 0 ? idLignesARelire : undefined}
         >
           {dUnSeulGeste ? <Spinner taille="bouton" className="mr-1" /> : <Check className="mr-1 h-4 w-4" />}
@@ -1113,7 +1121,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         variant={champs && (champsIncomplets || dUnSeulGeste) ? 'secondary' : 'primary'}
         size="sm"
         onClick={(event) => void handle(true, event.currentTarget)}
-        disabled={(busy !== null && !choixEnCours) || champsIncomplets}
+        disabled={(busy !== null && !choixEnCours) || champsIncomplets || porteeManquante}
         aria-disabled={choixEnCours || undefined}
         aria-describedby={idEcriture ?? idListe}
         className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
@@ -1172,6 +1180,21 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           cocherLesChamps(coches.includes(champ) ? coches.filter((c) => c !== champ) : [...coches, champ]);
         }} />
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
+      {serie && (
+        <fieldset disabled={busy !== null} className="my-2 space-y-1 text-sm text-text">
+          <legend className="font-medium">Quels rendez-vous modifier ?</legend>
+          <label className="flex cursor-pointer items-start gap-2">
+            <input type="radio" name={confirmation.confirmation_id} className="mt-1" checked={portee === 'jour'} onChange={() => choisirPortee('jour')} />
+            Ce jour seulement
+          </label>
+          {serie.ensemble ? (
+            <label className="flex cursor-pointer items-start gap-2">
+              <input type="radio" name={confirmation.confirmation_id} className="mt-1" checked={portee === 'serie'} onChange={() => choisirPortee('serie')} />
+              {serie.ensemble}
+            </label>
+          ) : <p className="text-xs text-text-muted">{serie.limite}</p>}
+        </fieldset>
+      )}
       {tachePossible && <p id={idPortee} className="mb-2 text-xs text-text-muted">{PORTEE_DE_L_ACCORD_DE_TACHE}</p>}
       {!choixEnEntete && <PiedDeCarte>{choix}</PiedDeCarte>}
       {/* Le compte et l'arrêt ne s'affichent que si le moteur dit qu'une tâche tourne

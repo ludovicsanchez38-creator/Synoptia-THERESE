@@ -8594,6 +8594,7 @@ class ConfirmToolRequest(BaseModel):
     accord_tache: bool = False
     #: 0.93 : les champs cochés un à un, sur la carte d'une écriture née d'un document.
     champs_valides: list[str] | None = None
+    portee_rendez_vous: str | None = None
 
 
 def _confirmation_tache_apres_contact(
@@ -8676,6 +8677,10 @@ async def confirm_tool(
     if request.approved and origines_documentaires.CHAMPS in en_attente and not champs_verifies:
         # 0.93 : la carte reste là, rien n'est consommé ni enregistré.
         raise HTTPException(status_code=422, detail=origines_documentaires.REFUS_CHAMPS_NON_VALIDES)
+    choix_serie = en_attente.get("_choix_serie")
+    if request.approved and choix_serie:
+        if request.portee_rendez_vous != "jour" and not (request.portee_rendez_vous == "serie" and choix_serie.get("ensemble")):
+            raise HTTPException(422, "Choisis ce jour seulement ou toute la série sur la carte.")
     action = pop_pending(request.confirmation_id, fil=request.conversation_id)
     if action is None and carte_retiree(request.confirmation_id, fil=request.conversation_id):
         # 0.90.2 (décision de Ludo du 08/12) : une demande plus récente a
@@ -8692,6 +8697,8 @@ async def confirm_tool(
 
     generation = generation_des_donnees()
     tool_name, arguments, conversation_id = action
+    if tool_name == changements.OUTIL and choix_serie and request.approved:
+        arguments["_portee_rendez_vous"] = request.portee_rendez_vous
 
     async def geste() -> str:
         if generation != generation_des_donnees():

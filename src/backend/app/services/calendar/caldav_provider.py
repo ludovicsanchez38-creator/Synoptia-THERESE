@@ -9,6 +9,7 @@ import asyncio
 import logging
 import os
 from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
 from typing import Optional
 
 import caldav
@@ -482,6 +483,75 @@ class CalDAVProvider(CalendarProvider):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, _sync_update)
 
+    async def modifier_serie(
+        self, agenda: str, souche: CalendarEventDTO, seance: CalendarEventDTO,
+        demande: UpdateEventRequest, ensemble: bool,
+    ) -> None:
+        """Modifier la ressource d’origine une fois, même si elle contient des exceptions."""
+        from copy import deepcopy
+
+        def enregistrer() -> None:
+            calendrier = next(c for c in self._get_principal().calendars() if c.id == agenda or str(c.url) == agenda)
+            event = calendrier.event_by_uid(souche.id)
+            event.load()
+            version = self._lire_jeton_de_version(event)
+            ical = ICalendar.from_ical(event.data)
+            if not version or event.client is None or not event.url or sha256(ical.to_ical()).hexdigest() != souche.version:
+                raise ConflitDeVersion
+            composants = [c for c in ical.walk("VEVENT") if str(c.get("uid")) == souche.id]
+            parent, = [c for c in composants if "recurrence-id" not in c]
+            cible = parent
+            if not ensemble:
+                origine = seance.date_originale
+                if origine is None:
+                    raise ConflitDeVersion
+                exceptions = [c for c in composants if "recurrence-id" in c and c["recurrence-id"].dt == origine]
+                if exceptions:
+                    cible, = exceptions
+                    if cible["recurrence-id"].params.get("RANGE"):
+                        raise ConflitDeVersion
+                else:
+                    cible = deepcopy(parent)
+                    for cle in ("rrule", "rdate", "exrule", "exdate"):
+                        cible.pop(cle, None)
+                    cible.add("recurrence-id", origine)
+                    ical.add_component(cible)
+            if demande.recurrence:
+                regle, = demande.recurrence
+                cible.pop("rrule", None)
+                cible.add("rrule", regle.removeprefix("RRULE:"))
+            debut = demande.start or (souche.start if ensemble else seance.start)
+            fin = demande.end or (souche.end if ensemble else seance.end)
+            if not debut or not fin:
+                raise ConflitDeVersion
+            if demande.start or not ensemble:
+                if seance.all_day:
+                    fin = allday_end_to_wire(fin)
+                if isinstance(parent["dtstart"].dt, datetime) and parent["dtstart"].dt.tzinfo is None:
+                    # Une heure flottante doit rester flottante.
+                    if isinstance(debut, datetime) and isinstance(fin, datetime):
+                        debut, fin = debut.replace(tzinfo=None), fin.replace(tzinfo=None)
+                for cle in ("dtstart", "dtend", "duration"):
+                    cible.pop(cle, None)
+                cible.add("dtstart", debut)
+                cible.add("dtend", fin)
+            for cle, valeur in (("summary", demande.summary), ("location", demande.location)):
+                if valeur is not None:
+                    cible.pop(cle, None)
+                    cible.add(cle, valeur)
+            cible["sequence"] = int(cible.get("sequence", 0)) + 1
+            cible.pop("dtstamp", None)
+            cible.add("dtstamp", datetime.now(UTC))
+            reponse = event.client.put(str(event.url), ical.to_ical().decode("utf-8"), {
+                "Content-Type": 'text/calendar; charset="utf-8"', "If-Match": version,
+            })
+            if reponse.status == 412:
+                raise ConflitDeVersion
+            if reponse.status not in (200, 201, 204):
+                raise ValueError("Écriture de la série refusée")
+
+        await asyncio.to_thread(enregistrer)
+
     async def delete_event(
         self,
         calendar_id: str,
@@ -601,16 +671,14 @@ class CalDAVProvider(CalendarProvider):
         """Convert CalDAV event to CalendarEventDTO."""
         ical = ICalendar.from_ical(event.data)
 
-        vevent = None
-        for component in ical.walk():
-            if component.name == "VEVENT":
-                vevent = component
-                break
-
-        if not vevent:
-            raise ValueError("No VEVENT found in CalDAV event")
-
-        return self._vevent_to_dto(vevent, calendar_id)
+        composants = ical.walk("VEVENT")
+        if not composants:
+            raise ValueError("Aucun VEVENT dans cette ressource CalDAV")
+        parent = next((c for c in composants if "recurrence-id" not in c), composants[0])
+        dto = self._vevent_to_dto(parent, calendar_id)
+        dto.version = sha256(ical.to_ical()).hexdigest()
+        dto.exceptions = len(composants) > 1 or any(cle in parent for cle in ("exdate", "rdate", "exrule"))
+        return dto
 
     def _vevent_to_dto(self, vevent: IEvent, calendar_id: str) -> CalendarEventDTO:
         # Les dates ont déjà été résolues avec les VTIMEZONE de la ressource.
@@ -677,6 +745,8 @@ class CalDAVProvider(CalendarProvider):
             all_day=all_day,
             recurrence=recurrence if not recurrence_id else None,
             recurring_event_id=uid if recurrence_id else None,
+            date_originale=recurrence_id.dt if recurrence_id else None,
+            timezone=str(dtstart.params.get("TZID") or ("UTC" if isinstance(start, datetime) and start.tzinfo else "Europe/Paris")) if dtstart else "Europe/Paris",
             attendees=attendees,
             status={"CANCELLED": "cancelled", "TENTATIVE": "tentative"}.get(str(vevent.get("status", "")).upper(), "confirmed"),
             created_at=created,

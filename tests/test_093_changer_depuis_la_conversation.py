@@ -201,10 +201,15 @@ async def test_une_fiche_introuvable_ne_revele_pas_les_autres(client):
     assert "Titre à ne pas dire" not in str(refus.value)
 
 
-async def test_une_serie_ne_se_change_pas_d_ici(agenda):
-    await ranger(rendez_vous("Réunion d'équipe", recurrence=json.dumps(["RRULE:FREQ=WEEKLY"])))
-    with pytest.raises(changements.Refus, match="se répète"):
-        await preparer(quoi="rendez_vous", geste="modifier", cible="réunion d'équipe", heure="10:00")
+async def test_une_serie_ne_se_change_qu_avec_un_choix_explicite(agenda):
+    """0.94, demande 13. La carte remplace le refus, l’accord seul ne suffit pas."""
+    (identifiant,) = await ranger(rendez_vous("Réunion d'équipe", recurrence=json.dumps(["RRULE:FREQ=WEEKLY"])))
+    carte = await preparer(quoi="rendez_vous", geste="modifier", cible="réunion d'équipe", heure="10:00")
+    assert "se répète" in carte["a_savoir"] and "série" in carte["_choix_serie"]["ensemble"]
+    assert not (await confirmer(carte))["success"]
+    assert (await relire(CalendarEvent, identifiant)).start_datetime == datetime.combine(JEUDI, time(17))
+    assert (await confirmer({**carte, "_portee_rendez_vous": "serie"}))["success"]
+    assert (await relire(CalendarEvent, identifiant)).start_datetime == datetime.combine(JEUDI, time(10))
 
 
 @pytest.mark.parametrize("arguments,motif", [
