@@ -239,7 +239,9 @@ THÉRÈSE demande ton accord avant d’enregistrer une fiche, et la carte d’ac
 
 **Ce que tu peux tester** :
 - **Ajouter un contact** : clique sur le picto **Clients**, puis sur l’onglet **Contacts** (ou `Cmd+M` sur macOS, `Ctrl+M` sur Windows), puis sur **Nouveau contact**
+- **Reprendre ton fichier de clients**. Dans **Clients > Contacts**, clique sur **Importer un tableur**. Vérifie les colonnes et les premières lignes dans l’aperçu. Une colonne comme **Véhicule** rejoint les **Notes** de chaque fiche avec son titre. Tu peux ensuite demander « Quel client a un Kangoo ? ».
 - **Ajouter un projet**. Dans la barre de gauche, ouvre **Rubriques > Projets** et clique sur **Nouveau projet**.
+- **Mettre à jour un projet**. Dis « Le chantier des Tilleuls est fini » ou « Renomme le projet Tilleuls en Résidence des Tilleuls ». Vérifie le projet et le changement sur la carte avant de cliquer sur **Confirmer**. Dans **Projets**, le chantier fini passe dans **Terminé**. Son budget et ses tâches restent en place.
 - **Extraction automatique d'entités** : parle d'une personne ou d'un projet dans le chat, THÉRÈSE détecte les entités et te propose de les sauvegarder (bandeau sous le message)
 - **Injection automatique du contexte** : quand tu poses une question sur un contact ou un projet connu, THÉRÈSE injecte les informations pertinentes dans sa réponse
 - **Recherche intelligente** : la recherche combine recherche par sens (comprend le contexte, pas seulement les mots exacts) et recherche par mots-clés
@@ -422,9 +424,9 @@ Dans le chat, **Ctrl + Maj + F8** démarre ou arrête la dictée locale. Relis l
 
 ### 9. Génération d'images
 
-THÉRÈSE génère des images via trois providers :
+Le **Studio Images** propose trois moteurs. Un moteur **configuré** a une clé enregistrée. Le modèle peut tout de même être indisponible.
 
-| Provider | Modèle | Formats | Clé API |
+| Moteur | Modèle | Formats | Clé API |
 |----------|--------|---------|---------|
 | **GPT Image 2** | gpt-image-2 | Carré, Paysage, Portrait | Clé OpenAI (séparée de celle du LLM) |
 | **Nano Banana 2** | gemini-3.1-flash-image-preview | Carré, Paysage, Portrait | Clé Gemini (séparée de celle du LLM) |
@@ -434,6 +436,8 @@ THÉRÈSE génère des images via trois providers :
 1. Dans la barre de gauche, ouvre **Outils > Images** : le **Studio Images** s’ouvre à droite.
 2. Décris l’image, choisis le moteur, le format et la qualité, clique sur **Préparer la génération**, puis sur **Confirmer et générer**.
 3. Dans l’historique, sélectionne l’image et clique sur **Enregistrer**.
+
+Si un modèle est indisponible, choisis un autre moteur, clique sur **Préparer la génération**, vérifie le moteur et la description, puis clique sur **Confirmer et générer** si tu es d’accord. Si le téléchargement de l’image échoue, vérifie d’abord tes crédits chez le fournisseur. La génération peut déjà avoir été facturée.
 
 **Configuration**. Ouvre **Paramètres > Services > Génération d’images**. Les codes d’accès des images sont distincts de ceux du chat.
 
@@ -505,6 +509,8 @@ THÉRÈSE peut synchroniser tes données CRM depuis un Google Sheets.
 | **Devis et factures** (Rubriques) | `Cmd+I` | `Ctrl+I` | Gestion des devis et factures |
 
 Les données de ces modules sont sauvegardées sur cet ordinateur.
+
+**Choisir où inscrire tes rendez-vous.** Si tu as plusieurs agendas, ouvre **Agenda**, sélectionne celui que tu veux utiliser et coche **Par défaut pour les rendez-vous du fil**. Tu peux ensuite consulter un autre agenda. Le formulaire manuel suit l’agenda affiché. Dans la conversation, précise le nom d’un autre agenda pour y inscrire ce rendez-vous seulement. Vérifie le jour, l’heure et l’agenda sur la carte avant de confirmer.
 
 Si une liste de **Tâches** est vide après un filtre, sélectionne **Réinitialiser** pour retrouver la liste complète. Dans le chat, la confirmation du premier rendez-vous local peut aussi créer **Mon calendrier** si aucun agenda n’existe.
 
@@ -607,6 +613,21 @@ puis clique sur **Enregistrer**. Le logo apparaît sur tes devis et factures en 
 les nouveaux fichiers Word, Excel et PowerPoint. Les pièces déjà émises et les fichiers
 que tu joins pour les retoucher gardent leur logo d’origine. Pour remplacer ou enlever le logo,
 clique sur **Changer le logo** ou **Retirer le logo**, puis sur **Enregistrer**.
+
+**Recevoir un virement.** Dans **Paramètres > Profil**, remplis **IBAN pour les virements (facultatif)**,
+puis clique sur **Enregistrer**. THÉRÈSE vérifie le format et la clé de contrôle sur ton poste.
+Vérifie toi-même le compte et son titulaire sur ton relevé bancaire.
+L’IBAN figure sur tes prochaines factures. Les devis et les avoirs ne le reprennent pas.
+Pour le changer ou le retirer, modifie ou vide le champ, puis clique sur **Enregistrer**.
+Les factures déjà émises gardent les coordonnées qu’elles portaient à l’émission.
+
+**Facturer après un acompte.** Sur le devis, demande « Facture 30 % d’acompte sur ce devis ».
+Vérifie la carte, confirme le brouillon puis émets la facture d’acompte.
+Une fois l’acompte émis, dis « Facture le solde » ou ouvre le devis et clique sur **Facturer le solde**.
+Avant de confirmer, vérifie le numéro de l’acompte, les déductions par taux de TVA et le total.
+THÉRÈSE déduit le montant facturé. Si tu n’as encaissé qu’une partie de l’acompte,
+la somme à recevoir sur cette première facture reste indiquée séparément.
+La confirmation prépare le brouillon de solde. Tu choisis ensuite quand l’émettre.
 
 **Corriger un brouillon de devis ou de facture.** Dans la conversation où tu viens de le créer,
 écris « Ajoute 10 % de remise ». Dans un autre fil, indique la référence de la pièce.

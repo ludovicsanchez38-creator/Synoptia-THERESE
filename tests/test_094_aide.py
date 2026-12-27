@@ -31,3 +31,28 @@ def test_noter_et_retrouver_un_versement(question):
 ])
 def test_la_question_ne_porte_pas_sur_les_reglages(question):
     assert not note_du_mode_d_emploi([question])
+
+
+@pytest.mark.parametrize("question", ["Comment ajouter mon IBAN ?", "Où je change mon IBAN ?"])
+def test_coordonnees_des_prochaines_factures(question):
+    aide = note_du_mode_d_emploi([question])
+    for libelle in ("Profil", "IBAN pour les virements (facultatif)", "Enregistrer"):
+        assert f"« {libelle} »" in aide
+    assert "factures déjà émises" in aide
+    assert "devis" in aide and "avoirs" in aide
+
+
+def test_la_lecture_d_un_releve_ne_demande_pas_de_reglage():
+    assert not note_du_mode_d_emploi(["Quel IBAN figure sur ce relevé ?"])
+
+
+def test_distinguer_l_agenda_du_fil_de_l_agenda_affiche():
+    aide = note_du_mode_d_emploi(["Comment je change mon agenda par défaut ?"])
+    assert "« Par défaut pour les rendez-vous du fil »" in aide
+    assert "nommer l’autre agenda" in aide and "destination sur la carte" in aide
+
+
+def test_retrouver_le_solde_sur_le_devis():
+    aide = note_du_mode_d_emploi(["Où je peux facturer le solde de mon devis ?"])
+    assert "ouvrir le devis puis « Facturer le solde »" in aide
+    assert "Le montant facturé est déduit" in aide and "reste à encaisser sur l’acompte" in aide

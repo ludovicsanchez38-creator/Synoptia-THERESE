@@ -15,7 +15,7 @@ _QUESTION_RE = re.compile(
     r"(?:dans )?quel(?:le)? (?:menu|[ée]cran|rubrique|r[ée]glage|bouton)|je (?:ne )?(?:trouve|vois) (?:pas|plus)|"
     r"(?:peux|peut|est[- ]ce que (?:tu peux|je peux|on peut)) .{0,40}\b(?:brancher|connecter|r[ée]glages?|param[èe]tres?))\b", re.IGNORECASE)
 _SUJET_RE = re.compile(
-    r"\b(?:th[ée]r[èe]se|r[ée]glages?|param[èe]tres?|appli(?:cation)?|logo|adresse|siret|tva|mentions?|agenda|calendrier|google|gmail|outlook|"
+    r"\b(?:th[ée]r[èe]se|r[ée]glages?|param[èe]tres?|appli(?:cation)?|logo|iban|adresse|siret|tva|mentions?|agenda|calendrier|google|gmail|outlook|"
     r"icloud|orange|bo[iî]te|mails?|messagerie|e-?mails?|odoo|connecteurs?|cl[ée]|mod[èe]le|mistral|claude|chatgpt|ollama|service d.ia|d[ée]pense|"
     r"plafond|limite|rappels?|point du (?:matin|jour|soir|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)|"
     r"(?:(?:deuxi[èe]me|autre|second) point|(?:plusieurs|deux) points)(?=[ ?.!]*$)|t[âa]ches?|projets?|devis|factures?|paiements?|m[ée]moire|fiches?|contacts?|clients?|consignes?|"
@@ -26,12 +26,16 @@ _SUJET_RE = re.compile(
 EMPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("Nom, entreprise, adresse, SIRET, forme juridique, régime de TVA (imprimés sur les devis et factures)",
      "« Paramètres », rubrique « Profil »"),
+    ("IBAN des prochaines factures",
+     "« Paramètres », « Profil », « IBAN pour les virements (facultatif) », puis « Enregistrer ». Pour le retirer, vider le champ et enregistrer. Aucun changement sur les factures déjà émises. Aucun IBAN sur les devis ni sur les avoirs"),
     ("Logo des devis, factures et nouveaux fichiers Word, Excel et PowerPoint",
      "« Paramètres », « Profil », « Choisir un logo » (PNG ou JPEG), puis « Enregistrer ». Pour le remplacer ou l’enlever, « Changer le logo » ou « Retirer le logo », puis « Enregistrer »"),
     ("Consignes permanentes (tutoiement, ton, façon de répondre)", "« Paramètres », « Profil », bouton « Consignes de Thérèse »"),
     ("Messagerie : la brancher", "bouton « Mail » en haut à droite, ou « Paramètres », « Connecteurs », « Comptes email »"),
     ("Agenda Google, Outlook, iCloud ou autre : le brancher",
      "« Agenda » en haut à droite, puis « Brancher un agenda ». La page propose « Connecter Google Agenda », « Connecter Outlook » et « Calendrier CalDAV » (iCloud, Nextcloud)"),
+    ("Choisir parmi plusieurs agendas pour les rendez-vous du fil",
+     "« Agenda », sélectionner l’agenda et cocher « Par défaut pour les rendez-vous du fil ». Pour un seul rendez-vous, nommer l’autre agenda dans la demande. Vérifier la destination sur la carte"),
     ("Odoo et les autres logiciels", "« Paramètres », « Connecteurs », « Catalogue des connecteurs »"),
     ("Service d'IA, clé, modèle, plafonds de dépense", "« Paramètres », rubrique « Service d’IA »"),
     ("Recherche web, dictée, génération d'images", "« Paramètres », rubrique « Services »"),
@@ -40,6 +44,8 @@ EMPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("Version, mise à jour, signaler un bug", "« Paramètres », « À propos et mise à jour »"),
     ("Points réguliers et rappels",
      "« Accueil », carte « Ta journée », « Recevoir le point du matin » ou « Régler » si un point ou un rappel existe. Pour garder les deux horaires, « Ajouter un point ». Sur la ligne voulue, « Changer l’heure ou les jours » ou « Arrêter »"),
+    ("Solde après un acompte émis",
+     "« Rubriques », « Devis et factures », ouvrir le devis puis « Facturer le solde ». Vérifier le numéro et les déductions par taux. Le montant facturé est déduit. Le reste à encaisser sur l’acompte est indiqué à part"),
     ("Versements sur une facture émise",
      "« Rubriques », « Devis et factures ». Ouvrir la facture, remplir « Montant reçu » et « Payée le ». Avec le filtre « Partiellement payée », ouvrir la facture pour voir « Paiements reçus » et « Reste dû »"),
     ("Mails sans réponse et relances suivies", "« Mail », bouton « En attente »"),
