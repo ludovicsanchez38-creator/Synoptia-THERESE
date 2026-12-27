@@ -20,13 +20,14 @@ from typing import Any
 from app.services.civil_time import PARIS, a_l_heure_du_poste, heure_agenda_au_poste, heure_locale
 from app.services.contexte_execution import ContexteExecution
 from app.services.demande_comprise import CHAMPS_DU_DOCUMENT
-from app.services.email import pieces_recues
 from app.services.error_handler import ErreurPourEcran
 from app.services.origines_documentaires import noter_lecture
 from app.services.outils_metier import NOMS_OUTILS_METIER, OUTILS_METIER, executer_outil_metier
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+
+from .email import pieces_recues
 
 # B-1624 : le début du message « pas d'agenda », comparé par la carte de confirmation.
 AUCUN_AGENDA = "Aucun agenda configuré"
@@ -2449,8 +2450,8 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
 
 
 async def _lire_piece_recue(args: dict[str, Any], session: AsyncSession, config: Any) -> str:
-    from app.services.file_parser import ERREUR_TAILLE_FICHIER, ErreurTailleFichier
-    from app.services.memory_card_context import documents_autorises
+    from .file_parser import ERREUR_TAILLE_FICHIER, ErreurTailleFichier
+    from .memory_card_context import documents_autorises
 
     compte, message = _mail_ouvert.get()
     if not message and not args.get("query"):

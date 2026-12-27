@@ -8,12 +8,12 @@ from tempfile import TemporaryDirectory
 from typing import Any, cast
 from zipfile import ZipFile
 
-from app.services import file_parser
-from app.services.email.archive_locale import nom_piece_a_enregistrer
-from app.services.email.base_provider import EmailAttachmentDTO, EmailProvider
-from app.services.lecture_documents import couper_document, taille_partie_lecture
-from app.services.memory_card_context import AccordFichesRequis, documents_autorises
-from app.services.prompt_security import get_prompt_security
+from .. import file_parser
+from ..lecture_documents import couper_document, taille_partie_lecture
+from ..memory_card_context import AccordFichesRequis, documents_autorises
+from ..prompt_security import get_prompt_security
+from .archive_locale import nom_piece_a_enregistrer
+from .base_provider import EmailAttachmentDTO, EmailProvider
 
 OUTIL = "lire_piece_recue"
 ACCORD_REQUIS = "Ton accord « documents » est nécessaire pour lire la pièce jointe avec ce fournisseur."
@@ -64,7 +64,7 @@ class PieceLue(str):
 async def lister(provider: EmailProvider, message_id: str) -> list[EmailAttachmentDTO]:
     """La même liste dans le volet Mail et dans la conversation."""
     if provider.provider_name == "microsoft":
-        from app.services.email.microsoft_provider import MicrosoftEmailProvider
+        from .microsoft_provider import MicrosoftEmailProvider
 
         return await cast(MicrosoftEmailProvider, provider).list_attachments(message_id)
     if provider.provider_name == "gmail":
