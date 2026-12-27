@@ -110,17 +110,25 @@ class Facturation:
         reste_tva = sum(t for _, t in disponibles.values())
         if reste_ht + reste_tva <= 0:
             raise HTTPException(409, "Ce devis est déjà entièrement facturé. Il ne reste aucun solde à facturer.")
+        # Avant le clic, le reste à encaisser affiché doit encore être juste.
+        information = " ".join(suivi)
+        pieces = self.empreinte_des_pieces(devis, deductions)
+        empreinte = hashlib.sha256((pieces + information).encode()).hexdigest()
+        return ApercuSolde(empreinte=empreinte, deductions=deductions, suivi_acomptes=information,
+                           subtotal_ht=float(reste_ht), total_tax=float(reste_tva), total_ttc=float(reste_ht + reste_tva))
+
+    def empreinte_des_pieces(self, devis: Invoice, deductions: list[LigneDeSolde]) -> str:
+        """Une fois le solde confirmé, un encaissement ne change plus les lignes facturées."""
         # L'état « Converti » change au clic, le contenu de la pièce reste vérifiable à l'émission.
         contenu = [devis.id, devis.invoice_number, devis.contact_id, devis.client_name, devis.client_company,
                    devis.client_address, devis.client_billing_address, devis.service_date, devis.purchase_order,
                    devis.notes, devis.currency, devis.tva_applicable, [ligne.model_dump() for ligne in lignes_devis(devis)],
                    [a.id for a in self.acomptes], [d.model_dump() for d in deductions]]
-        empreinte = hashlib.sha256(json.dumps(contenu, sort_keys=True, default=str).encode()).hexdigest()
-        return ApercuSolde(empreinte=empreinte, deductions=deductions, suivi_acomptes=" ".join(suivi),
-                           subtotal_ht=float(reste_ht), total_tax=float(reste_tva), total_ttc=float(reste_ht + reste_tva))
+        return hashlib.sha256(json.dumps(contenu, sort_keys=True, default=str).encode()).hexdigest()
 
     def lien(self, devis: Invoice, apercu: ApercuSolde) -> str:
-        return json.dumps({"avant": devis.status, "acomptes": [a.id for a in self.acomptes], "empreinte": apercu.empreinte})
+        return json.dumps({"avant": devis.status, "acomptes": [a.id for a in self.acomptes],
+                           "empreinte": self.empreinte_des_pieces(devis, apercu.deductions)})
 
 
 def lignes_devis(devis: Invoice) -> list[LigneDeSolde]:
@@ -226,7 +234,8 @@ async def verifier_facture(session: AsyncSession, piece: Invoice) -> None:
     lien = lire_lien(piece)
     apercu = lot.calculer(devis, finale_id=piece.id)
     if (not apercu or devis.status != "converted" or not lot.finale or lot.finale.id != piece.id
-            or apercu.empreinte != lien["empreinte"] or lien["acomptes"] != [a.id for a in lot.acomptes]
+            or lot.empreinte_des_pieces(devis, apercu.deductions) != lien["empreinte"]
+            or lien["acomptes"] != [a.id for a in lot.acomptes]
             or lignes_devis(piece) != [*lignes_devis(devis), *apercu.deductions]):
         raise HTTPException(409, _CHANGE)
 

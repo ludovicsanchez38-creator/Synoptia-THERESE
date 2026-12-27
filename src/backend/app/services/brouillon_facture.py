@@ -295,12 +295,16 @@ async def preparer_dans_le_fil(
     brutes = arguments.get("lines")
     noms = [str(ligne.get("description", "")) for ligne in brutes if isinstance(ligne, dict)] if isinstance(brutes, list) else []
     acompte = arguments.get("acompte_sur")
-    if facture and not solde and not acompte and (solde_devis.est_acompte(noms) or "pourcentage_acompte" in arguments):
+    # « Facture 30 % d’acompte » reste une demande d’acompte même si le modèle
+    # a recopié toutes les prestations et leur prix au lieu de libeller l’avance.
+    demande_acompte = re.search(
+        r"\bfactur(?:e|er)\s+(?:(?:\d+(?:[.,]\d+)?\s*%\s*)?d['’]|un\s+|l['’])acompte\b", _plat(demande))
+    if facture and not solde and not acompte and (demande_acompte or solde_devis.est_acompte(noms) or "pourcentage_acompte" in arguments):
         refs = solde_devis.references(" ".join(noms)) | solde_devis.references(demande)
         if len(refs) > 1:
             return arguments, REFUS.format(motif="Précise un seul devis pour cet acompte.")
         acompte = arguments.get("devis_origine") or (refs.pop() if len(refs) == 1 else None)
-    if "pourcentage_acompte" in arguments and not acompte:
+    if not acompte and ("pourcentage_acompte" in arguments or (demande_acompte and re.search(r"\bdevis\b", _plat(demande)) and not solde)):
         return arguments, REFUS.format(motif="Indique la référence du devis dans acompte_sur.")
     if (solde or acompte) and (not facture or not session or (solde and acompte)):
         return arguments, REFUS.format(motif="Distingue la facture d’acompte et la facture de solde du devis.")

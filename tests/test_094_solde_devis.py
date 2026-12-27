@@ -344,3 +344,39 @@ async def test_le_pdf_de_solde_lu_sur_la_carte_est_celui_du_mail(client, boite, 
     assert boite.send_message.await_args.args[0].attachments == [(vue["nom"], apercu.content, "application/pdf")]
     assert (tmp_path / vue["nom"]).read_bytes() == apercu.content
     assert (await lire(facture.id)).status == "sent"
+
+
+async def test_demande_d_acompte_meme_si_le_modele_recopie_les_prestations_entieres(client, monkeypatch):
+    devis = await brouillon()
+    _, carte, _ = await _demander(client, monkeypatch, "Facture 30 % d’acompte sur ce devis", {
+        "document_type": "facture", "devis_origine": devis.invoice_number, "lines": [POSE, BOIS]})
+    args = carte["confirmation"]["arguments"]
+    assert args.get("acompte_sur") == devis.invoice_number and "devis_origine" not in args
+    await accord(client, carte["conversation_id"], carte["confirmation"])
+    facture, = [p for p in (await client.get(RACINE)).json() if p["document_type"] == "facture"]
+    assert facture["total_ttc"] == 138 and facture["acompte_sur_id"] == devis.id
+    assert (await lire(devis.id)).status == "draft"
+
+
+async def test_revoir_le_reste_affiche_si_l_acompte_est_regle_avant_l_accord(client, monkeypatch):
+    devis = await brouillon()
+    avance = await emettre(await creer(client, devis))
+    fil, carte = await carte_solde(client, monkeypatch, devis)
+    assert "138,00" in carte["arguments"]["suivi_acomptes"]
+    rep = await client.patch(f"{RACINE}/{avance.id}/mark-paid", json={"montant": 98, "reste_attendu": 138})
+    assert rep.status_code == 200 and rep.json()["reste_du"] == 40
+    avant = await accord(client, fil, carte)
+    assert "changé" in avant.text and (await lire(devis.id)).status == "draft"
+    facture = await solde(client, devis)
+    assert facture.total_ttc == 322
+    rep = await client.patch(f"{RACINE}/{avance.id}/mark-paid", json={"montant": 40, "reste_attendu": 40})
+    assert rep.status_code == 200 and rep.json()["reste_du"] == 0
+    assert (await emettre(facture)).total_ttc == 322
+
+
+async def test_demande_d_acompte_sur_ce_devis_sans_reference_ne_facture_pas_les_prestations(client, monkeypatch):
+    devis = await brouillon()
+    appels, carte, _ = await _demander(client, monkeypatch, "Facture 30 % d’acompte sur ce devis", {
+        "document_type": "facture", "contact_id": devis.contact_id, "lines": [POSE, BOIS]})
+    assert not carte and "acompte_sur" in str(appels[-1])
+    assert len((await client.get(RACINE)).json()) == 1
