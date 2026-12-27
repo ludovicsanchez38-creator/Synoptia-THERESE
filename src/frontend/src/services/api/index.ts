@@ -396,6 +396,7 @@ export {
 // Calendar - Google Calendar
 export {
   listCalendars,
+  choisirAgendaParDefaut,
   getCalendar,
   createCalendar,
   deleteCalendar,

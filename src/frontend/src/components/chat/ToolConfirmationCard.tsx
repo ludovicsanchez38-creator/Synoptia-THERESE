@@ -109,12 +109,29 @@ function fuseauAgenda(args: Record<string, unknown>): string {
   return value(args, 'timezone') || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Paris';
 }
 
+function DestinationAgenda({ destination }: { destination: Record<string, unknown> }) {
+  const provider = value(destination, 'provider');
+  const fournisseur = provider === 'google' ? 'Google Calendar' : provider === 'caldav' ? 'CalDAV'
+    : provider === 'microsoft' ? 'Outlook' : 'Local';
+  const account = value(destination, 'account');
+  return (
+    <>
+      <Detail label={destination.par_defaut ? 'Agenda par défaut' : 'Calendrier'}>{value(destination, 'calendar_name') || 'Destination à vérifier'}</Detail>
+      {/* Avant l’accord, rappeler que les autres dossiers voient aussi l’événement. */}
+      <p className="pt-1 text-xs leading-4 text-warning">
+        Cet agenda est commun à tous tes dossiers : l’événement sera visible
+        depuis n’importe quelle conversation.
+      </p>
+      <Detail label="Fournisseur">{fournisseur}</Detail>
+      {account && <Detail label="Compte">{account}</Detail>}
+    </>
+  );
+}
+
 function CalendarDetails({ confirmation }: { confirmation: PendingConfirmation }) {
   const args = confirmation.arguments;
   const destination = (args._confirmation_destination || {}) as Record<string, unknown>;
   const attendees = value(args, 'attendees');
-  const provider = value(destination, 'provider');
-  const account = value(destination, 'account');
   const willCreateCalendar = Boolean(destination.will_create_calendar);
   const fuseau = fuseauAgenda(args);
   const journees = journeesEntieres(value(args, 'start'), value(args, 'end'), fuseau);
@@ -130,18 +147,7 @@ function CalendarDetails({ confirmation }: { confirmation: PendingConfirmation }
           <Detail label="Fuseau">{fuseau}</Detail>
         </>
       )}
-      <Detail label="Calendrier">{value(destination, 'calendar_name') || 'Destination à vérifier'}</Detail>
-      {/* Campagne cinq personas : Inès a validé « Séance Martin » en lisant
-          « Mon calendrier », sans qu'on lui dise que la ligne serait visible
-          depuis le dossier d'un autre patient. Le leak était CONSENTI, donc
-          pire : elle avait lu, et ce qu'on lui montrait était incomplet.
-          Avouer avant de réparer — le cloisonnement de l'agenda vient après. */}
-      <p className="pt-1 text-xs leading-4 text-warning">
-        Cet agenda est commun à tous tes dossiers : l’événement sera visible
-        depuis n’importe quelle conversation.
-      </p>
-      <Detail label="Fournisseur">{provider === 'google' ? 'Google Calendar' : provider === 'caldav' ? 'CalDAV' : 'Local'}</Detail>
-      {account && <Detail label="Compte">{account}</Detail>}
+      <DestinationAgenda destination={destination} />
       {attendees && <Detail label="Participants">{attendees}</Detail>}
       {value(args, 'location') && <Detail label="Lieu">{value(args, 'location')}</Detail>}
       {value(args, 'description') && <Detail label="Description">{value(args, 'description')}</Detail>}
@@ -564,6 +570,11 @@ function ChampsAValider({ confirmation, champs, coches, cocher, liste }: {
           );
         })}
       </div>
+      {confirmation.tool_name === 'create_calendar_event' && destination && (
+        <dl className="mt-2 space-y-1 [overflow-wrap:anywhere]">
+          <DestinationAgenda destination={destination} />
+        </dl>
+      )}
       {destination?.will_create_calendar && <p className="mt-2 text-text">La confirmation créera aussi « Mon calendrier ».</p>}
       <p role="status" className="mt-2 text-text-muted">
         {reste === 0 ? 'Tout est vérifié.' : reste === 1 ? 'Il reste une ligne à cocher.' : `Il reste ${reste} lignes à cocher.`}

@@ -13,6 +13,7 @@ export interface Calendar {
   description: string | null;
   timezone: string;
   primary: boolean;
+  par_defaut?: boolean | null;
   provider: 'local' | 'google' | 'caldav' | 'microsoft' | string;
   synced_at: string | null;
 }
@@ -132,6 +133,18 @@ export async function listCalendars(
     throw new Error(data.detail || data.message || `Erreur ${response.status}`);
   }
   return response.json();
+}
+
+/** Préférence du profil, indépendante du calendrier principal chez le fournisseur. */
+export async function choisirAgendaParDefaut(calendarId: string | null): Promise<void> {
+  const response = await apiFetch(`${API_BASE}/api/calendar/agenda-par-defaut`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ calendar_id: calendarId }),
+  });
+  if (!response.ok || (await response.json()).calendar_id !== calendarId) {
+    throw new Error('Impossible de changer l’agenda par défaut.');
+  }
 }
 
 export async function getCalendar(calendarId: string, accountId: string): Promise<Calendar> {

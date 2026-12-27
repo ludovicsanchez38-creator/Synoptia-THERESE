@@ -489,22 +489,33 @@ async def _preparer_point(arguments: dict[str, Any], geste: str, session: AsyncS
     return carte
 
 
-async def _agenda(session: AsyncSession, voulu: str | None = None) -> tuple[Any, str, str | None, str]:
-    """Le fournisseur, l'agenda et son compte, tels que l'écran Agenda les désigne à ses routes."""
+@dataclass(frozen=True)
+class _Agenda:
+    fournisseur: Any
+    reference: str
+    compte: str | None
+    destination: dict[str, Any]
+
+
+async def _agenda(session: AsyncSession, voulu: str | None, choix: str | None) -> _Agenda:
+    """Garder la clé locale pour la route et la référence distante pour le fournisseur."""
     from app.services.workspace_tools import (
-        _get_calendar_provider,
-        _id_agenda_demande,
+        _decrire_agenda,
+        _ouvrir_agenda,
         _resoudre_calendrier,
     )
 
-    resolu, erreur = await _resoudre_calendrier(session, calendar_id=_id_agenda_demande(voulu))
-    if erreur is None:
-        fournisseur, _, erreur = await _get_calendar_provider(session, calendar_id=_id_agenda_demande(voulu))
-    if erreur is not None:
-        raise Refus(f'{erreur} Aucune carte n’est posée : dis cette raison.')
-    if isinstance(resolu, tuple):
-        return fournisseur, 'primary', str(resolu[1].id), 'Google Agenda'
-    return fournisseur, str(resolu.id), resolu.account_id, str(resolu.summary or 'Mon calendrier')
+    resolu, erreur = await _resoudre_calendrier(session, calendar_id=voulu)
+    if erreur:
+        raise Refus(f'{erreur} Aucune carte n’est posée.')
+    destination = await _decrire_agenda(session, resolu, choix)
+    if destination.get('error'):
+        raise Refus(destination['error'])
+    fournisseur, reference, erreur = await _ouvrir_agenda(session, resolu)
+    if erreur or not reference:
+        raise Refus(erreur or 'Agenda introuvable. Aucune carte n’est posée.')
+    compte = str(resolu[1].id) if isinstance(resolu, tuple) else resolu.account_id
+    return _Agenda(fournisseur, reference, compte, destination)
 
 
 def _evenement(dto: Any) -> _Element:
@@ -549,16 +560,29 @@ async def _rappels_du_rendez_vous(session: AsyncSession, nom: str, jour: date) -
     return [f'Un rappel en parle aussi et reste en place : {r.en_clair()}.' for r in lies[:2]]
 
 
-async def _agendas(session: AsyncSession) -> list[tuple[Any, str, str | None, str]]:
-    """L'agenda choisi à l'écran ou le seul en place ; sinon tous : le rendez-vous à déplacer est dans l'un d'eux (0.93, Plateau, passe 8)."""
+async def _agendas(session: AsyncSession) -> list[_Agenda]:
+    """Vérifier la vue et le choix du fil pour ne pas déplacer un homonyme."""
     from app.models.entities import Calendar
     from app.services.workspace_tools import _AGENDAS_LUS, _id_agenda_demande
 
-    if not _id_agenda_demande() and isinstance(session, AsyncSession):
-        ids = [str(i) for i in (await session.execute(select(Calendar.id).order_by(Calendar.created_at, Calendar.id))).scalars()]
-        if len(ids) > 1:
-            return [await _agenda(session, i) for i in ids[:_AGENDAS_LUS]]
-    return [await _agenda(session)]
+    from .calendar import agenda_par_defaut
+
+    affiche = _id_agenda_demande()
+    if not isinstance(session, AsyncSession):
+        return [await _agenda(session, affiche, None)]
+    choix = await agenda_par_defaut.lire(session)
+    if affiche:
+        ids = [affiche]
+        if choix and choix != affiche and await session.get(Calendar, choix):
+            ids.append(choix)
+    else:
+        requete = select(Calendar.id).order_by(Calendar.created_at, Calendar.id)
+        ids = [str(i) for i in (await session.execute(requete)).scalars()]
+        if choix and choix in ids:
+            ids = [choix, *(i for i in ids if i != choix)]
+    if not ids:
+        return [await _agenda(session, None, choix)]
+    return [await _agenda(session, i, choix) for i in ids[:_AGENDAS_LUS]]
 
 
 async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
@@ -570,12 +594,13 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
     if vu is not None:
         depart = min(depart, civil_time.a_l_heure_du_poste(datetime.combine(vu[0], time.min)))
     elements: list[_Element] = []
-    ou: dict[int, tuple[Any, str, str | None, str]] = {}
-    for lu in await _agendas(session):
-        dossier = await _dossier(session, perimetre.conversation_id) if isinstance(lu[0], LocalCalendarProvider) else None
+    ou: dict[int, _Agenda] = {}
+    agendas = await _agendas(session)
+    for lu in agendas:
+        dossier = await _dossier(session, perimetre.conversation_id) if isinstance(lu.fournisseur, LocalCalendarProvider) else None
         try:
-            evenements, _ = await lu[0].list_events(
-                calendar_id=lu[1], time_min=depart, time_max=depart + timedelta(days=400), max_results=250, **({'project_id': dossier} if dossier else {}))
+            evenements, _ = await lu.fournisseur.list_events(
+                calendar_id=lu.reference, time_min=depart, time_max=depart + timedelta(days=400), max_results=250, **({'project_id': dossier} if dossier else {}))
         except Exception as exc:
             logger.warning('Agenda illisible avant un changement (%s)', type(exc).__name__)
             raise Refus('L’agenda n’a pas pu être lu : aucune carte n’est posée. Dis-le et propose de réessayer.') from exc
@@ -583,15 +608,20 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
         ou |= {id(e): lu for e in siens}
         elements += siens
     choisi = _un_seul(elements, arguments, ('Aucun rendez-vous', 'Plusieurs rendez-vous'), 'event')
-    fournisseur, agenda, compte, nom_agenda = ou[id(choisi)]
-    local = isinstance(fournisseur, LocalCalendarProvider)
+    source = ou[id(choisi)]
+    destination = source.destination
+    local = isinstance(source.fournisseur, LocalCalendarProvider)
     dto, debut, fin = choisi.objet.dto, choisi.objet.debut, choisi.objet.fin
     if dto.recurrence or dto.recurring_event_id or str(dto.id).startswith('occurrence:'):
         raise Refus(f'{choisi.en_clair()} se répète : une série ne se change pas d’ici. Dis à la personne de l’ouvrir dans Agenda.')
     carte = _Carte(_nomme('Rendez-vous' if isinstance(debut, datetime) else 'Dans ton agenda,', choisi.nom), {
-        'id': str(dto.id), 'agenda': agenda, 'compte': compte, 'debut': debut.isoformat(), 'fin': fin.isoformat()}, avant=choisi.quand)
-    if not local:
-        carte.a_savoir.append(f'Agenda « {_court(nom_agenda, 40)} ».')
+        'id': str(dto.id), 'agenda': destination['calendar_id'], 'compte': source.compte, 'destination': destination,
+        'debut': debut.isoformat(), 'fin': fin.isoformat()}, avant=choisi.quand)
+    if not local or len(agendas) > 1 or destination.get('par_defaut'):
+        libelle = 'Agenda par défaut' if destination.get('par_defaut') else 'Agenda'
+        nom = _court(destination['calendar_name'], 80)
+        compte = f" ({destination['account']})" if destination.get('account') else ''
+        carte.a_savoir.append(f'{libelle} « {nom} »{compte}.')
     if dto.attendees:
         combien = len(dto.attendees)
         carte.a_savoir.append(f'{combien} participant{"s" if combien > 1 else ""} : ton agenda peut {"les" if combien > 1 else "le"} prévenir du changement, THÉRÈSE ne le fait pas.')
@@ -616,7 +646,7 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
             carte.valeurs.update(start_date=nouveau_debut.isoformat(), end_date=nouvelle_fin.isoformat())
         if _en_date(nouveau_debut) < date.today():
             carte.a_savoir.append('Cette date est déjà passée.')
-        pris = await _deja_pris(fournisseur, agenda, SimpleNamespace(
+        pris = await _deja_pris(source.fournisseur, source.reference, SimpleNamespace(
             id=dto.id, start=depart_poste, end=fin_poste, all_day=not isinstance(nouveau_debut, datetime)))
         if pris:
             carte.a_savoir.append(pris.removeprefix('. ') + '.')
@@ -743,9 +773,17 @@ async def _faire_programmation(geste: str, cible: dict[str, Any], valeurs: dict[
 async def _faire_rendez_vous(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], carte: dict[str, Any], session: AsyncSession) -> str:
     from app.models.schemas import UpdateEventRequest
     from app.routers import calendar
-    from app.services.workspace_tools import _get_calendar_provider
+    from app.services.workspace_tools import (
+        _get_calendar_provider,
+        get_calendar_confirmation_destination,
+    )
 
-    fournisseur, agenda, erreur = await _get_calendar_provider(session, calendar_id=None if cible['agenda'] == 'primary' else cible['agenda'])
+    async def verifier_destination() -> None:
+        if 'destination' in cible and await get_calendar_confirmation_destination(session, cible['agenda']) != cible['destination']:
+            raise Refus('L’agenda a changé. Rien n’a été fait. Demande une nouvelle carte.')
+
+    await verifier_destination()
+    fournisseur, agenda, erreur = await _get_calendar_provider(session, calendar_id=cible['agenda'])
     if erreur is not None:
         raise Refus(f'{erreur} Rien n’a été fait.')
     try:
@@ -755,6 +793,7 @@ async def _faire_rendez_vous(geste: str, cible: dict[str, Any], valeurs: dict[st
         raise Refus(f'{carte["element"]} : introuvable dans l’agenda. Rien n’a été fait.') from exc
     if (actuel.debut.isoformat(), actuel.fin.isoformat()) != (cible['debut'], cible['fin']):
         raise Refus(f'{carte["element"]} {_A_CHANGE}')
+    await verifier_destination()
     if geste == 'annuler':
         await calendar.delete_event(cible['id'], calendar_id=cible['agenda'], account_id=cible['compte'], session=session)
         return f'{carte["element"]} : supprimé de ton agenda. Il était prévu {carte.get("avant")}.'

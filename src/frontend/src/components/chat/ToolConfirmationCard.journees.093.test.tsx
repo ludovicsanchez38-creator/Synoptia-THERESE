@@ -64,3 +64,21 @@ it('à Nouméa, une journée entière se lit le même jour que dans l’agenda',
   expect(rendu).toHaveTextContent('Journée entière : jeudi 14 janvier 2027');
   expect(rendu).not.toHaveTextContent('14:00');
 });
+
+it.each([false, true])('j-courrier-010, agenda par défaut visible avant accord, après document %s', (document) => {
+  const rendu = carte('2027-01-14T09:00:00Z', '2027-01-14T10:00:00Z', {
+    _confirmation_destination: { calendar_name: 'Équipe', provider: 'local', par_defaut: true },
+    ...(document ? { _champs_a_valider: ['summary', 'start', 'end'], _documents_d_origine: ['visite.docx'] } : {}),
+  });
+  expect(rendu).toHaveTextContent('Agenda par défaut : Équipe');
+  expect(rendu).toHaveTextContent('Fournisseur : Local');
+});
+
+it('j-courrier-010, Outlook et son compte ne sont pas un agenda local', () => {
+  const rendu = carte('2027-01-14T09:00:00Z', '2027-01-14T10:00:00Z', {
+    _confirmation_destination: { calendar_name: 'Équipe', provider: 'microsoft', account: 'atelier@exemple.test' },
+  });
+  expect(rendu).toHaveTextContent('Calendrier : Équipe');
+  expect(rendu).toHaveTextContent('Fournisseur : Outlook');
+  expect(rendu).toHaveTextContent('Compte : atelier@exemple.test');
+});

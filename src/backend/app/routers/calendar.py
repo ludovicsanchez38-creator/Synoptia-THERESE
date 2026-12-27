@@ -34,6 +34,7 @@ from app.models.schemas_calendar import (
 )
 from app.routers.calendar_echeances import router as routeur_echeances
 from app.routers.email import ensure_valid_access_token
+from app.services.calendar import agenda_par_defaut
 from app.services.calendar.base_provider import (
     CalendarDTO,
     CalendarEventDTO,
@@ -228,12 +229,39 @@ async def _get_provider_for_calendar(
 _CREATION_CALENDRIER_PAR_DEFAUT = asyncio.Lock()
 
 
+class ChoixAgenda(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    calendar_id: str | None
+
+
+@router.put("/agenda-par-defaut")
+async def choisir_agenda_par_defaut(choix: ChoixAgenda, session: AsyncSession = Depends(get_session)) -> ChoixAgenda:
+    if not await agenda_par_defaut.choisir(session, choix.calendar_id):
+        raise HTTPException(404, "Agenda introuvable. Actualise la liste et choisis un agenda disponible.")
+    return choix
+
+
 @router.get("/calendars")
 async def list_calendars(
     account_id: str | None = Query(None, description="Email account ID (optional for local calendars)"),
     provider: str | None = Query(None, description="Filter by provider: local, google, caldav, microsoft"),
     create_default: bool = Query(True, description="Create the default local calendar when none exists"),
     session: AsyncSession = Depends(get_session),
+) -> list[CalendarResponse]:
+    agendas = await _calendriers_du_compte(account_id, provider, create_default, session)
+    if agendas:
+        choix = await agenda_par_defaut.lire(session)
+        # La liste affichée peut se limiter à un seul compte.
+        if choix is not None or len(agendas) > 1 or await session.scalar(
+            select(Calendar.id).where(Calendar.id != agendas[0].id).limit(1)
+        ):
+            for agenda in agendas:
+                agenda.par_defaut = agenda.id == choix
+    return agendas
+
+
+async def _calendriers_du_compte(
+    account_id: str | None, provider: str | None, create_default: bool, session: AsyncSession,
 ) -> list[CalendarResponse]:
     """
     Liste tous les calendriers.
