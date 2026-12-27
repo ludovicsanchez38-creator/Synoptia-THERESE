@@ -1227,6 +1227,12 @@ async def _generate_document(
             return (
                 "Génération interrompue : le document produit a été retiré."
             )
+        avis = getattr(resp, "avertissement", None)
+        if fmt == "docx" and args.get("_affiche") and (avant := args.get("_titre_affiche_avant")) and resp.file_name:
+            from app.services.skills.une_page import bilan_du_titre
+
+            mesure = await asyncio.to_thread(bilan_du_titre, Path(registry.output_dir) / resp.file_name, avant)
+            avis = " ".join(p for p in (mesure, avis) if p)
         collecte = record_generated_file({
             "skill_id": skill_id,
             "file_id": resp.file_id,
@@ -1236,7 +1242,7 @@ async def _generate_document(
             "format": fmt,
             "gabarit_standard": resp.gabarit_standard,
             "rien_ne_manque": getattr(resp, "rien_ne_manque", False),
-            "avertissement": getattr(resp, "avertissement", None),
+            "avertissement": avis,
             "local_dir": str(registry.output_dir),
             **({"retouche_de": args["_retouche"]["nom"]} if getattr(resp, "retouche", False) else {}),
         })
@@ -1265,7 +1271,7 @@ async def _generate_document(
                     nom_affiche = f"{resp.file_name} ({repere})"
         return _texte_de_retour_document(
             nom_affiche, fmt, collecte=collecte,
-            avertissement=" ".join(p for p in (args.get("_aspect_inchange"), getattr(resp, "avertissement", None)) if p) or None,
+            avertissement=" ".join(p for p in (args.get("_aspect_inchange"), avis) if p) or None,
         )
     except asyncio.CancelledError:
         raise
