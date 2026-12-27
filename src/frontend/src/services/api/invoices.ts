@@ -105,6 +105,7 @@ export interface CreateInvoiceRequest {
 }
 
 export interface UpdateInvoiceRequest {
+  numero_attendu?: string;
   contact_id?: string;
   currency?: string;
   issue_date?: string;
@@ -146,6 +147,25 @@ export async function getInvoice(invoiceId: string): Promise<Invoice> {
   return response.json();
 }
 
+export interface Numerotation {
+  annee: number;
+  prochain: string;
+  choix_possible: boolean;
+  premiere_emission: boolean;
+  dernier_conservable?: string | null;
+}
+
+export async function choisirPremierNumero(choix: { annee: number; rang: number }): Promise<Numerotation> {
+  const response = await apiFetch(`${API_BASE}/api/invoices/billing/premier-numero`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(choix),
+  });
+  const retour = await response.json();
+  if (!response.ok) throw new Error(typeof retour.detail === 'string' ? retour.detail : 'Vérifie le numéro de départ.');
+  return retour;
+}
+
 // P0-PROD-2 : statut du profil émetteur (garde-fou avant 1re facture)
 export async function getBillingProfileStatus(): Promise<{
   is_complete: boolean;
@@ -153,6 +173,7 @@ export async function getBillingProfileStatus(): Promise<{
   pdf_missing?: string[];
   tva_intra_renseigne?: boolean;
   sans_tva?: boolean;
+  numerotation?: Numerotation;
 }> {
   const response = await apiFetch(`${API_BASE}/api/invoices/billing/profile-status`);
   if (!response.ok) throw new Error('Failed to get billing profile status');
@@ -188,7 +209,7 @@ export async function deleteInvoice(invoiceId: string): Promise<any> {
 }
 
 export async function markInvoicePaid(
-  invoiceId: string, paymentDate?: string, versement?: { montant: number; reste_attendu: number },
+  invoiceId: string, paymentDate?: string, versement?: { montant: number; reste_attendu: number } | { numero_attendu: string },
 ): Promise<Invoice> {
   const response = await apiFetch(`${API_BASE}/api/invoices/${invoiceId}/mark-paid`, {
     method: 'PATCH',

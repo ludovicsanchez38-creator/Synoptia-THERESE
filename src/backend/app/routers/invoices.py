@@ -12,14 +12,15 @@ import os
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
 
 from app.models.database import get_session
-from app.models.entities import Contact, Invoice, InvoiceLine, Preference
+from app.models.entities import Contact, DebutFacturation, Invoice, InvoiceLine, Preference
 from app.models.schemas import (
     ConvertDevisRequest,
     CreateInvoiceRequest,
@@ -27,6 +28,7 @@ from app.models.schemas import (
     InvoiceLineResponse,
     InvoiceResponse,
     MarkPaidRequest,
+    PremierNumero,
     UpdateInvoiceRequest,
 )
 from app.services import reglements, solde_devis
@@ -107,6 +109,17 @@ async def _verrouiller_emission(session: AsyncSession) -> None:
         ) from erreur
 
 
+@asynccontextmanager
+async def reservation_de_carte(session: AsyncSession) -> AsyncIterator[None]:
+    """Lever le verrou avant que le journal inscrive un refus dans une autre session."""
+    await _verrouiller_emission(session)
+    try:
+        yield
+    except BaseException:
+        await session.rollback()
+        raise
+
+
 async def _get_invoice_with_lines(session: AsyncSession, invoice_id: str) -> Invoice | None:
     """Load an invoice with its lines eagerly loaded (async-safe)."""
     statement = (
@@ -116,6 +129,11 @@ async def _get_invoice_with_lines(session: AsyncSession, invoice_id: str) -> Inv
     )
     result = await session.execute(statement)
     return result.scalar_one_or_none()
+
+
+async def _debut_de_serie(session: AsyncSession, annee: int) -> int:
+    choix = await session.get(DebutFacturation, 1)
+    return choix.rang if choix and choix.annee == annee else 1
 
 
 async def _generate_invoice_number(
@@ -154,7 +172,7 @@ async def _generate_invoice_number(
     )
     result = await session.execute(statement)
 
-    next_number = 1
+    next_number = await _debut_de_serie(session, current_year) if prefix == "FACT" else 1
     for numero in result.scalars().all():
         try:
             rang = int(numero.rsplit("-", 1)[-1])
@@ -277,6 +295,10 @@ async def _est_le_dernier_de_sa_serie(session: AsyncSession, numero: str) -> boo
         return True
     prefixe = "-".join(morceaux[:-1])
     statement = select(Invoice.invoice_number).where(Invoice.invoice_number.like(f"{prefixe}-%"))
+    # Un ancien brouillon peut déjà porter un FACT. Après reprise, il ne
+    # doit pas contourner le rang de départ, même si sa série locale était vide.
+    if morceaux[0] == "FACT" and morceaux[1].isdigit() and rang < await _debut_de_serie(session, int(morceaux[1])):
+        return False
     maximum = rang
     for autre in (await session.execute(statement)).scalars().all():
         autre_rang = _rang_de_numero(autre)
@@ -407,6 +429,12 @@ def _premiere_emission(invoice: Invoice, nouveau_statut: str | None) -> bool:
         and invoice.document_type in ("facture", "avoir")
         and not _facture_emise(invoice)
     )
+
+
+def _verifier_numero_attendu(invoice: Invoice, attendu: str | None, emission: bool) -> None:
+    """Contrôler le résultat de l'attribution, y compris après une reprise de collision."""
+    if attendu is not None and (not emission or invoice.invoice_number != attendu):
+        raise HTTPException(409, "La pièce ou le numéro prévu a changé. Rouvre la facture et vérifie une nouvelle carte.")
 
 
 async def _iban_du_profil(session: AsyncSession) -> str:
@@ -1387,6 +1415,7 @@ async def _appliquer_modification(
     invoice = await _attribuer_numero_definitif(
         session, invoice, request.status, emission=instant_emission,
     )
+    _verifier_numero_attendu(invoice, request.numero_attendu, emet_maintenant)
     if emet_maintenant:
         await _verifier_absence_pdf_avant_emission(session, invoice)
 
@@ -1645,6 +1674,7 @@ async def mark_invoice_paid(
 
     jour = reglements.jour_du_paiement(request.payment_date)
     if {"montant", "reste_attendu"} & request.model_fields_set:
+        _verifier_numero_attendu(invoice, request.numero_attendu, False)
         # Une saisie explicite ne peut pas emprunter la voie historique qui émet un brouillon.
         await reglements.enregistrer(session, invoice, jour, reglements.centimes(request.montant),
                                      reglements.centimes(request.reste_attendu))
@@ -1665,6 +1695,7 @@ async def mark_invoice_paid(
         await solde_devis.verifier_facture(session, invoice)
         _verifier_adresse_avant_emission(invoice.client_address)
     invoice = await _attribuer_numero_definitif(session, invoice, "paid", emission=instant_emission)
+    _verifier_numero_attendu(invoice, request.numero_attendu, emet_maintenant)
     if emet_maintenant:
         await _verifier_absence_pdf_avant_emission(session, invoice)
     if instant_emission is not None:
@@ -1768,6 +1799,54 @@ async def convert_invoice(
     return _invoice_to_response(new_invoice)
 
 
+async def numerotation(session: AsyncSession) -> dict[str, Any]:
+    """Indépendante des filtres de la liste, même pour les pièces des années antérieures."""
+    instant = datetime.now(UTC)
+    annee = date_civile_paris(instant).year
+    prochain = await _generate_invoice_number(session, emission=instant)
+    rang = int(prochain.rsplit("-", 1)[1])
+    choix = await session.get(DebutFacturation, 1)
+    # Même règle que _facture_emise, y compris pour un avoir annulé avant la 0.93.
+    emise = (await session.execute(select(Invoice.id).where(
+        col(Invoice.document_type).in_(("facture", "avoir")),
+        or_(col(Invoice.sent_at).is_not(None), col(Invoice.status).in_(_STATUTS_QUI_EMETTENT),
+            and_(Invoice.status == "cancelled", ~col(Invoice.invoice_number).startswith("PROV-"))),
+    ).limit(1))).first()
+    premier = choix.rang if choix and choix.annee == annee else 1
+    return {
+        "annee": annee, "prochain": prochain, "premiere_emission": emise is None,
+        "choix_possible": choix is None and emise is None,
+        "dernier_conservable": f"FACT-{annee}-{rang - 1:03d}" if rang > premier else None,
+    }
+
+
+def verifier_premier_numero(choix: PremierNumero, serie: dict[str, Any]) -> str:
+    if not serie["choix_possible"]:
+        raise HTTPException(409, "La numérotation est déjà fixée. Les factures et les avoirs se suivent automatiquement.")
+    if choix.annee != serie["annee"]:
+        raise HTTPException(409, "L’année a changé. Vérifie le numéro de départ de la nouvelle année.")
+    if choix.rang < int(serie["prochain"].rsplit("-", 1)[1]):
+        raise HTTPException(409, f"Un numéro est déjà réservé. Choisis au moins {serie['prochain']}.")
+    return f"FACT-{choix.annee}-{choix.rang:03d}"
+
+
+@router.post("/billing/premier-numero")
+async def choisir_premier_numero(choix: PremierNumero, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """La reprise et la première émission sont mutuellement exclusives jusqu'au commit."""
+    await _verrouiller_emission(session)
+    return await _fixer_premier_numero(choix, session)
+
+
+async def _fixer_premier_numero(choix: PremierNumero, session: AsyncSession) -> dict[str, Any]:
+    """Relire sous la même réservation que l'émission, au clic de l'écran ou du fil."""
+    session.expire_all()
+    serie = await numerotation(session)
+    numero = verifier_premier_numero(choix, serie)
+    session.add(DebutFacturation(annee=choix.annee, rang=choix.rang))
+    await session.commit()
+    return {**serie, "choix_possible": False, "prochain": numero, "dernier_conservable": None}
+
+
 @router.get("/billing/profile-status")
 async def billing_profile_status(session: AsyncSession = Depends(get_session)):
     """Statut de complétude du profil émetteur (P0-PROD-2).
@@ -1787,6 +1866,7 @@ async def billing_profile_status(session: AsyncSession = Depends(get_session)):
         profile = UserProfile(name="")
     return {
         "is_complete": profile.is_billing_complete(),
+        "numerotation": await numerotation(session),
         "missing": profile.missing_billing_fields(),
         "pdf_missing": profile.missing_invoice_identity_fields(),
         # P-136 : le formulaire avertit (sans bloquer) d'une facture avec TVA

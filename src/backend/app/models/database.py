@@ -436,6 +436,12 @@ def completer_le_schema_093(conn: Any) -> None:
 def completer_le_schema_094(conn: Any) -> None:
     """Le démarrage du poste et la migration Alembic gardent le même schéma."""
     colonnes = {row[1] for row in conn.execute("PRAGMA table_info(invoices)")}
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS debut_facturation (
+            id INTEGER NOT NULL PRIMARY KEY, annee INTEGER NOT NULL, rang INTEGER NOT NULL,
+            CHECK (id = 1 AND rang BETWEEN 1 AND 999999999)
+        )
+    """)
     for nom in ("envoi_non_confirme", "versements", "iban_emission", "acompte_sur_id", "solde_devis"):
         if colonnes and nom not in colonnes:
             definition = INVOICE_LEGACY_COLUMN_DEFINITIONS[nom]
@@ -872,7 +878,7 @@ def apply_adhoc_migrations(db_path) -> None:
 # Le test tests/test_alembic_stamp.py vérifie que cette constante suit la
 # vraie tête de src/backend/alembic/versions (épinglée en dur pour que
 # l'app PACKAGÉE puisse estampiller sans embarquer le dossier alembic/).
-ALEMBIC_HEAD_REVISION = "c094solde"
+ALEMBIC_HEAD_REVISION = "c094numero"
 
 
 def tables_de_synchronisation() -> tuple[str, ...]:
@@ -1019,7 +1025,7 @@ def ensure_alembic_stamp(db_path) -> None:
                     and set(_SQLModel.metadata.tables[name].columns.keys()) <= _colonnes(name)
                     for name in (
                         "memory_cards", "memory_card_uses", "activities", "cloud_consents", "ai_generations",
-                        "bot_receipts", "email_local_drafts",
+                        "bot_receipts", "email_local_drafts", "debut_facturation",
                     )
                 )
                 # Une table de mails existante doit aussi porter le lien

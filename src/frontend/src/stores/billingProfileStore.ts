@@ -11,7 +11,7 @@
  */
 
 import { create } from 'zustand';
-import { getBillingProfileStatus } from '../services/api';
+import { getBillingProfileStatus, type Numerotation } from '../services/api';
 
 /**
  * B-001 : trois cas, là où `missing: null` en disait deux à la fois.
@@ -38,6 +38,7 @@ interface BillingProfileState {
   tvaIntraRenseigne: boolean | null;
   /** Franchise ou exonération déclarée au profil : aucune TVA à facturer. */
   sansTva: boolean;
+  numerotation: Numerotation | null;
   refresh: () => Promise<void>;
 }
 
@@ -59,6 +60,7 @@ export const useBillingProfileStore = create<BillingProfileState>((set, get) => 
     statutLecture: 'jamais_lu',
     tvaIntraRenseigne: null,
     sansTva: false,
+    numerotation: null,
 
     refresh: async () => {
       const jeton = ++dernierJeton;
@@ -71,6 +73,7 @@ export const useBillingProfileStore = create<BillingProfileState>((set, get) => 
           statutLecture: 'lu',
           tvaIntraRenseigne: typeof status.tva_intra_renseigne === 'boolean' ? status.tva_intra_renseigne : null,
           sansTva: status.sans_tva === true,
+          numerotation: status.numerotation ?? null,
         });
       } catch {
         if (jeton !== dernierJeton) return;
