@@ -24,7 +24,9 @@ _SUJET_RE = re.compile(
 #: (ce que la personne cherche, l'emplacement). Les libellés entre « » sont ceux de l'écran.
 EMPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("Nom, entreprise, adresse, SIRET, forme juridique, régime de TVA (imprimés sur les devis et factures)",
-     "« Paramètres », rubrique « Profil ». Les devis et factures ne portent pas de logo : THÉRÈSE ne sait pas encore en mettre"),
+     "« Paramètres », rubrique « Profil »"),
+    ("Logo des devis, factures et nouveaux fichiers Word, Excel et PowerPoint",
+     "« Paramètres », « Profil », « Choisir un logo » (PNG ou JPEG), puis « Enregistrer ». Pour le remplacer ou l’enlever, « Changer le logo » ou « Retirer le logo », puis « Enregistrer »"),
     ("Consignes permanentes (tutoiement, ton, façon de répondre)", "« Paramètres », « Profil », bouton « Consignes de Thérèse »"),
     ("Messagerie : la brancher", "bouton « Mail » en haut à droite, ou « Paramètres », « Connecteurs », « Comptes email »"),
     ("Agenda Google, Outlook, iCloud ou autre : le brancher",
