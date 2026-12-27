@@ -1,7 +1,7 @@
 // Onglet Profil utilisateur - Paramètres THÉRÈSE
 // Extraction depuis SettingsModal.tsx pour modularité
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { User, Upload, Eye, FileText } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { Carte, CarteTete } from '../ui/Carte';
@@ -34,6 +34,9 @@ export interface ProfileFormData {
   legal_form?: string;
   share_capital?: string;
   billing_address?: string;
+  // URL de données du nouvel aperçu. Une chaîne vide demande le retrait.
+  logo?: string;
+  lectureLogo?: boolean;
 }
 
 export interface ProfileTabProps {
@@ -55,12 +58,34 @@ export function ProfileTab({
   profileForm,
   setProfileForm,
   profile,
-  saving: _saving,
+  saving,
   setError,
   onSave: _onSave,
   onImport,
 }: ProfileTabProps) {
-  void _saving;
+  const fichierLogo = useRef<HTMLInputElement>(null);
+  const apercu = profileForm.logo ?? (profile?.logo_png ? `data:image/png;base64,${profile.logo_png}` : '');
+  const logoOccupe = saving || profileForm.lectureLogo;
+
+  function choisirLogo(fichier: File) {
+    if (!['image/png', 'image/jpeg'].includes(fichier.type) || !fichier.size || fichier.size > 5 * 1024 * 1024) {
+      setError('Choisis une image PNG ou JPEG de 5 Mo maximum.');
+      return;
+    }
+    setError(null);
+    setProfileForm(prev => ({ ...prev, lectureLogo: true }));
+    const lecteur = new FileReader();
+    lecteur.onload = () => {
+      const logo = String(lecteur.result);
+      setProfileForm(prev => prev.lectureLogo ? { ...prev, logo, lectureLogo: false } : prev);
+    };
+    lecteur.onerror = lecteur.onabort = () => {
+      setProfileForm(prev => ({ ...prev, lectureLogo: false }));
+      setError('Impossible de lire ce logo. Choisis une autre image.');
+    };
+    lecteur.readAsDataURL(fichier);
+  }
+
   void _onSave;
 
   const [consignesOuvertes, setConsignesOuvertes] = useState(false);
@@ -193,6 +218,41 @@ export function ProfileTab({
           </FormField>
         </div>
 
+        <FormField
+          className="px-4 pb-4"
+          label="Logo de l’entreprise"
+          htmlFor="settings-profile-logo"
+          description="Sur tes nouveaux devis, factures et documents Word, Excel et PowerPoint. PNG ou JPEG, 5 Mo maximum."
+        >
+          <input
+            ref={fichierLogo}
+            id="settings-profile-logo"
+            type="file"
+            hidden
+            accept="image/png,image/jpeg"
+            disabled={logoOccupe}
+            onChange={e => {
+              const fichier = e.target.files?.[0];
+              e.target.value = '';
+              if (fichier) choisirLogo(fichier);
+            }}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            {apercu && <img alt="Aperçu du logo" src={apercu} className="h-14 w-28 rounded-sm border border-border bg-white object-contain p-1" />}
+            <Button type="button" variant="secondary" disabled={logoOccupe}
+              aria-describedby="settings-profile-logo-desc" onClick={() => fichierLogo.current?.click()}>
+              {apercu ? 'Changer le logo' : 'Choisir un logo'}
+            </Button>
+            {apercu && (
+              <Button type="button" variant="ghost" disabled={logoOccupe} onClick={() => {
+                setError(null);
+                setProfileForm(prev => ({ ...prev, logo: '' }));
+              }}>
+                Retirer le logo
+              </Button>
+            )}
+          </div>
+        </FormField>
       </Carte>
 
       {/* Seule occurrence des champs de facturation, éditables. */}

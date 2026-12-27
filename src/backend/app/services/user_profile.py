@@ -11,7 +11,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Coroutine
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -78,6 +78,7 @@ class UserProfile:
     # "exoneration_formation" (art. 261, 4, 4° a du CGI). Choisit la mention
     # légale du PDF quand aucune TVA n'est facturée.
     regime_tva: str = "normal"
+    logo_png: str | None = field(default=None, repr=False)
 
     def to_dict(self) -> dict:
         """Convert to dictionary."""
@@ -104,6 +105,7 @@ class UserProfile:
             share_capital=data.get("share_capital", ""),
             billing_address=data.get("billing_address", ""),
             regime_tva=data.get("regime_tva") or "normal",
+            logo_png=data.get("logo_png"),
         )
 
     def is_billing_complete(self) -> bool:
@@ -339,7 +341,9 @@ async def set_user_profile(
         pref = result.scalar_one_or_none()
         if pref is not None and proteger_profil_existant:
             try:
-                _lire_valeur_profil(pref.value)
+                ancien = _lire_valeur_profil(pref.value)
+                if ancien and profile.logo_png is None:
+                    profile.logo_png = ancien.logo_png
             except Exception as e:
                 raise ProfilIllisible from e
 
@@ -733,7 +737,7 @@ def parse_claude_md(content: str) -> UserProfile:
 
 # B-1328 : la raison sociale va avec le SIRET sur la facture ; perdue seule,
 # la facture sortait au nom de la personne avec le SIRET de la société.
-_CHAMPS_DE_FACTURATION = frozenset({"company", "address", "siren", "tva_intra", "siret", "code_ape", "nda", "regime_tva"})
+_CHAMPS_DE_FACTURATION = frozenset({"company", "address", "siren", "tva_intra", "siret", "code_ape", "nda", "regime_tva", "logo_png"})
 
 
 def _meme_personne(a: str, b: str) -> bool:

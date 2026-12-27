@@ -1103,6 +1103,7 @@ async def get_profile(session: AsyncSession = Depends(get_session)):
         share_capital=profile.share_capital,
         billing_address=profile.billing_address,
         regime_tva=profile.regime_tva,
+        logo_png=profile.logo_png,
         display_name=profile.display_name(),
     )
 
@@ -1125,7 +1126,17 @@ async def set_profile(
         set_user_profile,
     )
 
+    from app.services.logo import preparer_logo
+
+    logo = request.logo
+    if logo:
+        try:
+            logo = await run_in_threadpool(preparer_logo, logo)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     profile = UserProfile(
+        logo_png=logo,
         name=request.name,
         nickname=request.nickname,
         company=request.company,
@@ -1176,6 +1187,7 @@ async def set_profile(
         share_capital=saved_profile.share_capital,
         billing_address=saved_profile.billing_address,
         regime_tva=saved_profile.regime_tva,
+        logo_png=saved_profile.logo_png,
         display_name=saved_profile.display_name(),
     )
 
@@ -1316,6 +1328,7 @@ async def import_claude_md(
         share_capital=profile.share_capital,
         billing_address=profile.billing_address,
         regime_tva=profile.regime_tva,
+        logo_png=profile.logo_png,
         display_name=profile.display_name(),
     )
 
