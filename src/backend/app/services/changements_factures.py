@@ -100,7 +100,7 @@ async def _client(session: AsyncSession, projet: str | None, fil: str | None) ->
     if not projet:
         return None
     dossier = await session.get(Project, projet, populate_existing=True)
-    if not dossier or not dossier.contact_id:
+    if not dossier or not isinstance(dossier.contact_id, str) or not dossier.contact_id:
         raise Refus("Ce dossier n’est rattaché à aucun client. Aucun brouillon accessible.")
     return dossier.contact_id
 
@@ -152,7 +152,8 @@ def _nombre(valeur: Decimal | float) -> str:
 def _montant(valeur: float | Decimal, piece: Invoice) -> str:
     from app.services.brouillon_facture import _euros
 
-    return _euros(Decimal(str(valeur)), piece.currency)
+    montant: str = _euros(Decimal(str(valeur)), piece.currency)
+    return montant
 
 
 def _resume(piece: Invoice, lignes: list[InvoiceLine]) -> str:
