@@ -19,6 +19,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from app.models.entities import Conversation, Message, Notification, Programmation
 from app.services.civil_time import heure_en_clair, jour_en_clair
+from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -103,9 +104,22 @@ async def programmations_actives(session: AsyncSession) -> list[Programmation]:
     return list(resultat.scalars().all())
 
 
+async def points_actifs(session: AsyncSession) -> list[Programmation]:
+    # La session du chat peut encore détenir les anciens horaires au moment de l’accord.
+    resultat = await session.execute(
+        select(Programmation).where(col(Programmation.actif).is_(True), col(Programmation.genre) == POINT)
+        .order_by(col(Programmation.created_at)).execution_options(populate_existing=True)
+    )
+    return list(resultat.scalars().all())
+
+
+def horaire_du_point(jours: str, heure: str) -> str:
+    return f'{jours_en_clair(jours)} à {heure_en_clair(time.fromisoformat(heure))}'
+
+
 #: Dit au modèle avec la liste.
-OU_LES_CHANGER = ("Un rappel se reporte ou s'annule, et le point s'arrête, avec modifier_ou_annuler s'il t'est proposé ; "
-                  "sinon sur l'accueil, carte « Ta journée », bouton « Régler ».")
+OU_LES_CHANGER = ("Un rappel ou un point se modifie ou s’arrête avec modifier_ou_annuler s’il t’est proposé. "
+                  "Sinon sur l'accueil, carte « Ta journée », bouton « Régler ».")
 
 
 async def rappels_a_venir(
@@ -167,15 +181,22 @@ async def relire_la_carte(session: AsyncSession, message: Message, carte: dict[s
     Il relit maintenant ce que la carte montrait, et ce qui en a été fait."""
     maintenant = datetime.now()
     if carte.get('type') == POINT:
-        point = next((p for p in await programmations_actives(session) if p.genre == POINT), None)
-        propose = f"{jours_en_clair(str(carte.get('jours') or '1234567'))} à {carte.get('heure')}"
-        if point is None:
-            etat = f'proposé {propose}, carte non validée ou point arrêté depuis : aucun point n’est programmé'
+        points = await points_actifs(session)
+        jours, heure = str(carte.get('jours') or '1234567'), carte.get('heure')
+        # La personne peut régler l'heure sur la carte, puis la modifier ailleurs.
+        # Pour une ancienne carte sans lien, seul le même réglage est reconnaissable.
+        if identifiant := carte.get('point_id'):
+            point = next((p for p in points if p.id == identifiant), None)
         else:
-            etat = f"le point programmé est réglé {jours_en_clair(point.jours or '')} à {point.heure}"
-        suite = ('Pour d’autres jours ou une autre heure : programmer, type point, avec l’heure ET les jours. '
-                 'Pour l’arrêter : modifier_ou_annuler, quoi point.' if point is not None else
-                 'Pour d’autres jours ou une autre heure : programmer, type point, avec l’heure ET les jours. S’il y renonce, il n’y a rien à arrêter.')
+            point = next((p for p in points if (p.jours, p.heure) == (jours, heure)), None)
+        if point is None:
+            etat = f"proposé {jours_en_clair(jours)} à {heure}, carte non validée ou point arrêté depuis"
+            if not points:
+                etat += ' : aucun point n’est programmé'
+            suite = 'Pour le proposer à une autre heure ou d’autres jours, appelle programmer, type point. Rien à arrêter sur cette carte.'
+        else:
+            etat = f"réglé {jours_en_clair(point.jours or '')} à {point.heure}, identifiant {point.id}"
+            suite = 'Pour le modifier ou l’arrêter, appelle modifier_ou_annuler, quoi point, cet identifiant dans cible.'
         return f'[Trace du logiciel, pas une réponse rédigée : point qui revient, {etat}. {suite}]'
     if carte.get('type') == 'suivi':
         return ('[Trace du logiciel, pas une réponse rédigée : carte affichée pour surveiller la réponse '
@@ -205,19 +226,50 @@ async def relire_les_cartes(session: AsyncSession, messages: list[Message], cart
             for m, suivante in zip(avec, [*avec[1:], None], strict=False)}
 
 
-async def regler_le_point(session: AsyncSession, heure: str, jours: str, maintenant: datetime | None = None) -> Programmation:
-    """Un seul point : le redemander change son heure et ses jours. L'appelant commit."""
+async def lier_la_carte(session: AsyncSession, message_id: str, point_id: str) -> None:
+    """Le fil doit pouvoir désigner ce point après un changement d'heure ou de jours."""
+    message = await session.get(Message, message_id)
+    if message is None or message.role != 'assistant' or message.model != 'action-deterministe':
+        raise HTTPException(404, 'La carte de ce point est introuvable. Reprends le réglage depuis l’accueil.')
+    carte = _carte_du_message(message)
+    if not carte or carte.get('type') != POINT:
+        raise HTTPException(409, 'Cette carte ne programme pas de point.')
+    carte['point_id'] = point_id
+    donnees = json.loads(message.extra_data or '{}')
+    donnees['carte_locale'] = carte
+    message.extra_data = json.dumps(donnees, ensure_ascii=False)
+
+
+async def regler_le_point(
+    session: AsyncSession, heure: str, jours: str, maintenant: datetime | None = None, *,
+    identifiant: str | None = None, version: str | None = None,
+) -> Programmation:
+    """Sans identifiant on ajoute. Un deuxième clic ne réarme pas une échéance déjà traitée."""
     local = maintenant or datetime.now()
-    prog = next((p for p in await programmations_actives(session) if p.genre == POINT), None)
+    jours = ''.join(sorted(set(jours)))
+    points = await points_actifs(session)
+    prog = next((p for p in points if p.id == identifiant), None)
+    if identifiant is not None and prog is None:
+        raise HTTPException(404, 'Ce point est introuvable ou déjà arrêté.')
+    if prog and version is not None and version != f'{prog.jours} {prog.heure}':
+        raise HTTPException(409, 'Ce point a changé depuis cette carte. Vérifie son nouvel horaire.')
+    meme = next((p for p in points if (p.heure, p.jours) == (heure, jours)), None)
+    if meme is not None:
+        if prog is not None and prog.id != meme.id:
+            raise HTTPException(409, 'Un autre point est déjà prévu à cette heure ces jours-là.')
+        return meme
     if prog is None:
         prog = Programmation(genre=POINT, heure=heure, derniere_echeance='')
-        # Un point arrêté puis redemandé retrouve son fil.
+        # Seul un point arrêté puis redemandé au même horaire retrouve son fil.
         ancien = (await session.execute(
-            select(Programmation).where(col(Programmation.genre) == POINT).order_by(col(Programmation.updated_at).desc()).limit(1)
+            select(Programmation).where(
+                col(Programmation.genre) == POINT, col(Programmation.actif).is_(False),
+                col(Programmation.heure) == heure, col(Programmation.jours) == jours,
+            ).order_by(col(Programmation.updated_at).desc()).limit(1)
         )).scalars().first()
-        if ancien is not None:
+        if ancien is not None and not any(p.conversation_id == ancien.conversation_id for p in points):
             prog.conversation_id = ancien.conversation_id
-    prog.heure, prog.jours = heure, ''.join(sorted(set(jours)))
+    prog.heure, prog.jours = heure, jours
     # Rien à rattraper avant l'instant du réglage : une heure déjà passée attend demain.
     prog.derniere_echeance = local.strftime(_FORMAT)
     prog.updated_at = datetime.now(UTC)
@@ -227,6 +279,29 @@ async def regler_le_point(session: AsyncSession, heure: str, jours: str, mainten
 
 def titre_du_fil(heure: str) -> str:
     return 'Point du matin' if heure < '12:00' else 'Point du soir' if heure >= '17:00' else 'Point du jour'
+
+
+def correspond_au_point(prog: Programmation, cible: str) -> bool:
+    """« Celui du vendredi », « le point du matin », « 7h30 » ou l’horaire complet."""
+    def indice(texte: str) -> str:
+        mots = re.sub(r"\b(?:le|mon|un|point|du|de|celui|à|l|des|les)\b|['’.,]", ' ', texte.casefold())
+        return ' '.join(mots.split())
+
+    heure = re.search(r'\b(\d{1,2})\s*(?:h(?:eures?)?|:)\s*(\d{2})?\b', cible, re.IGNORECASE)
+    if heure:
+        if f"{int(heure[1]):02d}:{heure[2] or '00'}" != prog.heure:
+            return False
+        cible = cible[:heure.start()] + cible[heure.end():]
+    voulu = indice(cible)
+    jours = prog.jours or ''
+    if not voulu or voulu == indice(titre_du_fil(prog.heure)):
+        return True
+    if voulu in ('quotidien', 'chaque jour'):
+        return jours == '1234567'
+    if len(jours) == 1:
+        nom = _NOMS_DES_JOURS[int(jours) - 1]
+        return voulu in (nom, f'chaque {nom}', f'tous {nom}s', f'{nom}s')
+    return voulu == indice(jours_en_clair(jours))
 
 
 async def _fil_du_point(session: AsyncSession, prog: Programmation) -> Conversation:

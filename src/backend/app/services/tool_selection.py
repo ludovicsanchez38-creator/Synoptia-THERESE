@@ -49,4 +49,6 @@ def domaines_demandes(messages: list[Any]) -> set[str]:
         for appel in getattr(m, 'tool_calls', None) or []:
             nom = appel.get('function', {}).get('name', '') if isinstance(appel, dict) else appel.name
             groupes.add(groupe_outil({'function': {'name': nom}}))
+    if re.search(r'\b(?:points?|briefings?|topos?)\b', texte):
+        groupes.update({'programmation', 'taches', 'changement'})
     return groupes

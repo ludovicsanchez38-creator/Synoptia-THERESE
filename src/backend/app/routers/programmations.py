@@ -10,6 +10,7 @@ from app.services.memory_tools import ecritures_de_fond_suspendues
 from app.services.point_du_jour import composer_le_point
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
@@ -19,6 +20,9 @@ RAPPELS_AU_PLUS = 50
 
 
 class ReglagePoint(BaseModel):
+    id: str | None = Field(default=None, min_length=1)
+    message_id: str | None = Field(default=None, min_length=1)
+    version: str | None = None
     heure: str = Field(pattern=_HEURE)
     jours: str = Field(pattern=r'^[1-7]{1,7}$')
 
@@ -52,7 +56,17 @@ async def lister(reponse: Response, session: AsyncSession = Depends(get_session)
 @router.put('/point')
 async def regler_le_point(reglage: ReglagePoint, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     _refuser_pendant_une_operation()
-    prog = await programmations.regler_le_point(session, reglage.heure, reglage.jours)
+    # Vérifier le doublon et enregistrer dans la même transaction, même après deux clics.
+    await session.execute(text('BEGIN IMMEDIATE'))
+    try:
+        prog = await programmations.regler_le_point(
+            session, reglage.heure, reglage.jours, identifiant=reglage.id, version=reglage.version,
+        )
+        if reglage.message_id:
+            await programmations.lier_la_carte(session, reglage.message_id, prog.id)
+    except HTTPException:
+        await session.rollback()
+        raise
     await session.commit()
     await session.refresh(prog)
     regle: dict[str, Any] = programmations.resume(prog)
@@ -60,16 +74,28 @@ async def regler_le_point(reglage: ReglagePoint, session: AsyncSession = Depends
 
 
 @router.post('/point/maintenant')
-async def preparer_le_point_maintenant(session: AsyncSession = Depends(get_session)) -> dict[str, str]:
-    """« Voir le point maintenant » : le même contenu, sans toucher à la prochaine échéance."""
+async def preparer_le_point_maintenant(
+    session: AsyncSession = Depends(get_session), programmation_id: str | None = None,
+) -> dict[str, str]:
+    """« Voir le point maintenant » dans le fil choisi, sans décaler la prochaine échéance."""
     _refuser_pendant_une_operation()
+    points = await programmations.points_actifs(session)
+    if programmation_id is None and len(points) > 1:
+        raise HTTPException(409, 'Choisis le point que tu veux voir.')
+    choisi = next((p for p in points if programmation_id is None or p.id == programmation_id), None)
+    if choisi is None:
+        raise HTTPException(404, 'Ce point n’est pas programmé.')
+    identifiant = choisi.id
     maintenant = datetime.now()
     contenu = await composer_le_point(session, maintenant)
-    prog = next(
-        (p for p in await programmations.programmations_actives(session) if p.genre == programmations.POINT), None,
-    )
-    if prog is None:
-        raise HTTPException(404, 'Aucun point n’est programmé.')
+    # La boîte peut répondre lentement. Ne pas ressusciter un point arrêté entre-temps,
+    # ni créer un deuxième fil si le passage automatique a eu lieu pendant la lecture.
+    await session.rollback()
+    _refuser_pendant_une_operation()
+    await session.execute(text('BEGIN IMMEDIATE'))
+    prog = await session.get(Programmation, identifiant, populate_existing=True)
+    if prog is None or not prog.actif or prog.genre != programmations.POINT:
+        raise HTTPException(404, 'Ce point est déjà arrêté.')
     fil = await programmations.deposer_le_point(session, prog, contenu, maintenant, 'Mon point, maintenant')
     await session.commit()
     return {'conversation_id': fil.id}
@@ -117,12 +143,20 @@ async def deplacer_un_rappel(
 
 
 @router.delete('/{programmation_id}')
-async def arreter(programmation_id: str, session: AsyncSession = Depends(get_session)) -> dict[str, bool]:
+async def arreter(
+    programmation_id: str, session: AsyncSession = Depends(get_session), version: str | None = None,
+) -> dict[str, bool]:
     _refuser_pendant_une_operation()
-    prog = await session.get(Programmation, programmation_id)
+    await session.execute(text('BEGIN IMMEDIATE'))
+    prog = await session.get(Programmation, programmation_id, populate_existing=True)
     if prog is None or not prog.actif:
+        await session.rollback()
         raise HTTPException(404, 'Cette programmation est déjà arrêtée.')
+    if version is not None and (prog.genre != programmations.POINT or version != f'{prog.jours} {prog.heure}'):
+        await session.rollback()
+        raise HTTPException(409, 'Ce point a changé depuis cette carte. Vérifie son nouvel horaire.')
     prog.actif = False
+    prog.updated_at = datetime.now(UTC)
     session.add(prog)
     await session.commit()
     return {'arrete': True}

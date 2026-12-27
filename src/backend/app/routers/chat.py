@@ -6681,6 +6681,15 @@ async def _executer_outils_et_continuer(
         if requires_confirmation(tc.name):
             arguments_appel = tc.arguments
             consigne_du_changement = ""
+            if tc.name == "programmer" and tc.arguments.get("type") == "point" and session is not None:
+                from app.services.outils_metier import preparer_ajout_point
+
+                try:
+                    arguments_appel = await preparer_ajout_point(tc.arguments, session)
+                except changements.Refus as refus_point:
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=str(refus_point), is_error=True))
+                    exec_records.append((tc.name, "point sans carte", True))
+                    continue
             if tc.name == changements.OUTIL and session is not None:
                 # 0.93 : l'élément est retrouvé AVANT la carte ; le doute repart au modèle, sans carte.
                 perimetre, perimetre_id = await _perimetre_de_conversation(conversation_id, session)

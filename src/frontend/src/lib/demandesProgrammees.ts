@@ -12,9 +12,9 @@ const HEURE = '(?:[àa]|vers)\\s+(?:[01]?\\d|2[0-3])(?:\\s*(?:heures?|h)(?:\\s*[
 const FREQUENCE = '(?:tous\\s+les\\s+(?:matins|soirs|jours(?:\\s+(?:ouvr[ée]s|ouvrables|de\\s+la\\s+semaine))?|'
   + `(?:${JOUR})s)|chaque\\s+(?:matin|soir|jour|${JOUR})|du\\s+lundi\\s+au\\s+vendredi|quotidiennement)`;
 const POLITESSE = "(?:\\s*,?\\s*(?:stp|svp|s['’]il\\s+te\\s+pla[iî]t|merci))?";
-const OBJET = '(?:un|le|mon)\\s+(?:petit\\s+)?(?:point|briefing|brief|r[ée]cap(?:itulatif)?)'
+const OBJET = '(?:un(?:\\s+autre)?|le|mon)\\s+(?:petit\\s+)?(?:point|briefing|brief|r[ée]cap(?:itulatif)?)'
   + '(?<nature>\\s+(?:du\\s+matin|du\\s+soir|du\\s+jour|quotidien|de\\s+(?:la|ma)\\s+journ[ée]e))?';
-const VERBE = '(?:(?:pr[ée]pare|fais|donne|envoie|programme)(?:[- ]moi)?|(?:peux[- ]tu|tu\\s+peux|pourrais[- ]tu)\\s+me\\s+'
+const VERBE = '(?:(?:pr[ée]pare|fais|donne|envoie|programme|ajoute)(?:[- ]moi)?|(?:peux[- ]tu|tu\\s+peux|pourrais[- ]tu)\\s+me\\s+'
   + '(?:pr[ée]parer|faire|donner|envoyer|programmer)|je\\s+(?:veux|voudrais|souhaite|souhaiterais))';
 const FIN = '\\s*[.!?]*$';
 const POINT_APRES = new RegExp(`^${VERBE}\\s+${OBJET}(?<frequence>\\s+${FREQUENCE})?(?:\\s+${HEURE})?${POLITESSE}${FIN}`, 'iu');

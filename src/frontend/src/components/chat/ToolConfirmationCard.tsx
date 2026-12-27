@@ -265,7 +265,7 @@ const TITRES_DES_OUTILS: Record<string, string> = {
   poursuivre_la_tache: 'Continuer la tâche : 25 étapes de plus',
 };
 
-const GESTES_QUI_CHANGENT_UNE_LISTE = new Set(['modifier_ou_annuler', 'create_task', 'create_calendar_event']);
+const GESTES_QUI_CHANGENT_UNE_LISTE = new Set(['modifier_ou_annuler', 'create_task', 'create_calendar_event', 'programmer']);
 
 /** 0.93 : changer ou annuler ce qui existe. Le titre dit le geste, la carte dit l'élément, avant et après. */
 const TITRES_DU_CHANGEMENT: Record<string, string> = {

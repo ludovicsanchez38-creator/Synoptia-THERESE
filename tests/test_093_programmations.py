@@ -207,7 +207,7 @@ async def test_le_courrier_garde_les_vraies_personnes(client, monkeypatch):
 
 async def test_un_seul_point_regle_puis_change_puis_arrete(client):
     premier = (await client.put('/api/programmations/point', json={'heure': '08:00', 'jours': '1234567'})).json()
-    second = (await client.put('/api/programmations/point', json={'heure': '07:30', 'jours': '54321'})).json()
+    second = (await client.put('/api/programmations/point', json={'id': premier['id'], 'heure': '07:30', 'jours': '54321'})).json()
     assert second['id'] == premier['id'] and second['jours_en_clair'] == 'du lundi au vendredi'
     assert [p['id'] for p in (await client.get('/api/programmations')).json()] == [premier['id']]
     assert (await client.delete(f'/api/programmations/{premier["id"]}')).status_code == 200

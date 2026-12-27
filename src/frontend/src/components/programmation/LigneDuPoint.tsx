@@ -12,11 +12,11 @@ import { useProgrammations } from './usePointProgramme';
 
 /** `programme` : sous le titre, visible d'emblée. `propose` : au pied, tant que rien n'est programmé. */
 export function LigneDuPoint({ montrer }: { montrer: 'programme' | 'propose' }) {
-  const { lu, point, rappels } = useProgrammations();
+  const { lu, points, rappels } = useProgrammations();
   const demonstration = useDemoStore((etat) => etat.enabled);
   const { maskText } = useDemoMask();
   const [ouvert, setOuvert] = useState(false);
-  const programme = point !== null || rappels.length > 0;
+  const programme = points.length > 0 || rappels.length > 0;
   // Un rappel du jour se lit ici : « 1 rappel à venir » laissait croire à une journée vide.
   const duJour = rappels.filter((rappel) => rappel.prochaine_en_clair?.startsWith('aujourd'));
   const plusTard = rappels.length - duJour.length;
@@ -24,7 +24,11 @@ export function LigneDuPoint({ montrer }: { montrer: 'programme' | 'propose' }) 
   return (
     <div data-testid="ligne-du-point" className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5">
       <span className="text-sm text-text-muted">
-        {point ? <>Ton point arrive {point.prochaine_en_clair}.</> : montrer === 'propose' && 'Ce résumé peut arriver tout seul, chaque matin.'}
+        {points.length === 0 && montrer === 'propose' && 'Ce résumé peut arriver tout seul, chaque matin.'}
+        {points.length === 1 && <>Ton point arrive {points[0].prochaine_en_clair}.</>}
+        {points.length > 1 && points.map((point) => (
+          <span key={point.id} className="block">Point {point.jours_en_clair}, prochain passage {point.prochaine_en_clair}.</span>
+        ))}
         {plusTard > 0 && ` ${plusTard > 1 ? `${plusTard} ${duJour.length ? 'autres ' : ''}rappels` : duJour.length ? 'Un autre rappel' : 'Un rappel'} à venir.`}
         {duJour.map((rappel) => (
           <span key={rappel.id} className="block text-text [overflow-wrap:anywhere]">Rappel {rappel.prochaine_en_clair} : {maskText(rappel.texte ?? '')}</span>
@@ -42,7 +46,7 @@ export function FenetreDuPoint({ onClose }: { onClose: () => void }) {
     <DialogShell open onClose={onClose} ariaLabel="Point du matin et rappels"
       className="mx-4 max-h-[90dvh] w-full max-w-xl space-y-4 overflow-y-auto rounded-md border border-border bg-surface p-5 text-text shadow-2xl">
       <header className="flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Point du matin</h2>
+        <h2 className="text-lg font-semibold">Points et rappels</h2>
         <Button type="button" variant="ghost" size="icon" aria-label="Fermer" onClick={onClose}><X size={18} /></Button>
       </header>
       <p className="text-sm text-text-muted">

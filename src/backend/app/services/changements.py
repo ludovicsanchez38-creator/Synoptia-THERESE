@@ -51,7 +51,7 @@ CHAMPS_DE_TEXTE = ('titre', 'lieu', 'description', *CHAMPS_DU_CONTACT)
 PRIORITES = {'low': 'basse', 'medium': 'normale', 'high': 'haute', 'urgent': 'urgente'}
 
 DESCRIPTION = (
-    'Changer ou annuler ce qui existe DÉJÀ : reporter un rappel, déplacer un rendez-vous, terminer une tâche, corriger les '
+    'Changer ou annuler ce qui existe DÉJÀ : reporter un rappel, régler un point, déplacer un rendez-vous, terminer une tâche, corriger les '
     'coordonnées d’un contact, oublier une fiche mémoire. Écriture seulement après Confirmer. Plusieurs éléments : un appel chacun.')
 PROPRIETES: dict[str, Any] = {
     'quoi': {'type': 'string', 'enum': ['tache', 'rendez_vous', 'rappel', 'point', 'contact', 'fiche_memoire']},
@@ -61,6 +61,7 @@ PROPRIETES: dict[str, Any] = {
         'Date ou heure du poste lue dans l’agenda (AAAA-MM-JJ ou AAAA-MM-JJTHH:MM), si la personne le dit ou si plusieurs se ressemblent.')},
     'date': {'type': 'string', 'description': 'Nouvelle date, AAAA-MM-JJ. Absente, elle ne change pas.'},
     'heure': {'type': 'string', 'description': 'Nouvelle heure, HH:MM. Absente, elle ne change pas (« même heure »).'},
+    'jours': {'type': 'string', 'description': 'Point : nouveaux jours ISO, 5 le vendredi, 1234567 tous les jours. Sinon ne rien passer.'},
     'fin': {'type': 'string', 'description': 'Rendez-vous, si sa durée change : nouvelle heure de fin HH:MM, ou dernier jour AAAA-MM-JJ.'},
     'titre': {'type': 'string', 'description': 'Nouveau titre, ou nouveau texte du rappel.'},
     'lieu': {'type': 'string'},
@@ -190,6 +191,10 @@ def _choisir(elements: list[_Element], cible: Any, moment: Any) -> list[_Element
 def _un_seul(elements: list[_Element], arguments: dict[str, Any], noms: tuple[str, str], genre: str) -> _Element:
     """`noms` : « Aucun rappel », « Plusieurs rappels »."""
     trouves = _choisir(elements, arguments.get('cible'), arguments.get('moment_actuel'))
+    return _departager(elements, trouves, noms, genre)
+
+
+def _departager(elements: list[_Element], trouves: list[_Element], noms: tuple[str, str], genre: str) -> _Element:
     if len(trouves) == 1:
         noter_lecture(genre, [trouves[0].identifiant])
         return trouves[0]
@@ -286,7 +291,7 @@ async def preparer(
     """Les arguments de la carte, ou `Refus`. Ne modifie rien."""
     quoi, geste = str(arguments.get('quoi') or ''), str(arguments.get('geste') or '')
     permis = {'tache': ('modifier', 'terminer', 'annuler'), 'rendez_vous': ('modifier', 'annuler'), 'rappel': ('modifier', 'annuler'),
-              'point': ('annuler',), 'contact': ('modifier',), 'fiche_memoire': ('annuler',)}
+              'point': ('modifier', 'annuler'), 'contact': ('modifier',), 'fiche_memoire': ('annuler',)}
     if _factures is not None:
         permis.update(dict.fromkeys(_BROUILLONS, ('modifier',)))
     if quoi not in permis:
@@ -295,7 +300,7 @@ async def preparer(
         if quoi in _BROUILLONS:
             raise Refus('Seul le geste modifier est possible sur un brouillon de devis ou de facture.')
         raise Refus({
-            'point': 'Pour changer l’heure ou les jours du point, appelle programmer (type point) : il remplace l’ancien.',
+            'point': 'Pour un point, geste=modifier change l’heure ou les jours et geste=annuler l’arrête.',
             'contact': 'La fiche d’un contact ne se supprime pas d’ici : dis à la personne de l’ouvrir dans Clients. Une coordonnée se corrige avec geste=modifier.',
             'fiche_memoire': 'Une fiche mémoire se corrige avec upsert_memory_card (son identifiant et sa version) ; ici, elle s’efface avec geste=annuler.',
             'rendez_vous': 'Un rendez-vous se modifie ou s’annule ; il ne se termine pas.',
@@ -424,14 +429,42 @@ async def _preparer_rappel(arguments: dict[str, Any], geste: str, session: Async
 
 
 async def _preparer_point(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
+    from app.routers.programmations import ReglagePoint
     from app.services import programmations
 
-    prog = next((p for p in await programmations.programmations_actives(session) if p.genre == programmations.POINT), None)
-    if prog is None:
+    points = await programmations.points_actifs(session)
+    if not points:
         raise Refus('Aucun point n’est programmé : dis-le.')
-    regle = programmations.resume(prog)
-    return _Carte('Point du jour', {'id': prog.id, 'version': f'{prog.jours} {prog.heure}'},
-                  avant=f"{regle['jours_en_clair']} à {heure_en_clair(time.fromisoformat(prog.heure))}", apres='arrêté')
+    elements = [
+        _Element(p.id, programmations.titre_du_fil(p.heure),
+                 programmations.horaire_du_point(p.jours or '', p.heure), None, p) for p in points
+    ]
+    cible = _nouveau_texte(arguments, 'cible') or 'point'
+    # Ni rapprochement approximatif entre deux heures, ni « vendredi » dans
+    # « tous les jours sauf le vendredi ». En cas de doute, montrer les choix.
+    trouves = [e for e in elements if e.identifiant == cible] or [
+        e for e in elements if programmations.correspond_au_point(e.objet, cible)
+    ]
+    choisi = _departager(elements, trouves, ('Aucun point', 'Plusieurs points'), 'programmation')
+    prog: Programmation = choisi.objet
+    carte = _Carte('Point du jour', {'id': prog.id, 'version': f'{prog.jours} {prog.heure}'}, avant=choisi.quand, apres='arrêté')
+    if geste == 'annuler':
+        return carte
+    if arguments.get('date'):
+        raise Refus('Pour un point qui revient, donne les jours de la semaine dans jours, sans date.')
+    heure = _nouvelle_heure(arguments)
+    try:
+        reglage = ReglagePoint.model_validate({
+            'heure': heure.strftime('%H:%M') if heure else prog.heure, 'jours': arguments.get('jours', prog.jours),
+        })
+    except ValidationError:
+        raise Refus('Choisis au moins un jour du point, de 1 pour lundi à 7 pour dimanche.') from None
+    jours = ''.join(sorted(set(reglage.jours)))
+    if any(p.id != prog.id and (p.jours, p.heure) == (jours, reglage.heure) for p in points):
+        raise Refus('Un autre point existe déjà à cet horaire. Aucun point n’a changé.')
+    carte.apres = programmations.horaire_du_point(jours, reglage.heure)
+    carte.valeurs = {'jours': jours, 'heure': reglage.heure}
+    return carte
 
 
 async def _agenda(session: AsyncSession, voulu: str | None = None) -> tuple[Any, str, str | None, str]:
@@ -672,8 +705,11 @@ async def _faire_programmation(geste: str, cible: dict[str, Any], valeurs: dict[
     if actuelle != cible['version']:
         raise Refus(f'{carte["element"]} {_A_CHANGE}')
     if geste == 'annuler':
-        await routes.arreter(prog.id, session)
+        await routes.arreter(prog.id, session, version=cible['version'] if prog.genre == programmations.POINT else None)
         return f'{carte["element"]} : {carte.get("apres")}.'
+    if prog.genre == programmations.POINT:
+        await routes.regler_le_point(routes.ReglagePoint(id=prog.id, version=cible['version'], **valeurs), session)
+        return f'{carte["element"]} réglé {carte.get("apres")}.'
     await routes.deplacer_un_rappel(prog.id, routes.DemandeRappel.model_validate(valeurs), session)
     return f'{carte["element"]} : reporté, {carte.get("apres")}.'
 

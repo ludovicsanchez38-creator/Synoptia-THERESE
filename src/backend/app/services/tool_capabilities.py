@@ -127,7 +127,7 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
             "en même temps que le rendez-vous.\n"
         )
     if "list_tasks" in tool_names:
-        capabilities += ("- **list_tasks** : Lire les tâches du module Tâches, distinctes de l'agenda, les rappels posés et les projets en cours. "
+        capabilities += ("- **list_tasks** : Lire les tâches du module Tâches, distinctes de l'agenda, les rappels, les points programmés et les projets en cours. "
             "Pour « qu'ai-je demain ? », « mes rappels » ou un point, appelle-le aussi.\n")
     if "create_task" in tool_names:
         capabilities += "- **create_task** : Préparer une tâche à confirmer ; ne pas la remplacer par un rendez-vous.\n"
@@ -142,15 +142,15 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
             "- **programmer** : Faire revenir un point du jour (agenda, tâches, relances, factures, mails), poser un rappel unique "
             "à une heure précise, ou alerter si un mail envoyé reste sans réponse. Rien d'autre ne se répète : dis-le si "
             "on te demande de refaire seul une recherche, un document ou un envoi. THÉRÈSE doit être ouverte ; sinon, "
-            "l'échéance est rattrapée une fois à l'ouverture. Un seul point existe : un nouveau remplace l'ancien, dis-le. "
-            + ("Un rappel déjà posé se reporte ou s'annule avec modifier_ou_annuler.\n" if "modifier_ou_annuler" in tool_names else
+            "l'échéance est rattrapée une fois à l'ouverture. Chaque point s’ajoute aux autres. Un appel par horaire. "
+            + ("Pour changer ou arrêter un point ou un rappel, utilise modifier_ou_annuler.\n" if "modifier_ou_annuler" in tool_names else
                "Tu ne peux ni déplacer ni annuler un rappel posé : dis de l'annuler sur l'accueil, carte « Ta journée », bouton « Régler ».\n")
         )
     if "modifier_ou_annuler" in tool_names:
         capabilities += (
             "- **modifier_ou_annuler** : Changer ce qui existe déjà : reporter ou annuler un rappel, déplacer ou supprimer un rendez-vous, "
             "noter une tâche faite, la reporter ou la supprimer, corriger le téléphone, l'e-mail ou l'adresse d'un contact, effacer une fiche "
-            "mémoire (« oublie ce que je t'ai dit sur… »), arrêter le point. Appelle-le au lieu de renvoyer la personne vers un écran, et au "
+            "mémoire (« oublie ce que je t'ai dit sur… »), changer les jours ou l’heure d’un point ou l’arrêter. Appelle-le au lieu de renvoyer la personne vers un écran, et au "
             "lieu de créer un second élément à côté du premier. « Même heure » : donne seulement la date. Plusieurs éléments : un appel "
             "chacun, dans la même réponse. « C'est fait » : cherche la tâche ouverte qui correspond. Un numéro ou une adresse qui change se "
             "corrige sur la fiche du contact, pas dans une fiche mémoire. Une facture émise, un projet, un mail déjà envoyé ne se changent pas ici.\n"
