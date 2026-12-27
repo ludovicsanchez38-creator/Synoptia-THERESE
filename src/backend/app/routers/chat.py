@@ -6709,6 +6709,8 @@ async def _executer_outils_et_continuer(
                 try:
                     if perimetre_id == _PERIMETRE_INDETERMINE:
                         raise changements.Refus("Le dossier de cette conversation n’a pas pu être lu : aucune carte n’est posée.")
+                    if "premier_numero" in tc.arguments:
+                        changements_factures.verifier_numero_demande(tc.arguments, next(iter(_messages_de_la_personne(context, 1)), ""))
                     if tc.arguments.get("quoi") == "paiement":
                         changements_paiements.verifier_demande(tc.arguments, next(iter(_messages_de_la_personne(context, 1)), ""))
                     arguments_appel = await changements.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)

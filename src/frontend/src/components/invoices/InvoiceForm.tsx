@@ -194,6 +194,11 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
   // B-1537 : une facture ou un avoir émis ne repasse pas en brouillon (B-1506,
   // numérotation continue) ; le moteur le refuse, la modale ne le propose plus.
   const pieceEmise = Boolean(invoice && pieceEstEmise(invoice));
+  const serie = useBillingProfileStore((s) => s.numerotation);
+  // Capturé à l’ouverture de la carte. Une autre fenêtre peut émettre entre-temps.
+  const numeroPrevu = invoice && !pieceEmise && documentType !== 'devis' && serie
+    ? (invoice.invoice_number === serie.dernier_conservable ? invoice.invoice_number : serie.prochain)
+    : null;
   const estSolde = Boolean(invoice?.acomptes_deduits?.length);
   const solde = invoice?.solde && 'empreinte' in invoice.solde ? invoice.solde : null;
   const refusSolde = invoice?.solde && 'erreur' in invoice.solde ? invoice.solde.erreur : null;
@@ -565,6 +570,13 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
       }
     }
 
+  function numeroIndisponible() {
+    if (numeroPrevu || statutLectureProfil === 'lu') return false;
+    setErreurValidation('Impossible de vérifier le numéro de facture. Réessaie avant de confirmer l’émission.');
+    void refreshBillingStatus();
+    return true;
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (abandonDemande) return;
@@ -605,12 +617,15 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
             // B-1147 : la commande de paiement conserve la date saisie.
             // Les retouches du brouillon sont sauvées avant son émission.
             if (!pieceEmise) await updateInvoice(invoice.id, { ...data, status: undefined });
-            savedInvoice = await markInvoicePaid(invoice.id, datePaiement);
+            savedInvoice = numeroPrevu
+              ? await markInvoicePaid(invoice.id, datePaiement, { numero_attendu: numeroPrevu })
+              : await markInvoicePaid(invoice.id, datePaiement);
           } else {
             // B-1614 : une pièce émise est figée ; seul son statut part.
             savedInvoice = await updateInvoice(
               invoice.id,
-              pieceEmise ? { status: status !== invoice.status ? status : undefined } : data,
+              pieceEmise ? { status: status !== invoice.status ? status : undefined }
+                : premiereEmission && numeroPrevu ? { ...data, numero_attendu: numeroPrevu } : data,
             );
           }
           addNotification({ type: 'success', title: libellesDeLaPiece(documentType).misAJour, message: numeroAffiche(savedInvoice.invoice_number) });
@@ -622,6 +637,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
 
         onSave(savedInvoice);
       } catch (error) {
+        if (numeroPrevu) void refreshBillingStatus();
         console.error('Failed to save invoice:', error);
         const msg = error instanceof Error ? error.message : 'Erreur lors de la sauvegarde';
         addNotification({ type: 'error', title: 'Erreur', message: msg });
@@ -636,15 +652,16 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
       && invoice.status !== status
       && (premiereEmission || status === 'paid' || status === 'accepted' || status === 'refused');
     if (sensitiveStatusChange) {
+      if (premiereEmission && numeroIndisponible()) return;
       const statusLabel = libelleStatutPiece(status, documentType, invoice.envoi_non_confirme);
       requestExternalAction({
         title: `Confirmer le passage au statut « ${statusLabel} »`,
         description: premiereEmission
-          ? 'Après confirmation, la pièce sera émise avec son numéro définitif.'
+          ? 'Après confirmation, la pièce sera émise avec son numéro définitif. Aucun mail ne sera envoyé.'
           : 'La mise à jour du document ne sera enregistrée qu’après ta confirmation.',
         confirmLabel: 'Confirmer le changement de statut',
         details: [
-          { label: 'Document', value: numeroAffiche(invoice.invoice_number) },
+          { label: 'Document', value: premiereEmission && numeroPrevu ? numeroPrevu : numeroAffiche(invoice.invoice_number) },
           { label: 'Statut actuel', value: libelleStatutPiece(invoice.status, invoice.document_type, invoice.envoi_non_confirme) },
           { label: 'Nouveau statut', value: statusLabel },
           ...(passagePaye ? [{
@@ -669,7 +686,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
       addNotification({ type: 'error', title: estAvoir ? 'Date du remboursement' : 'Date du paiement', message: 'Indique une date passée ou celle d’aujourd’hui.' });
       return;
     }
-    if (!retouchesPretes()) return;
+    if (!retouchesPretes() || (!pieceEmise && numeroIndisponible())) return;
     const saisi = montantRecu.trim().replace(',', '.');
     const montant = saisi ? Number(saisi) : resteDu;
     if (saisiePaiement && montantRecu && (!/^\d+(?:\.\d{1,2})?$/.test(saisi) || montant <= 0 || montant > resteDu)) {
@@ -695,7 +712,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
           : 'Le paiement sera enregistré sur cette facture. Aucun virement ne sera effectué.',
       confirmLabel: estAvoir ? 'Confirmer le remboursement' : 'Confirmer le paiement',
       details: [
-        { label: estAvoir ? 'Avoir' : 'Facture', value: numeroAffiche(invoice.invoice_number) },
+        { label: estAvoir ? 'Avoir' : 'Facture', value: numeroPrevu ?? numeroAffiche(invoice.invoice_number) },
         ...deductions,
         { label: 'Montant TTC', value: montantDesActions() },
         { label: estAvoir ? 'Date du remboursement' : 'Date du paiement', value: `${jour}/${mois}/${annee}` },
@@ -709,8 +726,9 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
     }, async () => {
       if (!(await enregistrerRetouchesAvantAction())) return;
       try {
-        const updatedInvoice = versement
-          ? await markInvoicePaid(invoice.id, datePaiement, versement)
+        const precision = versement ?? (numeroPrevu ? { numero_attendu: numeroPrevu } : null);
+        const updatedInvoice = precision
+          ? await markInvoicePaid(invoice.id, datePaiement, precision)
           : await markInvoicePaid(invoice.id, datePaiement);
         if (updatedInvoice.status === 'partial' && updatedInvoice.reste_du != null) {
           addNotification({ type: 'success', title: 'Paiement enregistré',
@@ -723,6 +741,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
           : `La facture ${numeroAffiche(updatedInvoice.invoice_number)} est marquée payée.` });
         onSave(updatedInvoice);
       } catch (error) {
+        if (numeroPrevu) void refreshBillingStatus();
         console.error('Failed to mark paid:', error);
         addNotification({
           type: 'error',
