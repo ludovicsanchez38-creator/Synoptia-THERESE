@@ -220,12 +220,7 @@ export function InvoiceWorkspaceCard({
                   </span>
                   <span className="mt-0.5 block truncate text-xs text-text-muted">{nomDuClient(invoice, contact, resource.data.unavailableSources.includes('contacts'))} · {invoice.document_type}</span>
                 </span>
-                <span className="shrink-0 text-right text-sm font-bold text-text">
-                  {formatMoney(invoice.total_ttc, invoice.currency)}
-                  {invoice.status === 'partial' && invoice.reste_du != null && (
-                    <span className="block text-xs font-medium">Reste dû {formatMoney(invoice.reste_du, invoice.currency)}</span>
-                  )}
-                </span>
+                <span className="shrink-0 text-sm font-bold text-text">{formatMoney(invoice.total_ttc, invoice.currency)}</span>
                 <ChevronRight className="h-4 w-4 shrink-0 text-text-muted" />
               </button>
             );
@@ -256,9 +251,6 @@ function ExistingInvoiceDetail({ data, invoice }: { data: InvoiceWorkspaceData; 
           <div className="text-right">
             <span className="rounded-full bg-bg px-2.5 py-1 text-xs font-semibold text-text-muted">{libelleStatutPiece(invoice.status, invoice.document_type, invoice.envoi_non_confirme)}</span>
             <div className="mt-2 text-xl font-bold text-text">{formatMoney(invoice.total_ttc, invoice.currency)}</div>
-            {invoice.status === 'partial' && invoice.reste_du != null && (
-              <div className="text-sm font-semibold">Reste dû {formatMoney(invoice.reste_du, invoice.currency)}</div>
-            )}
           </div>
         </div>
         <div className="mt-4 grid grid-cols-2 gap-2 text-xs">

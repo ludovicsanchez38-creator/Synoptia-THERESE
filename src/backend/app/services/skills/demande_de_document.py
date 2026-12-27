@@ -147,7 +147,7 @@ def demande_lue(messages: Sequence[str], fmt: str, style_du_modele: str | None =
 #: Ce que le fichier n'aura pas, dit à la personne sur le reçu : le modèle,
 #: prévenu, annonçait parfois quand même « tout est centré, les plats en rouge ».
 ASPECT_INCHANGE = "_aspect_inchange"
-CLES_DE_LA_DEMANDE = ("_style_demande", "_nb_diapositives", "_une_page", "_affiche", "_titre_affiche_avant", ASPECT_INCHANGE, CLE_COMPRISE)
+CLES_DE_LA_DEMANDE = ("_style_demande", "_nb_diapositives", "_une_page", "_affiche", ASPECT_INCHANGE, CLE_COMPRISE)
 #: Posée quand le moteur a lu les messages de la personne : le registre ne
 #: relit pas la demande dans le titre du document.
 DEMANDE_LUE = "_demande_lue"
@@ -158,8 +158,7 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
     agrandi, nom en vert » s'écrivait pour un fichier resté identique."""
     fmt = str(arguments.get("format") or "").strip().lower()
     style = arguments.get("_style_demande") or {}
-    avant = arguments.get("_titre_affiche_avant")
-    if not avant and not parle_d_aspect(dernier_message) and not (style and (arguments.get("style") or (arguments.get(CLE_COMPRISE) or {}).get("a_colorer"))):
+    if not parle_d_aspect(dernier_message) and not (style and (arguments.get("style") or (arguments.get(CLE_COMPRISE) or {}).get("a_colorer"))):
         return ""
     if (arguments.get(CLE_COMPRISE) or {}).get("reprise") == REFAIRE and not style.get("mots"):
         return ""  # « Plus joli » : ce que le fichier devient se dit avec la retouche, une fois ses couleurs lues.
@@ -172,11 +171,9 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
         appliques.append("les couleurs demandées")
     if style.get("police"):
         appliques.append(f"la police {style['police']}")
-    if style.get("grand") or avant:
+    if style.get("grand"):
         if fmt == "pptx":
             absents.append("la taille du texte ne change pas dans un PowerPoint, chaque diapositive l'ajuste")
-        elif fmt == "docx" and arguments.get("_affiche"):
-            appliques.append("un texte ajusté à la place disponible sur l’affiche")
         else:
             appliques.append("un texte plus gros")
     if centre := style.get("centre"):
@@ -223,8 +220,6 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
     if (manquants and not presents) or sans_passage:
         note += (" Si ces mots désignent plusieurs lignes du document, rappelle l'outil avec, dans style, chaque ligne citée "
                  "telle qu'elle est écrite dans content.")
-    if avant:
-        note += f" Le titre mesure {avant} avant la copie. Attends la mesure après création pour dire s’il a grandi."
     return note + " N'annonce aucun autre changement d'aspect."
 
 

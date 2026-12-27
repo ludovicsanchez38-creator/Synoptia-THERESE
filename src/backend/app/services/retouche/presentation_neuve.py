@@ -8,7 +8,6 @@ et ses feuilles : seul ce qui se voit change. Ce que la version neuve ne reprend
 from __future__ import annotations
 
 import re
-from collections import Counter
 from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
@@ -64,46 +63,14 @@ def a_recopier(part: float, lignes: list[str]) -> str | None:
             "Aucune carte n'est posée. Rappelle generate_document avec tout le contenu du fichier. Si ces passages sont écartés exprès, garde ton contenu et dis lesquels.")
 
 
-def _encre_des_titres(presentation: Any) -> str | None:
-    """Un vote par diapositive. Le texte du titre prime sur les filets et les aplats."""
-    from pptx.enum.dml import MSO_COLOR_TYPE
-    from pptx.util import Pt
-
-    teintes: Counter[str] = Counter()
-    for diapo in presentation.slides:
-        titre = diapo.shapes.title
-        # Sur une diapositive vierge, le titre est souvent un grand cadre dessiné en haut.
-        cadres = [titre] if titre is not None else [
-            f for f in diapo.shapes if f.has_text_frame and f.top is not None and f.top < (presentation.slide_height or 0) / 3
-        ]
-        plus_grand, encre = -1, None
-        for cadre in cadres:
-            for p in cadre.text_frame.paragraphs:
-                for r in p.runs:
-                    taille = r.font.size or p.font.size or 0
-                    if taille <= plus_grand or not r.text.strip():
-                        continue
-                    if titre is None and (taille < Pt(24) or not any(c.isalpha() for c in r.text)):
-                        continue
-                    plus_grand = taille
-                    couleur = r.font.color if r.font.color.type is not None else p.font.color
-                    encre = str(couleur.rgb) if couleur.type == MSO_COLOR_TYPE.RGB else None
-        if encre:
-            teintes[encre] += 1
-    return teintes.most_common(1)[0][0] if teintes else None
-
-
-def cartes_en_colonnes(source: Path, contenu: str, *, style_repris: dict[str, Any] | None = None) -> str:
+def cartes_en_colonnes(source: Path, contenu: str) -> str:
     """« 1, Découverte, Trois vins, 8 €, 2, Vigneronne… », lues à la suite dans trois cartes : le gabarit en faisait une liste à puces, numéros compris."""
     from app.services.retouche.cartes_composees import _texte, grille
     from pptx import Presentation
 
-    presentation = Presentation(str(source))
-    if style_repris is not None and "titres" not in style_repris and (encre := _encre_des_titres(presentation)):
-        style_repris["titres"] = encre
     noms: dict[str, int] = {}
     numeros = set()
-    for diapo in presentation.slides:
+    for diapo in Presentation(str(source)).slides:
         cartes = grille(diapo.shapes._spTree)
         for carte in cartes.cartes if cartes is not None else []:
             textes = [t for f in carte if (t := _texte(f))]

@@ -379,12 +379,9 @@ async def _gather_local_context(
                                 f"{activite.title}"
                             )
                         for piece in pieces_par_contact[c.id]:
-                            from app.services.reglements import reste_du
-
-                            montant = f"reste dû {reste_du(piece):.2f}" if piece.status == "partial" else piece.total_ttc
                             lines.append(
                                 f"  - {piece.document_type} {piece.invoice_number} | "
-                                f"{piece.status} | {montant} {piece.currency} | "
+                                f"{piece.status} | {piece.total_ttc} {piece.currency} | "
                                 f"échéance {piece.due_date.strftime('%d/%m/%Y')}"
                             )
                     context_parts.append(
@@ -467,7 +464,6 @@ async def _gather_local_context(
         try:
             from app.models.database import get_session_context
             from app.models.entities import Invoice
-            from app.services import reglements
 
             async with get_session_context() as session:
                 from sqlalchemy import select
@@ -481,7 +477,7 @@ async def _gather_local_context(
                 creances = (
                     select(Invoice)
                     .options(selectinload(Invoice.contact))
-                    .where(Invoice.status.in_(reglements.OUVERTES))
+                    .where(Invoice.status.in_(("overdue", "sent")))
                     .order_by(Invoice.due_date.asc())
                     .limit(30)
                 )
@@ -505,9 +501,6 @@ async def _gather_local_context(
                         # « ? | ? | 1000 EUR ».
                         status = getattr(inv, "status", "?")
                         amount = getattr(inv, "total_ttc", "?")
-                        if status == "partial":
-                            amount = f"reste dû {reglements.reste_du(inv):.2f}"
-                            status = "partiellement payée"
                         devise = getattr(inv, "currency", None) or "EUR"
                         numero = getattr(inv, "invoice_number", None) or "?"
                         fiche = getattr(inv, "contact", None)

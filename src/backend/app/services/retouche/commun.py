@@ -326,10 +326,8 @@ def blocs(contenu: str) -> list[Bloc]:
                 (recopie := _tableau_recopie(lignes, rang - 1))[0]) > 1:
             lus.append(Bloc("tableau", lignes=recopie[0]))
             rang = recopie[1]
-        elif "\t" in ligne and "<br" in ligne.casefold() and (suite_lue := sans_balises_de_retour(ligne)) != ligne:
-            # Avec une barre verticale, le lecteur garde la ligne entière.
-            # La réinsérer telle quelle bloquait les signatures sur plusieurs lignes.
-            lignes[rang:rang] = suite_lue.split("\n")
+        elif "\t" in ligne and "<br" in ligne.casefold():
+            lignes[rang:rang] = sans_balises_de_retour(ligne).split("\n")
         elif _REGLE_RE.match(ligne):
             lus.append(Bloc("regle", ligne.strip()))
         elif titre := re.match(r"^\s*(#{1,6})(?!\t)\s+(.*?)\s*#*$", ligne):

@@ -101,13 +101,11 @@ async def _client(session: AsyncSession, projet: str | None, fil: str | None) ->
         return None
     dossier = await session.get(Project, projet, populate_existing=True)
     if not dossier or not isinstance(dossier.contact_id, str) or not dossier.contact_id:
-        raise Refus("Ce dossier n’est rattaché à aucun client. Aucune pièce accessible.")
+        raise Refus("Ce dossier n’est rattaché à aucun client. Aucun brouillon accessible.")
     return dossier.contact_id
 
 
-async def _retrouver(
-    arguments: dict[str, Any], session: AsyncSession, client: str | None, fil: str | None, *, paiement: bool = False,
-) -> Invoice:
+async def _retrouver(arguments: dict[str, Any], session: AsyncSession, client: str | None, fil: str | None) -> Invoice:
     from app.services import changements, releve_facturation
     from app.services.civilite_contact import retirer_civilite
 
@@ -128,10 +126,6 @@ async def _retrouver(
         pieces = select(Invoice).where(Invoice.document_type == quoi).options(selectinload(Invoice.contact))
         if client:
             pieces = pieces.where(Invoice.contact_id == client)
-        if paiement:
-            from app.services.reglements import OUVERTES
-
-            pieces = pieces.where(Invoice.status.in_(OUVERTES))
         if mots:
             for piece in (await session.execute(pieces)).scalars():
                 client_facture = normaliser(releve_facturation.nom_du_client(piece, piece.contact))
@@ -140,16 +134,13 @@ async def _retrouver(
                     if len(candidates) > 1:
                         break
     if len(candidates) > 1:
-        if paiement:
-            raise changements.Refus("Plusieurs factures correspondent. Demande laquelle régler avant de préparer la carte.")
         raise changements.Refus("Plusieurs pièces correspondent. Retrouve les références avec search_invoices "
                                 "et demande laquelle modifier. Ne crée aucun double.")
     trouvee = next(iter(candidates), None)
     if trouvee is None:
         raise changements.Refus("Pièce introuvable. Vérifie le client et la référence exacte avec search_invoices, sans rien créer.")
     noter_lecture("invoice", [trouvee.id])
-    if not paiement:
-        _verifier_brouillon(trouvee)
+    _verifier_brouillon(trouvee)
     await session.refresh(trouvee, ["lines", "contact"])
     return trouvee
 
@@ -289,7 +280,7 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
 
     projet = perimetre.scope_id if perimetre.scope == "project" else None
     if perimetre.scope == "project" and not projet:
-        raise Refus("Dossier introuvable. Aucune pièce accessible.")
+        raise Refus("Dossier introuvable. Aucun brouillon accessible.")
     fil = perimetre.conversation_id
     client = await _client(session, projet, fil)
     piece = await _retrouver(arguments, session, client, fil)

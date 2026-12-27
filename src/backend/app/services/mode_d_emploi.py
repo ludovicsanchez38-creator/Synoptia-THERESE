@@ -11,14 +11,13 @@ from typing import Any
 
 _QUESTION_RE = re.compile(
     r"\b(?:o[uù] (?:est[- ]ce|se|je|on|puis|peut|sont|est|dois|trouve|faut)|comment (?:je|on|faire|puis|est[- ]ce|se|brancher|connecter|changer|"
-    r"ajouter|modifier|r[ée]gler|activer|d[ée]sactiver|supprimer|installer|mettre|configurer|cr[ée]er|programmer|enregistrer|sauvegarder|exporter|passer|voir|retrouver|annuler|arr[êe]ter|importer|utiliser|dicter)|"
+    r"ajouter|modifier|r[ée]gler|activer|d[ée]sactiver|supprimer|installer|mettre|configurer|cr[ée]er|sauvegarder|exporter|passer|voir|retrouver|annuler|arr[êe]ter|importer|utiliser|dicter)|"
     r"(?:dans )?quel(?:le)? (?:menu|[ée]cran|rubrique|r[ée]glage|bouton)|je (?:ne )?(?:trouve|vois) (?:pas|plus)|"
     r"(?:peux|peut|est[- ]ce que (?:tu peux|je peux|on peut)) .{0,40}\b(?:brancher|connecter|r[ée]glages?|param[èe]tres?))\b", re.IGNORECASE)
 _SUJET_RE = re.compile(
     r"\b(?:th[ée]r[èe]se|r[ée]glages?|param[èe]tres?|appli(?:cation)?|logo|adresse|siret|tva|mentions?|agenda|calendrier|google|gmail|outlook|"
     r"icloud|orange|bo[iî]te|mails?|messagerie|e-?mails?|odoo|connecteurs?|cl[ée]|mod[èe]le|mistral|claude|chatgpt|ollama|service d.ia|d[ée]pense|"
-    r"plafond|limite|rappels?|point du (?:matin|jour|soir|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)|"
-    r"(?:(?:deuxi[èe]me|autre|second) point|(?:plusieurs|deux) points)(?=[ ?.!]*$)|t[âa]ches?|projets?|devis|factures?|paiements?|m[ée]moire|fiches?|contacts?|clients?|consignes?|"
+    r"plafond|limite|rappels?|point du (?:matin|jour|soir)|t[âa]ches?|projets?|devis|factures?|m[ée]moire|fiches?|contacts?|clients?|consignes?|"
     r"tutoie\w*|vouvoie\w*|th[èe]me|sombre|clair|police|taille|raccourcis?|dict[ée]e|micro|voix|images?|recherche web|sauvegarde\w*|exporte\w*|"
     r"donn[ée]es|confidentialit[ée]|mises? [àa] jour|version|bug|discord|relances?|documents?)\b", re.IGNORECASE)
 
@@ -38,10 +37,7 @@ EMPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("Thème clair ou sombre, taille du texte, modules affichés", "« Paramètres », « Accessibilité et affichage »"),
     ("Sauvegarde, export, effacement des données", "« Paramètres », « Sécurité et confidentialité »"),
     ("Version, mise à jour, signaler un bug", "« Paramètres », « À propos et mise à jour »"),
-    ("Points réguliers et rappels",
-     "« Accueil », carte « Ta journée », « Recevoir le point du matin » ou « Régler » si un point ou un rappel existe. Pour garder les deux horaires, « Ajouter un point ». Sur la ligne voulue, « Changer l’heure ou les jours » ou « Arrêter »"),
-    ("Versements sur une facture émise",
-     "« Rubriques », « Devis et factures ». Ouvrir la facture, remplir « Montant reçu » et « Payée le ». Avec le filtre « Partiellement payée », ouvrir la facture pour voir « Paiements reçus » et « Reste dû »"),
+    ("Point du matin et rappels : les régler ou les annuler", "« Accueil », carte « Ta journée », bouton « Régler »"),
     ("Mails sans réponse et relances suivies", "« Mail », bouton « En attente »"),
     ("Projets, Tâches, Devis et factures, Documents, Mémoire, Compétences", "barre de gauche, « Rubriques »"),
     ("Clients et prospects", "bouton « Clients » en haut à droite"),

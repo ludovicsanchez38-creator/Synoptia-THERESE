@@ -29,7 +29,6 @@ from app.models.schemas import (
     MarkPaidRequest,
     UpdateInvoiceRequest,
 )
-from app.services import reglements
 from app.services.civil_time import date_civile_paris
 from app.services.error_handler import message_pour_ecran
 from app.services.invoice_pdf import (
@@ -210,7 +209,7 @@ async def _inserer_avec_numero_frais(
 
 # B-1615 : ces statuts quittent le brouillon et émettent la pièce. `cancelled`
 # ne le fait pas : un brouillon annulé ne consomme pas de numéro.
-_STATUTS_QUI_EMETTENT = frozenset((*reglements.OUVERTES, "paid"))
+_STATUTS_QUI_EMETTENT = frozenset({"sent", "paid", "overdue"})
 
 
 def _jeton_provisoire() -> str:
@@ -511,37 +510,19 @@ def _enregistrer_preuve_pdf(chemin: Path, invoice: Invoice, details: dict[str, A
         json.dump(donnees, fichier, ensure_ascii=False)
 
 
-def _paiement_du_pdf(invoice: Invoice) -> dict[str, float] | None:
-    if invoice.status != "partial":
-        return None
-    reste = reglements.reste_du(invoice)
-    return {"recu": round(invoice.total_ttc - reste, 2), "reste": reste}
-
-
-def _donnees_edition(invoice: Invoice, archive: dict[str, Any], statut: str) -> dict[str, Any]:
-    return {**archive["invoice_data"], "status": statut, "paiement": _paiement_du_pdf(invoice)}
-
-
-def _preuve_edition(invoice: Invoice, archive: dict[str, Any], statut: str) -> dict[str, Any]:
-    return {"statut": statut, "archive_sha256": archive["sha256"], "paiement": _paiement_du_pdf(invoice)}
-
-
 def _numero_pdf_pour_statut(invoice: Invoice, archive: dict[str, Any], statut: str) -> str:
     if not isinstance(archive.get("statut"), str):
         raise HTTPException(409, "Les informations de l'archive PDF sont incomplètes.")
-    # Deux acomptes successifs ont le même statut mais pas le même reste dû.
-    paiement = _paiement_du_pdf(invoice)
-    if statut == archive["statut"] and paiement == archive["invoice_data"].get("paiement"):
+    if statut == archive["statut"]:
         numero: str = invoice.invoice_number
         return numero
-    cle = statut if not paiement else statut + json.dumps(paiement, sort_keys=True)
-    empreinte = hashlib.sha256(cle.encode("utf-8")).hexdigest()[:16]
+    empreinte = hashlib.sha256(statut.encode("utf-8")).hexdigest()[:16]
     return f"{invoice.invoice_number}--etat-{empreinte}"
 
 
 def _verifier_edition_pdf(chemin: Path, invoice: Invoice, archive: dict[str, Any], statut: str) -> None:
     edition = _verifier_preuve_pdf(chemin, invoice)
-    if any(edition.get(cle) != valeur for cle, valeur in _preuve_edition(invoice, archive, statut).items()):
+    if edition.get("archive_sha256") != archive["sha256"] or edition.get("statut") != statut:
         raise HTTPException(409, "L'origine de cette édition PDF ne peut pas être vérifiée.")
 
 
@@ -655,9 +636,10 @@ def _publier_pdf_atteste(
 
 def _generer_edition_pdf(output_dir: str, invoice: Invoice, archive: dict[str, Any], statut: str, numero: str) -> str:
     try:
-        donnees = _donnees_edition(invoice, archive, statut)
+        donnees = dict(archive["invoice_data"])
+        donnees["status"] = statut
         return _publier_pdf_atteste(
-            output_dir, invoice, _preuve_edition(invoice, archive, statut), numero,
+            output_dir, invoice, {"statut": statut, "archive_sha256": archive["sha256"]}, numero,
             donnees=donnees,
             contact=archive["contact_data"],
             profil=archive["user_profile"],
@@ -876,7 +858,6 @@ def _invoice_to_response(invoice: Invoice) -> InvoiceResponse:
         validite_jours=invoice.validite_jours,
         payment_date=invoice.payment_date.isoformat() if invoice.payment_date else None,
         envoi_non_confirme=invoice.envoi_non_confirme,
-        **reglements.bilan(invoice),
         # P-139 : toujours en UTC explicite (relue de SQLite, la date perd son fuseau).
         sent_at=(invoice.sent_at if invoice.sent_at.tzinfo else invoice.sent_at.replace(tzinfo=UTC)).isoformat() if invoice.sent_at else None,
         created_at=invoice.created_at.isoformat(),
@@ -943,7 +924,7 @@ def _snapshot_de_ligne(line: InvoiceLine) -> dict[str, str | float]:
 @router.get("", response_model=list[InvoiceResponse], include_in_schema=False)
 @router.get("/", response_model=list[InvoiceResponse])
 async def list_invoices(
-    status: str | None = Query(None, description="Filtrer par status (draft, sent, partial, paid, overdue, cancelled)"),
+    status: str | None = Query(None, description="Filtrer par status (draft, sent, paid, overdue, cancelled)"),
     contact_id: str | None = Query(None, description="Filtrer par contact"),
     document_type: str | None = Query(None, description="Filtrer par type (devis, facture, avoir)"),
     skip: int = Query(0, ge=0),
@@ -966,7 +947,7 @@ async def list_invoices(
                 Invoice.document_type == "facture",
                 or_(
                     Invoice.status == "overdue",
-                    and_(Invoice.status.in_(("sent", "partial")), Invoice.due_date < debut_du_jour),
+                    and_(Invoice.status == "sent", Invoice.due_date < debut_du_jour),
                 ),
             )
         elif status == "sent":
@@ -1230,8 +1211,6 @@ async def _appliquer_modification(
     # manquait. Un statut invente passait aussi - exactement ce que THERESE
     # avait halluciné en 0.53 (« en attente », « partiellement paye »).
     if request.status is not None:
-        if invoice.versements and request.status != invoice.status:
-            raise HTTPException(409, "Cette facture a des versements. Utilise la commande de paiement pour enregistrer son solde.")
         autorises = (
             STATUTS_DE_DEVIS if invoice.document_type == "devis" else STATUTS_DE_FACTURE
         )
@@ -1554,15 +1533,15 @@ async def mark_invoice_paid(
             ),
         )
 
-    jour = reglements.jour_du_paiement(request.payment_date)
-    if {"montant", "reste_attendu"} & request.model_fields_set:
-        # Une saisie explicite ne peut pas emprunter la voie historique qui émet un brouillon.
-        await reglements.enregistrer(session, invoice, jour, reglements.centimes(request.montant),
-                                     reglements.centimes(request.reste_attendu))
-        return _invoice_to_response(invoice)
-    if invoice.versements:
-        raise HTTPException(409, "Vérifie le reste dû avant de confirmer ce paiement.")
-    payment_date = datetime.combine(jour, datetime.min.time())
+    # Date de paiement
+    payment_date = datetime.fromisoformat(request.payment_date.replace("Z", "")) if request.payment_date else datetime.now(UTC)
+    # P-155 : la date réelle se saisit ; une date future ferait passer la
+    # facture pour payée avant de l'être (tableau de bord, relances).
+    if payment_date.date() > datetime.now(UTC).date() + timedelta(days=1):
+        raise HTTPException(
+            status_code=400,
+            detail="La date du paiement ne peut pas être dans le futur.",
+        )
 
     # B-1615 : marquer payé un brouillon, c'est l'émettre.
     emet_maintenant = _premiere_emission(invoice, "paid")
@@ -1874,7 +1853,6 @@ async def _donnees_du_pdf(session: AsyncSession, invoice: Invoice) -> dict[str, 
         "purchase_order": invoice.purchase_order,
         "due_date": invoice.due_date.isoformat(),
         "envoi_non_confirme": invoice.envoi_non_confirme,
-        "paiement": _paiement_du_pdf(invoice),
         # B-468 : le PDF porte le statut EFFECTIF (une facture envoyée et
         # échue est « En retard »), comme la liste et l'encours.
         "status": statut_effectif_facture(invoice.status, invoice.document_type, invoice.due_date),

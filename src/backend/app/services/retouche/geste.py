@@ -328,30 +328,18 @@ async def poser_la_demande_du_fil(arguments: dict[str, Any], messages: Sequence[
     if fmt in FORMATS and conversation_id and isinstance(session, AsyncSession):
         rendu = next((s.chemin for s in await fichiers_du_fil(session, conversation_id, fmt) if s.produit), None)
     poser_la_demande(arguments, messages, deja_rendu=rendu is not None)
-    if rendu is not None and fmt == "docx":
-        affiche, taille = await asyncio.to_thread(_affiche_reprise, rendu, str(arguments.get("content") or ""))
-        if affiche:
-            arguments["_affiche"] = True
-            # La taille peut venir d'un tour précédent. Comparer seulement si la personne la redemande.
-            phrase = messages[0] if messages else ""
-            agrandir = (arguments.get(CLE_COMPRISE) or {}).get("texte_plus_grand") or (style_dans(phrase) or {}).get("grand")
-            bref = r"\s*(?:(?:fais|mets|rends)[- ]la\s+)?(?:(?:bien|encore|beaucoup)\s+)?plus (?:gros(?:se)?|grande?)\s*[.!?]*\s*"
-            if taille and (agrandir or re.fullmatch(bref, phrase, re.I)):
-                arguments["_titre_affiche_avant"] = taille
+    if rendu is not None and fmt == "docx" and await asyncio.to_thread(_affiche_reprise, rendu, str(arguments.get("content") or "")):
+        arguments["_affiche"] = True
 
 
-def _affiche_reprise(rendu: Path, contenu: str) -> tuple[bool, str | None]:
+def _affiche_reprise(rendu: Path, contenu: str) -> bool:
     """« Plus gros, et la date en rouge » : le modèle ne redit pas toujours que c'est une affiche ; le fichier précédent, lui, le porte."""
-    from app.services.skills.une_page import taille_du_titre
     from docx import Document
 
     try:
-        document = Document(str(rendu))
-        if document.core_properties.category == AFFICHE and _meme_document(rendu, contenu):
-            return True, taille_du_titre(document)
+        return Document(str(rendu)).core_properties.category == AFFICHE and _meme_document(rendu, contenu)
     except Exception:  # noqa: BLE001 - un fichier illisible ne dit rien
-        pass
-    return False, None
+        return False
 
 
 async def _deja_retouche(session: AsyncSession, conversation_id: str, fmt: str) -> bool:
@@ -473,11 +461,7 @@ async def _refaire_la_presentation(arguments: dict[str, Any], sources: Sequence[
         arguments[CLE_COMPRISE] = {**(arguments.get(CLE_COMPRISE) or {}), "reprise": REFAIRE, "habit": style or None}
         return None
     if fmt == "pptx":
-        if style and not source.du_gabarit:
-            style["titres_uniformes"] = True
-        arguments["content"] = contenu = await asyncio.to_thread(
-            cartes_en_colonnes, source.chemin, contenu, style_repris=style if siennes else None,
-        )
+        arguments["content"] = contenu = await asyncio.to_thread(cartes_en_colonnes, source.chemin, contenu)
     part, lignes = await asyncio.to_thread(ce_qui_manque, source.chemin, contenu)
     if revoir := a_recopier(part, lignes):
         arguments[CLE_A_REVOIR] = revoir

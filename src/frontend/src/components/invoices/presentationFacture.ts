@@ -19,7 +19,7 @@ export function numeroAffiche(numero: string | null | undefined): string {
 export function pieceEstEmise(invoice: Invoice): boolean {
   return invoice.document_type !== 'devis' && Boolean(
     invoice.sent_at
-    || ['sent', 'partial', 'paid', 'overdue'].includes(invoice.status)
+    || ['sent', 'paid', 'overdue'].includes(invoice.status)
     || (invoice.status === 'cancelled' && !invoice.invoice_number.startsWith('PROV-')),
   );
 }
@@ -38,7 +38,6 @@ export function libelleAccessiblePiece(invoice: Invoice): string {
     numeroAffiche(invoice.invoice_number),
     dateListe(invoice.issue_date),
     montantAvecDevise(invoice.total_ttc, invoice.currency),
-    ...(invoice.status === 'partial' && invoice.reste_du != null ? [`reste dû ${montantAvecDevise(invoice.reste_du, invoice.currency)}`] : []),
     identite,
   ].join(', ');
 }
@@ -200,14 +199,6 @@ function cellulesDeLaPiece(invoice: Invoice): CellulesStatut {
         : { ton: 'neutre', texte: 'Envoi non tracé', sous: emis },
       paiement: { ton: 'succes', texte },
       echeance: { texte: due, muted: true },
-    };
-  }
-
-  if (invoice.status === 'partial') {
-    return {
-      envoi: invoice.sent_at ? { ton: 'info', texte: envoye } : { ton: 'neutre', texte: 'Envoi non tracé', sous: emis },
-      paiement: { ton: invoice.en_retard ? 'erreur' : 'attention', texte: libelleStatutPiece('partial', invoice.document_type) },
-      echeance: invoice.en_retard ? { texte: `${due} · échue`, echue: true } : { texte: due },
     };
   }
 

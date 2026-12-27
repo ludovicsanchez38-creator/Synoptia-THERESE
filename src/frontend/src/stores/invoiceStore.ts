@@ -10,7 +10,7 @@ import { persist } from 'zustand/middleware';
 import type { Invoice, InvoiceLineRequest } from '../services/api';
 
 interface InvoiceFilters {
-  status?: 'draft' | 'sent' | 'partial' | 'paid' | 'overdue' | 'cancelled' | 'accepted' | 'refused' | 'expired' | 'converted' | 'all';
+  status?: 'draft' | 'sent' | 'paid' | 'overdue' | 'cancelled' | 'accepted' | 'refused' | 'expired' | 'converted' | 'all';
   document_type?: 'devis' | 'facture' | 'avoir';
   contact_id?: string;
 }
@@ -29,11 +29,10 @@ export const STATUTS_DE_DEVIS: readonly StatutDeFiltre[] = [
   'all', 'draft', 'sent', 'accepted', 'refused', 'expired', 'converted',
 ];
 export const STATUTS_DE_FACTURE: readonly StatutDeFiltre[] = [
-  'all', 'draft', 'sent', 'partial', 'paid', 'overdue', 'cancelled',
+  'all', 'draft', 'sent', 'paid', 'overdue', 'cancelled',
 ];
 
 export function statutsProposesPour(documentType?: TypeDeDocument): readonly StatutDeFiltre[] {
-  if (documentType === 'avoir') return STATUTS_DE_FACTURE.filter(s => s !== 'partial');
   return documentType === 'devis' ? STATUTS_DE_DEVIS : STATUTS_DE_FACTURE;
 }
 
@@ -178,8 +177,7 @@ export const useInvoiceStore = create<InvoiceStore>()(
 
         return invoices.filter((invoice) => {
           // Filter by status
-          if (filters.status && filters.status !== 'all' && invoice.status !== filters.status
-            && !(filters.status === 'overdue' && invoice.en_retard)) {
+          if (filters.status && filters.status !== 'all' && invoice.status !== filters.status) {
             return false;
           }
 

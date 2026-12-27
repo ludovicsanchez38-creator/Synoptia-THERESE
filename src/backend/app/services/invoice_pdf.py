@@ -91,7 +91,6 @@ STATUTS_PDF: dict[str, dict[str, str]] = {
         "draft": "Brouillon",
         "sent": "Envoyée",
         "paid": "Payée",
-        "partial": "Partiellement payée",
         "overdue": "En retard",
         "cancelled": "Annulée",
     },
@@ -743,12 +742,6 @@ class InvoicePDFGenerator:
                         (f"TVA à {libelle_taux} %", f"{_montant_fr(float(taxe))} {currency_symbol}"),
                     ])
                 rows_data = ventilation + rows_data
-
-        if paiement := invoice_data.get("paiement"):
-            rows_data.extend([
-                ("Déjà réglé", f"{_montant_fr(paiement['recu'])} {currency_symbol}"),
-                ("Reste dû", f"{_montant_fr(paiement['reste'])} {currency_symbol}"),
-            ])
 
         table_rows = []
         for i, (label, value) in enumerate(rows_data):

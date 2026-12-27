@@ -12,7 +12,7 @@ from typing import Any
 
 from app.models.entities import Conversation, Invoice, InvoiceLine
 from app.models.schemas import UpdateInvoiceRequest
-from app.services import changements_factures, reglements, relances_factures
+from app.services import changements_factures
 from app.services.changements import Refus
 from app.services.invoice_pdf import InvoicePDFGenerator, chemin_pdf_a_ouvrir
 from app.services.invoice_status import statut_effectif_facture
@@ -95,7 +95,7 @@ class _Rendu:
                 invoices._verifier_archive_pdf(chemin, piece)
 
         numero = invoices._numero_pdf_pour_statut(piece, original, statut) if original else piece.invoice_number
-        preuve = invoices._preuve_edition(piece, original, statut) if original else d
+        preuve = {"statut": statut, "archive_sha256": original["sha256"]} if original else d
         invoices._publier_pdf_atteste(
             pdf.dossier, piece, preuve, numero, donnees=d["invoice_data"], contact=d["contact_data"],
             profil=d["user_profile"], currency=d["currency"], verifier=verifier, contenu_confirme=pdf.contenu,
@@ -128,7 +128,7 @@ async def _rendu(session: AsyncSession, piece: Invoice, dossier: str, emission: 
             numero = invoices._numero_pdf_pour_statut(piece, archive, statut)
             if numero == piece.invoice_number:
                 return _Rendu(archive, archive, _lire(chemin, archive))
-            edition = {**archive, "statut": statut, "invoice_data": invoices._donnees_edition(piece, archive, statut)}
+            edition = {**archive, "statut": statut, "invoice_data": {**donnees, "status": statut}}
             try:
                 chemin = chemin_pdf_a_ouvrir(dossier, numero)
             except FileNotFoundError:
@@ -244,10 +244,9 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
             or cible.casefold() not in (adresses - copies or {adresse.casefold()})):
         raise Refus("Vérifie à qui envoyer le PDF et les adresses en copie.")
     texte = f"{mail['subject']} {mail['body']}"
-    attendu = reglements.reste_du(piece) if piece.status == "partial" and relances_factures.est_une_relance(demande, mail) else piece.total_ttc
     for montant, devise in re.findall(r"\b(\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)\s*(€|EUR|CHF|USD|GBP)\s*TTC\b", texte, re.I):
         total = Decimal("".join(montant.split()).replace(",", "."))
-        if total != Decimal(str(attendu)) or devise.upper().replace("€", "EUR") != piece.currency:
+        if total != Decimal(str(piece.total_ttc)) or devise.upper().replace("€", "EUR") != piece.currency:
             raise Refus("Le montant TTC du mail diffère de la pièce. Vérifie le total et la devise.")
     emission = piece.status == "draft"
     prevue = await _projection(session, piece)

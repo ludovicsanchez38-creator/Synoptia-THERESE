@@ -11,7 +11,6 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from app.services.images_word import images_declarees
 from app.services.retouche.commun import (
     PART_RETROUVEE,
     PUCE_RE,
@@ -29,7 +28,6 @@ from app.services.retouche.commun import (
     sans_marques,
     une_case,
 )
-from app.services.retouche.couleurs import ouvrir
 from app.services.retouche.numerotation import Numerotation
 from app.services.retouche.texte_xml import (
     XML_ESPACE,
@@ -276,23 +274,6 @@ def _rendre_les_tabulations(nouveaux: list[Bloc], anciens: list[_Unite]) -> list
                 rendus[debut:debut + len(pleines)] = [Bloc("texte", "\t".join(parts))]
                 break
     return rendus
-
-
-def _blocs_du_word(contenu: str, anciens: list[_Unite]) -> Iterator[Bloc]:
-    """Les barres d'un dessin recopié appartiennent au paragraphe. En les
-    lisant en Markdown, deux lignes du dessin devenaient un tableau de plus."""
-    dessins = {cle(a.texte) for a in anciens if a.genre == "paragraphe" and "|" in a.texte}
-    if not dessins:
-        yield from blocs(contenu)
-        return
-    lignes = contenu.split("\n")
-    debut = 0
-    for i, ligne in enumerate(lignes):
-        if "|" in ligne and cle(ligne) in dessins:
-            yield from blocs("\n".join(lignes[debut:i]))
-            yield Bloc("texte", ligne.strip())
-            debut = i + 1
-    yield from blocs("\n".join(lignes[debut:]))
 
 
 def _lignes_a_tabulations(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
@@ -652,9 +633,7 @@ class _Copie:
     """Une copie du Word, et les gestes qui y reportent les différences."""
 
     def __init__(self, chemin: Path, permis: Permis) -> None:
-        with ouvrir(chemin) as archive:
-            corrige = images_declarees(archive)
-        self.document = Document(corrige or str(chemin))
+        self.document = Document(str(chemin))
         self.corps = self.document.element.body
         self.permis = permis
         self.bilan = Bilan()
@@ -686,7 +665,7 @@ class _Copie:
         anciens = list(_unites(self.corps))
         if not anciens:
             raise NonRetouchable("document sans texte")
-        nouveaux = [b for b in _blocs_du_word(contenu, anciens) if b.genre != "regle" and b.lecture().strip()]
+        nouveaux = [b for b in blocs(contenu) if b.genre != "regle" and b.lecture().strip()]
         for bloc in nouveaux:
             while len(bloc.lignes) > 1 and not any(x.strip() for x in bloc.lignes[0]):
                 bloc.lignes = bloc.lignes[1:]  # « | | | » : un tableau sans en-tête, comme le Markdown l'exige.
@@ -1426,13 +1405,6 @@ def _ecrire_case(case: Any, texte: str) -> None:
     remplis = [p for p in paragraphes if _texte(p).strip()] or paragraphes[:1]
     lignes = texte.split("\n")
     comptes = [_texte(p).count("\n") + 1 for p in remplis]
-    # Le texte extrait ne montre pas les lignes vides entre le nom et la signature.
-    # Si seuls les mots changent, rétablir les blancs avant de répartir les lignes.
-    if texte.strip() and len(lignes) < sum(comptes):
-        avant = [x for p in remplis for x in _texte(p).split("\n")]
-        if sum(bool(x.strip()) for x in avant) == len(lignes) and all(x.strip() for x in lignes):
-            a_poser = iter(lignes)
-            lignes = [next(a_poser) if x.strip() else x for x in avant]
     if len(lignes) == 1 < sum(comptes):
         lignes = _recouper(texte, [x for p in remplis for x in _texte(p).split("\n")])
     if texte.strip() and sum(comptes) == len(lignes) and all(any(n is not None for n, _ in _noeuds(p)) for p in remplis):

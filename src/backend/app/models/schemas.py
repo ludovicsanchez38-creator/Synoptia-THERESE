@@ -1312,11 +1312,6 @@ class InvoiceLineResponse(BaseModel):
     total_ttc: float
 
 
-class VersementResponse(BaseModel):
-    date: str
-    montant: float
-
-
 class InvoiceResponse(BaseModel):
     """Response schema pour une facture."""
 
@@ -1352,10 +1347,6 @@ class InvoiceResponse(BaseModel):
     payment_date: str | None  # ISO datetime
     sent_at: str | None = None  # P-139 : premier envoi, ISO datetime
     envoi_non_confirme: bool = False
-    versements: list[VersementResponse] = []
-    montant_regle: float | None = None
-    reste_du: float | None = None
-    en_retard: bool = False
     documents_d_origine: list[str] = []  # 0.93 : brouillon tiré de ces documents (lecture et liste)
     created_at: str  # ISO datetime
     updated_at: str  # ISO datetime
@@ -1447,10 +1438,7 @@ class UpdateInvoiceRequest(BaseModel):
 class MarkPaidRequest(BaseModel):
     """Request pour marquer une facture comme payée."""
 
-    model_config = ConfigDict(extra="forbid")
     payment_date: str | None = None  # ISO datetime, default today
-    montant: str | Annotated[float, Field(strict=True)] | None = None
-    reste_attendu: str | Annotated[float, Field(strict=True)] | None = None
 
 
 class ConvertDevisRequest(BaseModel):

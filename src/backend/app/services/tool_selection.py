@@ -42,8 +42,6 @@ def domaines_demandes(messages: list[Any]) -> set[str]:
     texte = ' '.join(str(m.content) for m in demandes).lower()
     texte = ''.join(c for c in unicodedata.normalize('NFKD', texte) if not unicodedata.combining(c))
     groupes = {g for g, motif in MOTS.items() if re.search(motif, texte)}
-    if re.search(r"\b(?:pay[ée]\w*|paiements?|regle\w*|versements?|virements?|encaisse\w*)\b", texte):
-        groupes.update(('factures', 'changement'))
     # « Transmets-lui ce devis » nécessite les deux familles pour préparer une seule carte.
     if 'factures' in groupes and re.search(VERBE_ENVOI_PIECE, texte):
         groupes.add('courrier')

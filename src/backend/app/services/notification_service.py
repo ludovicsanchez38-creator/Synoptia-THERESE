@@ -134,7 +134,7 @@ async def _check_overdue_invoices(session: AsyncSession) -> int:
 
     result = await session.execute(
         select(Invoice).where(
-            Invoice.document_type == "facture", Invoice.status.in_(["sent", "overdue", "partial"]),
+            Invoice.status.in_(["sent", "overdue"]),
             Invoice.due_date < threshold,
         )
     )
@@ -156,8 +156,7 @@ async def _check_overdue_invoices(session: AsyncSession) -> int:
         await create_notification(
             session,
             title="Facture impayée",
-            message=(f"Facture {inv.invoice_number} partiellement payée, solde en retard de {days_overdue} jours"
-                     if inv.status == "partial" else f"Facture {inv.invoice_number} impayée depuis {days_overdue} jours"),
+            message=f"Facture {inv.invoice_number} impayée depuis {days_overdue} jours",
             type="warning",
             source="invoice",
             action_url=f"/invoices/{inv.id}",

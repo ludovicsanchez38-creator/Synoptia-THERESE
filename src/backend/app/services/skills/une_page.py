@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import math
 import re
-from pathlib import Path
 from typing import Any
 
 from docx.enum.section import WD_ORIENT
@@ -111,35 +110,6 @@ def _espaces(paragraphe: Any, connus: dict[str, tuple[Any, Any, Any]]) -> tuple[
 
 def _taille(run: Any, paragraphe: Any) -> float:
     return _points(run.font.size) or _points(_du_style(paragraphe.style, lambda s: s.font.size)) or 11.0
-
-
-def taille_du_titre(document: Any) -> str | None:
-    """Corps du titre imprimé, sans lui attribuer la taille par défaut du texte courant."""
-    for p in document.paragraphs:
-        if not p.text.strip() or p.style is None or p.style.style_id not in ("Title", "Heading1", "Heading2", "Heading3"):
-            continue
-        tailles = {
-            _points(r.font.size) or _points(_du_style(r.style, lambda s: s.font.size)) or _points(_du_style(p.style, lambda s: s.font.size))
-            for r in p.runs if r.text.strip()
-        }
-        mesure = tailles.pop() if len(tailles) == 1 else None
-        return f"{mesure:g}".replace(".", ",") + " pt" if mesure else None
-    return None
-
-
-def bilan_du_titre(chemin: Path, avant: str) -> str:
-    """La mise en page a pu réduire le titre pour tenir sur une seule feuille."""
-    from docx import Document
-
-    try:
-        apres = taille_du_titre(Document(str(chemin)))
-    except Exception:  # noqa: BLE001 - une relecture impossible ne prive pas la personne de son fichier
-        apres = None
-    if not apres:
-        return f"Le titre mesurait {avant}. Je n’ai pas pu vérifier sa taille dans la copie."
-    if avant == apres:
-        return f"Le titre de l’affiche reste à {avant}."
-    return f"Le titre de l’affiche passe de {avant} à {apres}."
 
 
 def _hauteur_du_paragraphe(paragraphe: Any, largeur: float, connus: dict[str, tuple[Any, Any, Any]]) -> tuple[float, float, float]:

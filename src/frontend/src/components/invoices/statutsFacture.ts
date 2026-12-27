@@ -10,7 +10,6 @@ export const STATUS_CONFIG: Record<string, { label: string }> = {
   refused: { label: 'Refusé' },
   expired: { label: 'Expiré' },
   paid: { label: 'Payée' },
-  partial: { label: 'Partiellement payée' },
   overdue: { label: 'En retard' },
   converted: { label: 'Converti' },
   cancelled: { label: 'Annulée' },

@@ -16,14 +16,13 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from app.services import reglements
 from app.services.civil_time import date_civile_paris
 from app.services.invoice_pdf import libelle_statut_pdf
 from app.services.invoice_status import statut_effectif_facture
 from app.services.telechargement_web import cellule_pour_classeur
 
 #: Statuts d'une pièce sortie du brouillon.
-EMISES = (*reglements.OUVERTES, "paid")
+EMISES = ("sent", "paid", "overdue")
 #: Pièces listées une par une ; au-delà, les totaux portent sur toutes.
 LISTEES = 10
 #: Jusqu'à ce nombre, chaque ligne de la pièce est donnée : de quoi préparer un acompte.
@@ -186,14 +185,10 @@ def _dates(piece: Any) -> str:
             f"préparé le {_jour(piece.issue_date)}, jamais émis")
     if piece.document_type == "facture":
         texte += f", échéance le {_jour(piece.due_date)}"
-        if reglements.en_retard(piece) and (jours := (date_civile_paris(datetime.now(UTC)) - piece.due_date.date()).days) > 0:
+        if statut_reel(piece) == "overdue" and (jours := (date_civile_paris(datetime.now(UTC)) - piece.due_date.date()).days) > 0:
             texte += f" ({jours} jour{_s(jours)} de retard)"
-        elif piece.status in ("sent", "partial"):
+        elif piece.status == "sent":
             texte += " (pas encore échue)"
-    if getattr(piece, "versements", None):
-        texte += ", versements reçus : " + ", ".join(
-            f"{v.centimes / 100:.2f} {piece.currency} le {v.jour.isoformat()}" for v in reglements.historique(piece))
-        texte += f", reste dû : {reglements.reste_du(piece):.2f} {piece.currency}"
     if piece.payment_date and piece.status == "paid":
         texte += f", {'remboursé' if piece.document_type == 'avoir' else 'payée'} le {_jour(piece.payment_date)}"
     return texte
@@ -291,52 +286,20 @@ CONSIGNE_DE_RELANCE = (
     "cette facture ou ce client.")
 
 
-def a_relancer(pieces: Sequence[Any], noms: dict[str, str], avec_avoir: set[str] | None = None) -> str:
-    """Pour une relance, le montant à demander est le reste, jamais le TTC initial."""
-    dues = [p for p in pieces if p.document_type == "facture" and p.status in reglements.OUVERTES]
-    a_verifier = [p for p in dues if avec_avoir and p.id in avec_avoir]
-    dues = [p for p in dues if p not in a_verifier]
-    a_venir = [p for p in dues if not reglements.en_retard(p)]
-    retards = [p for p in dues if reglements.en_retard(p)]
-    if not a_venir and not a_verifier and not any(p.status == "partial" for p in dues):
+def a_relancer(pieces: Sequence[Any], noms: dict[str, str]) -> str:
+    """0.93 : « relance tous ceux qui me doivent de l'argent » écrivait aussi aux clients dont l'échéance n'est
+    pas passée. Le tri se fait ici, sur les dates, pas dans la phrase du modèle."""
+    dues = [p for p in pieces if p.document_type == "facture" and p.status in ("sent", "overdue")]
+    a_venir = [p for p in dues if statut_reel(p) != "overdue"]
+    if not a_venir:
         return ""
-
     def dire(lot: list[Any]) -> str:
         ordre = sorted(lot, key=lambda p: p.due_date.replace(tzinfo=None))
-        return " ; ".join(f"{numero(p)}, {noms[p.id]}, reste dû {reglements.reste_du(p):.2f} {p.currency}, "
-                          f"échéance le {_jour(p.due_date)}" for p in ordre[:30])
+        return " ; ".join(f"{numero(p)}, {noms[p.id]}, {_montants(p)}, échéance le {_jour(p.due_date)}" for p in ordre[:30])
 
-    texte = f"\nEn retard, à relancer : {dire(retards) if retards else 'aucune'}."
-    if a_venir:
-        texte += f"\nPas encore à échéance, à citer sans relancer : {dire(a_venir)}."
-    if a_verifier:
-        texte += "\nAvoir non remboursé, vérifier le solde avant toute relance : " + ", ".join(numero(p) for p in a_verifier)
-    return texte
-
-
-def encaissements(
-    pieces: Sequence[Any], noms: dict[str, str], periode: tuple[date | None, date | None], fil: str | None,
-) -> str:
-    """Une ligne par mouvement, y compris si la facture a depuis été soldée."""
-    from app.services.prompt_security import get_prompt_security
-
-    lignes = ["| Date | Pièce | Client | Reçu | Devise |", "| --- | --- | --- | --- | --- |"]
-    totaux: dict[str, int] = {}
-    mouvements = [(v, p) for p in pieces for v in reglements.pendant(p, *periode)]
-    for v, p in sorted(mouvements, key=lambda couple: couple[0].jour):
-        n = -v.centimes if p.document_type == "avoir" else v.centimes
-        totaux[p.currency] = totaux.get(p.currency, 0) + n
-        lignes.append(f"| {v.jour:%d/%m/%Y} | {cellule_pour_classeur(numero(p))} | {cellule_pour_classeur(noms[p.id])} | {n / 100:.2f} | {p.currency} |")
-    totaux_lus = " ".join(f"Encaissé net : {n / 100:.2f} {devise}." for devise, n in totaux.items())
-    texte = f"{len(pieces)} document(s), {len(mouvements)} mouvement(s). {totaux_lus}\n"
-    texte += str(get_prompt_security().sanitize_for_context("\n".join(lignes[:LISTEES + 2]), source="factures"))
-    if len(mouvements) > LISTEES:
-        texte += f"\nLes {LISTEES} premiers mouvements sont affichés, tous sont comptés."
-    if fil:
-        tableau = "\n".join(lignes)
-        cle = ranger(fil, (tableau, tableau))
-        texte += f"\nPour un fichier, utilise [[pieces:{cle}]] seul sur une ligne pour le détail de tous les versements."
-    return texte
+    retards = [p for p in dues if statut_reel(p) == "overdue"]
+    return (f"\nEn retard, à relancer : {dire(retards) if retards else 'aucune'}."
+            f"\nPas encore à échéance, à citer sans relancer : {dire(a_venir)}.")
 
 
 # --- Le tableau complet, pour un fichier ---------------------------------------------------------------

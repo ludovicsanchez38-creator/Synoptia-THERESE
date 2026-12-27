@@ -856,8 +856,6 @@ class Palette:
     police_corps: str = POLICE_PAR_DEFAUT
     #: La personne a nommé deux couleurs qui se voient sur ce fond.
     deux_couleurs: bool = False
-    #: En refaisant une présentation, le titre de chaque carte garde l'encre des titres.
-    titres_uniformes: bool = False
 
     @property
     def sombre(self) -> bool:
@@ -990,11 +988,8 @@ def palette_des_diapositives(demande: dict[str, Any] | None) -> Palette:
     charte = charte_enregistree()
     police_titre, police_corps = _polices(demande, charte, POLICE_DES_DIAPOSITIVES)
     if demande and _porte_des_couleurs(demande, charte):
-        palette = _palette("demande", **_de_la_demande(demande, charte),
-                           police_titre=police_titre, police_corps=police_corps)
-        if demande.get("titres_uniformes"):
-            return replace(palette, titre=lisible_sur(palette.titre, palette.surface), titres_uniformes=True)
-        return palette
+        return _palette("demande", **_de_la_demande(demande, charte),
+                        police_titre=police_titre, police_corps=police_corps)
     if charte:
         return _palette(
             "charte", "FFFFFF", _hexa_du_profil(charte.h2_color), _hexa_du_profil(charte.heading_color),

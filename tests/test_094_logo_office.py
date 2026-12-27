@@ -16,7 +16,7 @@ from app.services.user_profile import UserProfile, set_cached_profile
 from docx import Document
 from docx.oxml.ns import qn
 from openpyxl import load_workbook
-from PIL import Image, ImageFile
+from PIL import Image
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
@@ -243,10 +243,7 @@ def test_un_logo_blanc_transparent_se_lit_sur_le_papier_sans_modifier_le_profil(
     chemin = tmp_path / "contraste.docx"
     render_markdown_docx(TEXTE, chemin)
     with ZipFile(chemin) as archive:
-        lecteur = ImageFile.Parser()
-        lecteur.feed(archive.read("word/media/image1.png"))
-    with lecteur.close() as image:
-        logo = image.convert("RGBA")
+        logo = Image.open(BytesIO(archive.read("word/media/image1.png"))).convert("RGBA")
     papier = Image.new("RGBA", logo.size, "white")
     papier.alpha_composite(logo)
     assert papier.getpixel((40, 30)) == (255, 255, 255, 255)
