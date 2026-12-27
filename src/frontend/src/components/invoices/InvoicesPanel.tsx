@@ -15,6 +15,7 @@ import { filtresAvecType, statutsProposesPour, useInvoiceStore } from '../../sto
 import { useStatusStore } from '../../stores/statusStore';
 import { useBillingProfileStore } from '../../stores/billingProfileStore';
 import { listInvoices, deleteInvoice, generateInvoicePDF, type Invoice } from '../../services/api';
+import { PremierNumero } from './PremierNumero';
 import { InvoiceForm } from './InvoiceForm';
 import { libellesDeLaPiece } from './libellesPiece';
 import { cn } from '../../lib/utils';
@@ -132,7 +133,10 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
     return () => { derniereLecture.current += 1; };
   }, [effectiveOpen, filters.status, filters.document_type, filters.contact_id]);
 
-  useRelireApresUnGeste(effectiveOpen, loadInvoices);
+  useRelireApresUnGeste(effectiveOpen, () => {
+    void lireProfilFacturation();
+    void loadInvoices();
+  });
 
   async function loadInvoices() {
     // Une lecture précédente ne peut ni remplacer la liste du filtre
@@ -264,6 +268,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   }
 
   function handleInvoiceCreatedOrUpdated(invoice: Invoice) {
+    if (invoice.document_type !== 'devis' && invoice.status !== 'draft') void lireProfilFacturation();
     // B-1067 : « Convertir en facture » renvoie une NOUVELLE pièce, d'un autre
     // identifiant ; la mise à jour par identifiant ne l'ajoutait pas et le devis
     // gardait son ancien statut. Seule la pièce modifiée elle-même est
@@ -383,6 +388,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
           </Button>
         )}
       </div>
+      <PremierNumero />
     </div>
   );
 

@@ -11,11 +11,13 @@ from typing import Any
 
 _QUESTION_RE = re.compile(
     r"\b(?:o[uù] (?:est[- ]ce|se|je|on|puis|peut|sont|est|dois|trouve|faut)|comment (?:je|on|faire|puis|est[- ]ce|se|brancher|connecter|changer|"
+    r"rouvrir(?=.{0,30}\bt[âa]ches?\b)|d[ée](?:placer|caler)(?=.{0,30}\brendez[- ]vous\b)|choisir(?=.{0,30}\bnum[ée]ro de facture\b)|"
     r"ajouter|modifier|r[ée]gler|activer|d[ée]sactiver|supprimer|installer|mettre|configurer|cr[ée]er|programmer|enregistrer|sauvegarder|exporter|passer|voir|retrouver|annuler|arr[êe]ter|importer|utiliser|dicter)|"
     r"(?:dans )?quel(?:le)? (?:menu|[ée]cran|rubrique|r[ée]glage|bouton)|je (?:ne )?(?:trouve|vois) (?:pas|plus)|"
     r"(?:peux|peut|est[- ]ce que (?:tu peux|je peux|on peut)) .{0,40}\b(?:brancher|connecter|r[ée]glages?|param[èe]tres?))\b", re.IGNORECASE)
 _SUJET_RE = re.compile(
     r"\b(?:th[ée]r[èe]se|r[ée]glages?|param[èe]tres?|appli(?:cation)?|logo|iban|adresse|siret|tva|mentions?|agenda|calendrier|google|gmail|outlook|"
+    r"s[ée]rie de rendez[- ]vous|rendez[- ]vous (?:qui se r[ée]p[èe]te(?:nt)?|r[ée]currents?|p[ée]riodiques?)|"
     r"icloud|orange|bo[iî]te|mails?|messagerie|e-?mails?|odoo|connecteurs?|cl[ée]|mod[èe]le|mistral|claude|chatgpt|ollama|service d.ia|d[ée]pense|"
     r"plafond|limite|rappels?|point du (?:matin|jour|soir|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)|"
     r"(?:(?:deuxi[èe]me|autre|second) point|(?:plusieurs|deux) points)(?=[ ?.!]*$)|t[âa]ches?|projets?|devis|factures?|paiements?|m[ée]moire|fiches?|contacts?|clients?|consignes?|"
@@ -36,6 +38,10 @@ EMPLACEMENTS: tuple[tuple[str, str], ...] = (
      "« Agenda » en haut à droite, puis « Brancher un agenda ». La page propose « Connecter Google Agenda », « Connecter Outlook » et « Calendrier CalDAV » (iCloud, Nextcloud)"),
     ("Choisir parmi plusieurs agendas pour les rendez-vous du fil",
      "« Agenda », sélectionner l’agenda et cocher « Par défaut pour les rendez-vous du fil ». Pour un seul rendez-vous, nommer l’autre agenda dans la demande. Vérifier la destination sur la carte"),
+    ("Déplacer un rendez-vous d’une série",
+     "Sur la carte « Quels rendez-vous modifier ? », choisir « Ce jour seulement » ou, si la carte le propose, toute la série, dates passées comprises. Vérifier le choix avant de confirmer"),
+    ("Rouvrir une tâche terminée",
+     "Demander de remettre la tâche à faire, puis vérifier la carte avant de confirmer. La tâche garde son échéance"),
     ("Odoo et les autres logiciels", "« Paramètres », « Connecteurs », « Catalogue des connecteurs »"),
     ("Service d'IA, clé, modèle, plafonds de dépense", "« Paramètres », rubrique « Service d’IA »"),
     ("Recherche web, dictée, génération d'images", "« Paramètres », rubrique « Services »"),
@@ -44,6 +50,8 @@ EMPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("Version, mise à jour, signaler un bug", "« Paramètres », « À propos et mise à jour »"),
     ("Points réguliers et rappels",
      "« Accueil », carte « Ta journée », « Recevoir le point du matin » ou « Régler » si un point ou un rappel existe. Pour garder les deux horaires, « Ajouter un point ». Sur la ligne voulue, « Changer l’heure ou les jours » ou « Arrêter »"),
+    ("Choisir le premier numéro de facture avant toute émission",
+     "« Rubriques », « Devis et factures », « Premier numéro de facture », puis « Vérifier le numéro » et « Confirmer ce numéro ». Le choix est définitif pour la série de cette année. Il ne crée aucune facture"),
     ("Solde après un acompte émis",
      "« Rubriques », « Devis et factures », ouvrir le devis puis « Facturer le solde ». Vérifier le numéro et les déductions par taux. Le montant facturé est déduit. Le reste à encaisser sur l’acompte est indiqué à part"),
     ("Versements sur une facture émise",
