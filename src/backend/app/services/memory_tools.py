@@ -169,7 +169,7 @@ READ_CONTACT_TOOL = {
                     "type": "string",
                     "description": (
                         "Nom, prenom, entreprise ou adresse email du contact a retrouver, "
-                        "une commune, "
+                        "une commune, un mot des notes (par exemple le modèle d’un véhicule), "
                         "ou « tous » pour la liste complete (« tous mes clients »)"
                     ),
                 },

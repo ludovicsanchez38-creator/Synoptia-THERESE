@@ -41,7 +41,7 @@ async def test_l_export_d_un_logiciel_passe_en_entier(db_session):
     alain, odile, sci = fiches["Teyssier"], fiches["Lafont"], fiches["SCI du Verdon"]
     assert (alain.company, alain.address, alain.email) == ("SARL Teyssier", "9 place du Marché, 04300 Forcalquier", "contact@teyssier.test")
     assert alain.phone == "04 92 00 11 22" and "06 11 22 33 44" in alain.notes, "le second téléphone ne se perd pas"
-    assert (odile.first_name, odile.address, odile.phone, odile.notes) == ("Odile", "12 rue Haute, Bât. B, 04100 Manosque", "06 55 44 33 22", "Portail vert")
+    assert (odile.first_name, odile.address, odile.phone, odile.notes) == ("Odile", "12 rue Haute, Bât. B, 04100 Manosque", "06 55 44 33 22", "Portail vert\nCode client : C002\nCivilité : Mme")
     assert (sci.address, sci.phone) == ("ZA Les Iscles, 04700 Oraison", "04 92 00 11 33"), "les zéros perdus par le tableur reviennent"
 
 
@@ -91,6 +91,7 @@ async def test_deux_homonymes_du_meme_fichier_restent_deux_clients(db_session):
 
 
 @pytest.mark.parametrize("entete", ["Fax", "Site internet", "SIRET", "Code client", "Adresse de livraison", "Montant"])
-async def test_ce_qui_n_est_pas_une_coordonnee_reste_ignore(db_session, entete):
+async def test_ce_qui_n_est_pas_une_coordonnee_reste_dans_les_notes(db_session, entete):
     apercu = await CRMImportService(db_session).preview_contacts(_csv([["Nom", entete], ["Rolland", "x"]]), filename="c.csv")
-    assert entete not in apercu.column_mapping
+    assert apercu.column_mapping[entete] == "notes"
+    assert apercu.sample_rows == [{"last_name": "Rolland", "notes": f"{entete} : x"}]

@@ -288,7 +288,27 @@ def _rang_de_l_entete(lignes: list[Any]) -> int:
     return rang
 
 
-def _parse_csv(content: bytes) -> list[dict]:
+def _titres_clients(titres: list[str], mapping: dict[str, str]) -> list[str]:
+    """Deux colonnes « Véhicule » doivent rester distinctes avant de construire les dictionnaires."""
+    pris = set(titres)
+    rang: dict[str, int] = {}
+    resultat = []
+    for titre in titres:
+        if titre.strip() and titre in rang and not (_colonne_interne(titre, mapping) or champ_de_la_fiche(titre)):
+            while True:
+                rang[titre] += 1
+                nom = f"{titre} ({rang[titre]})"
+                if nom not in pris:
+                    break
+            pris.add(nom)
+            resultat.append(nom)
+        else:
+            rang[titre] = 1
+            resultat.append(titre)
+    return resultat
+
+
+def _parse_csv(content: bytes, *, contacts: dict[str, str] | None = None) -> list[dict]:
     """Parse CSV content to list of dicts."""
     text = ""
     # B-1149 : latin-1 accepte tous les octets et masquerait Windows-1252.
@@ -311,6 +331,8 @@ def _parse_csv(content: bytes) -> list[dict]:
         separateur = max((",", ";", "\t"), key=lignes[rang].count)
         text = "".join(lignes[rang:])
     reader = csv.DictReader(io.StringIO(text), delimiter=separateur)
+    if contacts is not None and reader.fieldnames:
+        reader.fieldnames = _titres_clients(list(reader.fieldnames), contacts)
     # B-551 (05/09/2026) : une ligne plus longue que l'en-tête range ses
     # valeurs excédentaires sous la clé None (comportement de DictReader).
     # Cette clé cassait l'aperçu d'import (detected_columns exige des chaînes)
@@ -321,7 +343,7 @@ def _parse_csv(content: bytes) -> list[dict]:
     ]
 
 
-def _parse_xlsx(content: bytes, sheet_name: str | None = None) -> list[dict]:
+def _parse_xlsx(content: bytes, sheet_name: str | None = None, *, contacts: dict[str, str] | None = None) -> list[dict]:
     """Parse Excel content to list of dicts."""
     wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
 
@@ -335,7 +357,10 @@ def _parse_xlsx(content: bytes, sheet_name: str | None = None) -> list[dict]:
         return []
 
     rang = _rang_de_l_entete(rows)
-    headers = [str(h).strip() if h else f"col_{i}" for i, h in enumerate(rows[rang])]
+    if contacts is None:
+        headers = [str(h).strip() if h else f"col_{i}" for i, h in enumerate(rows[rang])]
+    else:
+        headers = _titres_clients([str(h).strip() if h is not None else "" for h in rows[rang]], contacts)
     data = []
 
     for row in rows[rang + 1:]:
@@ -491,6 +516,51 @@ def _lire_un_client(row: dict[str, Any], mapping: dict[str, str]) -> dict[str, A
     if not passages:
         return fiche
     return {champ: _sanitize_field(valeur, champ) for champ, valeur in completer(fiche, passages).items()}
+
+
+def _champs_clients(lignes: list[dict[str, Any]], mapping: dict[str, str]) -> dict[str, str | None]:
+    """Conserver l’ordre du tableau. Une valeur None désigne une colonne de métier."""
+    colonnes = dict.fromkeys(nom for ligne in lignes for nom in ligne if nom.strip())
+    return {nom: _colonne_interne(nom, mapping) or champ_de_la_fiche(nom) for nom in colonnes}
+
+
+def _completer_les_notes(
+    fiche: dict[str, Any], ligne: dict[str, Any], colonnes: set[str], numero: int,
+    ecarts: list[ImportError], existante: Contact | None = None,
+) -> None:
+    """Conserver les cases renseignées avec leur titre, sans couper une valeur ni doubler une ligne."""
+    if not colonnes:
+        return
+    ajouts = []
+    for nom, valeur in ligne.items():
+        if nom not in colonnes or valeur is None:
+            continue
+        titre = _sanitize_field(" ".join(nom.split()))
+        texte = _sanitize_field(" ".join(str(valeur).split()))
+        if titre and texte:
+            ajouts.append((nom, f"{titre} : {texte}"))
+    if not ajouts:
+        return
+
+    # L’export de THÉRÈSE porte son identifiant et sa propre colonne Notes, même vide.
+    # Dans les autres tableaux, l’ajout d’un véhicule ne remplace pas une note manuscrite.
+    notes = str(fiche.get("notes") or "")
+    if existante and existante.notes and not (fiche.get("id") and "notes" in fiche):
+        if notes and notes != existante.notes:
+            ajouts.insert(0, ("Notes", notes))
+        notes = existante.notes
+    for nom, ajout in ajouts:
+        if f"\n{ajout}\n" in f"\n{notes}\n":
+            continue
+        suite = f"{notes}\n{ajout}" if notes else ajout
+        if len(suite) > FIELD_MAX_LENGTHS["notes"]:
+            ecarts.append(ImportError(
+                row=numero, column=nom, message=f"La case « {nom} » ne tient pas dans les Notes. Elle est écartée.",
+            ))
+            continue
+        notes = suite
+    if notes:
+        fiche["notes"] = notes
 
 
 def _lire_instant_crm(value: Any) -> datetime | None:
@@ -680,9 +750,9 @@ class CRMImportService:
 
         try:
             if format_type == "csv":
-                raw_data = _parse_csv(content)
+                raw_data = _parse_csv(content, contacts=mapping)
             elif format_type == "xlsx":
-                raw_data = _parse_xlsx(content)
+                raw_data = _parse_xlsx(content, contacts=mapping)
             else:
                 raw_data = _parse_json(content)
         except Exception as e:
@@ -705,14 +775,10 @@ class CRMImportService:
                 can_import=False,
             )
 
-        detected_columns = list(raw_data[0].keys()) if raw_data else []
-        used_mapping = {
-            col: interne
-            for col in detected_columns
-            if (interne := _colonne_interne(col, mapping) or champ_de_la_fiche(col)) is not None
-        }
-
-        validation_errors = []
+        champs = _champs_clients(raw_data, mapping)
+        libres = {nom for nom, champ in champs.items() if champ is None}
+        used_mapping = {nom: champ or "notes" for nom, champ in champs.items()}
+        validation_errors: list[ImportError] = []
         # _map_columns privilégie Notes sur tout le tableau, même à vide.
         colonnes_notes = {_replier_entete(col) for col, champ in used_mapping.items() if champ == "notes"}
         if {"notes", "remarques"} <= colonnes_notes:
@@ -725,6 +791,7 @@ class CRMImportService:
         bloquantes = []
         for idx, row in enumerate(raw_data[:5]):
             mapped = _lire_un_client(row, mapping)
+            _completer_les_notes(mapped, row, libres, idx + 1, validation_errors)
             note = _ecarter_adresse_douteuse(mapped)
             sample_rows.append(mapped)
             if note:
@@ -740,7 +807,10 @@ class CRMImportService:
         # P-130 : l'aperçu dit aussi les étapes qui seront écartées (règle de
         # B-1262), sur toutes les lignes ; un signalement, pas un blocage.
         for idx, row in enumerate(raw_data):
-            cellule_etape = str(_lire_un_client(row, mapping).get("stage") or "").strip()
+            ligne = sample_rows[idx] if idx < len(sample_rows) else _lire_un_client(row, mapping)
+            if idx >= len(sample_rows):
+                _completer_les_notes(ligne, row, libres, idx + 1, validation_errors)
+            cellule_etape = str(ligne.get("stage") or "").strip()
             if cellule_etape and etape_depuis_cellule(cellule_etape) is None:
                 validation_errors.append(ImportError(
                     row=idx + 1,
@@ -755,7 +825,7 @@ class CRMImportService:
         return ImportPreview(
             total_rows=len(raw_data),
             sample_rows=sample_rows,
-            detected_columns=detected_columns,
+            detected_columns=list(champs),
             column_mapping=used_mapping,
             validation_errors=validation_errors[:10],
             can_import=can_import,
@@ -785,9 +855,9 @@ class CRMImportService:
 
         try:
             if format_type == "csv":
-                raw_data = _parse_csv(content)
+                raw_data = _parse_csv(content, contacts=mapping)
             elif format_type == "xlsx":
-                raw_data = _parse_xlsx(content)
+                raw_data = _parse_xlsx(content, contacts=mapping)
             else:
                 raw_data = _parse_json(content)
         except Exception as e:
@@ -797,6 +867,7 @@ class CRMImportService:
             )
 
         result = ImportResult(success=True, total_rows=len(raw_data))
+        libres = {nom for nom, champ in _champs_clients(raw_data, mapping).items() if champ is None}
         # 0.93 : les fiches d'avant l'import ; deux homonymes du même fichier restent deux clients.
         deja_la = list((await self.session.execute(select(Contact))).scalars().all())
 
@@ -839,6 +910,9 @@ class CRMImportService:
                     existing = trouvees[0]
                     # Sans identifiant, la ligne ne vient pas d'un export de THÉRÈSE : une case vide n'efface rien.
                     mapped = {champ: valeur for champ, valeur in mapped.items() if valeur not in (None, "")}
+
+                if not existing or update_existing:
+                    _completer_les_notes(mapped, row, libres, idx + 1, result.errors, existing)
 
                 # B-1262 : même règle que le tableur (B-1187) : seule une étape
                 # du pipeline est retenue ; une autre rendait la fiche
