@@ -44,8 +44,6 @@ def domaines_demandes(messages: list[Any]) -> set[str]:
     groupes = {g for g, motif in MOTS.items() if re.search(motif, texte)}
     if re.search(r"\b(?:pay[ée]\w*|paiements?|regle\w*|versements?|virements?|encaisse\w*)\b", texte):
         groupes.update(('factures', 'changement'))
-    if 'factures' in groupes and re.search(r"numero|\bn[°º]|commenc|demarr|partir de|premiere? factur", texte):
-        groupes.add('changement')
     # « Transmets-lui ce devis » nécessite les deux familles pour préparer une seule carte.
     if 'factures' in groupes and re.search(VERBE_ENVOI_PIECE, texte):
         groupes.add('courrier')

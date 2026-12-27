@@ -449,8 +449,6 @@ export {
   convertDevisToInvoice,
   updateDevisStatus,
   getBillingProfileStatus,
-  choisirPremierNumero,
-  type Numerotation,
   type InvoiceLine,
   type Invoice,
   type InvoiceLineRequest,

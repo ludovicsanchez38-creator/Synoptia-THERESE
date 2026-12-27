@@ -380,8 +380,6 @@ SEARCH_INVOICES_TOOL = {
                     "type": "string", "enum": ["emission", "paiement"],
                     "description": "paiement pour ce qui a été encaissé dans la période ; sinon emission.",
                 },
-                "numerotation": {"type": "boolean", "description": (
-                    "Seul, true pour lire le prochain numéro de facture et savoir si le choix initial reste possible.")},
             },
             "required": [],
         },
@@ -1009,18 +1007,6 @@ async def _search_invoices(
     0.93 : HT, TVA, échéance, paiement et totaux viennent de `releve_facturation`."""
     from app.models.entities import Contact, Invoice
     from app.services import releve_facturation as releve
-
-    if args.get("numerotation") is True:
-        import json
-
-        from app.routers.invoices import numerotation
-
-        if project_id:
-            return "La série concerne tous les clients. Consulte-la hors du dossier, dans Devis et factures."
-        if any(v for k, v in args.items() if k != "numerotation"):
-            return "Pour le prochain numéro de facture, donne seulement numerotation=true."
-        serie = await numerotation(session)
-        return json.dumps({k: serie[k] for k in ("prochain", "choix_possible")}, ensure_ascii=False)
 
     query, genre, statut = _filtres_de_facturation(args)
     periode = releve.lire_la_periode(args)

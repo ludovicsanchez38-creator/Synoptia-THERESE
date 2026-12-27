@@ -144,17 +144,17 @@ async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], cart
     from app.routers import invoices
     from app.services.changements import _A_CHANGE, Refus
 
-    async with invoices.reservation_de_carte(session):
-        session.expire_all()
-        client = await changements_factures._client(session, cible["projet"], cible["fil"])
-        piece = await invoices._get_invoice_with_lines(session, cible["id"])
-        if not piece or (client and client != piece.contact_id) or piece.contact_id != cible["client"]:
-            raise Refus("La facture n’est plus accessible dans ce dossier. Rien n’a été enregistré.")
-        jour = reglements.jour_du_paiement(valeurs["jour"])
-        montant, avant = valeurs["centimes"], valeurs["avant"]
-        if (piece.updated_at.isoformat() != cible["version"]
-                or _texte(piece, jour, montant, avant) != (carte["element"], carte["avant"], carte["apres"])
-                or await reglements.avoirs_ouverts(session, [piece.id])):
-            raise Refus(f"{carte['element']} {_A_CHANGE}")
-        await reglements.enregistrer(session, piece, jour, montant, avant)
-        return f"{carte['element']} enregistré. {carte['apres']}"
+    await invoices._verrouiller_emission(session)
+    session.expire_all()
+    client = await changements_factures._client(session, cible["projet"], cible["fil"])
+    piece = await invoices._get_invoice_with_lines(session, cible["id"])
+    if not piece or (client and client != piece.contact_id) or piece.contact_id != cible["client"]:
+        raise Refus("La facture n’est plus accessible dans ce dossier. Rien n’a été enregistré.")
+    jour = reglements.jour_du_paiement(valeurs["jour"])
+    montant, avant = valeurs["centimes"], valeurs["avant"]
+    if (piece.updated_at.isoformat() != cible["version"]
+            or _texte(piece, jour, montant, avant) != (carte["element"], carte["avant"], carte["apres"])
+            or await reglements.avoirs_ouverts(session, [piece.id])):
+        raise Refus(f"{carte['element']} {_A_CHANGE}")
+    await reglements.enregistrer(session, piece, jour, montant, avant)
+    return f"{carte['element']} enregistré. {carte['apres']}"

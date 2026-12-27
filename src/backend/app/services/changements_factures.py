@@ -8,10 +8,9 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
 
 from app.models.entities import Conversation, Invoice, InvoiceLine, Message, Project
-from app.models.schemas import InvoiceLineRequest, PremierNumero, UpdateInvoiceRequest
+from app.models.schemas import InvoiceLineRequest, UpdateInvoiceRequest
 from app.services.memory_cards import normaliser
 from app.services.origines_documentaires import noter_lecture
-from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,8 +21,6 @@ if TYPE_CHECKING:
     from app.services.changements import _Carte
 
 PROPRIETES: dict[str, Any] = {
-    "premier_numero": {"type": "integer", "description": (
-        "Avec quoi=facture et cible=numerotation, premier rang demandé en chiffres pour cette année, avant toute émission.")},
     "remise_pourcent": {"type": "number", "description": (
         "Brouillon de devis ou facture : 10 pour 10 % sur le tout, ou sur la seule ligne désignée. "
         "Ne recalcule aucun prix. Pour le brouillon qui vient d’être créé dans ce fil, cible=ce_brouillon.")},
@@ -39,42 +36,11 @@ _CHAMPS = {"description", "quantity", "unit_price_ht", "unit_price_ttc", "tva_ra
 _CENTIME = Decimal("0.01")
 
 
-_REPRISE = re.compile(
-    r"\b(?:premier numero (?:de |des |de mes |de nos )?factur|numerotation (?:de |des |de mes |de nos )?factur|"
-    r"premiere facture.{0,42}(?:numero|\bn[°o]\s*\d|fact-)|"
-    r"(?:commenc|demarr|debut)\w*.{0,35}factures?\b.{0,20}(?:numero|n[°o]\s*\d|fact-)|"
-    r"(?:commenc|demarr|debut)\w*.{0,35}factures\b +a +\d|"
-    r"(?:commenc|demarr|debut)\w* a (?:partir de )?\d+ .{0,18}factures\b|"
-    r"factures\b.{0,35}(?:commenc|demarr|debut|a partir du numero))"
-)
-
-
-def verifier_numero_demande(arguments: dict[str, Any], message: str) -> None:
-    """Le dernier message fixe le départ. Ni un montant ni une ancienne référence ne le fixent."""
-    from app.services.changements import Refus
-    from app.services.civil_time import date_civile_paris
-
-    texte = " ".join(normaliser(message).split())
-    rang = arguments.get("premier_numero")
-    if (arguments.get("quoi") != "facture" or arguments.get("cible") != "numerotation"
-            or not _REPRISE.search(texte) or re.search(r"\b(?:pas|jamais|dernier|derniere)\b|[€$%]|\beuros?\b", texte)):
-        raise Refus("Indique le premier numéro voulu pour tes factures, par exemple « Commence mes factures au numéro 42 ».")
-    annee = date_civile_paris().year
-    texte = texte.replace(f"fact-{annee}-", "")
-    nombres = re.findall(r"[0-9]+", texte)
-    if (type(rang) is not int or len(nombres) != 1 or len(nombres[0]) > 9 or int(nombres[0]) != rang
-            or re.search(r"[-+]\s*\d", texte)):
-        raise Refus("Précise un seul numéro de départ en chiffres pour cette année, sans le numéro précédent.")
-
-
 def refus_de_double(message: str, arguments: dict[str, Any]) -> str | None:
     """Une demande de retouche seule n'autorise jamais une seconde création."""
     if arguments.get("document_type") not in ("devis", "facture"):
         return None
     plat = normaliser(message).strip()
-    if "premier_numero" in arguments or "invoice_number" in arguments or _REPRISE.search(plat):
-        return ("Le premier numéro se choisit avant la première émission. Aucune pièce créée. Pour un choix explicite, "
-                "utilise modifier_ou_annuler, geste=modifier, quoi=facture, cible=numerotation, premier_numero en chiffres.")
     if (re.search(r"\b(?:modifi\w*|corrig\w*|chang\w*)\b.{0,30}\b(?:le|la|ce|cette|mon|ma) (?:brouillon|devis|facture)\b", plat)
             or re.fullmatch(r"(?:ajoute|applique|mets|fais|accorde|rajoute)(?:[- ]lui)? (?:une? )?(?:(?:remise|rabais) (?:de )?)?"
                             r"\d+(?:[.,]\d+)? *%(?: (?:de )?(?:remise|moins|rabais))?(?: sur (?:le tout|le devis|la facture))?[. !?]*", plat)):
@@ -323,27 +289,6 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
     from app.services.changements import Refus, _Carte
     from app.services.releve_facturation import nom_du_client
 
-    if "premier_numero" in arguments:
-        if perimetre.scope == "project":
-            raise Refus("Le numéro de départ concerne tous les clients. Ouvre Devis et factures hors de ce dossier.")
-        if (arguments.get("quoi") != "facture" or arguments.get("cible") != "numerotation"
-                or set(arguments) - {"quoi", "geste", "cible", "premier_numero"}):
-            raise Refus("Choisis seulement le premier numéro de facture, sans modifier de brouillon.")
-        serie = await invoices.numerotation(session)
-        try:
-            choix = PremierNumero(annee=serie["annee"], rang=arguments["premier_numero"])
-            numero = invoices.verifier_premier_numero(choix, serie)
-        except ValidationError as erreur:
-            raise Refus("Indique un numéro de départ entier de 1 à 9 chiffres.") from erreur
-        except HTTPException as erreur:
-            raise Refus(str(erreur.detail)) from erreur
-        return _Carte(
-            "Premier numéro de facture", {"id": "numerotation", "fil": perimetre.conversation_id},
-            avant=serie["prochain"], apres=numero, valeurs=choix.model_dump(),
-            a_savoir=["Choix définitif pour la série de cette année. Aucune facture ne sera émise.",
-                      "Les avoirs suivent la même série. Les devis gardent la leur."],
-        )
-
     projet = perimetre.scope_id if perimetre.scope == "project" else None
     if perimetre.scope == "project" and not projet:
         raise Refus("Dossier introuvable. Aucune pièce accessible.")
@@ -366,26 +311,17 @@ async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], cart
     from app.routers import invoices
     from app.services.changements import _A_CHANGE, Refus
 
-    if cible.get("id") == "numerotation" and cible.get("quoi") == "facture":
-        choix = PremierNumero.model_validate(valeurs)
-        if carte.get("apres") != f"FACT-{choix.annee}-{choix.rang:03d}":
-            raise Refus("Le numéro de départ a changé. Vérifie une nouvelle carte.")
-        async with invoices.reservation_de_carte(session):
-            await _client(session, None, cible["fil"])
-            await invoices._fixer_premier_numero(choix, session)
-        return f"Premier numéro de facture fixé à {carte['apres']}. Aucune facture émise."
-
-    async with invoices.reservation_de_carte(session):
-        client = await _client(session, cible["projet"], cible["fil"])
-        piece = (await session.execute(select(Invoice).where(Invoice.id == cible["id"])
-                 .options(selectinload(Invoice.lines)).execution_options(populate_existing=True))).scalar_one_or_none()
-        if not piece or (client and client != piece.contact_id) or piece.document_type != cible["quoi"]:
-            raise Refus("Ce brouillon n’est plus accessible. Rien n’a été fait.")
-        _verifier_brouillon(piece)
-        if piece.updated_at.isoformat() != cible["version"] or _resume(piece, piece.lines) != carte["avant"]:
-            raise Refus(f"{carte['element']} {_A_CHANGE}")
-        demande = UpdateInvoiceRequest(lines=valeurs["lines"])
-        if not demande.lines or _resume(piece, invoices._lignes_calculees(piece, demande.lines)) != carte["apres"]:
-            raise Refus("Le calcul du brouillon a changé. Vérifie une nouvelle carte.")
-        resultat = await invoices._modifier_piece_verrouillee(piece, demande, session)
-        return f"{carte['element']} modifié. Total : {_montant(resultat.total_ttc, piece)}. Il reste en brouillon."
+    await invoices._verrouiller_emission(session)
+    client = await _client(session, cible["projet"], cible["fil"])
+    piece = (await session.execute(select(Invoice).where(Invoice.id == cible["id"])
+             .options(selectinload(Invoice.lines)).execution_options(populate_existing=True))).scalar_one_or_none()
+    if not piece or (client and client != piece.contact_id) or piece.document_type != cible["quoi"]:
+        raise Refus("Ce brouillon n’est plus accessible. Rien n’a été fait.")
+    _verifier_brouillon(piece)
+    if piece.updated_at.isoformat() != cible["version"] or _resume(piece, piece.lines) != carte["avant"]:
+        raise Refus(f"{carte['element']} {_A_CHANGE}")
+    demande = UpdateInvoiceRequest(lines=valeurs["lines"])
+    if not demande.lines or _resume(piece, invoices._lignes_calculees(piece, demande.lines)) != carte["apres"]:
+        raise Refus("Le calcul du brouillon a changé. Vérifie une nouvelle carte.")
+    resultat = await invoices._modifier_piece_verrouillee(piece, demande, session)
+    return f"{carte['element']} modifié. Total : {_montant(resultat.total_ttc, piece)}. Il reste en brouillon."

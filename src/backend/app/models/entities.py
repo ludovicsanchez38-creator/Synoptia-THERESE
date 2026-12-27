@@ -862,17 +862,6 @@ class PlanningSnapshot(SQLModel, table=True):
 # =============================================================================
 
 
-class DebutFacturation(SQLModel, table=True):
-    """Un seul choix sur ce poste, hors des préférences modifiables."""
-
-    __tablename__ = "debut_facturation"
-    __table_args__ = (CheckConstraint("id = 1 AND rang BETWEEN 1 AND 999999999"),)
-
-    id: int = Field(default=1, primary_key=True)
-    annee: int
-    rang: int
-
-
 class Invoice(SQLModel, table=True):
     """Table factures."""
 

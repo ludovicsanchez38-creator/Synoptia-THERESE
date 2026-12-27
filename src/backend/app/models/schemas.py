@@ -1456,18 +1456,8 @@ class CreateInvoiceRequest(BaseModel):
     acompte_sur: str | None = None
 
 
-class PremierNumero(BaseModel):
-    """Le rang saisi et l'année affichée sur la carte de reprise."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-    annee: int = Field(ge=1, le=9999)
-    rang: int = Field(ge=1, le=999_999_999)
-
-
 class UpdateInvoiceRequest(BaseModel):
     """Request pour modifier une facture."""
-
-    numero_attendu: str | None = None
 
     contact_id: str | None = None
     currency: Literal["EUR", "CHF", "USD", "GBP", "CAD"] | None = None
@@ -1492,7 +1482,6 @@ class MarkPaidRequest(BaseModel):
     payment_date: str | None = None  # ISO datetime, default today
     montant: str | Annotated[float, Field(strict=True)] | None = None
     reste_attendu: str | Annotated[float, Field(strict=True)] | None = None
-    numero_attendu: str | None = None
 
 
 class ConvertDevisRequest(BaseModel):
