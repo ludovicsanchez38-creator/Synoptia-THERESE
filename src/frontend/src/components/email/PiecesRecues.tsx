@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { montrerPiecesDuMail } from '../../lib/mailOuvert';
 import { useDemoMask } from '../../hooks/useDemoMask';
 import { enregistrerPieceRecue, listerPiecesRecues, type PieceRecue } from '../../services/api/email';
 import { Button } from '../ui/Button';
@@ -15,6 +16,8 @@ export function PiecesRecues({ accountId, messageId }: { accountId: string; mess
   const [erreurFichier, setErreurFichier] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const requêtes = useRef<AbortController | null>(null);
+
+  useEffect(() => montrerPiecesDuMail(accountId, messageId), [accountId, messageId]);
 
   useEffect(() => {
     const contrôleur = new AbortController();

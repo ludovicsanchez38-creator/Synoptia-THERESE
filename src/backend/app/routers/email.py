@@ -1566,13 +1566,9 @@ async def lister_pieces_recues(
 ) -> list[dict[str, str | int]]:
     provider = await _provider_pieces_recues(account_id, session)
     try:
-        # IMAP fournit déjà les métadonnées. Gmail les extrait si l’option est activée.
-        if isinstance(provider, MicrosoftEmailProvider):
-            pieces = await provider.list_attachments(message_id)
-        elif provider.provider_name == "gmail":
-            pieces = (await provider.get_message(message_id, include_attachments=True)).attachments
-        else:
-            pieces = (await provider.get_message(message_id)).attachments
+        from app.services.email.pieces_recues import lister
+
+        pieces = await lister(provider, message_id)
         return [
             {"id": piece.attachment_id, "filename": nom_piece_a_enregistrer(piece.filename),
              "content_type": piece.content_type, "size": piece.size if piece.size is not None else 0}

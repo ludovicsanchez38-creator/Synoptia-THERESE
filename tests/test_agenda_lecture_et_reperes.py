@@ -24,7 +24,7 @@ from tests.test_r2_3_outil import fournisseur  # noqa: F401
 @pytest.mark.parametrize("origine", ["local", "google"])
 @pytest.mark.parametrize("bornes", [False, True], ids=["days", "bornes_iso"])
 async def test_les_evenements_lus_arrivent_a_ollama(
-    client, db_session, fournisseur, monkeypatch, record_property, origine, bornes  # noqa: F811
+    client, db_session, fournisseur, monkeypatch, record_property, origine, bornes, poste_a_paris  # noqa: F811
 ):
     """Vrai chat, dispatcher et adaptateur ; base temporaire et HTTP factice."""
     from app.services.calendar_service import CalendarService

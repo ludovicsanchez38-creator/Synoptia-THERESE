@@ -44,6 +44,7 @@ CLASSIFICATION_DES_OUTILS: dict[str, str] = {
     "summarize_emails": LECTURE_SEULE,
     "send_email": MUTATION_EXTERNE,
     "search_emails": LECTURE_SEULE,
+    "lire_piece_recue": LECTURE_SEULE,
     "list_calendar_events": LECTURE_SEULE,
     # Geste confirmé séparément (carte de confirmation) : la mutation
     # n'est PAS immédiate, le fencing du calendrier est hors périmètre.

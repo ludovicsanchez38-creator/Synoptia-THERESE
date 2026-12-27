@@ -1,9 +1,18 @@
 /** 0.93 : des congés du 26 au 3 se lisent en jours sur la carte, pas de minuit à minuit. */
 import { render } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useChatStore } from '../../stores/chatStore';
 import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
 import { ToolConfirmationCard } from './ToolConfirmationCard';
+
+const options = Intl.DateTimeFormat().resolvedOptions();
+
+function poste(timeZone: string) {
+  vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ ...options, timeZone });
+}
+
+beforeEach(() => poste('Europe/Paris'));
+afterEach(() => { vi.restoreAllMocks(); });
 
 function carte(start: string, end: string, plus: Record<string, unknown> = {}) {
   useChatStore.setState({ currentConversationId: 'fil' });
@@ -37,4 +46,21 @@ it('tirée d’un document, la carte à cocher nomme aussi le dernier jour compr
   expect(rendu).toHaveTextContent('Début : lundi 4 janvier 2027');
   expect(rendu).toHaveTextContent('Fin : vendredi 8 janvier 2027');
   expect(rendu).not.toHaveTextContent('00:00');
+});
+
+it.each([false, true])('à La Réunion, la carte montre les deux heures du poste, après document %s', (document) => {
+  poste('Indian/Reunion');
+  const rendu = carte('2027-01-14T06:00:00Z', '2027-01-14T07:00:00Z', document ? {
+    _champs_a_valider: ['summary', 'start', 'end'], _documents_d_origine: ['visite.docx'], _provenance_documents: 'documents',
+  } : {});
+  expect(rendu).toHaveTextContent('Début : jeudi 14 janvier 2027 à 10:00');
+  expect(rendu).toHaveTextContent('Fin : jeudi 14 janvier 2027 à 11:00');
+  if (!document) expect(rendu).toHaveTextContent('Fuseau : Indian/Reunion');
+});
+
+it('à Nouméa, une journée entière se lit le même jour que dans l’agenda', () => {
+  poste('Pacific/Noumea');
+  const rendu = carte('2027-01-13T13:00:00Z', '2027-01-14T13:00:00Z');
+  expect(rendu).toHaveTextContent('Journée entière : jeudi 14 janvier 2027');
+  expect(rendu).not.toHaveTextContent('14:00');
 });

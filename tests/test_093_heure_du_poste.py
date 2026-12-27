@@ -2,8 +2,9 @@
 
 L'agenda local range des heures de Paris. Créer un rendez-vous, poser un rappel et surveiller une
 réponse suivent l'horloge de la personne. Déplacer un rendez-vous ne la suivait pas : à La Réunion,
-« décale-le à 14 h » posait 17 h. Le geste s'arrête, et le dit, tant qu'il ne sait pas faire."""
+« décale-le à 14 h » posait 17 h. La conversation suit désormais le poste de la création au déplacement."""
 
+import json
 import os
 import time
 from collections import defaultdict
@@ -43,6 +44,7 @@ async def _creer(debut="2027-01-14T10:00:00", fin="2027-01-14T11:00:00"):
         recu = await execute_workspace_tool(
             "create_calendar_event", normaliser_arguments_agenda({"summary": "Dentiste", "start": debut, "end": fin}), session)
     assert "Dentiste" in recu
+    return recu
 
 
 async def _preparer(**arguments):
@@ -57,13 +59,75 @@ async def _a_l_horloge():
 
 
 @pytest.mark.parametrize("ailleurs", [REUNION, MARTINIQUE, NOUMEA, "UTC"])
-@pytest.mark.parametrize("change", [{"heure": "14:00"}, {"date": "2027-01-15"}, {"fin": "12:00"}])
-async def test_hors_de_l_heure_de_paris_un_rendez_vous_ne_se_deplace_pas(client, poste, ailleurs, change):
+@pytest.mark.parametrize("change,jour,heures", [
+    ({"heure": "14:00"}, "14", "14:00-15:00"),
+    ({"date": "2027-01-15"}, "15", "10:00-11:00"),
+    ({"fin": "12:00"}, "14", "10:00-12:00"),
+])
+async def test_hors_de_paris_deplacer_un_rendez_vous_apres_accord(client, poste, ailleurs, change, jour, heures):
     poste(ailleurs)
     await _creer()
-    with pytest.raises(changements.Refus, match="pas encore déplacer") as refus:
-        await _preparer(geste="modifier", **change)
-    assert "heure de Paris" in str(refus.value) and await _a_l_horloge() == "14/01 10:00", "rien n'a bougé"
+    carte = await _preparer(geste="modifier", **change)
+    assert "jeudi 14 janvier, de 10\u00a0h à 11\u00a0h" in carte["avant"]
+    assert f"{jour} janvier, de {heures[:2]}\u00a0h à {heures[6:8]}\u00a0h" in carte["apres"]
+    assert await _a_l_horloge() == "14/01 10:00", "rien ne bouge avant l’accord"
+    async with get_session_context() as session:
+        recu = json.loads(await execute_workspace_tool(changements.OUTIL, carte, session))
+        assert recu["success"] and carte["apres"] in recu["message"]
+        lu = await execute_workspace_tool("list_calendar_events", {"time_min": "2027-01-14", "time_max": "2027-01-16"}, session)
+    assert await _a_l_horloge() == f"{jour}/01 {heures[:5]}"
+    assert f"{jour}/01/2027 {heures}" in lu
+
+
+@pytest.mark.parametrize("ailleurs", [REUNION, MARTINIQUE, NOUMEA, "UTC"])
+async def test_l_heure_du_recu_est_celle_du_poste(client, poste, ailleurs):
+    poste(ailleurs)
+    assert "le 14/01/2027 10:00" in await _creer()
+
+
+@pytest.mark.parametrize("ailleurs", [REUNION, MARTINIQUE, NOUMEA, "UTC"])
+async def test_le_modele_peut_redonner_l_heure_lue_parmi_deux_homonymes(client, poste, ailleurs):
+    poste(ailleurs)
+    await _creer()
+    await _creer("2027-01-14T14:00", "2027-01-14T15:00")
+    async with get_session_context() as session:
+        lu = await execute_workspace_tool("list_calendar_events", {"time_min": "2027-01-14", "time_max": "2027-01-15"}, session)
+    assert "jeudi 14/01/2027 10:00-11:00" in lu and "jeudi 14/01/2027 14:00-15:00" in lu
+    carte = await _preparer(geste="modifier", moment_actuel="2027-01-14T10:00", heure="14:15")
+    assert "10\u00a0h à 11\u00a0h" in carte["avant"] and "14\u00a0h\u00a015 à 15\u00a0h\u00a015" in carte["apres"]
+    assert "ton agenda a déjà" in carte["a_savoir"]
+    async with get_session_context() as session:
+        assert json.loads(await execute_workspace_tool(changements.OUTIL, carte, session))["success"]
+        poses = (await session.execute(select(CalendarEvent))).scalars().all()
+    assert sorted(e.start_datetime.replace(tzinfo=PARIS).astimezone().strftime("%H:%M") for e in poses) == ["14:00", "14:15"]
+
+
+async def test_le_rendez_vous_du_meme_nom_dit_le_jour_et_l_heure_du_poste(client, poste):
+    poste(NOUMEA)
+    await _creer("2027-01-14T00:30", "2027-01-14T01:30")
+    recu = await _creer()
+    assert "même nom" in recu and "jeudi 14 janvier, 0\u00a0h\u00a030" in recu
+
+
+async def test_minuit_local_et_changement_de_saison_a_paris(client, poste):
+    poste(REUNION)
+    await _creer("2027-01-14T23:30", "2027-01-15T00:30")
+    async with get_session_context() as session:
+        lu = await execute_workspace_tool("list_calendar_events", {"time_min": "2027-01-14", "time_max": "2027-01-15"}, session)
+    assert "jeudi 14/01/2027 23:30 jusqu'au vendredi 15/01/2027 00:30" in lu
+    carte = await _preparer(geste="modifier", moment_actuel="2027-01-14T19:30Z", date="2027-07-14")
+    assert "14 juillet à 23\u00a0h\u00a030 au jeudi 15 juillet à 0\u00a0h\u00a030" in carte["apres"]
+    async with get_session_context() as session:
+        assert json.loads(await execute_workspace_tool(changements.OUTIL, carte, session))["success"]
+        pose, = (await session.execute(select(CalendarEvent))).scalars().all()
+    assert (pose.start_datetime, pose.end_datetime) == (datetime(2027, 7, 14, 21, 30), datetime(2027, 7, 14, 22, 30))
+
+
+async def test_la_carte_d_annulation_dit_la_bonne_heure(client, poste):
+    poste(MARTINIQUE)
+    await _creer("2027-01-14T21:00", "2027-01-14T22:00")
+    carte = await _preparer(geste="annuler", moment_actuel="2027-01-14T21:00-04:00")
+    assert "jeudi 14 janvier, de 21\u00a0h à 22\u00a0h" in carte["avant"]
 
 
 @pytest.mark.parametrize("voisin", ["Europe/Paris", "Europe/Brussels", "Europe/Madrid"])
@@ -132,3 +196,57 @@ def test_les_decalages_se_comparent_sans_changer_l_horloge(monkeypatch, decalage
     monkeypatch.setattr(civil_time, "a_l_heure_du_poste", lambda instant: instant.astimezone(ZoneInfo(decalage)))
     assert poste_a_l_heure_de_paris(datetime(2027, 1, 14, 10)) is attendu
     assert poste_a_l_heure_de_paris(datetime(2027, 7, 14, 10)) is attendu
+
+
+async def test_en_conversation_l_heure_lue_designe_le_rendez_vous_jusqu_a_l_accord(client, poste, monkeypatch):
+    from tests.test_092_relance_annoncee_sans_outil import _jouer, flux_texte
+    from tests.test_093_changer_depuis_la_conversation import outils
+
+    poste(REUNION)
+    await _creer()
+    nom = changements.OUTIL
+    appels, cartes, _ = await _jouer(client, monkeypatch, "Décale mon rendez-vous chez le dentiste du 14 janvier de 10 h à 14 h.", [
+        outils(("list_calendar_events", {"time_min": "2027-01-14", "time_max": "2027-01-15"})),
+        outils((nom, {"quoi": "rendez_vous", "geste": "modifier", "cible": "Dentiste", "moment_actuel": "2027-01-14T10:00", "heure": "14:00"})),
+        flux_texte("Dès ton accord, ce sera à 14 h."),
+    ])
+    assert "jeudi 14/01/2027 10:00-11:00" in json.dumps(appels[1]["messages"], ensure_ascii=False)
+    assert set(cartes) == {nom}
+    carte = cartes[nom]["confirmation"]
+    assert "10\u00a0h à 11\u00a0h" in carte["arguments"]["avant"]
+    assert "14\u00a0h à 15\u00a0h" in carte["arguments"]["apres"]
+    assert await _a_l_horloge() == "14/01 10:00"
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": carte["confirmation_id"], "approved": True, "conversation_id": cartes[nom]["conversation_id"]})
+    assert reponse.status_code == 200 and reponse.json()["status"] == "executed"
+    assert await _a_l_horloge() == "14/01 14:00"
+
+
+async def test_un_horaire_inexistant_ne_pose_pas_une_autre_heure(client, poste):
+    poste("Europe/Paris")
+    await _creer()
+    with pytest.raises(changements.Refus, match="n’existe pas"):
+        await _preparer(geste="modifier", date="2027-03-28", heure="02:30")
+    assert await _a_l_horloge() == "14/01 10:00"
+
+
+@pytest.mark.parametrize("ailleurs", [REUNION, MARTINIQUE, NOUMEA, "UTC"])
+async def test_les_conges_ne_debordent_pas_sur_un_autre_jour_du_poste(client, poste, ailleurs):
+    poste(ailleurs)
+    await _creer("2027-01-14T00:00", "2027-01-15T00:00")
+    async with get_session_context() as session:
+        for jour in (13, 14, 15):
+            lu = await execute_workspace_tool("list_calendar_events", {
+                "time_min": f"2027-01-{jour}", "time_max": f"2027-01-{jour + 1}"}, session)
+            assert ("Dentiste" in lu) is (jour == 14), (jour, lu)
+
+
+@pytest.mark.parametrize("ailleurs,heure", [(REUNION, "00:30"), (MARTINIQUE, "22:30"), (NOUMEA, "07:00")])
+async def test_la_carte_previent_d_un_jour_de_conge_au_bord_de_minuit(client, poste, ailleurs, heure):
+    poste(ailleurs)
+    await _creer()
+    async with get_session_context() as session:
+        await execute_workspace_tool("create_calendar_event", {
+            "summary": "Congés", "start": "2027-01-15T00:00", "end": "2027-01-16T00:00"}, session)
+    carte = await _preparer(geste="modifier", moment_actuel="2027-01-14T10:00", date="2027-01-15", heure=heure)
+    assert "« Congés »" in carte.get("a_savoir", "")

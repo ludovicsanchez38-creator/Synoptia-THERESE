@@ -19,15 +19,16 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
-from types import SimpleNamespace
+from importlib import import_module
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 from app.models.entities import Contact, Programmation, Task
+from app.services import civil_time
 from app.services.civil_time import (
     PARIS,
     heure_en_clair,
     jour_en_clair,
-    poste_a_l_heure_de_paris,
 )
 from app.services.cloisonnement import cloison_contacts
 from app.services.memory_cards import normaliser
@@ -46,7 +47,7 @@ CHAMPS_DU_CONTACT = {
     'phone': 'Téléphone', 'email': 'E-mail', 'address': 'Adresse', 'company': 'Entreprise', 'last_name': 'Nom', 'first_name': 'Prénom',
 }
 #: Du texte qui s'enregistre : après un document, il doit venir de la personne.
-CHAMPS_DE_TEXTE = ('titre', 'lieu', *CHAMPS_DU_CONTACT)
+CHAMPS_DE_TEXTE = ('titre', 'lieu', 'description', *CHAMPS_DU_CONTACT)
 PRIORITES = {'low': 'basse', 'medium': 'normale', 'high': 'haute', 'urgent': 'urgente'}
 
 DESCRIPTION = (
@@ -57,7 +58,7 @@ PROPRIETES: dict[str, Any] = {
     'geste': {'type': 'string', 'enum': ['modifier', 'terminer', 'annuler'], 'description': 'terminer : une tâche faite. annuler : supprimer.'},
     'cible': {'type': 'string', 'description': 'Le nom ou les mots de l’élément, ou son identifiant s’il a été lu.'},
     'moment_actuel': {'type': 'string', 'description': (
-        'Quand il est prévu aujourd’hui (AAAA-MM-JJ ou AAAA-MM-JJTHH:MM), si la personne le dit ou si plusieurs se ressemblent.')},
+        'Date ou heure du poste lue dans l’agenda (AAAA-MM-JJ ou AAAA-MM-JJTHH:MM), si la personne le dit ou si plusieurs se ressemblent.')},
     'date': {'type': 'string', 'description': 'Nouvelle date, AAAA-MM-JJ. Absente, elle ne change pas.'},
     'heure': {'type': 'string', 'description': 'Nouvelle heure, HH:MM. Absente, elle ne change pas (« même heure »).'},
     'fin': {'type': 'string', 'description': 'Rendez-vous, si sa durée change : nouvelle heure de fin HH:MM, ou dernier jour AAAA-MM-JJ.'},
@@ -66,6 +67,22 @@ PROPRIETES: dict[str, Any] = {
     'priority': {'type': 'string', 'enum': list(PRIORITES)},
     **{champ: {'type': 'string'} for champ in CHAMPS_DU_CONTACT},
 }
+
+
+# Le moteur de facturation peut être livré séparément. Ne masquer aucune erreur de ses propres imports.
+_factures: ModuleType | None
+try:
+    _factures = import_module('app.services.changements_factures')
+except ModuleNotFoundError as erreur:
+    if erreur.name != 'app.services.changements_factures':
+        raise
+    _factures = None
+
+_BROUILLONS = ('devis', 'facture')
+if _factures is not None:
+    DESCRIPTION += ' Corriger un brouillon de devis ou de facture avec modifier.'
+    PROPRIETES['quoi']['enum'].extend(_BROUILLONS)
+    PROPRIETES.update(_factures.PROPRIETES)
 
 
 class Refus(Exception):
@@ -134,7 +151,7 @@ def _lire_moment(texte: Any) -> tuple[date, time | None] | None:
     except ValueError:
         return None
     if lu.tzinfo is not None:
-        lu = lu.astimezone(PARIS)
+        lu = civil_time.a_l_heure_du_poste(lu)
     return lu.date(), lu.time().replace(second=0, microsecond=0) if 'T' in texte or ':' in texte else None
 
 
@@ -230,12 +247,8 @@ def _jour(jour: date) -> str:
     return f"{jour_en_clair(jour)}{f' {jour.year}' if loin else ''}"
 
 
-def _mural(valeur: datetime) -> datetime:
-    return (valeur.astimezone(PARIS) if valeur.tzinfo is not None else valeur).replace(tzinfo=None, second=0, microsecond=0)
-
-
 def _en_date(valeur: datetime | date) -> date:
-    return _mural(valeur).date() if isinstance(valeur, datetime) else valeur
+    return valeur.date() if isinstance(valeur, datetime) else valeur
 
 
 def _creneau(debut: datetime | date, fin: datetime | date) -> str:
@@ -274,9 +287,13 @@ async def preparer(
     quoi, geste = str(arguments.get('quoi') or ''), str(arguments.get('geste') or '')
     permis = {'tache': ('modifier', 'terminer', 'annuler'), 'rendez_vous': ('modifier', 'annuler'), 'rappel': ('modifier', 'annuler'),
               'point': ('annuler',), 'contact': ('modifier',), 'fiche_memoire': ('annuler',)}
+    if _factures is not None:
+        permis.update(dict.fromkeys(_BROUILLONS, ('modifier',)))
     if quoi not in permis:
         raise Refus(f'quoi vaut {", ".join(permis)}.')
     if geste not in permis[quoi]:
+        if quoi in _BROUILLONS:
+            raise Refus('Seul le geste modifier est possible sur un brouillon de devis ou de facture.')
         raise Refus({
             'point': 'Pour changer l’heure ou les jours du point, appelle programmer (type point) : il remplace l’ancien.',
             'contact': 'La fiche d’un contact ne se supprime pas d’ici : dis à la personne de l’ouvrir dans Clients. Une coordonnée se corrige avec geste=modifier.',
@@ -287,6 +304,8 @@ async def preparer(
     preparations: dict[str, Any] = {
         'tache': _preparer_tache, 'rendez_vous': _preparer_rendez_vous, 'rappel': _preparer_rappel, 'point': _preparer_point,
         'contact': _preparer_contact, 'fiche_memoire': _preparer_fiche}
+    if _factures is not None:
+        preparations.update(dict.fromkeys(_BROUILLONS, _factures.preparer))
     perimetre = SimpleNamespace(conversation_id=conversation_id, scope=scope or 'global', scope_id=scope_id)
     carte: _Carte = await preparations[quoi](arguments, geste, session, perimetre)
     if geste == 'modifier' and carte.avant == carte.apres:
@@ -436,9 +455,8 @@ async def _agenda(session: AsyncSession, voulu: str | None = None) -> tuple[Any,
 def _evenement(dto: Any) -> _Element:
     from app.services.workspace_tools import _journees_entieres
 
-    debut = _mural(dto.start) if isinstance(dto.start, datetime) and not dto.all_day else _en_date(dto.start)
-    fin = dto.end or dto.start
-    fin = _mural(fin) if isinstance(fin, datetime) and not dto.all_day else _en_date(fin)
+    debut = civil_time.heure_agenda_au_poste(dto.start, journee=dto.all_day)
+    fin = civil_time.heure_agenda_au_poste(dto.end or dto.start, journee=dto.all_day)
     # Des congés posés de minuit à minuit, avant que l'agenda ne sache les dire, se lisent en journées.
     if isinstance(debut, datetime) and isinstance(fin, datetime) and fin > debut and (jours := _journees_entieres(debut, fin)):
         debut, fin = jours
@@ -494,8 +512,8 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
 
     depart = datetime.now(UTC) - timedelta(days=1)
     vu = _lire_moment(arguments.get('moment_actuel'))
-    if vu is not None and vu[0] < depart.date():
-        depart = datetime.combine(vu[0], time.min, PARIS)
+    if vu is not None:
+        depart = min(depart, civil_time.a_l_heure_du_poste(datetime.combine(vu[0], time.min)))
     elements: list[_Element] = []
     ou: dict[int, tuple[Any, str, str | None, str]] = {}
     for lu in await _agendas(session):
@@ -529,21 +547,22 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
     titre, lieu = _nouveau_texte(arguments, 'titre'), _nouveau_texte(arguments, 'lieu')
     nouveau_debut, nouvelle_fin = _nouveau_creneau(arguments, debut, fin)
     apres = [_creneau(nouveau_debut, nouvelle_fin)]
-    # Ces heures sont celles de Paris, où l'agenda local les range. À La Réunion, « décale-le à 14 h »
-    # posait 17 h. En attendant de savoir le faire, aucune carte : une heure fausse ferait rater un rendez-vous.
-    heure_dite = _nouvelle_heure(arguments) is not None or ':' in str(arguments.get('fin') or '')
-    if ((nouveau_debut, nouvelle_fin) != (debut, fin) or heure_dite) and any(
-            isinstance(h, datetime) and not poste_a_l_heure_de_paris(h) for h in (debut, fin, nouveau_debut, nouvelle_fin)):
-        raise Refus(f'{choisi.nom} : aucune carte n’est posée. Dis simplement que tu ne sais pas encore déplacer un rendez-vous '
-                    'quand l’ordinateur n’est pas à l’heure de Paris, et que la personne peut le changer elle-même dans Agenda. '
-                    'Ne propose ni d’en créer un autre, ni de supprimer celui-ci.')
     if (nouveau_debut, nouvelle_fin) != (debut, fin):
-        cles = ('start_datetime', 'end_datetime') if isinstance(nouveau_debut, datetime) else ('start_date', 'end_date')
-        carte.valeurs |= {cles[0]: nouveau_debut.isoformat(), cles[1]: nouvelle_fin.isoformat(), 'timezone': 'Europe/Paris'}
-        if _en_date(nouveau_debut) < datetime.now(PARIS).date():
+        # Figer les deux instants de la carte avec le décalage du poste à chacune des dates.
+        # La route d'écriture les ramène elle-même à la convention de stockage (B-1487).
+        if isinstance(nouveau_debut, datetime):
+            depart_poste = civil_time.a_l_heure_du_poste(nouveau_debut)
+            fin_poste = civil_time.a_l_heure_du_poste(nouvelle_fin)
+            if (depart_poste.replace(tzinfo=None), fin_poste.replace(tzinfo=None)) != (nouveau_debut, nouvelle_fin):
+                raise Refus('Cette heure n’existe pas le jour du changement d’heure. Demande une autre heure.')
+            carte.valeurs.update(start_datetime=depart_poste.isoformat(), end_datetime=fin_poste.isoformat())
+        else:
+            depart_poste, fin_poste = nouveau_debut, nouvelle_fin
+            carte.valeurs.update(start_date=nouveau_debut.isoformat(), end_date=nouvelle_fin.isoformat())
+        if _en_date(nouveau_debut) < date.today():
             carte.a_savoir.append('Cette date est déjà passée.')
         pris = await _deja_pris(fournisseur, agenda, SimpleNamespace(
-            id=dto.id, start=nouveau_debut, end=nouvelle_fin, all_day=not isinstance(nouveau_debut, datetime)))
+            id=dto.id, start=depart_poste, end=fin_poste, all_day=not isinstance(nouveau_debut, datetime)))
         if pris:
             carte.a_savoir.append(pris.removeprefix('. ') + '.')
     if titre and titre != dto.summary:
@@ -607,6 +626,8 @@ async def executer(arguments: dict[str, Any], session: AsyncSession) -> str:
     cible, valeurs = arguments.get('_cible') or {}, arguments.get('_valeurs') or {}
     gestes: dict[str, Any] = {'tache': _faire_tache, 'rendez_vous': _faire_rendez_vous, 'rappel': _faire_programmation, 'point': _faire_programmation,
                               'contact': _faire_contact, 'fiche_memoire': _faire_fiche}
+    if _factures is not None and arguments.get('geste') == 'modifier':
+        gestes.update(dict.fromkeys(_BROUILLONS, _factures.faire))
     try:
         if cible.get('quoi') not in gestes:
             raise Refus('Cette carte ne désigne aucun élément. Rien n’a été fait.')

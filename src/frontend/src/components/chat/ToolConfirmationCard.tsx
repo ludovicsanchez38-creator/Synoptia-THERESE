@@ -104,6 +104,11 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
   return <div><dt className="inline text-text-muted">{label} : </dt><dd className="inline whitespace-pre-wrap text-text">{children}</dd></div>;
 }
 
+// Les instants de la carte sont en UTC. Sans fuseau indiqué, les lire comme l’écran Agenda.
+function fuseauAgenda(args: Record<string, unknown>): string {
+  return value(args, 'timezone') || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Paris';
+}
+
 function CalendarDetails({ confirmation }: { confirmation: PendingConfirmation }) {
   const args = confirmation.arguments;
   const destination = (args._confirmation_destination || {}) as Record<string, unknown>;
@@ -111,7 +116,7 @@ function CalendarDetails({ confirmation }: { confirmation: PendingConfirmation }
   const provider = value(destination, 'provider');
   const account = value(destination, 'account');
   const willCreateCalendar = Boolean(destination.will_create_calendar);
-  const fuseau = value(args, 'timezone') || 'Europe/Paris';
+  const fuseau = fuseauAgenda(args);
   const journees = journeesEntieres(value(args, 'start'), value(args, 'end'), fuseau);
   return (
     <dl className="mb-3 space-y-1 text-xs text-text-muted">
@@ -342,10 +347,11 @@ function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>):
     if (traduit) return [libelle, traduit];
     if (key === 'start' || key === 'end') {
       // La carte à cocher (document) dit les mêmes jours que la carte simple.
-      const journees = journeesEntieres(value(args, 'start'), value(args, 'end'), value(args, 'timezone') || 'Europe/Paris');
-      if (journees) return [libelle, dateDeConfirmation(journees[key === 'start' ? 0 : 1])];
+      const fuseau = fuseauAgenda(args);
+      const journees = journeesEntieres(value(args, 'start'), value(args, 'end'), fuseau);
+      return [libelle, dateDeConfirmation(journees ? journees[key === 'start' ? 0 : 1] : raw, fuseau)];
     }
-    return [libelle, ['due_date', 'issue_date', 'service_date', 'start', 'end', 'valid_until', 'date'].includes(key) ? dateDeConfirmation(raw) : raw];
+    return [libelle, ['due_date', 'issue_date', 'service_date', 'valid_until', 'date'].includes(key) ? dateDeConfirmation(raw) : raw];
   }
   if (Array.isArray(raw) && raw.every((element) => typeof element === 'string' || typeof element === 'number')) {
     return raw.length ? [libelle, raw.join(', ')] : null;

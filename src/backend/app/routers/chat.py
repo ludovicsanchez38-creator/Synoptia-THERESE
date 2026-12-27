@@ -81,6 +81,7 @@ from app.services.demandes_programmees import (
     carte_locale,
     lire_un_rappel,
 )
+from app.services.email import pieces_recues
 from app.services.entity_extractor import (
     get_entity_extractor,
 )
@@ -2825,6 +2826,7 @@ async def send_message(
             dossier=dossier,
             detection_message=detection_message,
             email_account_id=request.email_account_id,
+            email_message_id=request.email_message_id,
             calendar_id=request.calendar_id,
             repertoire_ouvert=request.repertoire_ouvert,
             include_memory=request.include_memory,
@@ -3193,6 +3195,7 @@ async def _stream_response(
     dossier: dossier_projet.DossierConfirme | None = None,
     detection_message: str | None = None,
     email_account_id: str | None = None,
+    email_message_id: str | None = None,
     calendar_id: str | None = None,
     repertoire_ouvert: str | None = None,
     include_memory: bool = True,
@@ -3289,6 +3292,7 @@ async def _stream_response(
         contexte=contexte_execution,
         attente=attente,
         email_account_id=email_account_id,
+        email_message_id=email_message_id,
         calendar_id=calendar_id,
         repertoire_ouvert=repertoire_ouvert,
         include_memory=include_memory,
@@ -3844,6 +3848,7 @@ async def _do_stream_response(
     detection_message: str | None = None,
     contexte: ContexteExecution | None = None,
     email_account_id: str | None = None,
+    email_message_id: str | None = None,
     calendar_id: str | None = None,
     repertoire_ouvert: str | None = None,
     include_memory: bool = True,
@@ -3862,7 +3867,7 @@ async def _do_stream_response(
     """Internal streaming implementation."""
     # Finding 1-2 (30/08) : coller le compte / l'agenda de l'écran AVANT
     # tout outil. Confirm-tool rejoue depuis les arguments en attente.
-    poser_ecran(email_account_id=email_account_id, calendar_id=calendar_id)
+    poser_ecran(email_account_id=email_account_id, email_message_id=email_message_id, calendar_id=calendar_id)
 
     def _annulation_observee() -> bool:
         # 0.47 : le token de CETTE génération est l'autorité ; le drapeau
@@ -4474,6 +4479,11 @@ async def _do_stream_response(
     # où sont les pièces jointes, et quoi répondre quand il n'en a qu'un extrait.
     if file_contexts:
         context.system_prompt += BLOC_PIECES_JOINTES
+    elif email_message_id and email_account_id and pieces_recues.OUTIL in noms_offerts:
+        context.system_prompt += (
+            "\nUn mail avec pièce jointe est ouvert dans Mail. Si la personne demande ce que contient "
+            "« la pièce jointe », appelle lire_piece_recue sans query. Aucun identifiant à fournir.\n"
+        )
 
     full_content = ""
 
@@ -4537,6 +4547,7 @@ async def _do_stream_response(
             "type": "memory_consent_required", "content": str(refus),
             "conversation_id": conversation_id, "message_id": source_message_id,
             "provider": refus.provider, "purpose": refus.purpose, "demande_envoyee": demande_envoyee,
+            **({"piece_recue": True} if isinstance(refus, pieces_recues.AccordPieceRequise) else {}),
         }, ensure_ascii=False) + "\n\n"
 
     # BUG-124 : résultats réels des outils exécutés (tous tours confondus). Filet
@@ -5863,6 +5874,9 @@ def _fallback_from_tool_outcomes(
         if _name == "upsert_memory_card" and not is_error:
             return "Fiche mémoire enregistrée. Tu peux la retrouver dans Mémoire."
         text = (result or "").strip()
+        if _name == pieces_recues.OUTIL:
+            # Aucun texte brut du document dans le fil si le modèle n'a pas répondu.
+            return "Je n’ai pas pu répondre sur la pièce jointe. Vérifie le message dans Mail et réessaie."
         if _name in {"search_files", "read_file"}:
             return str(resultats_fichiers.repli_du_fil(_name, text))
         return (
@@ -7349,6 +7363,20 @@ async def _executer_outils_et_continuer(
 
                 result = MemoryToolError(str(e), execution_time)
         elif tc.name in WORKSPACE_TOOL_NAMES:
+            # Le compte et le message viennent de l’écran. L’accord porte sur la destination
+            # effective de ce tour. Ne pas rejouer une écriture ou une carte pour le demander.
+            options_piece: dict[str, Any] = {}
+            if tc.name == pieces_recues.OUTIL:
+                from app.services.contexte_execution import LECTURE_SEULE, classe_de
+                from app.services.memory_card_context import destination_cloud, documents_autorises
+
+                config_piece = context.config_effective or llm_service.config
+                if (not documents_autorises(config_piece, None) and not apres_recherche_confirmee
+                        and not sensitive_pending and accord is None and not apres_une_carte
+                        and all(classe_de(nom) == LECTURE_SEULE for nom, _, _ in [*tool_outcomes, *exec_records])
+                        and (destination_piece := destination_cloud(config_piece))):
+                    raise pieces_recues.AccordPieceRequise(destination_piece)
+                options_piece["llm_config"] = config_piece
             # Built-in workspace tools (email, calendar)
             import time
             start_time = time.time()
@@ -7361,8 +7389,12 @@ async def _executer_outils_et_continuer(
                     # Il etait calcule pour la memoire et jamais transmis ici :
                     # la cloison n'etait pas contournee, elle n'etait pas
                     # exprimable (campagne cinq personas, constat d'Ines).
-                    conversation_id=conversation_id,
+                    conversation_id=conversation_id, **options_piece,
                 )
+                if isinstance(tool_result_str, pieces_recues.PieceLue):
+                    context.contient_documents = True
+                    context.documents_averes = True
+                    origines_documentaires.nommer_un_document(tool_result_str.nom)
                 execution_time = (time.time() - start_time) * 1000
 
                 class WorkspaceToolResult:
@@ -7391,7 +7423,9 @@ async def _executer_outils_et_continuer(
         # Send tool result status
         if result.success:
             result_preview = str(result.result)[:100]
-            if len(str(result.result)) > 100:
+            if tc.name == pieces_recues.OUTIL:
+                result_preview = "Pièce jointe lue" if isinstance(result.result, pieces_recues.PieceLue) else "Pièce jointe non lue"
+            elif len(str(result.result)) > 100:
                 result_preview += "..."
 
             tool_status = StreamChunk(

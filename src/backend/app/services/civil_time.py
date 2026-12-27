@@ -32,6 +32,20 @@ def a_l_heure_du_poste(instant: datetime) -> datetime:
         return instant.replace(tzinfo=decalage) if instant.tzinfo is None else instant.astimezone(decalage)
 
 
+def heure_agenda_au_poste(valeur: date, *, journee: bool = False) -> date:
+    """L'heure que la personne voit dans Agenda, sans décalage à recopier.
+
+    Seuls les horaires sans fuseau de l'agenda sont des heures de Paris (B-275).
+    Une journée entière garde sa date, même si le fournisseur a indiqué minuit.
+    """
+    if not isinstance(valeur, datetime):
+        return valeur
+    if journee:
+        return valeur.date()
+    instant = valeur if valeur.tzinfo is not None else valeur.replace(tzinfo=PARIS)
+    return a_l_heure_du_poste(instant).replace(tzinfo=None)
+
+
 def poste_a_l_heure_de_paris(mural: datetime) -> bool:
     """L'ordinateur marque-t-il la même heure que Paris, à cette heure murale de Paris ?
 

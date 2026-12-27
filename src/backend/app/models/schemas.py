@@ -124,6 +124,7 @@ class ChatRequest(BaseModel):
     # comptes font parler le chat au premier de la table. Optionnels : un
     # seul compte reste utilisable comme avant.
     email_account_id: str | None = None
+    email_message_id: str | None = Field(default=None, max_length=4096)
     calendar_id: str | None = None
     # Point 17 quinquies (0.91) : le dossier ouvert dans le volet Fichiers,
     # pour que « ce répertoire » ou « ici » désignent quelque chose au modèle.

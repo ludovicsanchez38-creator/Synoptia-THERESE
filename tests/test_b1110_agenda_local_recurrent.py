@@ -30,7 +30,7 @@ def _periode():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("compte", ["imap", "gmail", None])
-async def test_occurrence_creee_par_api_independante_du_courrier(client, db_session, monkeypatch, compte):
+async def test_occurrence_creee_par_api_independante_du_courrier(client, db_session, monkeypatch, compte, poste_a_paris):
     await _agenda(db_session, compte)
     distant = AsyncMock(side_effect=AssertionError("Le local ne contacte aucun fournisseur"))
     monkeypatch.setattr("app.routers.email.ensure_valid_access_token", distant)
@@ -181,7 +181,7 @@ async def test_journee_entiere_visible_meme_apres_minuit(db_session, regles):
     (["RRULE:FREQ=DAILY;UNTIL=20261028"], [26, 27, 28]),
     (["RRULE:FREQ=DAILY;COUNT=10", "EXDATE;VALUE=DATE:20261026"], [27, 28]),
 ])
-async def test_dates_ics_creees_par_api_restent_lisibles(client, db_session, regles, jours):
+async def test_dates_ics_creees_par_api_restent_lisibles(client, db_session, regles, jours, poste_a_paris):
     await _agenda(db_session)
     for evenement in [
         {"summary": "Séjour", "start_date": "2026-10-19", "end_date": "2026-10-19", "recurrence": regles},
@@ -325,7 +325,7 @@ async def test_developpement_local_hors_de_la_boucle_du_moteur(db_session, monke
 
 
 @pytest.mark.asyncio
-async def test_ancienne_serie_dense_signalee_et_rendez_vous_independant_rendu(client, db_session):
+async def test_ancienne_serie_dense_signalee_et_rendez_vous_independant_rendu(client, db_session, poste_a_paris):
     await _agenda(db_session)
     for evenement in [
         {"summary": "Ancienne série dense", "start_datetime": "2020-01-01T09:00:00+01:00", "end_datetime": "2020-01-01T09:01:00+01:00", "recurrence": ["RRULE:FREQ=MINUTELY"]},

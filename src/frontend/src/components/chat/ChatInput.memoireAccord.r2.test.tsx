@@ -8,6 +8,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PLACEHOLDER_COMPOSEUR } from '../../lib/etabli';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useEmailStore } from '../../stores/emailStore';
+import { PiecesRecues } from '../email/PiecesRecues';
 import { useChatStore } from '../../stores/chatStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useStatusStore } from '../../stores/statusStore';
@@ -23,6 +25,9 @@ const apiMocks = vi.hoisted(() => ({
   retirerMessageSansReponse: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock('../../services/api/email', () => ({
+  listerPiecesRecues: async () => [{ id: '2', filename: 'Bon.txt', content_type: 'text/plain', size: 37 }],
+}));
 vi.mock('../../services/api', () => ({
   ...apiMocks,
   ApiError: class ApiError extends Error {
@@ -60,6 +65,75 @@ describe('R2 : accord mémoire sur le payload effectif', () => {
     usePanelStore.setState({ showSettings: false });
     apiMocks.getLLMConfig.mockResolvedValue({ provider: 'openai', model: 'factice', available_models: ['factice'], available: true });
     grantCloudConsent('llm', 'openai', ['message saisi']);
+  });
+
+  it('demande l’accord sur le texte de la pièce reçue puis reprend le message ouvert', async () => {
+    useEmailStore.setState({ currentAccountId: 'atelier', currentMessageId: '42', isComposing: false });
+    apiMocks.streamMessage.mockImplementation(() => (async function* () {
+      if (apiMocks.streamMessage.mock.calls.length === 1) {
+        yield { type: 'memory_consent_required', conversation_id: 'conv-serveur', message_id: 'source',
+          demande_envoyee: true, piece_recue: true, provider: 'openai', purpose: 'documents' };
+      } else {
+        yield { type: 'text', conversation_id: 'conv-serveur', content: 'Livraison samedi.' };
+        yield { type: 'done', conversation_id: 'conv-serveur' };
+      }
+    })());
+    render(<><PiecesRecues accountId="atelier" messageId="42" /><ChatInput /></>);
+    const input = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+    await waitFor(() => expect(apiMocks.getLLMConfig).toHaveBeenCalled());
+    fireEvent.change(input, { target: { value: 'Qu’y a-t-il dans la pièce jointe ?' } });
+    fireEvent.click(screen.getByTestId('chat-send-btn'));
+    const accord = await screen.findByTestId('chat-cloud-consent');
+    expect(apiMocks.streamMessage.mock.calls[0][0]).toMatchObject({ email_account_id: 'atelier', email_message_id: '42' });
+    expect(accord).toHaveTextContent('pièce jointe');
+    expect(accord).toHaveTextContent('OpenAI');
+    expect(accord).not.toHaveTextContent('garder une fiche');
+    expect(accord).not.toHaveTextContent('Autoriser l’envoi de tes fiches');
+    expect(hasCloudConsent('documents', 'openai')).toBe(false);
+    useEmailStore.setState({ currentAccountId: 'autre', currentMessageId: '77' });
+    fireEvent.click(screen.getByRole('button', { name: 'Autoriser et envoyer' }));
+    await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledTimes(2));
+    expect(hasCloudConsent('documents', 'openai')).toBe(true);
+    expect(hasCloudConsent('documents', 'openai', [MEMORY_CARDS_CATEGORY])).toBe(false);
+    expect(apiMocks.streamMessage.mock.calls[1][0]).toMatchObject({
+      resume_message_id: 'source', email_account_id: 'atelier', email_message_id: '42',
+    });
+    await waitFor(() => expect(input).toHaveValue(''));
+  });
+
+  it('annuler ne donne aucun accord et laisse la demande dans la saisie', async () => {
+    apiMocks.streamMessage.mockImplementation(() => (async function* () {
+      yield { type: 'memory_consent_required', conversation_id: 'conv-serveur', message_id: 'source',
+        demande_envoyee: true, piece_recue: true, provider: 'openai', purpose: 'documents' };
+    })());
+    render(<ChatInput />);
+    const input = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+    await waitFor(() => expect(apiMocks.getLLMConfig).toHaveBeenCalled());
+    fireEvent.change(input, { target: { value: 'Lis la pièce du mail de la mairie.' } });
+    fireEvent.click(screen.getByTestId('chat-send-btn'));
+    await screen.findByTestId('chat-cloud-consent');
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    await waitFor(() => expect(screen.queryByTestId('chat-cloud-consent')).toBeNull());
+    expect(hasCloudConsent('documents', 'openai')).toBe(false);
+    expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue('Lis la pièce du mail de la mairie.');
+  });
+
+  it.each(['fermé', 'autre compte', 'autre message', 'rédaction'])('ne reprend pas le mail si %s', async (cas) => {
+    useEmailStore.setState({ currentAccountId: 'atelier', currentMessageId: '42', isComposing: cas === 'rédaction' });
+    apiMocks.streamMessage.mockImplementation(() => (async function* () {
+      yield { type: 'done', conversation_id: 'conv-serveur' };
+    })());
+    const pieces = render(<PiecesRecues accountId={cas === 'autre compte' ? 'autre' : 'atelier'}
+      messageId={cas === 'autre message' ? '43' : '42'} />);
+    if (cas === 'fermé') pieces.unmount();
+    render(<ChatInput />);
+    const input = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+    await waitFor(() => expect(apiMocks.getLLMConfig).toHaveBeenCalled());
+    fireEvent.change(input, { target: { value: 'Qu’y a-t-il dans la pièce jointe ?' } });
+    fireEvent.click(screen.getByTestId('chat-send-btn'));
+    await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1));
+    expect(apiMocks.streamMessage.mock.calls[0][0]).not.toHaveProperty('email_message_id');
   });
 
   it('un ancien accord ne provoque aucune nouvelle question quand aucune fiche ne part', async () => {

@@ -7,7 +7,7 @@ GROUPES = {
  'programmation': {'programmer'},
  'changement': {'modifier_ou_annuler'},
  'agenda': {'list_calendar_events', 'create_calendar_event'},
- 'courrier': {'read_emails', 'search_emails', 'summarize_emails', 'send_email'},
+ 'courrier': {'read_emails', 'search_emails', 'summarize_emails', 'send_email', 'lire_piece_recue'},
  'taches': {'list_tasks', 'create_task'},
  'factures': {'create_invoice', 'search_invoices', 'invoice_totals', 'calculer'},
  'fichiers': {'search_files', 'read_file', 'generate_document', 'compter_dans_un_fichier'},
@@ -19,7 +19,7 @@ MOTS = {
  'changement': (r'annul|report|repouss|decal|deplac|avanc|termin|\bfini|c.est fait|supprim|efface|enleve|retire|oubli|corrig|modifi|chang|'
                 r'finalement|renomm'),
  'agenda': r'agenda|calendrier|rendez|rdv|reunion|demain|aujourd',
- 'courrier': r'mail|courrier|message|envoy|boite',
+ 'courrier': r'mail|courrier|message|envoy|boite|pieces? jointes?|\bpj\b',
  'taches': r'tache|todo|a faire',
  'factures': r'factur|devis|encaisser|tresorerie|avoir',
  'fichiers': r'fichier|document|pdf|word|excel|powerpoint',
