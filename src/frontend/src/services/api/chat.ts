@@ -32,6 +32,7 @@ export interface ChatRequest {
   file_paths?: string[];
   disable_tools?: boolean;  // BUG-097 : RFC mini-chat - pas d'outils pour éviter les boucles
   email_account_id?: string;
+  email_message_id?: string;
   calendar_id?: string;
   repertoire_ouvert?: string;  // Point 17 quinquies (0.91) : dossier du volet Fichiers
 }
@@ -92,6 +93,7 @@ export interface StreamChunk {
   demande_partie?: boolean;
   /** 0.91 (Bruno, vague 4) : la demande est déjà partie une fois au service avant l’arrêt du tour. */
   demande_envoyee?: boolean;
+  piece_recue?: boolean;
   memory_used?: string[];
   references_dossier?: string[];
   /** RFC : réponses référencées puis supprimées, ignorées par le moteur. */

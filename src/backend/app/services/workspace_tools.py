@@ -20,6 +20,7 @@ from typing import Any
 from app.services.civil_time import PARIS, a_l_heure_du_poste, heure_agenda_au_poste, heure_locale
 from app.services.contexte_execution import ContexteExecution
 from app.services.demande_comprise import CHAMPS_DU_DOCUMENT
+from app.services.email import pieces_recues
 from app.services.error_handler import ErreurPourEcran
 from app.services.origines_documentaires import noter_lecture
 from app.services.outils_metier import NOMS_OUTILS_METIER, OUTILS_METIER, executer_outil_metier
@@ -34,6 +35,8 @@ AUCUN_AGENDA = "Aucun agenda configuré"
 # pas à celui de l'écran. L'identifiant voyage avec la requête (ChatRequest)
 # puis, pour un envoi confirmé plus tard, dans les arguments en attente.
 _compte_ecran: ContextVar[str | None] = ContextVar("compte_ecran", default=None)
+# La sélection est indivisible. Un autre appel de lecture peut changer _compte_ecran.
+_mail_ouvert: ContextVar[tuple[str | None, str | None]] = ContextVar("mail_ouvert", default=(None, None))
 _agenda_ecran: ContextVar[str | None] = ContextVar("agenda_ecran", default=None)
 
 logger = logging.getLogger(__name__)
@@ -425,6 +428,7 @@ WORKSPACE_TOOLS = [
     SUMMARIZE_EMAILS_TOOL,
     SEND_EMAIL_TOOL,
     SEARCH_EMAILS_TOOL,
+    pieces_recues.LECTURE,
     LIST_CALENDAR_EVENTS_TOOL,
     CREATE_CALENDAR_EVENT_TOOL,
     GENERATE_DOCUMENT_TOOL,
@@ -482,6 +486,7 @@ async def execute_workspace_tool(
     session: AsyncSession,
     contexte: ContexteExecution | None = None,
     conversation_id: str | None = None,
+    llm_config: Any = None,
 ) -> str:
     """Execute a workspace tool and return the result as string.
 
@@ -521,6 +526,8 @@ async def execute_workspace_tool(
         return await _send_email(arguments, session)
     elif tool_name == "search_emails":
         return await _search_emails(arguments, session)
+    elif tool_name == pieces_recues.OUTIL:
+        return await _lire_piece_recue(arguments, session, llm_config)
     elif tool_name == "list_calendar_events":
         return await _list_calendar_events(arguments, session, project_id=_dossier)
     elif tool_name == "create_calendar_event":
@@ -1289,6 +1296,7 @@ async def _retirer_document_orphelin(
 def poser_ecran(
     *,
     email_account_id: str | None = None,
+    email_message_id: str | None = None,
     calendar_id: str | None = None,
 ) -> None:
     """Pose le compte / l'agenda de l'écran pour la génération en cours.
@@ -1297,6 +1305,7 @@ def poser_ecran(
     hériter du compte du tour précédent sur le même worker.
     """
     _compte_ecran.set(email_account_id)
+    _mail_ouvert.set((email_account_id, email_message_id if email_account_id else None))
     _agenda_ecran.set(calendar_id)
 
 
@@ -2439,6 +2448,34 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
         return "Erreur lors de la recherche d'emails. Le détail est au journal."
 
 
+async def _lire_piece_recue(args: dict[str, Any], session: AsyncSession, config: Any) -> str:
+    from app.services.file_parser import ERREUR_TAILLE_FICHIER, ErreurTailleFichier
+    from app.services.memory_card_context import documents_autorises
+
+    compte, message = _mail_ouvert.get()
+    if not message and not args.get("query"):
+        return pieces_recues.CHOISIR_MAIL
+    if not documents_autorises(config, None):
+        return pieces_recues.ACCORD_REQUIS
+    try:
+        async with asyncio.timeout(45):
+            # Sans compte sélectionné, une seule boîte connectée est admissible.
+            if not compte:
+                boite, erreur = await _resoudre_compte_email(session)
+                if boite is None:
+                    return erreur or pieces_recues.CHOISIR_MAIL
+                compte = boite.id
+            provider, erreur = await _get_email_provider(session, compte)
+            if provider is None:
+                return "Compte indisponible. Vérifie le compte sélectionné dans Mail."
+            return await pieces_recues.lire(provider, message, args, config)
+    except ErreurTailleFichier:
+        return ERREUR_TAILLE_FICHIER
+    except Exception as exc:
+        logger.info("Pièce reçue non lue (%s)", type(exc).__name__)
+        return pieces_recues.ECHEC
+
+
 async def _list_calendar_events(
     args: dict, session: AsyncSession, project_id: str | None = None
 ) -> str:
@@ -2880,7 +2917,7 @@ async def outils_workspace_disponibles(
             and a_les_portees_microsoft(compte, PORTEES_COURRIER))
     ))
     envoi = bool(lecture and compte and (compte.provider in ('gmail', MICROSOFT_PROVIDER) or compte.smtp_host))
-    sans_lecture = {'read_emails', 'search_emails', 'summarize_emails'} if not lecture else set()
+    sans_lecture = {'read_emails', 'search_emails', 'summarize_emails', pieces_recues.OUTIL} if not lecture else set()
     sans_envoi = {'send_email'} if not envoi else set()
     return [o for o in (WORKSPACE_TOOLS if offerts is None else offerts)
             if o['function']['name'] not in sans_lecture | sans_envoi]

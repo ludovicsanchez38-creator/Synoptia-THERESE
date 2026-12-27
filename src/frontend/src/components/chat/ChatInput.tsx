@@ -26,7 +26,7 @@ import { useChatStore, type Message } from '../../stores/chatStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { champsDuVoletFichiers } from '../../stores/voletFichiersStore';
 import { useStatusStore } from '../../stores/statusStore';
-import { useEmailStore } from '../../stores/emailStore';
+import { selectionMail } from '../../lib/mailOuvert';
 import { useCalendarStore } from '../../stores/calendarStore';
 import {
   hasVariableTokens,
@@ -109,6 +109,7 @@ export const EXPLICATION_FICHE_APRES_CARTE =
   'Ta demande est bien partie : sa carte t’attend dans la conversation. Seule la fiche que THÉRÈSE voulait garder dans ta mémoire n’est pas enregistrée, faute de ton accord. « Autoriser » donne ton accord pour la suite, sans renvoyer ta demande ; « Annuler » ne change rien à ta demande.';
 
 interface PendingCloudConsent {
+  pieceRecue?: boolean;
   erreurEnregistrement?: string;
   /** Le modèle doit rester le même pendant l’accord, y compris pour un dossier sans mémoire. */
   memoryOrigin?: string;
@@ -295,7 +296,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   // Mémorise le FOURNISSEUR accordé dans la session : changer de fournisseur
   // redemande un accord (consentement par fournisseur, revue 0.40).
   const cloudConsentGrantedRef = useRef<string | null>(null);
-  const repriseMemoireRef = useRef<{ message: string; id: string; conversationId: string; bulle?: string } | null>(null);
+  const repriseMemoireRef = useRef<{ message: string; id: string; conversationId: string; bulle?: string; mail?: ReturnType<typeof selectionMail> } | null>(null);
   const [repriseFournisseur, setRepriseFournisseur] = useState<RepriseFournisseur | null>(null);
   const repriseActive = repriseFournisseur?.conversationId === currentConversationId
     && repriseFournisseur.message === input.trim() ? repriseFournisseur : null;
@@ -726,6 +727,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     texteEnVolRef.current = trimmed;
     try {
     await (async () => {
+    const mailAuDepart = selectionMail();
     let envoyerLocalement = !dossier && envoiLocal;
     if (!dossier && cibleEcriture && !envoyerLocalement) {
       const travail = await getWorkingDirectory().catch(() => null);
@@ -926,7 +928,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       // Stream response from backend (inclure skill_id si provient des guided prompts)
       const controller = new AbortController();
       abortRef.current = controller;
-      const compteEcran = useEmailStore.getState().currentAccountId;
+      // L’accord reprend la sélection du premier envoi, même si le volet a changé entre-temps.
+      const mail = repriseMemoire?.mail ?? mailAuDepart;
       const agendaEcran = useCalendarStore.getState().currentCalendarId;
       const stream = streamMessage({
         message: trimmed,
@@ -943,7 +946,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         // Finding 1-2 (30/08) : le compte / l'agenda de l'écran. Sans eux
         // le backend refuse s'il y en a plusieurs, plutôt que de parler au
         // premier de la table.
-        ...(compteEcran ? { email_account_id: compteEcran } : {}),
+        ...mail,
         ...(agendaEcran ? { calendar_id: agendaEcran } : {}),
         // Point 17 quinquies (0.91) : le dossier ouvert dans le volet Fichiers.
         ...champsDuVoletFichiers(),
@@ -1015,7 +1018,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         } else if (chunk.type === 'memory_consent_required' && chunk.provider && chunk.message_id && chunk.conversation_id) {
           accordMemoireEnAttente = true;
           repriseMemoireRef.current = { message: trimmed, id: chunk.message_id, conversationId: chunk.conversation_id,
-            bulle: bulleUtilisateurId || undefined };
+            bulle: bulleUtilisateurId || undefined, mail };
           setInput(trimmed);
           // B-1837 : accepterMessage a déjà vidé la liste. Sans remise, la
           // reprise part sans file_paths. Même geste que l'échec d'envoi.
@@ -1024,15 +1027,23 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             for (const file of fichiers) attachedPathsRef.current.add(file.path);
             return fichiers;
           });
+          const service = consentLabel || libelleDuFournisseur(chunk.provider);
           setPendingCloudConsent({ action: 'message', purpose: chunk.purpose ?? 'llm',
-            provider: chunk.provider, providerLabel: libelleDuFournisseur(chunk.provider),
+            pieceRecue: chunk.piece_recue,
+            provider: chunk.provider, providerLabel: service,
             memoryOrigin: `${currentProvider}:${currentModel}`,
             retirerSiAnnule: { conversationId: chunk.conversation_id, messageId: chunk.message_id,
               bulle: bulleUtilisateurId || undefined },
-            explication: chunk.demande_envoyee
+            explication: chunk.piece_recue
+              ? `Ta demande est déjà partie chez ${service}, sans la pièce. Avec ton accord, je la renvoie pour lire la pièce jointe sans en garder de copie. Tu peux retirer cet accord dans Paramètres. Si tu annules, ta demande reste dans la saisie.`
+              : chunk.demande_envoyee
               ? explicationFicheDemandeEnvoyee(libelleDuFournisseur(chunk.provider))
               : EXPLICATION_ACCORD_FICHES,
-            dataCategories: [...responseDataCategories(),
+            dataCategories: chunk.piece_recue ? [
+              ...responseDataCategories(),
+              'ton profil et tes consignes personnelles, s’ils sont renseignés',
+              'le texte de la pièce jointe reçue par mail, éventuellement tronqué',
+            ] : [...responseDataCategories(),
               'tes fiches mémoire utiles avec chaque échange où la mémoire est activée',
               'ton profil et tes consignes personnelles, s’ils sont renseignés',
               ...(chunk.purpose === 'documents'
@@ -1355,7 +1366,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   deepResearchRef.current = handleDeepResearch;
 
   const confirmCloudConsent = useCallback(() => {
-    if (!pendingCloudConsent || (pendingCloudConsent.memoryOrigin
+    if (!pendingCloudConsent || (pendingCloudConsent.pieceRecue && destinationAccord !== pendingCloudConsent.provider)
+      || (pendingCloudConsent.memoryOrigin
       ? pendingCloudConsent.memoryOrigin !== `${currentProvider}:${currentModel}`
       : destinationAccord !== pendingCloudConsent.provider)) {
       setPendingCloudConsent(null);
@@ -1988,7 +2000,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       {pendingCloudConsent && (
         <CloudConsentDialog
           testId="chat-cloud-consent"
-          title={`${pendingCloudConsent.memoryOrigin && !pendingCloudConsent.dossier ? 'Autoriser l’envoi de tes fiches mémoire' : pendingCloudConsent.purpose === 'documents' ? 'Autoriser le premier envoi de documents' : pendingCloudConsent.action === 'deep-research' ? 'Autoriser cette recherche approfondie' : 'Autoriser ce premier envoi'} à ${pendingCloudConsent.providerLabel} ?`}
+          title={`${pendingCloudConsent.memoryOrigin && !pendingCloudConsent.dossier && !pendingCloudConsent.pieceRecue ? 'Autoriser l’envoi de tes fiches mémoire' : pendingCloudConsent.purpose === 'documents' ? 'Autoriser le premier envoi de documents' : pendingCloudConsent.action === 'deep-research' ? 'Autoriser cette recherche approfondie' : 'Autoriser ce premier envoi'} à ${pendingCloudConsent.providerLabel} ?`}
           dataCategories={pendingCloudConsent.dataCategories}
           explication={pendingCloudConsent.explication}
           erreur={pendingCloudConsent.erreurEnregistrement}
