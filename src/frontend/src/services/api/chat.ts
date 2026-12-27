@@ -505,6 +505,18 @@ export function ouvrirDossierCree(messageId: string): Promise<{ ouvert: boolean 
   return request('/api/chat/dossiers/' + encodeURIComponent(messageId) + '/ouvrir', { method: 'POST' });
 }
 
+/** Le moteur sert seulement le PDF de cette carte encore en attente dans ce fil. */
+export async function lirePdfDuMail(fil: string, carte: string): Promise<Blob> {
+  const chemin = `/api/chat/conversations/${encodeURIComponent(fil)}/confirmations/${encodeURIComponent(carte)}/pdf`;
+  const lecteur = navigator.pdfViewerEnabled === true;
+  const reponse = await apiFetch(API_BASE + chemin + (lecteur ? '' : '?texte=true'), { cache: 'no-store' });
+  const type = reponse.headers.get('content-type')?.split(';')[0];
+  if (!reponse.ok || type !== (lecteur ? 'application/pdf' : 'text/plain')) {
+    throw new Error('Cet aperçu n’est plus disponible.');
+  }
+  return reponse.blob();
+}
+
 // US-002 : valide (ou annule) une action sensible mise en attente (ex. send_email).
 export async function confirmTool(
   confirmationId: string,

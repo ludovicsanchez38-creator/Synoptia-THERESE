@@ -362,6 +362,7 @@ class InvoicePDFGenerator:
         self,
         output_dir: str | None = None,
         theme: PDFTheme | None = None,
+        *, creer_dossier: bool = True,
     ):
         """
         Initialise le generateur.
@@ -374,7 +375,8 @@ class InvoicePDFGenerator:
         if output_dir is None:
             output_dir = resolve_invoice_output_dir()
         self.output_dir = Path(output_dir).expanduser()
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        if creer_dossier:
+            self.output_dir.mkdir(parents=True, exist_ok=True)
         self.theme = theme or SYNOPTIA_THEME
         self.styles = self.theme.get_styles()
         logger.info("InvoicePDFGenerator initialise : output_dir=%s", self.output_dir)
@@ -548,6 +550,8 @@ class InvoicePDFGenerator:
         ).strftime("%d/%m/%Y")
 
         status_label = libelle_statut_pdf(invoice_data["status"], document_type)
+        if invoice_data.get("envoi_non_confirme") and invoice_data["status"] == "sent":
+            status_label = "Émis" if document_type == "devis" else "Émise"
 
         info_data = [
             [numero_label, invoice_data["invoice_number"]],
@@ -983,12 +987,31 @@ class InvoicePDFGenerator:
         Returns:
             Chemin absolu du fichier PDF genere
         """
+        numero = numero_fichier or invoice_data["invoice_number"]
+        contenu = self.composer_pdf(invoice_data, contact_data, user_profile, currency, empreinte_archive)
+        if conserver_existant:
+            return self.publier_pdf(numero, contenu)
+        filepath = self.output_dir / f"{numero}.pdf"
+        filepath.write_bytes(contenu)
+        logger.info("Invoice PDF generated: %s", filepath)
+        return str(filepath.absolute())
+
+    def publier_pdf(self, numero: str, contenu: bytes) -> str:
+        """Publication atomique sans remplacement, y compris depuis la carte d'un mail."""
+        with tempfile.NamedTemporaryFile(dir=self.output_dir) as provisoire:
+            provisoire.write(contenu)
+            provisoire.flush()
+            os.link(provisoire.name, self.output_dir / f"{numero}.pdf")
+        return str(chemin_pdf_a_ouvrir(str(self.output_dir), numero))
+
+    def composer_pdf(
+        self, invoice_data: dict[str, Any], contact_data: dict[str, Any],
+        user_profile: dict[str, Any], currency: str, empreinte_archive: str | None = None,
+    ) -> bytes:
+        """Le même rendu en mémoire pour l'aperçu du mail et l'export sur disque."""
         theme = self.theme
         currency_symbol = CURRENCY_SYMBOLS.get(currency, currency)
         invoice_number = invoice_data["invoice_number"]
-        # Le nom de fichier garde le jeton (unique). L'impression, non.
-        filename = f"{numero_fichier or invoice_number}.pdf"
-        filepath = self.output_dir / filename
         numero_affiche = _numero_imprime(invoice_number)
         donnees_imprimees = {**invoice_data, "invoice_number": numero_affiche}
 
@@ -1006,9 +1029,9 @@ class InvoicePDFGenerator:
         on_first, on_later = _make_header_footer(theme, footer_lines)
 
         # Document
-        contenu = BytesIO() if conserver_existant else None
+        contenu = BytesIO()
         doc = SimpleDocTemplate(
-            contenu if contenu is not None else str(filepath),
+            contenu,
             pagesize=A4,
             rightMargin=theme.margin_right * mm,
             leftMargin=theme.margin_left * mm,
@@ -1060,17 +1083,7 @@ class InvoicePDFGenerator:
         # Build PDF
         _tenir_sur_une_page(story, doc.width, doc.height)
         doc.build(story, onFirstPage=on_first, onLaterPages=on_later)
-        if contenu is not None:
-            # Publication atomique sans remplacement, même si deux processus
-            # génèrent simultanément la même pièce émise.
-            with tempfile.NamedTemporaryFile(dir=self.output_dir) as provisoire:
-                provisoire.write(contenu.getvalue())
-                provisoire.flush()
-                os.link(provisoire.name, filepath)
-            return str(chemin_pdf_a_ouvrir(str(self.output_dir), numero_fichier or invoice_number))
-
-        logger.info("Invoice PDF generated: %s", filepath)
-        return str(filepath.absolute())
+        return contenu.getvalue()
 
     def delete_invoice_pdf(self, invoice_number: str) -> bool:
         """

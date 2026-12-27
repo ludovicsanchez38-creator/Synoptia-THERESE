@@ -19,7 +19,7 @@ MOTS = {
  'changement': (r'annul|report|repouss|decal|deplac|avanc|termin|\bfini|c.est fait|supprim|efface|enleve|retire|oubli|corrig|modifi|chang|'
                 r'finalement|renomm|remise|rabais|%\s*(?:de )?moins|quantite|(?:ajout|rajout).*ligne'),
  'agenda': r'agenda|calendrier|rendez|rdv|reunion|demain|aujourd',
- 'courrier': r'mail|courrier|message|envoy|boite',
+ 'courrier': r'mail|courrier|message|envoi|envoy|boite',
  'taches': r'tache|todo|a faire',
  'factures': r'factur|devis|encaisser|tresorerie|avoir|remise|rabais|%\s*(?:de )?moins',
  'fichiers': r'fichier|document|pdf|word|excel|powerpoint',

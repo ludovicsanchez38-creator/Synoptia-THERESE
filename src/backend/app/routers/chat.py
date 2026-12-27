@@ -47,6 +47,7 @@ from app.services import (
     dossiers_du_chat,
     mcp_odoo,
     origines_documentaires,
+    pdf_au_mail,
     programmations,
     project_sync_service,
     projet_du_contact,
@@ -221,7 +222,7 @@ from app.services.workspace_tools import (
     poser_ecran,
 )
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -6425,7 +6426,7 @@ async def _executer_outils_et_continuer(
         if nom == "create_contact" and devis_lie is not None and devis_du_contact.joindre(conversation_id, devis_lie):
             phrases_moteur.append(devis_du_contact.phrase(devis_lie))
         # Comme à la réouverture du fil, les données de réécriture restent côté moteur.
-        pour_l_ecran = (_arguments_de_la_carte(nom, arguments) if nom == changements.OUTIL
+        pour_l_ecran = (_arguments_de_la_carte(nom, arguments) if nom in (changements.OUTIL, "send_email")
                         else arguments_de_page_pour_l_ecran(arguments) or arguments)
         carte = StreamChunk(type="confirmation_required", conversation_id=conversation_id, tool_name=nom,
                             confirmation={"confirmation_id": identifiant, "tool_name": nom, "arguments": pour_l_ecran}
@@ -6917,6 +6918,15 @@ async def _executer_outils_et_continuer(
                 if not pending_arguments.get("is_html") and isinstance(pending_arguments.get("body"), str):
                     pending_arguments["body"] = texte_de_courriel(pending_arguments["body"])
                 demande_mail = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                try:
+                    await pdf_au_mail.preparer(pending_arguments, session, conversation_id, demande_mail)
+                except Exception as erreur:
+                    refus_pdf = pdf_au_mail.explication(erreur)
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_pdf, is_error=True))
+                    exec_records.append((tc.name, refus_pdf, True))
+                    continue
+                if pdf_au_mail.PRIVE in pending_arguments:
+                    consigne_suite += " Le PDF sera joint. Une seule carte, le brouillon éventuel sera émis avant l’envoi."
                 courrier = await lire_le_courrier(pending_arguments, session)
                 if courrier is not None:
                     pending_arguments.update(await reprendre_l_objet(pending_arguments, demande_mail, session, courrier))
@@ -8523,6 +8533,28 @@ async def ouvrir_dossier_cree(message_id: str, session: AsyncSession = Depends(g
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         raise HTTPException(409, "Le dossier ne s’est pas ouvert. Vérifie le chemin indiqué dans le fil.") from exc
     return {"ouvert": True}
+
+
+@router.get("/conversations/{conversation_id}/confirmations/{confirmation_id}/pdf")
+async def apercu_du_mail(
+    conversation_id: str, confirmation_id: str, texte: bool = False, session: AsyncSession = Depends(get_session),
+) -> Response:
+    """Uniquement les octets de cette carte encore en attente. Aucun chemin fourni par l'appelant."""
+    arguments = arguments_en_attente(confirmation_id, fil=conversation_id)
+    pdf = arguments.get(pdf_au_mail.PRIVE) if arguments else None
+    if (not isinstance(pdf, pdf_au_mail.PdfConfirme) or pdf.fil != conversation_id
+            or not await pdf_au_mail.accessible(session, pdf)):
+        raise HTTPException(404, "Cet aperçu n’est plus disponible. Demande une nouvelle carte.")
+    entetes = {"Cache-Control": "no-store"}
+    if texte:
+        # Certaines vues intégrées ne savent pas afficher un PDF. Relire le fichier même.
+        from io import BytesIO
+
+        from pypdf import PdfReader
+
+        pages = PdfReader(BytesIO(pdf.contenu)).pages
+        return Response("\n\n".join(page.extract_text() for page in pages), media_type="text/plain", headers=entetes)
+    return Response(pdf.contenu, media_type="application/pdf", headers=entetes)
 
 
 @router.post("/confirm-tool")

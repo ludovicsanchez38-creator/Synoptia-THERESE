@@ -9,7 +9,7 @@ import {
   useToolConfirmationStore,
   type PendingConfirmation,
 } from '../../stores/toolConfirmationStore';
-import { arreterLaTache, confirmTool, etatDeLaTache } from '../../services/api/chat';
+import { arreterLaTache, confirmTool, etatDeLaTache, lirePdfDuMail } from '../../services/api/chat';
 import { ApiError } from '../../services/api/core';
 import { useContactsStore } from '../../stores/contactsStore';
 import { auCentime, montantsDeLigne } from '../../lib/auCentime';
@@ -145,9 +145,75 @@ function CalendarDetails({ confirmation }: { confirmation: PendingConfirmation }
   );
 }
 
+interface PieceDuMail {
+  nom: string;
+  client: string;
+  montant: string;
+  emission: boolean;
+  genre: 'devis' | 'facture';
+}
+
+function pieceDuMail(carte: PendingConfirmation): PieceDuMail | null {
+  if (carte.tool_name !== 'send_email') return null;
+  const piece = carte.arguments._piece_ecran as PieceDuMail | undefined;
+  return piece?.nom ? piece : null;
+}
+
+function PdfDuMail({ confirmation, piece }: { confirmation: PendingConfirmation; piece: PieceDuMail }) {
+  const [ouvert, ouvrir] = useState(false);
+  const [url, montrer] = useState('');
+  const [texte, afficherTexte] = useState('');
+  const [erreur, signaler] = useState(false);
+  useEffect(() => {
+    if (!ouvert) return;
+    let active = true;
+    let adresse: string | undefined;
+    void lirePdfDuMail(confirmation.conversationId, confirmation.confirmation_id).then(async (contenu) => {
+      if (contenu.type.startsWith('text/plain')) {
+        const lecture = await contenu.text();
+        if (active) afficherTexte(lecture);
+        return;
+      }
+      if (!active) return;
+      adresse = URL.createObjectURL(contenu);
+      montrer(adresse);
+    }).catch(() => { if (active) signaler(true); });
+    return () => {
+      active = false;
+      if (adresse) URL.revokeObjectURL(adresse);
+    };
+  }, [ouvert, confirmation.conversationId, confirmation.confirmation_id]);
+
+  return (
+    <div className="my-2 rounded-md border border-border p-2 text-text [overflow-wrap:anywhere]">
+      <dt className="font-medium">Pièce jointe · {piece.nom}</dt>
+      <dd>
+        <p>{piece.client} · {piece.montant}</p>
+        {piece.emission && <p className="mt-1">
+          {piece.genre === 'facture' ? 'La facture sera émise' : 'Le devis sera émis'} avant l’envoi, même si l’envoi échoue.
+        </p>}
+        <button type="button" className="mt-1 underline" aria-expanded={ouvert} onClick={() => {
+          montrer('');
+          afficherTexte('');
+          signaler(false);
+          ouvrir(!ouvert);
+        }}>{ouvert ? 'Masquer le PDF' : 'Voir le PDF'}</button>
+        {ouvert && (erreur ? <p role="alert">Aperçu indisponible. Demande une nouvelle carte.</p>
+          : texte ? <div className="mt-2 max-h-80 overflow-y-auto" tabIndex={0} title={piece.nom}>
+            <p className="font-medium">Texte du PDF</p>
+            <p className="whitespace-pre-wrap">{texte}</p>
+          </div> : url ? <object type="application/pdf" title={piece.nom} data={url} className="mt-2 h-80 w-full">
+            <a href={url} download={piece.nom} className="underline">Ouvrir le PDF dans un lecteur</a>
+          </object> : <p role="status">Ouverture du PDF…</p>)}
+      </dd>
+    </div>
+  );
+}
+
 function EmailDetails({ confirmation }: { confirmation: PendingConfirmation }) {
   const args = confirmation.arguments;
   const destination = (args._confirmation_destination || {}) as Record<string, unknown>;
+  const piece = pieceDuMail(confirmation);
   const expediteur = value(destination, 'account');
   const erreurDestination = value(destination, 'error');
   return (
@@ -163,6 +229,7 @@ function EmailDetails({ confirmation }: { confirmation: PendingConfirmation }) {
       {/* B-1293 : la copie part avec le message, elle se voit avant l'envoi. */}
       <Detail label="Copie (Cc)">{value(args, 'cc')}</Detail>
       <Detail label="Objet">{value(args, 'subject')}</Detail>
+      {piece && <PdfDuMail confirmation={confirmation} piece={piece} />}
       <Detail label="Message">{value(args, 'body')}</Detail>
       {/* Tout autre argument public part aussi : on le montre plutôt que le taire. */}
       {Object.entries(args)
@@ -720,6 +787,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   const toolName = baseToolName(confirmation.tool_name);
   const isCalendar = toolName === 'create_calendar_event';
   const isEmail = toolName === 'send_email';
+  const piece = pieceDuMail(confirmation);
   const isDocument = toolName === 'generate_document';
   const relatif = confirmation.arguments._chemin_page_projet;
   const cheminPage = toolName === 'write_file' && typeof relatif === 'string' && relatif ? relatif : null;
@@ -879,7 +947,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           void useContactsStore.getState().fetchContacts().catch(() => undefined);
         }
         // 0.93 : l'agenda ou les tâches ouverts à côté du fil montraient encore l'ancienne heure.
-        if (GESTES_QUI_CHANGENT_UNE_LISTE.has(toolName)) window.dispatchEvent(new CustomEvent(LISTES_A_RELIRE));
+        if (piece || GESTES_QUI_CHANGENT_UNE_LISTE.has(toolName)) window.dispatchEvent(new CustomEvent(LISTES_A_RELIRE));
         const fichiers = response.skill_files ?? [];
         addMessage({
           id: response.message_id,
@@ -984,7 +1052,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
       >
         {busy === 'approve' && !dUnSeulGeste ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : champsIncomplets ? null /* à 800 px, tout le pied tient sur une ligne */ : <Check className="mr-1 h-4 w-4" />}
-        {choisirDossier ? 'Choisir le dossier' : ouvrirDossier ? 'Ouvrir ce dossier' : isCalendar || creerDossier ? 'Créer' : isEmail ? 'Envoyer' : 'Confirmer'}
+        {choisirDossier ? 'Choisir le dossier' : ouvrirDossier ? 'Ouvrir ce dossier' : isCalendar || creerDossier ? 'Créer' : piece?.emission ? 'Émettre et envoyer' : isEmail ? 'Envoyer' : 'Confirmer'}
       </Button>
       <Button variant="ghost" size="sm" onClick={(event) => void handle(false, event.currentTarget)} disabled={busy !== null}>
         <X className="mr-1 h-4 w-4" />

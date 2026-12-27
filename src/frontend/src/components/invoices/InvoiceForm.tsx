@@ -625,7 +625,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
         confirmLabel: 'Confirmer le changement de statut',
         details: [
           { label: 'Document', value: numeroAffiche(invoice.invoice_number) },
-          { label: 'Statut actuel', value: libelleStatutPiece(invoice.status, invoice.document_type) },
+          { label: 'Statut actuel', value: invoice.envoi_non_confirme && invoice.status === 'sent' ? 'Envoi non confirmé' : libelleStatutPiece(invoice.status, invoice.document_type) },
           { label: 'Nouveau statut', value: statusLabel },
           ...(passagePaye ? [{
             label: documentType === 'avoir' ? 'Date du remboursement' : 'Date du paiement',
@@ -918,7 +918,11 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                   value={status}
                   onChange={(e) => setStatus(e.target.value as typeof status)}
                   options={(documentType === 'devis' ? OPTIONS_STATUT_DEVIS : OPTIONS_STATUT_FACTURE).map(
-                    (option) => ({ ...option, label: libelleStatutPiece(option.value, documentType) }),
+                    (option) => ({
+                      ...option,
+                      label: invoice.envoi_non_confirme && option.value === 'sent'
+                        ? 'Envoi non confirmé' : libelleStatutPiece(option.value, documentType),
+                    }),
                   ).filter(
                     (option) => {
                       if (pieceEmise && option.value === 'draft') return false;
