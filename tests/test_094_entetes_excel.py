@@ -34,7 +34,8 @@ def _tarifs(chemin, *, couleur=False):
 
 @pytest.mark.parametrize("message", [
     "Mets les en-têtes en vert", "Seulement les titres en vert", "Passe en vert uniquement les en-têtes",
-    "Mets juste les en têtes du classeur en vert",
+    "Mets juste les en têtes du classeur en vert", "Mets seulement les en-têtes en vert",
+    "Mets les seuls en-têtes en vert", "Mets uniquement les en-têtes du tableau en vert",
 ])
 @pytest.mark.parametrize("couleur", [True, False])
 def test_entetes_sans_changer_le_style_partage(tmp_path, message, couleur):

@@ -83,43 +83,56 @@ class _Formats:
         self.fonds = styles.find(f"{_X}fills")
         self.variantes: dict[int, str] = {}
 
-    def colorer(self, case: Any, fond: str) -> bool:
+    def colorer(self, case: Any, fond: str, *, grand: bool = False, garder_fonds: bool = False) -> bool:
         ancien = int(case.get("s", "0"))
         if ancien not in self.variantes:
             format_ = deepcopy(self.formats[ancien])
             police = deepcopy(self.polices[int(format_.get("fontId", "0"))])
             motif = self.fonds[int(format_.get("fillId", "0"))].find(f"{_X}patternFill")
-            encre = "FFFFFF" if est_sombre(fond) else "111111"
-            couleur = police.find(f"{_X}color")
-            if motif is not None and motif.get("patternType") == "solid":
-                teinte = motif.find(f"{_X}fgColor")
-                if teinte is not None and teinte.get("rgb", "")[-6:] == fond and couleur is not None and couleur.get("rgb", "")[-6:] == encre:
-                    return False
-            if couleur is None:
-                couleur = etree.SubElement(police, f"{_X}color")
-            couleur.attrib.clear()
-            couleur.set("rgb", f"FF{encre}")
-            rempli = etree.Element(f"{_X}fill")
-            motif = etree.SubElement(rempli, f"{_X}patternFill", patternType="solid")
-            etree.SubElement(motif, f"{_X}fgColor", rgb=f"FF{fond}")
-            format_.set("fillId", _ajouter(self.fonds, rempli))
+            if garder_fonds and motif is not None and motif.get("patternType", "none") != "none":
+                fond = ""  # Les états, surlignages et bandeaux du classeur gardent leur sens.
+            if not fond and not grand:
+                return False
+            if fond:
+                encre = "FFFFFF" if est_sombre(fond) else "111111"
+                couleur = police.find(f"{_X}color")
+                if not grand and motif is not None and motif.get("patternType") == "solid":
+                    teinte = motif.find(f"{_X}fgColor")
+                    if teinte is not None and teinte.get("rgb", "")[-6:] == fond and couleur is not None and couleur.get("rgb", "")[-6:] == encre:
+                        return False
+                if couleur is None:
+                    couleur = etree.SubElement(police, f"{_X}color")
+                couleur.attrib.clear()
+                couleur.set("rgb", f"FF{encre}")
+                rempli = etree.Element(f"{_X}fill")
+                motif = etree.SubElement(rempli, f"{_X}patternFill", patternType="solid")
+                etree.SubElement(motif, f"{_X}fgColor", rgb=f"FF{fond}")
+                format_.set("fillId", _ajouter(self.fonds, rempli))
+                format_.set("applyFill", "1")
+            if grand:
+                taille = police.find(f"{_X}sz")
+                if taille is None:
+                    taille = etree.SubElement(police, f"{_X}sz")
+                taille.set("val", str(min(409, round(float(taille.get("val", "11")) * 1.25, 1))))
             format_.set("fontId", _ajouter(self.polices, police))
             format_.set("applyFont", "1")
-            format_.set("applyFill", "1")
             self.variantes[ancien] = _ajouter(self.formats, format_)
         case.set("s", self.variantes[ancien])
         return True
 
 
-def _sans_styles(feuille: Any) -> list[tuple[Any, ...]]:
+def _sans_styles(feuille: Any, grand: bool) -> list[tuple[Any, ...]]:
     for case in feuille.iter(f"{_X}c"):
         case.attrib.pop("s", None)
+    if grand:
+        for ligne in feuille.iter(f"{_X}row"):
+            ligne.attrib.pop("ht", None)
     resultat: list[tuple[Any, ...]] = empreinte(feuille)
     return resultat
 
 
 def _modifier(source: Path, sortie: Path, appliquer: Callable[[_Formats, Any], bool], *,
-              entetes: bool = False, sauf_entetes: bool = False, demandes: bool = True) -> Recoloration:
+              entetes: bool = False, sauf_entetes: bool = False, demandes: bool = True, grand: bool = False) -> Recoloration:
     """L'original reste intact, y compris les styles qu'utilisent les autres lignes."""
     with ouvrir(source) as archive:
         styles = lire_xml(archive.read(_STYLES))
@@ -142,8 +155,14 @@ def _modifier(source: Path, sortie: Path, appliquer: Callable[[_Formats, Any], b
                 change = True
                 if entetes:
                     rendu.titres += modifies
+                if grand:
+                    # Les colonnes élargies feraient parfois imprimer le prix
+                    # sur la page suivante, séparé du libellé de la prestation.
+                    for ligne in feuille.iter(f"{_X}row"):
+                        if hauteur := ligne.get("ht"):
+                            ligne.set("ht", str(min(409, float(hauteur) * 1.25)))
                 modifications[nom] = etree.tostring(feuille, encoding="utf-8")
-                if _sans_styles(lire_xml(modifications[nom])) != _sans_styles(lire_xml(archive.read(nom))):
+                if _sans_styles(lire_xml(modifications[nom]), grand) != _sans_styles(lire_xml(archive.read(nom)), grand):
                     raise NonRetouchable("sa copie aurait changé autre chose que le style des cases", 1.0)
         if sauf_entetes and not trouve:
             raise NonRetouchable("je ne reconnais pas les en-têtes à garder à part", 1.0)
@@ -166,14 +185,15 @@ def colorer_entetes(source: Path, sortie: Path, fond: str, *, demandes: bool) ->
     return _modifier(source, sortie, lambda formats, c: formats.colorer(c, fond), entetes=True, demandes=demandes)
 
 
-def garder_entetes(source: Path, teinte: Path, sortie: Path) -> None:
+def garder_entetes(source: Path, teinte: Path, sortie: Path) -> set[tuple[str, str]]:
     """Ne reprendre de la copie recolorée que les variantes des styles du corps."""
     from app.services.retouche.couleurs import _accents_des_themes
 
     with ouvrir(teinte) as archive:
         styles = lire_xml(archive.read(_STYLES))
         themes = _accents_des_themes({n: archive.read(n).decode() for n in archive.namelist() if n.startswith("xl/theme/") and n.endswith(".xml")})
-    accents = next(iter(themes.values()), [])
+    accents: list[str] = next(iter(themes.values()), [])
+    couples: set[tuple[str, str]] = set()
 
     def poser(formats: _Formats, case: Any) -> bool:
         ancien = int(case.get("s", "0"))
@@ -191,6 +211,9 @@ def garder_entetes(source: Path, teinte: Path, sortie: Path) -> None:
                         couleur.attrib.pop("theme")
                         couleur.set("rgb", "FF" + accents[indice])
                 if empreinte(variante) != empreinte(liste[rang]):
+                    for a, b in zip(liste[rang].iter(), variante.iter(), strict=True):
+                        if a.get("rgb") and b.get("rgb") and a.get("rgb") != b.get("rgb"):
+                            couples.add((a.get("rgb")[-6:].upper(), b.get("rgb")[-6:].upper()))
                     format_.set(attribut, _ajouter(liste, variante))
             if empreinte(format_) == empreinte(formats.formats[ancien]):
                 formats.variantes[ancien] = str(ancien)
@@ -202,3 +225,14 @@ def garder_entetes(source: Path, teinte: Path, sortie: Path) -> None:
         return True
 
     _modifier(source, sortie, poser, sauf_entetes=True)
+    return couples
+
+
+def aspect_des_cases(source: Path, sortie: Path, fond: str, grand: bool) -> Recoloration:
+    def appliquer(formats: _Formats, case: Any) -> bool:
+        return formats.colorer(case, fond, grand=grand, garder_fonds=True)
+
+    rendu = _modifier(source, sortie, appliquer, grand=grand)
+    if fond:
+        rendu.avis.append("Le fond s’applique aux cases remplies sans fond. Les couleurs existantes et les règles de couleur restent en place.")
+    return rendu

@@ -62,15 +62,15 @@ def _zone(element: Any) -> str:
     return ""
 
 
-def respecter(fmt: str, source: Path, teinte: Path, sortie: Path, dites: str) -> None:
+def respecter(fmt: str, source: Path, teinte: Path, sortie: Path, dites: str) -> set[tuple[str, str]]:
     """Les styles et thèmes partagés restent ceux de l'original. Les couleurs
     explicites des autres passages viennent de la copie vérifiée par recolorer.
     """
     zones = _zones(dites)
     if fmt == "xlsx" and zones <= {"titres", "entetes"}:
-        garder_entetes(source, teinte, sortie)
-        return
+        return garder_entetes(source, teinte, sortie)
     trouvees: set[str] = set()
+    couples: set[tuple[str, str]] = set()
     modifications: dict[str, bytes] = {}
     with ouvrir(source) as avant, ZipFile(teinte) as apres:
         for nom in avant.namelist():
@@ -92,6 +92,10 @@ def respecter(fmt: str, source: Path, teinte: Path, sortie: Path, dites: str) ->
                     proteges.add(a)
                     b.attrib.clear()
                     b.attrib.update(a.attrib)
+                elif a.attrib != b.attrib:
+                    for cle, valeur in a.attrib.items():
+                        if cle in b.attrib and valeur != b.get(cle):
+                            couples.add((valeur.upper(), b.get(cle).upper()))
             if empreinte(origine) != empreinte(copie):
                 modifications[nom] = etree.tostring(copie, encoding="utf-8")
         if zones - trouvees:
@@ -102,3 +106,4 @@ def respecter(fmt: str, source: Path, teinte: Path, sortie: Path, dites: str) ->
             for info in avant.infolist():
                 archive.writestr(info, modifications.get(info.filename) or avant.read(info))
     verifier(source, sortie)
+    return couples

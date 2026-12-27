@@ -106,3 +106,10 @@ def test_exception_non_reconnue_ne_colore_pas_tout(tmp_path, exception):
     with pytest.raises(NonRetouchable, match="à part"):
         ecrire("docx", source, sortie, demande_de_couleur(f"Tout en vert sauf {exception}"), retoucher)
     assert not sortie.exists()
+
+
+def test_la_carte_ne_montre_pas_les_couleurs_de_theme_restees_en_place(tmp_path):
+    source, copie = tmp_path / "pose.docx", tmp_path / "copie.docx"
+    _word(source)
+    rendu, _ = ecrire("docx", source, copie, demande_de_couleur("Tout en vert sauf les titres"), retoucher)
+    assert rendu.couples == [(BLEU, "2E7D4F")]

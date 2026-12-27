@@ -12,6 +12,7 @@ from typing import Any
 from zipfile import ZipFile
 
 from app.services.retouche.aspect_classeur import colorer_entetes
+from app.services.retouche.aspect_texte import changer_aspect
 from app.services.retouche.commun import Bilan, NonRetouchable
 from app.services.retouche.couleurs import (
     Recoloration,
@@ -24,6 +25,7 @@ from app.services.retouche.couleurs import (
 from app.services.retouche.zones_couleur import respecter
 from app.services.style_document import (
     _DOCUMENTS,
+    _FOND_RE,
     _SUITE_DE_COULEURS,
     _UNE_COULEUR_RE,
     _avec_les_nuances,
@@ -80,6 +82,8 @@ class DemandeDeCouleur:
     tableaux: bool = False
     #: « Un vert plus clair » : la clarté elle-même est demandée.
     nuance: bool = False
+    fond: str = ""
+    grand: bool = False
 
 
 #: Des couleurs que le modèle a comprises et que la phrase ne nomme pas comme le moteur les lit.
@@ -137,13 +141,39 @@ def _dites(message: str, plates: str) -> str:
     return re.sub(r"(?<=\bbleu)es?\b|(?<=\bvert)(?:es?|s)\b|(?<=\bnoir)(?:es?|s)\b|(?<=\bgris)es?\b", "", " ".join(lu.split()))
 
 
+def demande_d_aspect(message: str, fichiers: Sequence[str]) -> DemandeDeCouleur | None:
+    """« Écris plus gros », « un fond bleu nuit » sur une pièce du fil.
+    Une ligne désignée ou la création d'un autre document garde son propre chemin.
+    """
+    message = _JOINTS_RE.sub("", message)
+    plat = _plat(message)
+    style = style_dans(message) or {}
+    fond, grand = str(style.get("fond") or ""), bool(style.get("grand"))
+    if not (fond or grand) or _DOCUMENT_NEUF_RE.search(plat):
+        return None
+    if style.get("mots") or re.search(r"\b(?:ligne|case|cellule|colonne|diapo|page)\s+(?:n°\s*)?\d+|\bsurlign", plat):
+        return None
+    if any(style.get(cle) for cle in ("police", "centre", "titres", "accents")):
+        return None
+    nom = _FOND_RE.search(plat)
+    dite = _dites(message, nom["c"]) if fond and nom else f"#{fond}" if fond else ""
+    reste = _FOND_RE.sub(" ", plat)
+    for fichier in fichiers:
+        reste = reste.replace(_plat(Path(fichier).stem), " ")
+    return DemandeDeCouleur((), dite, seule=not _AUTRE_CHANGEMENT_RE.search(reste), fond=fond, grand=grand)
+
+
 def demande_de_couleur(message: str, style: dict[str, Any] | None = None, fichiers: Sequence[str] = ()) -> DemandeDeCouleur | None:
     """La couleur demandée pour tout le fichier, ou None : des lignes, un fond ou une police suivent leur propre chemin."""
     message = nuances_accolees(_sans_les_constats(_JOINTS_RE.sub("", message)))
     message = re.sub(r"\ben t[eê]tes?\b", lambda m: m[0].replace(" ", "-"), message, flags=re.IGNORECASE)
     siens = style_dans(message) or {}
     inverse = re.search(rf"\ben (?P<c>{_SUITE_DE_COULEURS})\s+(?:(?:juste|uniquement|seulement) )?(?:les |mes |ces |l')?(?:en-tetes?|titres?)\b", _plat(message))
-    if siens.get("titres") and re.search(r"\ben-tetes? (?:du (?:classeur|tableau|fichier)|de (?:la feuille|l'excel)) en ", _plat(message)):
+    # « Seulement les en-têtes » peut aussi être lu comme une citation.
+    # Écarter cette lecture seulement si elle n'a désigné aucun autre mot.
+    if siens.get("titres") and all(re.fullmatch(
+            r"(?:(?:seuls?|seulement|juste|uniquement|les?|mes|ces) )*(?:en-tetes?|titres?)(?: du (?:classeur|tableau|fichier)| de (?:la feuille|l'excel))?",
+            _plat(mot["texte"])) for mot in siens.get("mots", [])):
         siens.pop("mots", None)
     if inverse and not _TOUT_EN_RE.search(_plat(message)):
         siens = {"titres": _couleur_lue(inverse["c"])}
@@ -303,11 +333,14 @@ def ecrire(
             etape = Path(dossier) / f"texte{source.suffix.lower()}"
             bilan = retoucher(fmt, source, contenu, etape, titre=titre, message=message)
             depart = etape
+        if demande.fond or demande.grand:
+            return changer_aspect(fmt, depart, sortie, demande.fond, demande.grand), bilan
         teinte = Path(dossier) / f"teinte{source.suffix.lower()}" if demande.exceptes else sortie
         if not demande.titres and (rendu := recolorer(fmt, depart, teinte, demande.cibles, demande.anciennes, demande.gardees,
                                                            tableaux=demande.tableaux and fmt != "xlsx", nuance=demande.nuance)) is not None:
             if demande.exceptes:
-                respecter(fmt, depart, teinte, sortie, demande.exceptes)
+                visibles = respecter(fmt, depart, teinte, sortie, demande.exceptes)
+                rendu.couples = [couple for couple in rendu.couples if couple in visibles]
                 rendu.avis.append(f"Couleurs gardées pour {demande.exceptes}.")
             if demande.titres_en:
                 _titres_a_part(fmt, sortie, Path(dossier) / f"titres{source.suffix.lower()}", demande.titres_en, rendu)
@@ -338,6 +371,11 @@ def _titres_a_part(fmt: str, sortie: Path, etape: Path, couleur: str, rendu: Rec
 def en_clair(demande: DemandeDeCouleur, rendu: Recoloration, bilan: Bilan | None, fmt: str = "") -> str:
     """« ses couleurs passées en vert » ; suit « avec » sur la carte et sur le reçu."""
     suite = f" et {bilan.en_clair()}" if bilan is not None and bilan.change() else ""
+    if demande.fond or demande.grand:
+        changements = [f"un fond {demande.dites}"] if demande.fond else []
+        if demande.grand:
+            changements.append("le texte agrandi")
+        return " et ".join(changements) + suite
     if demande.dites == SANS_NOM:
         return f"les couleurs demandées{suite}"
     en = f"en {demande.dites}"
@@ -378,7 +416,8 @@ def pour_l_ecran(nom: str, demande: DemandeDeCouleur, rendu: Recoloration, bilan
 
 
 def recu_des_couleurs(nom: str, demande: DemandeDeCouleur, rendu: Recoloration, bilan: Bilan | None, fmt: str) -> str:
-    return " ".join([f"c'est ton fichier « {nom} », avec {en_clair(demande, rendu, bilan, fmt)}. Le reste n'a pas bougé et l'original est intact.",
+    suite = "L'original est intact." if demande.grand else "Le reste n'a pas bougé et l'original est intact."
+    return " ".join([f"c'est ton fichier « {nom} », avec {en_clair(demande, rendu, bilan, fmt)}. {suite}",
                      *reserves(rendu, fmt)])
 
 
@@ -389,12 +428,15 @@ def a_poser(demande: DemandeDeCouleur, *, texte: bool) -> dict[str, Any]:
 def relire(pose: dict[str, Any]) -> DemandeDeCouleur:
     return DemandeDeCouleur(tuple(str(c) for c in pose.get("cibles") or ()), str(pose.get("dites") or ""), bool(pose.get("titres")),
                             tuple(str(c) for c in pose.get("anciennes") or ()), str(pose.get("remplacee") or ""), bool(pose.get("seule")),
-                            tuple(str(c) for c in pose.get("gardees") or ()), str(pose.get("exceptes") or ""), str(pose.get("titres_en") or ""), bool(pose.get("tableaux")), bool(pose.get("nuance")))
+                            tuple(str(c) for c in pose.get("gardees") or ()), str(pose.get("exceptes") or ""), str(pose.get("titres_en") or ""),
+                            bool(pose.get("tableaux")), bool(pose.get("nuance")), str(pose.get("fond") or ""), bool(pose.get("grand")))
 
 
 def refus(nom: str, demande: DemandeDeCouleur, motif: str) -> str:
     """Pour le modèle, à la place de la carte : aucun document refait à la place du fichier de la personne."""
-    return (f"DOCUMENT NON CRÉÉ : les couleurs de « {nom} » ne peuvent pas passer en {demande.dites}, parce que {motif}. "
+    action = (f"je ne peux pas modifier l’aspect de « {nom} »" if demande.grand or demande.fond else
+              f"les couleurs de « {nom} » ne peuvent pas passer en {demande.dites}")
+    return (f"DOCUMENT NON CRÉÉ : {action}, parce que {motif}. "
             "Dis-le à l'utilisateur avec cette raison, en une ou deux phrases. Ne prépare aucun autre document à la place : son fichier "
             "doit rester le sien.")
 
