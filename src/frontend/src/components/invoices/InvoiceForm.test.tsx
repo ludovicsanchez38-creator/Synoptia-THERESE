@@ -344,3 +344,26 @@ it('B-1081 : la confirmation d’un avoir payé dit Remboursé', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour' }));
   expect(screen.getByTestId('external-action-confirmation')).toHaveTextContent('Nouveau statutRemboursé');
 });
+
+it.each([
+  [undefined, 'Envoyée'],
+  [false, 'Envoyée'],
+  [true, 'Envoi non confirmé'],
+] as const)('B-1081 : la carte de paiement précise le statut actuel de la facture, envoi non confirmé %s', async (incertain, attendu) => {
+  vi.clearAllMocks();
+  useBillingProfileStore.setState({ missing: null });
+  render(<PrototypeExternalActionConfirmationProvider>
+    <InvoiceForm invoice={{ ...invoice, envoi_non_confirme: incertain }} onClose={vi.fn()} onSave={vi.fn()} />
+  </PrototypeExternalActionConfirmationProvider>);
+
+  fireEvent.change(await screen.findByLabelText('Statut'), { target: { value: 'paid' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour' }));
+
+  const carte = screen.getByTestId('external-action-confirmation');
+  expect(carte).toHaveTextContent(`Statut actuel${attendu}`);
+  expect(carte).not.toHaveTextContent('Statut actuelsent');
+  expect(carte).toHaveTextContent('Nouveau statutPayée');
+  if (incertain) expect(carte).not.toHaveTextContent('Envoyée');
+  expect(markInvoicePaidMock).not.toHaveBeenCalled();
+  expect(updateInvoiceMock).not.toHaveBeenCalled();
+});
