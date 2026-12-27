@@ -19,6 +19,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from importlib import import_module
 from types import SimpleNamespace
 from typing import Any
 
@@ -46,7 +47,7 @@ CHAMPS_DU_CONTACT = {
     'phone': 'Téléphone', 'email': 'E-mail', 'address': 'Adresse', 'company': 'Entreprise', 'last_name': 'Nom', 'first_name': 'Prénom',
 }
 #: Du texte qui s'enregistre : après un document, il doit venir de la personne.
-CHAMPS_DE_TEXTE = ('titre', 'lieu', *CHAMPS_DU_CONTACT)
+CHAMPS_DE_TEXTE = ('titre', 'lieu', 'description', *CHAMPS_DU_CONTACT)
 PRIORITES = {'low': 'basse', 'medium': 'normale', 'high': 'haute', 'urgent': 'urgente'}
 
 DESCRIPTION = (
@@ -66,6 +67,21 @@ PROPRIETES: dict[str, Any] = {
     'priority': {'type': 'string', 'enum': list(PRIORITES)},
     **{champ: {'type': 'string'} for champ in CHAMPS_DU_CONTACT},
 }
+
+
+# Le moteur de facturation peut être livré séparément. Ne masquer aucune erreur de ses propres imports.
+try:
+    _factures = import_module('app.services.changements_factures')
+except ModuleNotFoundError as erreur:
+    if erreur.name != 'app.services.changements_factures':
+        raise
+    _factures = None
+
+_BROUILLONS = ('devis', 'facture')
+if _factures is not None:
+    DESCRIPTION += ' Corriger un brouillon de devis ou de facture avec modifier.'
+    PROPRIETES['quoi']['enum'].extend(_BROUILLONS)
+    PROPRIETES.update(_factures.PROPRIETES)
 
 
 class Refus(Exception):
@@ -274,9 +290,13 @@ async def preparer(
     quoi, geste = str(arguments.get('quoi') or ''), str(arguments.get('geste') or '')
     permis = {'tache': ('modifier', 'terminer', 'annuler'), 'rendez_vous': ('modifier', 'annuler'), 'rappel': ('modifier', 'annuler'),
               'point': ('annuler',), 'contact': ('modifier',), 'fiche_memoire': ('annuler',)}
+    if _factures is not None:
+        permis.update(dict.fromkeys(_BROUILLONS, ('modifier',)))
     if quoi not in permis:
         raise Refus(f'quoi vaut {", ".join(permis)}.')
     if geste not in permis[quoi]:
+        if quoi in _BROUILLONS:
+            raise Refus('Seul le geste modifier est possible sur un brouillon de devis ou de facture.')
         raise Refus({
             'point': 'Pour changer l’heure ou les jours du point, appelle programmer (type point) : il remplace l’ancien.',
             'contact': 'La fiche d’un contact ne se supprime pas d’ici : dis à la personne de l’ouvrir dans Clients. Une coordonnée se corrige avec geste=modifier.',
@@ -287,6 +307,8 @@ async def preparer(
     preparations: dict[str, Any] = {
         'tache': _preparer_tache, 'rendez_vous': _preparer_rendez_vous, 'rappel': _preparer_rappel, 'point': _preparer_point,
         'contact': _preparer_contact, 'fiche_memoire': _preparer_fiche}
+    if _factures is not None:
+        preparations.update(dict.fromkeys(_BROUILLONS, _factures.preparer))
     perimetre = SimpleNamespace(conversation_id=conversation_id, scope=scope or 'global', scope_id=scope_id)
     carte: _Carte = await preparations[quoi](arguments, geste, session, perimetre)
     if geste == 'modifier' and carte.avant == carte.apres:
@@ -607,6 +629,8 @@ async def executer(arguments: dict[str, Any], session: AsyncSession) -> str:
     cible, valeurs = arguments.get('_cible') or {}, arguments.get('_valeurs') or {}
     gestes: dict[str, Any] = {'tache': _faire_tache, 'rendez_vous': _faire_rendez_vous, 'rappel': _faire_programmation, 'point': _faire_programmation,
                               'contact': _faire_contact, 'fiche_memoire': _faire_fiche}
+    if _factures is not None and arguments.get('geste') == 'modifier':
+        gestes.update(dict.fromkeys(_BROUILLONS, _factures.faire))
     try:
         if cible.get('quoi') not in gestes:
             raise Refus('Cette carte ne désigne aucun élément. Rien n’a été fait.')
