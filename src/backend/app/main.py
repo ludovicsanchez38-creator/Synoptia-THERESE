@@ -884,22 +884,19 @@ async def auth_middleware(
         if refus is not None:
             return refus
 
-    # Endpoints exemptés
-    # US-005 : /api/shutdown est appelé à la fermeture par Tauri (TcpStream brut,
-    # lib.rs) et par UpdateBanner, qui n'ont pas le token de session en main ;
-    # sans exemption, ces appels repartaient en 401 et le shutdown graceful ne
-    # s'exécutait jamais (force-kill + verrou backend.exe à l'update Windows).
-    # B-164 : le risque CSRF n'est PLUS accepté ici. L'exemption de jeton
-    # reste (les deux appelants n'en ont pas), mais la route refuse elle-même
-    # toute origine de navigateur non autorisée : une page web tierce ne peut
-    # plus éteindre l'application. Reste ouvert, et non fermable côté backend :
-    # un processus local du même utilisateur, qui n'envoie pas d'Origin (et
-    # qui peut de toute façon lire ~/.therese/.session_token).
+    # B-164 et US-005. La fenêtre et la mise à jour utilisent le jeton
+    # de la session en cours. Une origine tierce reste refusée avant même
+    # de vérifier ce jeton, y compris pendant une restauration.
+    if chemin == "/api/shutdown":
+        refus = _origine_refusee(request)
+        if refus is not None:
+            logger.warning("Arrêt refusé, origine de navigateur non autorisée")
+            return refus
+
     exempt_paths = [
         "/api/health", "/api/auth/token",
         "/api/email/auth/callback-redirect",
         "/api/crm/sync/callback",
-        "/api/shutdown",
         "/docs", "/redoc", "/openapi.json", "/health",
     ]
     if any(request.url.path.startswith(p) for p in exempt_paths):
@@ -1182,14 +1179,8 @@ async def shutdown_backend(request: Request):
     Envoie un signal d'arrêt à uvicorn après un court délai pour laisser la réponse HTTP partir.
     Sur Windows : SIGINT (SIGTERM = TerminateProcess brutal, pas de cleanup).
     Sur Unix : SIGTERM (intercepté proprement par uvicorn).
-    Exempté de l'auth middleware (pas de token Tauri à la fermeture), mais
-    fermé aux origines de navigateur non autorisées (B-164).
+    L’origine et le jeton sont vérifiés par le middleware d’authentification.
     """
-    refus = _origine_refusee(request)
-    if refus is not None:
-        logger.warning("Shutdown refusé : origine de navigateur non autorisée")
-        return refus
-
     import asyncio
     import os
     import signal

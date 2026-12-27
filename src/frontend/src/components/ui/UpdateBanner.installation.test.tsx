@@ -167,7 +167,24 @@ describe('installation des mises à jour', () => {
     await installer();
     expect(doubles.downloadAndInstall).toHaveBeenCalledTimes(1);
     expect(doubles.invoke).toHaveBeenCalledWith('prepare_backend_shutdown');
-    expect(fetch).toHaveBeenCalledWith('http://moteur-invalide.test/api/shutdown', { method: 'POST' });
+    // US-005. La commande native porte le POST authentifié, comme à la fermeture.
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('http://moteur-invalide.test/health');
+    expect(doubles.invoke).not.toHaveBeenCalledWith('get_session_token');
+  });
+
+  it('ne lance pas l’installation si le moteur refuse la demande d’arrêt', async () => {
+    doubles.getBundleType.mockResolvedValue('deb');
+    doubles.invoke.mockImplementation(async (commande: string) => {
+      if (commande === 'prepare_backend_shutdown') throw new Error('Arrêt refusé');
+      return { os: 'linux', linux_debian: true };
+    });
+    await demarrer();
+    await installer();
+    expect(doubles.invoke).toHaveBeenCalledWith('prepare_backend_shutdown');
+    expect(doubles.invoke).not.toHaveBeenCalledWith('restart_backend');
+    expect(doubles.downloadAndInstall).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent(/arr[êe]t du moteur/i);
   });
 
   // Entrées inventées après le correctif, y compris les autres OS conservés.
