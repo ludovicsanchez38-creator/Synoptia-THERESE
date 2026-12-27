@@ -9,6 +9,7 @@ formules ici. Leurs résultats enregistrés restent disponibles.
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -113,10 +114,12 @@ class _Formats:
 def _sans_styles(feuille: Any) -> list[tuple[Any, ...]]:
     for case in feuille.iter(f"{_X}c"):
         case.attrib.pop("s", None)
-    return empreinte(feuille)
+    resultat: list[tuple[Any, ...]] = empreinte(feuille)
+    return resultat
 
 
-def colorer_entetes(source: Path, sortie: Path, fond: str, *, demandes: bool) -> Recoloration:
+def _modifier(source: Path, sortie: Path, appliquer: Callable[[_Formats, Any], bool], *,
+              entetes: bool = False, sauf_entetes: bool = False, demandes: bool = True) -> Recoloration:
     """L'original reste intact, y compris les styles qu'utilisent les autres lignes."""
     with ouvrir(source) as archive:
         styles = lire_xml(archive.read(_STYLES))
@@ -124,20 +127,29 @@ def colorer_entetes(source: Path, sortie: Path, fond: str, *, demandes: bool) ->
         rendu = Recoloration(images=any("/media/" in n for n in archive.namelist()))
         modifications: dict[str, bytes] = {}
         trouve = False
+        change = False
         for nom in archive.namelist():
             if not nom.startswith("xl/worksheets/") or not nom.endswith(".xml"):
                 continue
             feuille = lire_xml(archive.read(nom))
-            avant = rendu.titres
-            for groupe in _entetes(archive, nom, feuille):
-                trouve = True
-                if sum(formats.colorer(c, fond) for c in groupe):
-                    rendu.titres += 1
-            if rendu.titres > avant:
+            groupes = _entetes(archive, nom, feuille) if entetes or sauf_entetes else []
+            trouve = trouve or bool(groupes)
+            if not entetes:
+                laisses = {c for g in groupes for c in g}
+                groupes = [[c for c in feuille.iter(f"{_X}c") if len(c) and c not in laisses]]
+            modifies = sum(1 for groupe in groupes if sum(appliquer(formats, c) for c in groupe))
+            if modifies:
+                change = True
+                if entetes:
+                    rendu.titres += modifies
                 modifications[nom] = etree.tostring(feuille, encoding="utf-8")
                 if _sans_styles(lire_xml(modifications[nom])) != _sans_styles(lire_xml(archive.read(nom))):
                     raise NonRetouchable("sa copie aurait changé autre chose que le style des cases", 1.0)
-        if not rendu.titres:
+        if sauf_entetes and not trouve:
+            raise NonRetouchable("je ne reconnais pas les en-têtes à garder à part", 1.0)
+        if not change and not entetes:
+            raise NonRetouchable("je ne trouve pas de case à modifier dans le reste du classeur", 1.0)
+        if not change:
             if trouve:
                 raise NonRetouchable("ses en-têtes sont déjà dans cette couleur", 1.0)
             motif = "" if demandes else "il est tout en noir, blanc et gris et "
@@ -148,3 +160,45 @@ def colorer_entetes(source: Path, sortie: Path, fond: str, *, demandes: bool) ->
                 donnees = modifications.get(info.filename)
                 copie.writestr(info, donnees if donnees is not None else archive.read(info))
     return rendu
+
+
+def colorer_entetes(source: Path, sortie: Path, fond: str, *, demandes: bool) -> Recoloration:
+    return _modifier(source, sortie, lambda formats, c: formats.colorer(c, fond), entetes=True, demandes=demandes)
+
+
+def garder_entetes(source: Path, teinte: Path, sortie: Path) -> None:
+    """Ne reprendre de la copie recolorée que les variantes des styles du corps."""
+    from app.services.retouche.couleurs import _accents_des_themes
+
+    with ouvrir(teinte) as archive:
+        styles = lire_xml(archive.read(_STYLES))
+        themes = _accents_des_themes({n: archive.read(n).decode() for n in archive.namelist() if n.startswith("xl/theme/") and n.endswith(".xml")})
+    accents = next(iter(themes.values()), [])
+
+    def poser(formats: _Formats, case: Any) -> bool:
+        ancien = int(case.get("s", "0"))
+        if ancien not in formats.variantes:
+            format_ = deepcopy(formats.formats[ancien])
+            for nom, attribut in (("fonts", "fontId"), ("fills", "fillId"), ("borders", "borderId")):
+                rang = int(format_.get(attribut, "0"))
+                liste = formats.formats.getparent().find(f"{_X}{nom}")
+                variante = deepcopy(styles.find(f"{_X}{nom}")[rang])
+                # Un accent du thème appartient aussi aux en-têtes. Fixer la teinte
+                # des autres cellules en conservant leur éventuelle nuance (tint).
+                for couleur in variante.iter():
+                    indice = int(couleur.get("theme", "0")) - 4
+                    if 0 <= indice < len(accents):
+                        couleur.attrib.pop("theme")
+                        couleur.set("rgb", "FF" + accents[indice])
+                if empreinte(variante) != empreinte(liste[rang]):
+                    format_.set(attribut, _ajouter(liste, variante))
+            if empreinte(format_) == empreinte(formats.formats[ancien]):
+                formats.variantes[ancien] = str(ancien)
+            else:
+                formats.variantes[ancien] = _ajouter(formats.formats, format_)
+        if formats.variantes[ancien] == str(ancien):
+            return False
+        case.set("s", formats.variantes[ancien])
+        return True
+
+    _modifier(source, sortie, poser, sauf_entetes=True)

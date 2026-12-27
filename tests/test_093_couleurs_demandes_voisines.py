@@ -152,7 +152,10 @@ def test_ce_que_la_personne_veut_garder(tmp_path):
     source = _carte(tmp_path)
     rendu, _ = ecrire("docx", source, tmp_path / "a.docx", demande_de_couleur("Mets tout en vert sauf le bleu et les titres"), retoucher)
     assert BLEU not in dict(rendu.couples) and BRUN in dict(rendu.couples)
-    assert "« les titres » change de couleur aussi" in reserves(rendu, "docx")[0]
+    assert "les titres" in reserves(rendu, "docx")[0] and "gard" in reserves(rendu, "docx")[0]
+    lu = Document(str(tmp_path / "a.docx"))
+    assert str(lu.paragraphs[0].runs[0].font.color.rgb) == BRUN
+    assert BRUN not in lu.tables[0]._tbl.xml
 
 
 @pytest.mark.parametrize("message", ["Passe le document en vert et le titre en bleu", "passe la carte en vert et les titres en bleu", "Mets les titres en bleu et tout le reste en vert"])

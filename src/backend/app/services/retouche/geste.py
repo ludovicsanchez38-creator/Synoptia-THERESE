@@ -283,7 +283,7 @@ async def _couleurs_d_avant(
 async def _redemande_sa_couleur(siens: Sequence[_Source], demande: DemandeDeCouleur, fmt: str) -> bool:
     """« Oh là non, remets mon vert », après un essai en orange : sa couleur à elle, pas un vert de catalogue posé sur l'orange (passe 11). Le fichier d'origine
     le dit : sa couleur dominante est de cette teinte, celle de la copie n'en est plus."""
-    precise = demande.titres or demande.titres_en or demande.tableaux or demande.nuance or demande.anciennes or len(demande.cibles) != 1
+    precise = demande.exceptes or demande.titres or demande.titres_en or demande.tableaux or demande.nuance or demande.anciennes or len(demande.cibles) != 1
     if not siens or not siens[0].produit or precise:
         return False
     origine = next((s for s in reversed(siens) if s.nom == siens[0].nom and not s.produit), None)

@@ -18,8 +18,10 @@ from app.services.retouche.couleurs import (
     empreinte,
     lire_xml,
     local,
+    ouvrir,
     recolorer,
 )
+from app.services.retouche.zones_couleur import respecter
 from app.services.style_document import (
     _DOCUMENTS,
     _SUITE_DE_COULEURS,
@@ -70,7 +72,7 @@ class DemandeDeCouleur:
     seule: bool = True
     #: « Sauf le rouge » : ces couleurs restent.
     gardees: tuple[str, ...] = ()
-    #: « Sauf les titres » : une partie que le moteur ne sait pas mettre à part, à dire.
+    #: « Sauf les titres » : les parties qui gardent leur couleur, même si les styles sont communs.
     exceptes: str = ""
     #: « Le document en vert et le titre en bleu ».
     titres_en: str = ""
@@ -96,7 +98,7 @@ _SANS_COULEUR_RE = re.compile(r"\b(?:enleve\w*|retire\w*|supprime\w*|vire\w*|san
 _SANS_CIBLE = frozenset(
     ["mets", "met", "mettre", "mettez", "metre", "passe", "passer", "passez", "passes", "change", "changer", "changez", "changes", "fais", "fait", "faire", "faites", "refais", "refaire", "colore", "colorer", "colorie", "colorier", "repeins", "repeindre", "peins", "peindre", "rends", "rendre", "transforme", "transformer", "bascule", "basculer", "remets", "remettre", "donne", "donner", "utilise", "utiliser", "choisis", "prends", "adapte", "adapter", "decline", "decliner", "habille", "peux", "peut", "pourrais", "pourrait", "pourriez", "pouvez", "veux", "veut", "voudrais", "voudrait", "aimerais", "aimerait", "prefere", "prefererais", "souhaite", "souhaiterais", "faudrait", "faut", "tu", "vous", "je", "j", "on", "il", "elle", "me", "m", "moi", "nous", "le", "la", "l", "lui", "en", "y", "de", "du", "d", "dans", "au", "aux", "a", "par", "pour", "avec", "sur", "un", "une", "et", "mais", "que", "qu", "ce", "c", "ca", "cela", "cette", "cet", "son", "sa", "ses", "mon", "ma", "mes", "notre", "nos", "ton", "est", "soit", "serait", "sera", "etre", "etait", "bien", "mieux", "plutot", "juste", "simplement", "seulement", "maintenant", "finalement", "alors", "donc", "aussi", "stp", "svp", "s", "te", "t", "vous", "plait", "merci", "bonjour", "ok", "oui", "non", "les", "des", "tout", "toute", "tous", "toutes", "entier", "entiere", "entierement", "completement", "partout", "meme", "pareil", "pareille", "chose", "autre", "autres", "joint", "jointe", "ci", "dessus", "couleur", "couleurs", "ton", "tons", "teinte", "teintes", "nuance", "nuances", "gamme", "style", "version", "variante", "copie", "deux", "trois", "dominante", "verrais", "verrait", "essaie", "essaye", "essayer", "voir", "part", "partons", "montre", "montrer", "donnerait", "si"])
 #: « Sauf les titres », « garde le rouge » : ce que la personne veut garder.
-_SAUF_RE = re.compile(r"\b(?:sauf|hormis|excepte|a part|garde\w*|laisse\w*|conserve\w*|ne touche pas|sans toucher)\s+(?P<x>[^,.;:!?]+?)(?=\s*(?:[,.;:!?]|$)|\s+(?:et|mais)\s+(?:mets|passe|change|le reste|tout))")
+_SAUF_RE = re.compile(r"\b(?:sauf|hormis|excepte|a part|gard(?:e|ant)\w*|laisse\w*|conserve\w*|ne touche pas|sans toucher)\s+(?P<x>[^,.;:!?]+?)(?=\s*(?:[,.;:!?]|$)|\s+(?:et|mais)\s+(?:mets|passe|change|le reste|tout))")
 #: Ce qui ne bouge jamais quand on recolore : le promettre n'est pas une réserve.
 _JAMAIS_TOUCHE_RE = re.compile(r"\b(?:logos?|images?|photos?|textes?|contenus?|reste|mise en (?:page|forme)|polices?|chiffres?|formules?|mots?|tout|meme|noir|blanc)\b")
 
@@ -184,10 +186,10 @@ def demande_de_couleur(message: str, style: dict[str, Any] | None = None, fichie
             reste = re.sub(rf"\b{mot}\b", " ", reste)
     parties = [m["c"] or m["c2"] or m["c3"] for m in _ANCIENNE_RE.finditer(plat)] or [m["c"] for m in _BOUDEE_RE.finditer(plat) if m["c"]]
     anciennes = _nommees(parties)
-    exceptes = next((x for x in laisses if not _UNE_COULEUR_RE.search(x) and not _JAMAIS_TOUCHE_RE.search(x)), "")
+    exceptes = " et ".join(_dites(message, x) for x in laisses if not _UNE_COULEUR_RE.search(x) and not _JAMAIS_TOUCHE_RE.search(x))
     return DemandeDeCouleur(vives[:2], _dites(message, plates.strip()) or "cette couleur", titres, anciennes,
                             _dites(message, parties[0]) if parties else "", not _AUTRE_CHANGEMENT_RE.search(reste),
-                            _nommees(laisses), _dites(message, exceptes) if exceptes else "",
+                            _nommees(laisses), exceptes,
                             str(siens["titres"]) if siens.get("titres") and not titres and siens["titres"] not in vives else "", bool(tableaux))
 
 
@@ -208,7 +210,7 @@ def suite_de_couleur(message: str, precedents: Sequence[str], fichiers: Sequence
         famille = nuance.nom or re.sub(r"\s+(?:encore\s+)?(?:plus\s+)?(?:foncé|sombre|clair|pâle|doux|vif|profond)e?s?$", "", avant.dites)
     base = avant or DemandeDeCouleur((), "")
     return DemandeDeCouleur(tuple(cibles[:2]), f"{famille} {nuance.dite}", base.titres, tuple(base.cibles) if base.anciennes else (),
-                            base.dites if base.anciennes else "", True, base.gardees, "", "", base.tableaux, True)
+                            base.dites if base.anciennes else "", True, base.gardees, base.exceptes, base.titres_en, base.tableaux, True)
 
 
 def _nommees(passages: Sequence[str]) -> tuple[str, ...]:
@@ -294,18 +296,24 @@ def ecrire(
 ) -> tuple[Recoloration, Bilan | None]:
     """La copie recolorée dans `sortie`. Avec `contenu`, les autres changements demandés d'abord, sur la même copie."""
     with TemporaryDirectory(prefix="therese-couleurs-") as dossier:
+        with ouvrir(source):
+            pass  # Avant tout changement de texte, qui pourrait faire disparaître une signature.
         depart, bilan = source, None
         if contenu:
             etape = Path(dossier) / f"texte{source.suffix.lower()}"
             bilan = retoucher(fmt, source, contenu, etape, titre=titre, message=message)
             depart = etape
-        if not demande.titres and (rendu := recolorer(fmt, depart, sortie, demande.cibles, demande.anciennes, demande.gardees,
+        teinte = Path(dossier) / f"teinte{source.suffix.lower()}" if demande.exceptes else sortie
+        if not demande.titres and (rendu := recolorer(fmt, depart, teinte, demande.cibles, demande.anciennes, demande.gardees,
                                                            tableaux=demande.tableaux and fmt != "xlsx", nuance=demande.nuance)) is not None:
             if demande.exceptes:
-                rendu.avis.append(f"Attention : je ne sais pas encore garder une partie du fichier à part, « {demande.exceptes} » change de couleur aussi.")
+                respecter(fmt, depart, teinte, sortie, demande.exceptes)
+                rendu.avis.append(f"Couleurs gardées pour {demande.exceptes}.")
             if demande.titres_en:
                 _titres_a_part(fmt, sortie, Path(dossier) / f"titres{source.suffix.lower()}", demande.titres_en, rendu)
             return rendu, bilan
+        if demande.exceptes:
+            raise NonRetouchable("je ne trouve pas de couleur à changer en gardant cette partie à part", 1.0)
         if demande.anciennes:
             raise NonRetouchable("je n'y trouve pas la couleur à remplacer", 1.0)
         if fmt == "xlsx":
