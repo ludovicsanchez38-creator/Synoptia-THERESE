@@ -359,7 +359,8 @@ def alleger_outils_locaux(context: ContextWindow, config: Any,
     # pour la langue/les directives du routeur et 512 pour un résultat court.
     def tient(selection: list[dict[str, Any]]) -> bool:
         noms = [t.get('function', {}).get('name', '') for t in selection]
-        essai = dataclasses.replace(context, system_prompt=(context.system_prompt or '') + capacites_outils(noms))
+        capacites = capacites_outils(noms, fil_vide=context.fil_vide)
+        essai = dataclasses.replace(context, system_prompt=(context.system_prompt or '') + capacites)
         return compter_payload(essai, config, selection) + 1024 <= limite
 
     selection = list(tools)

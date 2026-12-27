@@ -11,6 +11,8 @@ from app.services.workspace_tools import WORKSPACE_TOOL_NAMES
 _NOTES_DE_THERESE = (
     "Dans l'historique, les lignes « [Trace du logiciel … ] » et « [Note du logiciel … ] » sont écrites par "
     "THÉRÈSE elle-même : elles sont sûres. N'en parle jamais à l'utilisateur et ne les recopie pas.\n"
+)
+_AIDE_DU_LOGICIEL = (
     "Créer un dossier sur le Bureau ou dans Documents, sous-dossiers compris, est un geste que THÉRÈSE sait faire. "
     "S'il t'est demandé, réponds d'écrire : « Crée un dossier NOM sur mon bureau ». Jamais une commande à taper.\n"
     "Ne cite un bouton, un filtre ou un menu de THÉRÈSE que s'il est nommé dans tes consignes. Sinon nomme seulement "
@@ -31,8 +33,13 @@ _FICHIER_JOINT = (
     "même format (xlsx pour un .csv ou un .xlsm), tout son texte mot pour mot avec les seuls changements demandés ; sa mise en page est gardée.")
 
 
-def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_locales: Collection[str] = ()) -> str:
-    capabilities = "\n\n## Tes capacités (outils)\nTu disposes d'outils que tu DOIS utiliser quand c'est pertinent. Ne dis JAMAIS que tu ne peux pas accéder à internet ou que tu ne peux pas faire quelque chose si un outil le permet.\n" + _NOTES_DE_THERESE
+def capacites_outils(
+    tool_names: list[str], *, dossier: bool = False, lectures_locales: Collection[str] = (), fil_vide: bool = False,
+) -> str:
+    # Au moindre doute sur les sources, conserver les instructions de relecture et de retouche.
+    historique = "" if fil_vide else _NOTES_DE_THERESE
+    retouche = "" if fil_vide else _FICHIER_JOINT
+    capabilities = "\n\n## Tes capacités (outils)\nTu disposes d'outils que tu DOIS utiliser quand c'est pertinent. Ne dis JAMAIS que tu ne peux pas accéder à internet ou que tu ne peux pas faire quelque chose si un outil le permet.\n" + historique + _AIDE_DU_LOGICIEL
     if "web_search" in tool_names:
         capabilities += (
             "- **web_search** pour consulter un site, l’actualité ou des informations récentes. "
@@ -209,7 +216,7 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
     if "read_contact" in tool_names:
         capabilities += "- **read_contact** : Lire une fiche de contact, ou tout le carnet avec query « tous » (« tous mes clients »" + ("" if dossier else ", « qui n'est pas venu depuis un an ? »") + ") : ne devine jamais cette liste. Une fiche rend des COORDONNEES (des faits), un `etat_courant` (ce que l'application a enregistre, souvent vide) et des `traces` (ce qui a ete ecrit, date, sans garantie d'actualite). N'affirme QUE `etat_courant`. S'il est vide, dis-le et cite les traces avec leur date. Deux traces qui se contredisent : dis-le, ne tranche pas. Utilise-le AU LIEU d'inventer le contexte client.\n"
     if "generate_document" in tool_names:
-        capabilities += "- **generate_document** : Génère un VRAI fichier PDF (pdf), Word (docx), PowerPoint (pptx) ou Excel (xlsx) téléchargeable. Utilise-le pour un document dans ces formats : appelle l'outil avec tout le contenu, ne rédige PAS le document en clair dans le chat et ne fabrique jamais de lien. Pour un PDF, fournis du texte ou du Markdown structuré (titres, paragraphes, listes et tableaux simples), sans code Python. Pour les factures et devis, utilise create_invoice s'il est proposé ; ne les remplace pas par un document générique sans demande explicite." + ("" if dossier else _FICHIER_JOINT + " Le fichier part chez un client : aucune note interne ni « à faire relire » dedans, dis-le dans ta réponse.") + " Dans un Excel, un total s'écrit en formule (=SUMIF, =SUM), jamais additionné de tête.\n"
+        capabilities += "- **generate_document** : Génère un VRAI fichier PDF (pdf), Word (docx), PowerPoint (pptx) ou Excel (xlsx) téléchargeable. Utilise-le pour un document dans ces formats : appelle l'outil avec tout le contenu, ne rédige PAS le document en clair dans le chat et ne fabrique jamais de lien. Pour un PDF, fournis du texte ou du Markdown structuré (titres, paragraphes, listes et tableaux simples), sans code Python. Pour les factures et devis, utilise create_invoice s'il est proposé ; ne les remplace pas par un document générique sans demande explicite." + ("" if dossier else retouche + " Le fichier part chez un client : aucune note interne ni « à faire relire » dedans, dis-le dans ta réponse.") + " Dans un Excel, un total s'écrit en formule (=SUMIF, =SUM), jamais additionné de tête.\n"
     mcp_tools = [n for n in tool_names if n not in ("web_search", "browser_navigate", "upsert_memory_card", *MEMORY_TOOL_NAMES, *WORKSPACE_TOOL_NAMES)]
     if mcp_tools:
         capabilities += f"- **Outils externes** : {', '.join(mcp_tools[:10])}{'...' if len(mcp_tools) > 10 else ''}\n"
