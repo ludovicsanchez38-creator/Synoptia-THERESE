@@ -91,3 +91,12 @@ describe('le choix sur la série du lundi', () => {
     await waitFor(() => expect(confirmTool).toHaveBeenCalledWith('m-1', false, { conversation_id: 'fil-test' }));
   });
 });
+
+it('propose de remettre la tâche à faire sans choisir une série', () => {
+  useChatStore.setState({ currentConversationId: 'fil-test' });
+  useToolConfirmationStore.setState({ pending: [] });
+  poser({ geste: 'rouvrir', element: 'Tâche « Appeler la scierie »', avant: 'terminée', apres: 'à faire' });
+  expect(screen.getByText('Remettre la tâche à faire')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Confirmer' })).toBeEnabled();
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+});

@@ -51,11 +51,11 @@ CHAMPS_DE_TEXTE = ('titre', 'lieu', 'description', *CHAMPS_DU_CONTACT)
 PRIORITES = {'low': 'basse', 'medium': 'normale', 'high': 'haute', 'urgent': 'urgente'}
 
 DESCRIPTION = (
-    'Changer ou annuler ce qui existe DÉJÀ : reporter un rappel, régler un point, déplacer un rendez-vous, terminer une tâche, corriger les '
+    'Changer ou annuler ce qui existe DÉJÀ : reporter un rappel, régler un point, déplacer un rendez-vous, terminer ou rouvrir une tâche, corriger les '
     'coordonnées d’un contact, oublier une fiche mémoire. Écriture seulement après Confirmer. Plusieurs éléments : un appel chacun.')
 PROPRIETES: dict[str, Any] = {
     'quoi': {'type': 'string', 'enum': ['tache', 'rendez_vous', 'rappel', 'point', 'contact', 'fiche_memoire']},
-    'geste': {'type': 'string', 'enum': ['modifier', 'terminer', 'annuler'], 'description': 'terminer : une tâche faite. annuler : supprimer.'},
+    'geste': {'type': 'string', 'enum': ['modifier', 'terminer', 'annuler', 'rouvrir'], 'description': 'terminer pour une tâche faite, rouvrir pour la remettre à faire, annuler pour supprimer.'},
     'cible': {'type': 'string', 'description': 'Le nom ou les mots de l’élément, ou son identifiant s’il a été lu.'},
     'moment_actuel': {'type': 'string', 'description': (
         'Date ou heure du poste lue dans l’agenda (AAAA-MM-JJ ou AAAA-MM-JJTHH:MM), si la personne le dit ou si plusieurs se ressemblent.')},
@@ -95,7 +95,7 @@ if _paiements is not None:
 if _projets is not None:
     DESCRIPTION += ' Renommer un projet avec quoi=projet, modifier et titre, ou le clôturer avec terminer.'
     PROPRIETES['quoi']['enum'].append('projet')
-    PROPRIETES['geste']['description'] = 'terminer pour une tâche faite ou un projet fini. annuler pour supprimer, jamais un projet.'
+    PROPRIETES['geste']['description'] = 'terminer pour une tâche faite ou un projet fini. rouvrir pour remettre une tâche à faire. annuler pour supprimer, jamais un projet.'
 
 
 class Refus(Exception):
@@ -303,7 +303,7 @@ async def preparer(
 ) -> dict[str, Any]:
     """Les arguments de la carte, ou `Refus`. Ne modifie rien."""
     quoi, geste = str(arguments.get('quoi') or ''), str(arguments.get('geste') or '')
-    permis = {'tache': ('modifier', 'terminer', 'annuler'), 'rendez_vous': ('modifier', 'annuler'), 'rappel': ('modifier', 'annuler'),
+    permis = {'tache': ('modifier', 'terminer', 'annuler', 'rouvrir'), 'rendez_vous': ('modifier', 'annuler'), 'rappel': ('modifier', 'annuler'),
               'point': ('modifier', 'annuler'), 'contact': ('modifier',), 'fiche_memoire': ('annuler',)}
     if _factures is not None:
         permis.update(dict.fromkeys(_BROUILLONS, ('modifier',)))
@@ -324,7 +324,7 @@ async def preparer(
             'fiche_memoire': 'Une fiche mémoire se corrige avec upsert_memory_card (son identifiant et sa version) ; ici, elle s’efface avec geste=annuler.',
             'rendez_vous': 'Un rendez-vous se modifie ou s’annule ; il ne se termine pas.',
             'rappel': 'Un rappel se modifie ou s’annule. « C’est fait » avant l’heure : geste=annuler.',
-        }.get(quoi, 'geste vaut modifier, terminer ou annuler.'))
+        }.get(quoi, 'Pour une tâche, geste vaut modifier, terminer, rouvrir ou annuler.'))
     preparations: dict[str, Any] = {
         'tache': _preparer_tache, 'rendez_vous': _preparer_rendez_vous, 'rappel': _preparer_rappel, 'point': _preparer_point,
         'contact': _preparer_contact, 'fiche_memoire': _preparer_fiche}
@@ -384,14 +384,31 @@ def _echeance(quand: datetime | None) -> str:
 
 
 async def _preparer_tache(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
-    requete = select(Task).where(col(Task.status).not_in(('done', 'cancelled')) if geste != 'annuler' else col(Task.status) != 'cancelled')
-    if dossier := await _dossier(session, perimetre.conversation_id):
+    requete = select(Task)
+    if geste == 'rouvrir':
+        requete = requete.where(Task.status == 'done').order_by(col(Task.completed_at).desc(), col(Task.updated_at).desc())
+        aucun = 'Aucune tâche terminée'
+    else:
+        requete = requete.where(col(Task.status).not_in(('done', 'cancelled')) if geste != 'annuler' else col(Task.status) != 'cancelled')
+        requete = requete.order_by(col(Task.due_date).is_(None), col(Task.due_date))
+        aucun = 'Aucune tâche en cours' if geste != 'annuler' else 'Aucune tâche'
+    dossier = await _dossier(session, perimetre.conversation_id)
+    if dossier:
         requete = requete.where(Task.project_id == dossier)
-    taches = (await session.execute(requete.order_by(col(Task.due_date).is_(None), col(Task.due_date)).limit(300))).scalars().all()
+    # Le nombre de tâches terminées s’accumule. Un homonyme ancien doit aussi
+    # demander une précision. La liste transmise au modèle reste limitée.
+    if geste != 'rouvrir':
+        requete = requete.limit(300)
+    taches = (await session.execute(requete)).scalars().all()
     choisi = _un_seul([_Element(t.id, t.title, _echeance(t.due_date), t.due_date, t, t.description or '') for t in taches],
-                      arguments, ('Aucune tâche en cours' if geste != 'annuler' else 'Aucune tâche', 'Plusieurs tâches'), 'task')
+                      arguments, (aucun, 'Plusieurs tâches'), 'task')
     tache: Task = choisi.objet
     carte = _Carte(_nomme('Tâche', tache.title), {'id': tache.id, 'version': tache.updated_at.isoformat()}, avant=_echeance(tache.due_date))
+    if geste == 'rouvrir':
+        carte.cible.update(fil=perimetre.conversation_id, dossier=dossier, projet=tache.project_id)
+        carte.apres = f'à faire, {carte.avant}'
+        carte.avant = f'terminée, {carte.avant}'
+        return carte
     if geste == 'terminer':
         carte.apres = 'terminée'
         return carte
@@ -416,7 +433,7 @@ async def _preparer_tache(arguments: dict[str, Any], geste: str, session: AsyncS
         carte.avant += f', priorité {PRIORITES.get(tache.priority, tache.priority)}'
         apres.append(f'priorité {PRIORITES[str(priorite)]}')
     if not carte.valeurs:
-        raise Refus('Rien ne change : donne la nouvelle date, l’heure, le titre ou la priorité. Une tâche faite se note avec geste=terminer.')
+        raise Refus('Rien ne change : donne la nouvelle date, l’heure, le titre ou la priorité. Une tâche faite se note avec geste=terminer et se remet à faire avec geste=rouvrir.')
     carte.apres = ', '.join(apres)
     return carte
 
@@ -800,11 +817,18 @@ async def _faire_tache(geste: str, cible: dict[str, Any], valeurs: dict[str, Any
     from app.models.schemas import UpdateTaskRequest
     from app.routers import tasks
 
-    tache = await session.get(Task, cible['id'])
+    if geste == 'rouvrir':
+        await _verifier_dossier(session, cible)
+    tache = await session.get(Task, cible['id'], populate_existing=True)
     if tache is None:
         raise Refus('Cette tâche n’existe plus. Rien n’a été fait.')
     if tache.updated_at.replace(tzinfo=None).isoformat() != datetime.fromisoformat(cible['version']).replace(tzinfo=None).isoformat():
         raise Refus(f'{carte["element"]} {_A_CHANGE}')
+    if geste == 'rouvrir':
+        if tache.status != 'done' or tache.project_id != cible['projet']:
+            raise Refus(f'{carte["element"]} {_A_CHANGE}')
+        await tasks.uncomplete_task(tache.id, session)
+        return f'{carte["element"]} remise à faire, {_echeance(tache.due_date)}.'
     if geste == 'terminer':
         await tasks.complete_task(tache.id, session)
         return f'{carte["element"]} : terminée.'

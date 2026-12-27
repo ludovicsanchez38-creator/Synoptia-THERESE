@@ -312,6 +312,7 @@ const GESTES_QUI_CHANGENT_UNE_LISTE = new Set(['modifier_ou_annuler', 'create_ta
 const TITRES_DU_CHANGEMENT: Record<string, string> = {
   modifier: 'Confirmer la modification',
   terminer: 'Confirmer que c’est terminé',
+  rouvrir: 'Remettre la tâche à faire',
   annuler: 'Confirmer la suppression',
 };
 
