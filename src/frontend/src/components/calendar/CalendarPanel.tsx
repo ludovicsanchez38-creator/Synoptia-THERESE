@@ -651,7 +651,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
             if (useEmailStore.getState().currentAccountId === currentAccountId) await loadEvents();
             return;
           }
-          let cals = await api.listCalendars(currentAccountId);
+          const cals = await api.listCalendars(currentAccountId);
           if (annulation.signal.aborted) return;
           // B-057 : le succès était déduit de l'absence d'exception. Une liste
           // vide, ou qui ne contient que des agendas locaux, éteignait la
