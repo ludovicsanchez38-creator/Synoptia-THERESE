@@ -1,11 +1,8 @@
-"""
-THÉRÈSE v2 - Image Generation Service
-
-Supports GPT Image 2 (OpenAI) and Nano Banana 2 (Google Gemini).
-"""
+"""Génération d’images avec le fournisseur choisi dans THÉRÈSE."""
 
 import asyncio
 import base64
+import json
 import logging
 import os
 import re
@@ -16,6 +13,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Literal
 
+import httpx
 from app.services.consentements import exiger_accord
 from app.services.envoi_fournisseur import (
     TransportAvecAccord,
@@ -81,6 +79,40 @@ class ImageProvider(str, Enum):
     FAL = "fal-flux-pro"
 
 
+# Les clés sont les identifiants historiques des accords et des préférences.
+# Seules les valeurs du catalogue commun à l'écran et au moteur sont à changer.
+MOTEURS_IMAGE: dict[str, dict[str, str]] = json.loads(
+    (Path(__file__).resolve().parents[1] / "data" / "moteurs_image.json").read_text(encoding="utf-8")
+)
+
+
+def _verifier_le_refus(service: ImageProvider, erreur: Exception) -> None:
+    """Aucun essai chez un autre fournisseur. Ne jamais journaliser la réponse brute."""
+    exiger_accord("images", service.value)
+    if isinstance(erreur, httpx.HTTPStatusError) and erreur.request.method == "GET":
+        raise TheresError(
+            ErrorCode.LLM_PROVIDER_UNAVAILABLE,
+            f"Téléchargement de l’image impossible ({service.name})",
+            user_message=(
+                "Le moteur a créé l’image, mais son téléchargement a échoué. "
+                "Vérifie les crédits utilisés chez le fournisseur avant de relancer la création."
+            ),
+        ) from None
+    statut = getattr(erreur, "status_code", None) or getattr(getattr(erreur, "response", None), "status_code", None)
+    code = getattr(erreur, "code", None)
+    indisponible = statut in (404, 410) or code in (404, 410, "model_not_found", "model_deprecated")
+    incompatible = service == ImageProvider.OPENAI and statut == 400 and getattr(erreur, "param", None) == "input_fidelity"
+    if indisponible or incompatible:
+        moteur = MOTEURS_IMAGE[service.value]["nom"]
+        motif = "refuse cette option de retouche" if incompatible else "n’est pas disponible pour ce compte"
+        raise TheresError(
+            ErrorCode.LLM_PROVIDER_UNAVAILABLE,
+            f"Moteur d’image indisponible ({service.name})",
+            user_message=f"{moteur} {motif}. Vérifie les mises à jour de THÉRÈSE ou choisis un autre moteur dans Images, puis réessaie.",
+        ) from None
+    logger.error("Échec du service d’images %s (%s)", service.name, type(erreur).__name__)
+
+
 @dataclass
 class ImageConfig:
     """Image generation configuration."""
@@ -144,7 +176,6 @@ class ImageGeneratorService:
         if config is None:
             config = ImageConfig(provider=provider)
 
-        from app.services.consentements import exiger_accord
         exiger_accord('images', provider.value)
 
         if provider == ImageProvider.OPENAI:
@@ -162,7 +193,7 @@ class ImageGeneratorService:
         config: ImageConfig,
         reference_image_path: str | None = None,
     ) -> GeneratedImage:
-        """Generate image with OpenAI GPT Image 2."""
+        """Créer une image avec OpenAI."""
         try:
             from openai import OpenAI
         except ImportError:
@@ -182,6 +213,7 @@ class ImageGeneratorService:
                 user_message="Clé API OpenAI (Image) non configurée. Ajoutez-la dans Paramètres > IA.",
             )
 
+        modele = MOTEURS_IMAGE[ImageProvider.OPENAI.value]["modele"]
         with client_http_avec_accord(lambda: exiger_accord("images", ImageProvider.OPENAI.value)) as sdk_http:
             client = OpenAI(api_key=api_key, http_client=sdk_http)
 
@@ -194,22 +226,22 @@ class ImageGeneratorService:
                             appeler_avec_accord,
                             lambda: exiger_accord('images', ImageProvider.OPENAI.value),
                             lambda: client.images.edit(
-                                model="gpt-image-2",
+                                model=modele,
                                 image=ref_file,
                                 prompt=prompt,
                                 size=config.size,
                                 quality=config.quality,
-                                input_fidelity="high",  # Crucial for face preservation
+                                # Cette option appartient uniquement au modèle historique.
+                                **({"input_fidelity": "high"} if modele == "gpt-image-2" else {}),
                             )
                         )
                 else:
                     # Generation mode without reference
-                    # Note: gpt-image-2 n'accepte plus response_format, retourne URL par défaut
                     result = await asyncio.to_thread(
                         appeler_avec_accord,
                         lambda: exiger_accord('images', ImageProvider.OPENAI.value),
                         lambda: client.images.generate(
-                            model="gpt-image-2",
+                            model=modele,
                             prompt=prompt,
                             size=config.size,
                             quality=config.quality,
@@ -225,6 +257,7 @@ class ImageGeneratorService:
 
                     http_client = TransportAvecAccord(await get_http_client(), lambda: exiger_accord('images', ImageProvider.OPENAI.value))
                     resp = await http_client.get(result.data[0].url)
+                    resp.raise_for_status()
                     image_bytes = resp.content
                 else:
                     raise ValueError("No image data in response")
@@ -237,8 +270,7 @@ class ImageGeneratorService:
                 )
 
             except Exception as e:
-                exiger_accord("images", ImageProvider.OPENAI.value)
-                logger.error(f"OpenAI image generation error: {e}")
+                _verifier_le_refus(ImageProvider.OPENAI, e)
                 raise
 
     async def _generate_gemini(
@@ -247,7 +279,7 @@ class ImageGeneratorService:
         config: ImageConfig,
         reference_image_path: str | None = None,
     ) -> GeneratedImage:
-        """Generate image with Google Gemini 3.1 Flash Image (Nano Banana 2)."""
+        """Créer une image avec Gemini."""
         try:
             from google import genai
             from google.genai import types
@@ -288,7 +320,7 @@ class ImageGeneratorService:
                     appeler_avec_accord,
                     lambda: exiger_accord('images', ImageProvider.GEMINI.value),
                     lambda: client.models.generate_content(
-                        model="gemini-3.1-flash-image-preview",
+                        model=MOTEURS_IMAGE[ImageProvider.GEMINI.value]["modele"],
                         contents=contents,
                         config=types.GenerateContentConfig(
                             response_modalities=["TEXT", "IMAGE"],
@@ -323,8 +355,7 @@ class ImageGeneratorService:
                 )
 
             except Exception as e:
-                exiger_accord("images", ImageProvider.GEMINI.value)
-                logger.error(f"Gemini image generation error: {e}")
+                _verifier_le_refus(ImageProvider.GEMINI, e)
                 raise
 
     async def _generate_fal(
@@ -333,7 +364,7 @@ class ImageGeneratorService:
         config: ImageConfig,
         reference_image_path: str | None = None,
     ) -> GeneratedImage:
-        """Generate image with Fal Flux Pro v1.1."""
+        """Créer une image avec Fal."""
         from app.services.http_client import get_http_client
 
         api_key = (
@@ -367,7 +398,7 @@ class ImageGeneratorService:
             }
 
             response = await client.post(
-                "https://fal.run/fal-ai/flux-pro/v1.1",
+                "https://fal.run/" + MOTEURS_IMAGE[ImageProvider.FAL.value]["modele"],
                 headers={
                     "Authorization": f"Key {api_key}",
                     "Content-Type": "application/json",
@@ -400,7 +431,7 @@ class ImageGeneratorService:
             )
 
         except Exception as e:
-            logger.error(f"Fal image generation error: {e}")
+            _verifier_le_refus(ImageProvider.FAL, e)
             raise
 
     def _save_image(
@@ -420,13 +451,8 @@ class ImageGeneratorService:
         from app.models.database import get_sync_session
         from app.services.marquage_ia import marquer_image, provenance_ia
         from app.services.provenance_store import ajouter_generation
-        identifiants = {
-            ImageProvider.OPENAI.value: ('openai', 'gpt-image-2'),
-            ImageProvider.GEMINI.value: ('gemini', 'gemini-3.1-flash-image-preview'),
-            ImageProvider.FAL.value: ('fal', 'fal-ai/flux-pro/v1.1'),
-        }
-        fournisseur, modele = identifiants[provider]
-        champs = provenance_ia(fournisseur, modele)
+        fournisseur = ImageProvider(provider).name.lower()
+        champs = provenance_ia(fournisseur, MOTEURS_IMAGE[provider]["modele"])
         image_bytes = marquer_image(image_bytes, champs)
         with get_sync_session() as session:
             ajouter_generation(session, 'image', image_id, champs, image_id)

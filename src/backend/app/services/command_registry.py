@@ -142,6 +142,8 @@ class CommandRegistry:
 
     def _register_builtin_commands(self) -> None:
         """Enregistre les commandes builtins (ex-slash commands + images)."""
+        from app.services.image_generator import MOTEURS_IMAGE, ImageProvider
+
         builtins = [
             # Ex-slash commands
             CommandDefinition(
@@ -286,7 +288,7 @@ class CommandRegistry:
             CommandDefinition(
                 id="image-fal",
                 name="Image IA (Fal)",
-                description="Générer une image avec Fal Flux Pro",
+                description=f"Générer une image avec {MOTEURS_IMAGE[ImageProvider.FAL.value]['nom']}",
                 icon="ImagePlus",
                 category="production",
                 source=CommandSource.BUILTIN,

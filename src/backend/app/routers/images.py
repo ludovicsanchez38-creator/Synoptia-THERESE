@@ -1,7 +1,7 @@
 """
 THÉRÈSE v2 - Images Router
 
-API endpoints for image generation with GPT Image 2 and Nano Banana 2.
+Création et retouche avec le moteur choisi.
 """
 
 import logging
@@ -87,11 +87,7 @@ async def get_image_status(session: Annotated[AsyncSession, Depends(get_session)
 @router.post("/generate")
 async def generate_image(request: ImageGenerateRequest) -> ImageResponse:
     """
-    Generate an image from a text prompt.
-
-    Supports:
-    - GPT Image 2 (OpenAI): High quality, good for portraits
-    - Nano Banana 2 (Gemini): Up to 4K, good with reference images
+    Créer une image à partir d'une description.
     """
     # US-018 : valider AVANT d'appeler le service - un prompt vide partait en
     # appel API réel (donc 500 dépendant de l'environnement) au lieu d'un 422.
@@ -138,7 +134,7 @@ async def generate_image(request: ImageGenerateRequest) -> ImageResponse:
     except ValueError as e:
         # Revue 0.48 (F4) : le générateur lève aussi ValueError pour du
         # technique (« No image data in response ») - frontière, pas relais.
-        logger.error(f"Image generation error: {e}")
+        logger.error(f"Image generation error: {type(e).__name__}")
         raise HTTPException(
             status_code=500,
             detail=message_pour_ecran(e, ou="pendant la génération d'image"),
@@ -150,7 +146,7 @@ async def generate_image(request: ImageGenerateRequest) -> ImageResponse:
             detail=message_pour_ecran(e, ou="pendant la génération d'image"),
         )
     except Exception as e:
-        logger.error(f"Image generation failed: {e}")
+        logger.error(f"Image generation failed: {type(e).__name__}")
         raise HTTPException(
             status_code=500,
             detail=message_pour_ecran(e, ou="pendant la génération d'image"),
@@ -224,13 +220,13 @@ async def generate_with_reference(
         logger.error(f"Image generation config error: {e.technical_message}")
         raise HTTPException(status_code=400, detail=e.user_message)
     except ValueError as e:
-        logger.error(f"Image generation error: {e}")
+        logger.error(f"Image generation error: {type(e).__name__}")
         raise HTTPException(
             status_code=500,
             detail=message_pour_ecran(e, ou="pendant la génération d'image"),
         )
     except Exception as e:
-        logger.error(f"Image generation with reference failed: {e}")
+        logger.error(f"Image generation with reference failed: {type(e).__name__}")
         raise HTTPException(
             status_code=500,
             detail=message_pour_ecran(e, ou="pendant la génération d'image"),

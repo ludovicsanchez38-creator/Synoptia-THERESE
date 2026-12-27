@@ -1,3 +1,4 @@
+import { nomCourtImage } from '../../lib/fournisseurImage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePanelStore } from '../../stores/panelStore';
 import {
@@ -31,9 +32,9 @@ import { BoutonFermerLePanneau } from './BoutonFermerLePanneau';
 import { useRendreLeFocusALaFermeture, useRevelerALApparition } from '../../hooks/useRevelerALApparition';
 
 const PROVIDERS: Array<{ id: ImageProvider; label: string; availability: keyof ImageProviderStatus }> = [
-  { id: 'gpt-image-2', label: 'GPT Image 2', availability: 'openai_available' },
-  { id: 'nanobanan-pro', label: 'Nano Banana', availability: 'gemini_available' },
-  { id: 'fal-flux-pro', label: 'Fal Flux Pro', availability: 'fal_available' },
+  { id: 'gpt-image-2', label: nomCourtImage('gpt-image-2'), availability: 'openai_available' },
+  { id: 'nanobanan-pro', label: nomCourtImage('nanobanan-pro'), availability: 'gemini_available' },
+  { id: 'fal-flux-pro', label: nomCourtImage('fal-flux-pro'), availability: 'fal_available' },
 ];
 
 interface ImageGenerationSnapshot {
@@ -375,8 +376,8 @@ export function ImagesWorkspaceCanvas({ onClose }: { onClose: () => void }) {
                       checked={selectionne} disabled={!available} aria-invalid={erreurMoteur}
                       aria-describedby={erreurMoteur ? 'image-generation-error' : undefined}
                       onChange={() => choisirMoteur(item.id)} />
-                    <span className="font-semibold">{item.label}</span>
-                    <span className="ml-auto text-sm">{available ? 'disponible' : 'non configuré'}</span>
+                    <span className="font-semibold">{item.label}</span>{' '}
+                    <span className="ml-auto text-sm">{available ? 'configuré' : 'non configuré'}</span>
                   </label>
                 );
               })}
