@@ -29,7 +29,7 @@ from app.models.schemas import (
     MarkPaidRequest,
     UpdateInvoiceRequest,
 )
-from app.services import reglements
+from app.services import reglements, solde_devis
 from app.services.civil_time import date_civile_paris
 from app.services.encryption import decrypt_value, encrypt_value
 from app.services.error_handler import message_pour_ecran
@@ -913,6 +913,8 @@ def _invoice_to_response(invoice: Invoice) -> InvoiceResponse:
         late_penalty_rate=invoice.late_penalty_rate,
         legal_mentions=invoice.legal_mentions,
         converted_from_id=invoice.converted_from_id,
+        acompte_sur_id=invoice.acompte_sur_id,
+        acomptes_deduits=solde_devis.lire_lien(invoice)["acomptes"] if invoice.solde_devis else [],
         validite_jours=invoice.validite_jours,
         payment_date=invoice.payment_date.isoformat() if invoice.payment_date else None,
         envoi_non_confirme=invoice.envoi_non_confirme,
@@ -1034,7 +1036,9 @@ async def list_invoices(
     invoices = result.scalars().all()
 
     origines = await documents_par_fiche(session, "invoice", [invoice.id for invoice in invoices])
-    return [_invoice_to_response(invoice).model_copy(update={"documents_d_origine": origines.get(invoice.id, [])})
+    soldes = await solde_devis.apercus(session, invoices)
+    return [_invoice_to_response(invoice).model_copy(update={"documents_d_origine": origines.get(invoice.id, []),
+                                                            "solde": soldes.get(invoice.id)})
             for invoice in invoices]
 
 
@@ -1052,7 +1056,9 @@ async def get_invoice(
         raise HTTPException(status_code=404, detail="Pièce introuvable.")
 
     origines = await documents_par_fiche(session, "invoice", [invoice.id])
-    return _invoice_to_response(invoice).model_copy(update={"documents_d_origine": origines.get(invoice.id, [])})
+    soldes = await solde_devis.apercus(session, [invoice])
+    return _invoice_to_response(invoice).model_copy(update={"documents_d_origine": origines.get(invoice.id, []),
+                                                          "solde": soldes.get(invoice.id)})
 
 
 # Les statuts, par type de document. Un devis s'accepte ou se refuse ; une
@@ -1134,8 +1140,28 @@ async def create_invoice(
     - Calcule les totaux automatiquement
     - Dates par défaut: issue_date=aujourd'hui, due_date=+30 jours
     """
-    # Vérifier que le contact existe
-    contact = await session.get(Contact,request.contact_id)
+    return await _creer_piece(request, session)
+
+
+async def _creer_piece(
+    request: CreateInvoiceRequest, session: AsyncSession, *, devis_id: str | None = None, version_acompte: list[str] | None = None,
+) -> InvoiceResponse:
+    origine = None
+    if request.acompte_sur is not None or devis_id:
+        if request.document_type != "facture" or (request.acompte_sur is not None and devis_id):
+            raise HTTPException(400, "Seule une facture peut reprendre un devis ou en être l’acompte.")
+        await _verrouiller_emission(session)
+        if request.acompte_sur is not None:
+            origine = await solde_devis.chercher(session, request.acompte_sur, request.contact_id)
+            if version_acompte is not None and version_acompte != [origine.id, origine.updated_at.isoformat()]:
+                raise HTTPException(409, "Le devis a changé. Vérifie à nouveau l’acompte.")
+        else:
+            origine = await _get_invoice_with_lines(session, devis_id or "")
+            if (not origine or origine.document_type != "devis" or origine.status in ("converted", "cancelled")
+                    or origine.contact_id != request.contact_id or origine.currency != request.currency):
+                raise HTTPException(409, "Le devis a changé. Vérifie-le avant de le facturer.")
+            await solde_devis.sans_acompte(session, origine)
+    contact = await session.get(Contact, request.contact_id)
     if not contact:
         raise HTTPException(status_code=404, detail="Contact introuvable.")
 
@@ -1182,7 +1208,8 @@ async def create_invoice(
             status="draft",
             notes=request.notes,
             validite_jours=validite_jours,
-            converted_from_id=request.converted_from_id,
+            converted_from_id=devis_id or request.converted_from_id,
+            acompte_sur_id=origine.id if origine and request.acompte_sur else None,
         ),
     )
     invoice_number = invoice.invoice_number
@@ -1212,6 +1239,13 @@ async def create_invoice(
     invoice.updated_at = datetime.now(UTC)
 
     session.add(invoice)
+    if invoice.acompte_sur_id:
+        await session.flush()
+        await session.refresh(invoice, ["lines"])
+        await solde_devis.verifier_facture(session, invoice)
+    elif devis_id and origine:
+        origine.status = "converted"
+        origine.updated_at = datetime.now(UTC)
     await session.commit()
 
     # Recharger avec eager loading
@@ -1262,6 +1296,16 @@ async def _appliquer_modification(
     invoice: Invoice, request: UpdateInvoiceRequest, session: AsyncSession,
 ) -> Invoice:
     """L'appelant détient la réservation et valide la transaction après ses contrôles."""
+    await solde_devis.proteger_devis(session, invoice)
+    if invoice.solde_devis or invoice.acompte_sur_id:
+        if ("converted_from_id" in request.model_fields_set
+                or (request.contact_id is not None and request.contact_id != invoice.contact_id)
+                or (request.currency is not None and request.currency != invoice.currency)):
+            raise HTTPException(409, "Le devis fixe le client et la devise de cette facture.")
+        if invoice.solde_devis and request.lines is not None:
+            raise HTTPException(409, "Les lignes du solde reprennent le devis et ses acomptes. Repars du devis pour les modifier.")
+        if invoice.solde_devis and request.status == "cancelled":
+            await solde_devis.liberer_devis(session, invoice)
     # 0.55 : `status` etait une chaine LIBRE sur cette route generique. Poser
     # « accepted » (un statut de DEVIS) sur une facture la sortait de l'encours,
     # qui ne regarde que `sent` et `overdue` : une creance de 1 200 EUR
@@ -1379,7 +1423,7 @@ async def _appliquer_modification(
                     detail="La facture d’origine appartient à un autre client. Choisis une facture de ce client.",
                 )
 
-    if request.contact_id is not None:
+    if request.contact_id is not None and not (invoice.solde_devis or invoice.acompte_sur_id):
         # Vérifier que le nouveau contact existe
         contact = await session.get(Contact, request.contact_id)
         if not contact:
@@ -1465,6 +1509,8 @@ async def _appliquer_modification(
         invoice.total_tax = total_tax
         invoice.total_ttc = total_ttc
 
+    if not deja_emise and invoice.status != "cancelled":
+        await solde_devis.verifier_facture(session, invoice)
     if instant_emission is not None:
         await _figer_iban(session, invoice)
         _poser_dates_demission(invoice, instant_emission)
@@ -1512,6 +1558,8 @@ async def delete_invoice(
 
     invoice_number = invoice.invoice_number
 
+    await solde_devis.proteger_devis(session, invoice, retirer=True)
+    await solde_devis.liberer_devis(session, invoice)
     # Ne supprimer que les aperçus de cette pièce, jamais une archive au même numéro.
     output_dir = await _get_invoice_output_dir(session)
     pdf_generator = InvoicePDFGenerator(output_dir=output_dir)
@@ -1614,6 +1662,7 @@ async def mark_invoice_paid(
             avoir_a_emettre=(invoice.total_ttc, invoice.currency),
         )
     if emet_maintenant:
+        await solde_devis.verifier_facture(session, invoice)
         _verifier_adresse_avant_emission(invoice.client_address)
     invoice = await _attribuer_numero_definitif(session, invoice, "paid", emission=instant_emission)
     if emet_maintenant:
@@ -1652,10 +1701,14 @@ async def convert_invoice(
     if target_type not in ("devis", "facture", "avoir"):
         raise HTTPException(status_code=400, detail="target_type doit être 'devis', 'facture' ou 'avoir'")
 
+    if target_type == "facture":
+        await _verrouiller_emission(session)
     source = await _get_invoice_with_lines(session, invoice_id)
     if not source:
         raise HTTPException(status_code=404, detail="Pièce introuvable.")
 
+    if source.document_type == "devis" and target_type == "facture":
+        await solde_devis.sans_acompte(session, source)
     if source.document_type == target_type:
         raise HTTPException(status_code=400, detail=f"Le document est déjà de type '{target_type}'")
 
@@ -1829,6 +1882,8 @@ async def generate_invoice_pdf(
                 _verifier_edition_pdf(edition, invoice, archive, statut)
             return {"pdf_path": str(edition), "invoice_number": invoice.invoice_number}
 
+    if not _facture_emise(invoice):
+        await solde_devis.verifier_facture(session, invoice)
     donnees = await _donnees_du_pdf(session, invoice)
     invoice_data = donnees["invoice_data"]
     contact_data = donnees["contact_data"]
@@ -2113,6 +2168,10 @@ async def convert_devis_to_invoice(
 
     # Parametres de conversion
     req = request or ConvertDevisRequest()
+    lot = await solde_devis.facturation(session, devis)
+    apercu = lot.calculer(devis)
+    if (apercu.empreinte if apercu else None) != req.solde_attendu:
+        raise HTTPException(409, "Le devis ou ses acomptes ont changé. Vérifie le solde avant de convertir.")
     payment_terms = req.payment_terms
     payment_method = req.payment_method
     payment_days = _parse_payment_terms_days(payment_terms)
@@ -2154,6 +2213,9 @@ async def convert_devis_to_invoice(
         "converted_from_id": devis.id,
     }
     lignes_devis = [_snapshot_de_ligne(line) for line in devis.lines]
+    if apercu:
+        facture["solde_devis"] = lot.lien(devis, apercu)
+        lignes_devis.extend(ligne.model_dump() for ligne in apercu.deductions)
 
     new_invoice = await _inserer_piece(
         session, "facture", lambda numero: Invoice(invoice_number=numero, **facture)
@@ -2176,6 +2238,9 @@ async def convert_devis_to_invoice(
     new_invoice.total_tax = total_tax
     new_invoice.total_ttc = total_ttc
     new_invoice.updated_at = datetime.now(UTC)
+
+    if apercu and (subtotal_ht, total_tax, total_ttc) != (apercu.subtotal_ht, apercu.total_tax, apercu.total_ttc):
+        raise HTTPException(409, "Les centimes ne correspondent pas au solde présenté. Vérifie les pièces.")
 
     # 7. Marquer le devis comme converti
     devis.status = "converted"
@@ -2213,6 +2278,7 @@ async def update_devis_status(
             detail=f"Statut invalide pour un devis. Valeurs acceptées : {', '.join(sorted(valid_devis_statuses))}",
         )
 
+    await _verrouiller_emission(session)
     invoice = await _get_invoice_with_lines(session, invoice_id)
     if not invoice:
         raise HTTPException(status_code=404, detail="Devis non trouvé")
@@ -2220,6 +2286,7 @@ async def update_devis_status(
     if invoice.document_type != "devis":
         raise HTTPException(status_code=400, detail="Ce document n'est pas un devis")
 
+    await solde_devis.proteger_devis(session, invoice)
     _dater_le_premier_envoi(invoice, new_status)
     invoice.status = new_status
     invoice.updated_at = datetime.now(UTC)

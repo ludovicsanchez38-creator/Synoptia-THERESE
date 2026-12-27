@@ -899,6 +899,9 @@ class Invoice(SQLModel, table=True):
     payment_date: datetime | None = None
     # Paiements fractionnés, couples (jour civil ISO, centimes reçus).
     versements: str | None = None
+    # Une facture d’acompte laisse le devis ouvert. Seul le solde le convertit.
+    acompte_sur_id: str | None = None
+    solde_devis: str | None = None  # Identifiants déduits, état précédent et empreinte de la carte.
     # Le premier PDF peut être demandé longtemps après l’émission.
     iban_emission: str | None = Field(default=None, exclude=True, repr=False)
     # P-139 : date du premier passage à « envoyé », jamais réécrite.

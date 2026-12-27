@@ -5,10 +5,10 @@ Les mutations sont appelées uniquement par le portillon de confirmation du chat
 """
 import json
 import re
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
-from app.models.schemas import CreateInvoiceRequest, CreateTaskRequest
+from app.models.schemas import ConvertDevisRequest, CreateInvoiceRequest, CreateTaskRequest
 from app.services import changements
 from app.services.civil_time import jour_en_clair
 from app.services.origines_documentaires import noter_lecture
@@ -69,6 +69,11 @@ OUTILS_METIER = [
             'Facture qui reprend un devis EN ENTIER (« convertis le devis ») : sa référence, avec toutes ses lignes. Il passera à « Converti ». '
             'Jamais pour un acompte.'
         )},
+        'pourcentage_acompte': {'type': 'number', 'description': 'Avec acompte_sur, 30 pour 30 %. Omettre lines, le calcul se fait par taux de TVA.'},
+        'acompte_sur': {'type': 'string', 'description': 'Référence du devis pour une facture d’acompte. Le devis reste à facturer.'},
+        'solde_devis': {'type': 'string', 'description': (
+            '« Facture le solde » : seulement la référence du devis, sans lines. THÉRÈSE relit le devis et ses factures d’acompte.'
+        )},
         'service_date': {'type': 'string', 'description': 'AAAA-MM-JJ : date des travaux ou de la livraison, si la personne la donne.'},
         'purchase_order': {'type': 'string', 'description': 'Numéro du bon de commande du client, s’il est donné.'},
         'due_date': {'type': 'string', 'description': (
@@ -92,9 +97,9 @@ OUTILS_METIER = [
             }, 'required': ['description', 'quantity', 'tva_rate'],
         }, 'description': (
             'Une ligne par prestation, à son plein tarif. Remise ou acompte déjà réglé : une ligne de plus à prix négatif (« Remise 10 % »), '
-            'avec son taux de TVA ; THÉRÈSE la répartit. Facture d’acompte : une seule ligne, son montant.'
+            'avec son taux de TVA ; THÉRÈSE la répartit. Acompte sur un devis : utilise acompte_sur avec pourcentage_acompte ou une ligne par taux.'
         )},
-    }, ['document_type', 'lines']),
+    }, ['document_type']),
     # 0.93 : le même réglage que la carte locale (services/demandes_programmees.py),
     # pour les demandes dites autrement.
     _outil('programmer', (
@@ -147,19 +152,6 @@ async def _mention_de_tva_a_declarer(tva_applicable: bool, session: AsyncSession
 
 #: La pièce dit déjà pourquoi elle n'a pas de TVA.
 _MOTIF_SANS_TVA_RE = re.compile(r'autoliquidation|exon[ée]r|293 ?B|article \d|\bart\. ?\d|reverse charge', re.IGNORECASE)
-
-
-async def _marquer_le_devis_converti(facture_id: str, devis_id: str, session: AsyncSession) -> str:
-    """« Convertis le devis en facture » : sans ce lien, le devis restait « Accepté » et se facturait une seconde fois."""
-    from app.models.entities import Invoice
-
-    facture, devis = await session.get(Invoice, facture_id), await session.get(Invoice, devis_id)
-    if facture is None or devis is None or devis.document_type != 'devis' or devis.status in ('converted', 'cancelled'):
-        return ''
-    facture.converted_from_id, devis.status, devis.updated_at = devis.id, 'converted', datetime.now(UTC)
-    session.add_all([facture, devis])
-    await session.commit()
-    return f' Le devis {devis.invoice_number} est marqué « Converti ».'
 
 
 def _jour_de_l_echeance(due_date: str | None) -> dict[str, str]:
@@ -228,15 +220,29 @@ async def executer_outil_metier(
             raise HTTPException(400, 'Choisis la facture que cet avoir corrige.')
         if not arguments.get('lines'):
             raise HTTPException(400, 'Ajoute au moins une ligne au brouillon.')
-        demande_facture = CreateInvoiceRequest.model_validate(arguments)
         cloisonne, client = await _client_du_dossier(project_id, session)
-        if cloisonne and demande_facture.contact_id != client:
+        if cloisonne and (not client or arguments.get("contact_id") != client):
             raise HTTPException(400, 'Choisis le client du projet courant pour ce brouillon.')
-        facture = await invoices.create_invoice(demande_facture, session)
+        devis_id = arguments.get('_devis_origine_id')
+        if arguments.get('solde_devis'):
+            if not isinstance(devis_id, str) or not arguments.get('_solde_attendu'):
+                raise HTTPException(409, 'Demande une nouvelle carte pour vérifier le solde du devis.')
+            finale = await invoices.convert_devis_to_invoice(
+                devis_id, ConvertDevisRequest(solde_attendu=arguments['_solde_attendu']), session)
+            deductions = ', '.join(dict.fromkeys(ligne.description for ligne in finale.lines if ligne.total_ttc < 0))
+            montant = f'{finale.total_ttc:.2f}'.replace('.', ',')
+            return json.dumps({'success': True, 'invoice_id': finale.id, 'message': (
+                f'Brouillon de solde créé, {montant} {finale.currency} TTC. {deductions}. Le devis est converti. '
+                'Aucune émission ni envoi.')}, ensure_ascii=False)
+        demande_facture = CreateInvoiceRequest.model_validate(arguments)
+        if isinstance(devis_id, str) or demande_facture.acompte_sur:
+            facture = await invoices._creer_piece(demande_facture, session, devis_id=devis_id, version_acompte=arguments.get('_version_acompte'))
+        else:
+            facture = await invoices.create_invoice(demande_facture, session)
         motif_ecrit = _MOTIF_SANS_TVA_RE.search(' '.join([facture.notes or '', *(ligne.description for ligne in facture.lines)]))
         suite = '' if motif_ecrit else await _mention_de_tva_a_declarer(facture.tva_applicable, session)
-        if isinstance(arguments.get('_devis_origine_id'), str):
-            suite = await _marquer_le_devis_converti(facture.id, arguments['_devis_origine_id'], session) + suite
+        if isinstance(devis_id, str):
+            suite = f" Le devis {arguments['devis_origine']} est marqué « Converti »." + suite
         if facture.document_type != 'devis':
             # Le PDF d'un brouillon n'a pas de numéro : la personne le remettait avant de l'émettre.
             suite += (" Elle prend son numéro quand tu la passes à « Envoyée »" if facture.document_type == 'facture'
@@ -245,6 +251,9 @@ async def executer_outil_metier(
     except ValidationError:
         return json.dumps({'success': False, 'message': 'Vérifie les champs obligatoires, les dates et les montants de la carte.'}, ensure_ascii=False)
     except HTTPException as erreur:
+        if nom == 'create_invoice':
+            # Libérer la réservation SQLite avant l’écriture du journal de la carte refusée.
+            await session.rollback()
         if nom == 'create_task' and erreur.status_code == 404:
             return json.dumps({
                 'success': False, 'rattachement_introuvable': True,

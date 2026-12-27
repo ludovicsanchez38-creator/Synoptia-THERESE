@@ -1320,6 +1320,28 @@ class VersementResponse(BaseModel):
     montant: float
 
 
+class LigneDeSolde(BaseModel):
+    description: str
+    quantity: float
+    unit_price_ht: float
+    tva_rate: float
+    total_ht: float
+    total_ttc: float
+
+
+class ApercuSolde(BaseModel):
+    empreinte: str
+    deductions: list[LigneDeSolde]
+    suivi_acomptes: str = ""
+    subtotal_ht: float
+    total_tax: float
+    total_ttc: float
+
+
+class RefusSolde(BaseModel):
+    erreur: str
+
+
 class InvoiceResponse(BaseModel):
     """Response schema pour une facture."""
 
@@ -1351,6 +1373,9 @@ class InvoiceResponse(BaseModel):
     late_penalty_rate: float | None = None
     legal_mentions: str | None = None
     converted_from_id: str | None = None
+    acompte_sur_id: str | None = None
+    acomptes_deduits: list[str] = Field(default_factory=list)
+    solde: ApercuSolde | RefusSolde | None = None
     validite_jours: int | None = None  # Duree de validite en jours (devis)
     payment_date: str | None  # ISO datetime
     sent_at: str | None = None  # P-139 : premier envoi, ISO datetime
@@ -1426,6 +1451,7 @@ class CreateInvoiceRequest(BaseModel):
     validite_jours: int | None = None  # Duree de validite en jours (devis, defaut 30)
     # P-154 : la facture qu'un avoir corrige (réservé aux avoirs).
     converted_from_id: str | None = None
+    acompte_sur: str | None = None
 
 
 class UpdateInvoiceRequest(BaseModel):
@@ -1461,6 +1487,7 @@ class ConvertDevisRequest(BaseModel):
 
     payment_terms: str = "30 jours"
     payment_method: str = "Virement bancaire"
+    solde_attendu: str | None = None
 
 
 

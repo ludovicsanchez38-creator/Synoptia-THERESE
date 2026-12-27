@@ -83,6 +83,8 @@ def _verifier_brouillon(piece: Invoice) -> None:
     from app.services.changements import Refus
 
     if piece.status == "draft" and piece.sent_at is None and piece.payment_date is None:
+        if piece.solde_devis:
+            raise Refus("Ce solde reprend le devis et ses acomptes. Retire le brouillon de solde avant de corriger le devis.")
         return
     if piece.document_type == "facture" and (piece.status != "cancelled" or piece.sent_at):
         raise Refus("Cette facture est déjà émise. Elle ne se modifie plus. Pour la corriger, prépare un avoir.")

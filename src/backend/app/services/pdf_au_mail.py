@@ -173,6 +173,9 @@ async def _projection(session: AsyncSession, piece: Invoice) -> Invoice:
 
     if piece.status != "draft":
         return piece
+    from app.services.solde_devis import verifier_facture
+
+    await verifier_facture(session, piece)
     copie = Invoice(**piece.model_dump())
     copie.lines = [InvoiceLine(**ligne.model_dump()) for ligne in piece.lines]
     maintenant = datetime.now(UTC)
