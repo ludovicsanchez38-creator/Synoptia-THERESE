@@ -127,7 +127,6 @@ from app.services.memory_tools import (
     execute_memory_tool,
 )
 from app.services.notes_du_logiciel import (
-    FiltreNotesDuLogiciel,
     FiltreRediteDeJonction,
     FiltreTexteDuClasseur,
     retirer_notes_du_logiciel,
@@ -177,6 +176,7 @@ from app.services.slash_commands import (
     parse_inline_commands,
     parse_slash_command,
 )
+from app.services.tarifs import FiltreTarifs, respecter_unites
 from app.services.telechargement_web import note_des_depots, reponse_du_depot
 from app.services.token_tracker import AppelModele, detect_uncertainty, get_token_tracker
 from app.services.tool_confirmations import (
@@ -4562,7 +4562,7 @@ async def _do_stream_response(
     reponse_complete = False
     # 0.91 (lot ecran6, Bruno) : une note interne imitée par le modèle
     # (« [Trace du logiciel : …] ») ne s'affiche ni ne s'enregistre.
-    filtre_notes = FiltreTexteDuClasseur() if tableur_demande else FiltreNotesDuLogiciel()
+    filtre_notes = FiltreTexteDuClasseur() if tableur_demande else FiltreTarifs(_messages_de_la_personne(context, 2))
 
     # B-482 / B-486 : les plafonds s'appliquent AVANT l'appel au modèle.
     # La taille du message et le coût du prompt préparé sont deux mesures.
@@ -6484,6 +6484,8 @@ async def _executer_outils_et_continuer(
             )
             if repris is not tc.arguments:
                 tc.arguments["content"] = repris["content"]
+            if tc.arguments.get("format") in ("docx", "pdf") and isinstance(tc.arguments.get("content"), str):
+                tc.arguments["content"] = respecter_unites(tc.arguments["content"], _messages_de_la_personne(context, 2))
         # Finding 3, troisième passe de revue : la boucle d'outils ignorait
         # complètement l'annulation. Elle émet d'abord un statut, puis exécute
         # — et ces outils ne sont pas anodins : ils créent des contacts et des
@@ -7750,7 +7752,7 @@ async def _executer_outils_et_continuer(
     new_assistant_brut: list[Any] | None = None
     continued_content = ""
     texte_en_attente = ""
-    filtre_notes = FiltreTexteDuClasseur() if tableur_demande else FiltreNotesDuLogiciel()
+    filtre_notes = FiltreTexteDuClasseur() if tableur_demande else FiltreTarifs(_messages_de_la_personne(context, 2))
     # 0.92 (défauts du 14/12, point 5) : le paragraphe d'avant l'outil, redit
     # mot pour mot en tête de la suite, ne s'affiche ni ne s'enregistre deux fois.
     filtre_redite = FiltreRediteDeJonction(assistant_content)
