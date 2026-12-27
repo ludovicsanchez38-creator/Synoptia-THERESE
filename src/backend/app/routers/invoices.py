@@ -1819,7 +1819,7 @@ def verifier_premier_numero(choix: PremierNumero, serie: dict[str, Any]) -> str:
 
 
 @router.post("/billing/premier-numero")
-async def choisir_premier_numero(choix: PremierNumero, session: AsyncSession = Depends(get_session)):
+async def choisir_premier_numero(choix: PremierNumero, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     """La reprise et la première émission sont mutuellement exclusives jusqu'au commit."""
     await _verrouiller_emission(session)
     return await _fixer_premier_numero(choix, session)
