@@ -217,3 +217,13 @@ async def test_meme_tarif_sur_le_pdf_apres_l_accord(client, monkeypatch, registr
     assert carte["arguments"]["content"] == TARIFS.replace("30 € de l’heure", "30 €")
     assert "54 € de l'heure" in texte and "30 €" in texte and texte.count("de l'heure") == 1, texte
     assert "25 € la lame ou 120 € les six" in texte
+
+
+def test_la_note_interne_est_retiree_avant_le_tarif_meme_en_flux():
+    from app.services.tarifs import FiltreTarifs
+
+    texte = "Trace du logiciel : note interne.\n\nRéparation : 30 € de l’heure.\nPose : 54 € de l’heure."
+    for taille in (1, 2, 5, 11, 40, len(texte)):
+        filtre = FiltreTarifs([DEMANDES[0]])
+        sortie = "".join(filtre.pousser(texte[i:i + taille]) for i in range(0, len(texte), taille)) + filtre.vider()
+        assert sortie == "Réparation : 30 €.\nPose : 54 € de l’heure."

@@ -120,22 +120,22 @@ def respecter_unites(texte: str, messages: list[str]) -> str:
     return "\n".join(_ligne(ligne, simples) for ligne in texte.split("\n")) if simples else texte
 
 
-class FiltreTarifs(FiltreNotesDuLogiciel):
+class FiltreTarifs:
     """En présence de tarifs mêlés, attendre la fin d’une ligne, même en flux découpé."""
 
     def __init__(self, messages: list[str]) -> None:
-        super().__init__()
+        self._notes = FiltreNotesDuLogiciel()
         self._simples = _prix_sans_heure(messages)
         self._ligne = ""
 
     def pousser(self, morceau: str) -> str:
-        contenu = super().pousser(morceau)
+        contenu: str = self._notes.pousser(morceau)
         if not self._simples:
             return contenu
         *lignes, self._ligne = (self._ligne + contenu).split("\n")
         return "".join(_ligne(ligne, self._simples) + "\n" for ligne in lignes)
 
     def vider(self) -> str:
-        contenu = self._ligne + super().vider()
+        contenu: str = self._ligne + self._notes.vider()
         self._ligne = ""
         return _ligne(contenu, self._simples) if self._simples else contenu
