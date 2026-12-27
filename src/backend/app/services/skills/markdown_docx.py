@@ -26,6 +26,7 @@ from docx.shared import Cm, Emu, Pt, RGBColor
 from docx.table import _Cell
 from docx.text.paragraph import Paragraph
 
+from .logo_office import logo_word
 from .markdown_table import cellules_markdown
 from .marques_document import (
     SEPARATEUR,
@@ -77,6 +78,7 @@ def render_markdown_docx(
     _apply_margins(doc, profile)
     _render_blocks(doc, markdown, profile)
     _add_footer(doc, profile)
+    logo_word(doc)
     doc.save(str(output_path))
 
 

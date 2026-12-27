@@ -10194,6 +10194,8 @@ async def export_conversation(
         profile, profile_warning = load_export_profile()
         if profile_warning:
             logger.warning("Export DOCX : %s", profile_warning)
+        if get_cached_profile() is None:
+            await get_user_profile(session)  # Logo après un démarrage ou une restauration.
         render_markdown_docx(markdown, output_path, profile=profile)
         from app.services.marquage_ia import marquer_document, provenance_ia
         generations = [(m.provider, m.model) for m in messages if m.provider and modele_lisible(m)]
