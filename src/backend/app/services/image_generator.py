@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypedDict
 
 import httpx
 from app.services.consentements import exiger_accord
@@ -84,6 +84,12 @@ class ImageProvider(str, Enum):
 MOTEURS_IMAGE: dict[str, dict[str, str]] = json.loads(
     (Path(__file__).resolve().parents[1] / "data" / "moteurs_image.json").read_text(encoding="utf-8")
 )
+
+
+class _OptionsRetouche(TypedDict, total=False):
+    """Le modèle historique accepte cette option, son successeur exige son absence."""
+
+    input_fidelity: Literal["high"]
 
 
 def _verifier_le_refus(service: ImageProvider, erreur: Exception) -> None:
@@ -219,7 +225,7 @@ class ImageGeneratorService:
 
             try:
                 if reference_image_path and Path(reference_image_path).exists():
-                    # Edit mode with reference image
+                    options: _OptionsRetouche = {"input_fidelity": "high"} if modele == "gpt-image-2" else {}
                     with open(reference_image_path, "rb") as ref_file:
                         # B-497 : appel SDK bloquant, hors de la boucle d'événements.
                         result = await asyncio.to_thread(
@@ -231,8 +237,7 @@ class ImageGeneratorService:
                                 prompt=prompt,
                                 size=config.size,
                                 quality=config.quality,
-                                # Cette option appartient uniquement au modèle historique.
-                                **({"input_fidelity": "high"} if modele == "gpt-image-2" else {}),
+                                **options,
                             )
                         )
                 else:
