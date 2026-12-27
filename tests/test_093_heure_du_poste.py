@@ -228,3 +228,25 @@ async def test_un_horaire_inexistant_ne_pose_pas_une_autre_heure(client, poste):
     with pytest.raises(changements.Refus, match="n’existe pas"):
         await _preparer(geste="modifier", date="2027-03-28", heure="02:30")
     assert await _a_l_horloge() == "14/01 10:00"
+
+
+@pytest.mark.parametrize("ailleurs", [REUNION, MARTINIQUE, NOUMEA, "UTC"])
+async def test_les_conges_ne_debordent_pas_sur_un_autre_jour_du_poste(client, poste, ailleurs):
+    poste(ailleurs)
+    await _creer("2027-01-14T00:00", "2027-01-15T00:00")
+    async with get_session_context() as session:
+        for jour in (13, 14, 15):
+            lu = await execute_workspace_tool("list_calendar_events", {
+                "time_min": f"2027-01-{jour}", "time_max": f"2027-01-{jour + 1}"}, session)
+            assert ("Dentiste" in lu) is (jour == 14), (jour, lu)
+
+
+@pytest.mark.parametrize("ailleurs,heure", [(REUNION, "00:30"), (MARTINIQUE, "22:30"), (NOUMEA, "07:00")])
+async def test_la_carte_previent_d_un_jour_de_conge_au_bord_de_minuit(client, poste, ailleurs, heure):
+    poste(ailleurs)
+    await _creer()
+    async with get_session_context() as session:
+        await execute_workspace_tool("create_calendar_event", {
+            "summary": "Congés", "start": "2027-01-15T00:00", "end": "2027-01-16T00:00"}, session)
+    carte = await _preparer(geste="modifier", moment_actuel="2027-01-14T10:00", date="2027-01-15", heure=heure)
+    assert "« Congés »" in carte.get("a_savoir", "")

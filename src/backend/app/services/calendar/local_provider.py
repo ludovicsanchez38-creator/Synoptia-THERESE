@@ -17,6 +17,7 @@ from types import FrameType
 
 import pytz
 from app.models.entities import Calendar, CalendarEvent, generate_uuid
+from app.services import civil_time
 from app.services.calendar.base_provider import (
     CalendarDTO,
     CalendarEventDTO,
@@ -344,6 +345,7 @@ class LocalCalendarProvider(CalendarProvider):
         page_token: str | None = None,
         project_id: str | None = None,
         expand_recurring: bool = False,
+        journees_du_poste: bool = False,
     ) -> tuple[list[CalendarEventDTO], str | None]:
         """List events from a local calendar.
 
@@ -366,24 +368,31 @@ class LocalCalendarProvider(CalendarProvider):
         # Time filtering. B-275 : la borne est un instant, la colonne une heure
         # murale de Paris - la conversion appartient à ce fournisseur, seul à
         # connaître la convention de SA table.
-        if time_min:
-            borne_min = _borne_murale_paris(time_min)
+        # En conversation, les congés du 14 se cherchent le 14 sur le poste, même si
+        # à Paris la fenêtre commence le 13. Seuls les rendez-vous datent un instant.
+        def bornes(valeur: datetime) -> tuple[datetime, datetime]:
+            paris = _borne_murale_paris(valeur)
+            journee = civil_time.a_l_heure_du_poste(valeur).replace(tzinfo=None) if journees_du_poste else paris
+            return paris, journee
+
+        if time_min is not None:
+            borne_min, debut_journees = bornes(time_min)
             filtre = (
                 (CalendarEvent.start_datetime >= borne_min) |
-                (CalendarEvent.start_date >= borne_min.strftime("%Y-%m-%d")) |
+                (CalendarEvent.start_date >= debut_journees.date().isoformat()) |
                 # Commencé avant, pas encore fini (`_encore_en_cours`).
                 (CalendarEvent.end_datetime > borne_min) |
-                (CalendarEvent.end_date >= borne_min.strftime("%Y-%m-%d"))
+                (CalendarEvent.end_date >= debut_journees.date().isoformat())
             )
             # Une souche ancienne peut encore produire des occurrences futures.
             if expand_recurring:
                 filtre = filtre | CalendarEvent.recurrence.is_not(None)
             statement = statement.where(filtre)
-        if time_max:
-            borne_max = _borne_murale_paris(time_max)
+        if time_max is not None:
+            borne_max, fin_journees = bornes(time_max)
             statement = statement.where(
                 (CalendarEvent.start_datetime <= borne_max) |
-                (CalendarEvent.start_date <= borne_max.strftime("%Y-%m-%d"))
+                (CalendarEvent.start_date <= fin_journees.date().isoformat())
             )
 
         # Order by start time
@@ -410,8 +419,10 @@ class LocalCalendarProvider(CalendarProvider):
                 try:
                     dtos.extend(await asyncio.to_thread(
                         _occurrences_locales,
-                        self._event_to_dto(event), _borne_murale_paris(time_min),
-                        _borne_murale_paris(time_max), offset + max_results + 1,
+                        self._event_to_dto(event),
+                        debut_journees if event.all_day else borne_min,
+                        fin_journees if event.all_day else borne_max,
+                        offset + max_results + 1,
                     ))
                 except LimiteCalculRecurrence as exc:
                     self.recurrence_warnings.append(

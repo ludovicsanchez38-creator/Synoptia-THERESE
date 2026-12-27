@@ -2571,6 +2571,7 @@ async def _agenda_de_la_periode(
 
         if isinstance(provider, LocalCalendarProvider):
             supplement["expand_recurring"] = True
+            supplement["journees_du_poste"] = True
             if project_id is not None:
                 supplement["project_id"] = project_id
         events, page_suivante = await provider.list_events(
@@ -2841,7 +2842,8 @@ async def _deja_pris(provider: Any, calendrier: str, cree: Any) -> str:
     try:
         debut, fin = bornes(cree)
         prevus, _ = await provider.list_events(
-            calendrier, time_min=a_l_heure_du_poste(debut), time_max=a_l_heure_du_poste(fin), max_results=50, expand_recurring=True)
+            calendrier, time_min=a_l_heure_du_poste(debut), time_max=a_l_heure_du_poste(fin),
+            max_results=50, expand_recurring=True, journees_du_poste=True)
         genes = [e.summary or "Sans titre" for e in prevus if e.id != cree.id and e.start and bornes(e)[0] < fin and bornes(e)[1] > debut]
     except Exception as exc:  # noqa: BLE001 - le rendez-vous est créé, ce constat est un plus
         logger.info("Chevauchements non lus (%s)", type(exc).__name__)
