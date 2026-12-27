@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from importlib import import_module
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 from app.models.entities import Contact, Programmation, Task
@@ -70,6 +70,7 @@ PROPRIETES: dict[str, Any] = {
 
 
 # Le moteur de facturation peut être livré séparément. Ne masquer aucune erreur de ses propres imports.
+_factures: ModuleType | None
 try:
     _factures = import_module('app.services.changements_factures')
 except ModuleNotFoundError as erreur:
