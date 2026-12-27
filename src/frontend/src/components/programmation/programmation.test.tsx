@@ -76,7 +76,7 @@ describe('Le point qui revient', () => {
     render(<CarteLocaleDuMessage carte={{ type: 'point', heure: '09:15', jours: '12345' }} />);
     const bouton = await screen.findByRole('button', { name: 'Passer à 9 h 15, du lundi au vendredi' });
     await act(async () => { fireEvent.click(bouton); });
-    expect(corps('/api/programmations/point')).toEqual({ heure: '09:15', jours: '12345' });
+    expect(corps('/api/programmations/point')).toEqual({ id: 'p1', heure: '09:15', jours: '12345' });
   });
 
   it('se voit sur l’accueil sous le titre une fois programmé, et au pied sinon', async () => {

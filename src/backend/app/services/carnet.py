@@ -22,10 +22,10 @@ SE_LIT_D_UN_COUP = 40
 #: Au-delà, un envoi et une carte par personne ne se font plus : le texte, et les adresses à coller en copie cachée.
 S_ECRIT_UN_PAR_UN = 10
 _NOMMEES = 20
-UN_MAIL_A_TOUS = (
-    "Un mail a tous : ecris-en le texte tout de suite dans ta reponse, avec les dates lues dans l'agenda, sans redemander qui sont les clients. "
-    "N'appelle pas send_email : a ce nombre, un envoi et une carte par personne ne se font pas, et une adresse commune montrerait chacun aux autres. "
-    "Prepare a la place, dans la meme reponse, l'Excel des adresses, a coller en copie cachee (Cci) dans sa messagerie, et dis-le.")
+MAIL_A_UNE_SELECTION = (
+    "Pour cette sélection de clients, écris le texte dans ta réponse, avec les dates lues dans l’agenda. "
+    "N'appelle pas send_email pour ce sous-groupe. Une adresse commune montrerait chacun aux autres. "
+    "Prépare le classeur Excel des adresses et propose de les coller en copie cachée (Cci) dans la messagerie.")
 
 
 def _plat(texte: Any) -> str:
@@ -214,7 +214,7 @@ def consigne_autour(conversation_id: str | None, fiches: Sequence[Any], derniere
         f"la ligne [[pieces:{ranger(conversation_id, (tableau(clients, dernieres), tableau_a_lire(clients)))}]] seule dans content de generate_document, "
         "sans recopier de nom." if conversation_id else "generate_document.")
     if adresses > S_ECRIT_UN_PAR_UN:
-        suite += (f" {UN_MAIL_A_TOUS} ({adresses} adresses, {len(clients) - sum(bool(_courriel(c)) for c in clients)} fiches sans e-mail.)")
+        suite += (f" {MAIL_A_UNE_SELECTION} ({adresses} adresses, {len(clients) - sum(bool(_courriel(c)) for c in clients)} fiches sans e-mail.)")
     return CONSIGNE_AUTOUR + suite
 
 

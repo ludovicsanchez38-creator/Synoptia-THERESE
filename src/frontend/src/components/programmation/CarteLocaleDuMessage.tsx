@@ -12,7 +12,7 @@ export function CarteLocaleDuMessage({ carte }: { carte: CarteLocale }) {
   return (
     <section aria-label={TITRES[carte.type]} data-testid={`carte-${carte.type}`} className="mt-3 space-y-3 rounded-md border border-border bg-surface p-4">
       <h4 className="text-sm font-semibold text-text">{TITRES[carte.type]}</h4>
-      {carte.type === 'point' ? <PointProgramme demande heure={carte.heure ?? undefined} jours={carte.jours ?? undefined} />
+      {carte.type === 'point' ? <PointProgramme demande={carte} />
         : carte.type === 'rappel' ? <CarteRappel carte={carte} /> : <CarteSuivi carte={carte} />}
     </section>
   );

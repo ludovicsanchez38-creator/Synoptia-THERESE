@@ -9,11 +9,12 @@ const JOURS = [
 ] as const;
 
 /** L'heure et les jours : les deux seuls choix d'un point qui revient. */
-export function FormulaireDuPoint({ heure: heureInitiale, jours: joursInitiaux, disabled, valider, onValider }: {
+export function FormulaireDuPoint({ heure: heureInitiale, jours: joursInitiaux, disabled, valider, onValider, onAnnuler }: {
   heure: string;
   jours: string;
   disabled: boolean;
   valider: string;
+  onAnnuler?: () => void;
   onValider: (heure: string, jours: string) => void;
 }) {
   const id = useId();
@@ -28,7 +29,7 @@ export function FormulaireDuPoint({ heure: heureInitiale, jours: joursInitiaux, 
         </FormField>
         <fieldset disabled={disabled}>
           <legend className="mb-1.5 text-sm font-medium text-text">Jours</legend>
-          <div className="flex gap-1">
+          <div className="flex flex-wrap gap-1">
             {JOURS.map(([cle, initiale, nom]) => {
               const choisi = jours.includes(cle);
               return (
@@ -44,7 +45,10 @@ export function FormulaireDuPoint({ heure: heureInitiale, jours: joursInitiaux, 
           </div>
         </fieldset>
       </div>
-      <Button type="submit" size="sm" disabled={disabled || !heure || !jours}>{valider}</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" size="sm" disabled={disabled || !heure || !jours}>{valider}</Button>
+        {onAnnuler && <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={onAnnuler}>Annuler</Button>}
+      </div>
     </form>
   );
 }

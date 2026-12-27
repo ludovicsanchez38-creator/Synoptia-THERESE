@@ -5,12 +5,12 @@ Les mutations sont appelées uniquement par le portillon de confirmation du chat
 """
 import json
 import re
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime
 from typing import Any
 
 from app.models.schemas import CreateInvoiceRequest, CreateTaskRequest
 from app.services import changements
-from app.services.civil_time import heure_en_clair, jour_en_clair
+from app.services.civil_time import jour_en_clair
 from app.services.origines_documentaires import noter_lecture
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -40,7 +40,7 @@ def _outil(nom: str, description: str, proprietes: dict[str, Any], requis: list[
 
 
 OUTILS_METIER = [
-    _outil('list_tasks', 'Lire les tâches du module Tâches (pas les rendez-vous), dans le projet courant si choisi, les rappels posés et les projets en cours.', {
+    _outil('list_tasks', 'Lire les tâches du module Tâches (pas les rendez-vous), dans le projet courant si choisi, les rappels, les points programmés et les projets en cours.', {
         'status': {'type': 'string', 'enum': ['todo', 'in_progress', 'done', 'cancelled']},
         'priority': {'type': 'string', 'enum': ['low', 'medium', 'high', 'urgent']},
     }, []),
@@ -98,7 +98,7 @@ OUTILS_METIER = [
     # 0.93 : le même réglage que la carte locale (services/demandes_programmees.py),
     # pour les demandes dites autrement.
     _outil('programmer', (
-        'Programmer un point du jour qui se répète, un rappel UNIQUE à une date et une heure, ou une alerte si un mail ENVOYÉ reste '
+        'Ajouter un point qui se répète sans changer les autres, un rappel UNIQUE à une date et une heure, ou une alerte si un mail ENVOYÉ reste '
         'sans réponse (« rien de la mairie lundi ? dis-le-moi »). Écriture seulement après Confirmer. Sans heure précise, un rappel '
         'est une tâche : create_task.'
     ), {
@@ -254,22 +254,49 @@ async def executer_outil_metier(
 
 
 async def _programme(session: AsyncSession, statut: str | None) -> dict[str, Any]:
-    """Les rappels et le point qui revient, avec les tâches : la personne ne les distingue pas."""
+    """Les rappels et les points qui reviennent, avec les tâches : la personne ne les distingue pas."""
     from app.services import programmations
 
     if statut not in (None, 'todo'):
         return {}
     maintenant = datetime.now()
     rappels = await programmations.rappels_a_venir(session, maintenant)
-    point = next((p for p in await programmations.programmations_actives(session) if p.genre == programmations.POINT), None)
-    if not rappels and point is None:
+    points = await programmations.points_actifs(session)
+    if not rappels and not points:
         return {}
-    regle = programmations.resume(point, maintenant) if point is not None else None
-    return {
-        **({'rappels_poses': rappels} if rappels else {}),
-        **({'point_qui_revient': f"{regle['jours_en_clair']}, prochain passage {regle['prochaine_en_clair']}"} if regle else {}),
-        'ou_les_changer': programmations.OU_LES_CHANGER,
-    }
+    noter_lecture('programmation', [p.id for p in points])
+    resultat: dict[str, Any] = {'ou_les_changer': programmations.OU_LES_CHANGER}
+    if rappels:
+        resultat['rappels_poses'] = rappels
+    if points:
+        resultat['points_programmes'] = [
+            {'id': p.id, 'jours': programmations.jours_en_clair(p.jours or ''), 'heure': p.heure,
+             'prochain_passage': programmations.resume(p, maintenant)['prochaine_en_clair']} for p in points
+        ]
+        if len(points) == 1:
+            seul = resultat['points_programmes'][0]
+            resultat['point_qui_revient'] = f"{seul['jours']}, prochain passage {seul['prochain_passage']}"
+    return resultat
+
+
+async def preparer_ajout_point(arguments: dict[str, Any], session: AsyncSession) -> dict[str, str]:
+    """La carte montre le réglage entier, y compris les valeurs proposées par défaut."""
+    from app.routers.programmations import ReglagePoint
+    from app.services import programmations
+
+    try:
+        reglage = ReglagePoint.model_validate({
+            'heure': arguments.get('heure', '08:00'), 'jours': arguments.get('jours', '1234567'),
+        })
+    except ValidationError:
+        raise changements.Refus('Aucune carte posée. Donne une heure HH:MM et les jours de 1 (lundi) à 7 (dimanche).') from None
+    jours = ''.join(sorted(set(reglage.jours)))
+    for point in await programmations.points_actifs(session):
+        if (point.jours, point.heure) == (jours, reglage.heure):
+            noter_lecture('programmation', [point.id])
+            raise changements.Refus(f'Un point est déjà programmé {programmations.horaire_du_point(jours, reglage.heure)}. '
+                                    'Aucune carte ajoutée. Pour le changer, utilise modifier_ou_annuler.')
+    return {'type': 'point', 'heure': reglage.heure, 'jours': jours}
 
 
 async def _programmer(arguments: dict[str, Any], session: AsyncSession) -> str:
@@ -280,16 +307,12 @@ async def _programmer(arguments: dict[str, Any], session: AsyncSession) -> str:
 
     genre = arguments.get('type')
     if genre == 'point':
-        ancien = next((p for p in await programmations.programmations_actives(session) if p.genre == programmations.POINT), None)
-        avant = (ancien.heure, ancien.jours or '') if ancien is not None else None
         regle = await routes.regler_le_point(routes.ReglagePoint.model_validate(
-            {'heure': arguments.get('heure') or '08:00', 'jours': arguments.get('jours') or '1234567'},
+            {'heure': arguments.get('heure', '08:00'), 'jours': arguments.get('jours', '1234567')},
         ), session)
-        phrase = (f"Point programmé {regle['jours_en_clair']}. Prochain passage : {regle['prochaine_en_clair']}. "
-                  "Il se change ou s'arrête sur l'accueil. THÉRÈSE fermée à l'heure dite, il attend la prochaine ouverture.")
-        if avant is not None and avant != (regle['heure'], regle['jours']):
-            phrase += (f" Il remplace celui de {heure_en_clair(time.fromisoformat(avant[0]))}, "
-                       f"{programmations.jours_en_clair(avant[1])} : il n'y a qu'un point à la fois.")
+        horaire = programmations.horaire_du_point(regle['jours'], regle['heure'])
+        phrase = (f"Point programmé {horaire}. Prochain passage : {regle['prochaine_en_clair']}. "
+                  "Tu peux le modifier ou l’arrêter sur l’accueil. Si THÉRÈSE est fermée, il attend la prochaine ouverture.")
     elif genre == 'rappel':
         regle = await routes.poser_un_rappel(routes.DemandeRappel.model_validate(
             {'texte': arguments.get('texte') or '', 'le': arguments.get('date'), 'heure': arguments.get('heure')},

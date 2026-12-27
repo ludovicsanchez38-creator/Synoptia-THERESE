@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  arreterProgrammation, listerProgrammations, preparerLePointMaintenant, reglerLePoint, type Programmation,
+  arreterProgrammation, listerProgrammations, preparerLePointMaintenant, type Programmation,
 } from '../../services/api/programmations';
 import { gesteBloqueEnDemo } from '../../lib/gesteEnDemo';
+import { useRelireApresUnGeste } from '../../lib/listesARelire';
 import { ouvrirLeFil } from '../../lib/filDuServeur';
 
 /** Deux écrans montrent le point (accueil et conversation) : un changement dans l'un se voit dans l'autre. */
@@ -15,16 +16,19 @@ export function useProgrammations() {
   const [erreur, setErreur] = useState('');
   const vivant = useRef(true);
 
+  const lecture = useRef(0);
   const relire = useCallback(async () => {
+    const numero = ++lecture.current;
     try {
       const lues = await listerProgrammations();
-      if (vivant.current) setListe(Array.isArray(lues) ? lues : []);
+      if (vivant.current && numero === lecture.current) setListe(Array.isArray(lues) ? lues : []);
     } catch {
       // Sans réponse du moteur, l'écran ne prétend pas qu'aucun point n'est programmé.
-      if (vivant.current) setListe(null);
+      if (vivant.current && numero === lecture.current) setListe(null);
     }
   }, []);
 
+  useRelireApresUnGeste(true, relire);
   useEffect(() => {
     vivant.current = true;
     void relire();
@@ -56,13 +60,12 @@ export function useProgrammations() {
 
   return {
     lu: liste !== null, operation, erreur, effectuer,
-    point: liste?.find(({ genre }) => genre === 'point') ?? null,
+    points: liste?.filter(({ genre }) => genre === 'point') ?? [],
     // Du plus proche au plus lointain : l'ordre de création mettait celui de tout à l'heure en troisième.
     rappels: (liste?.filter(({ genre }) => genre === 'rappel') ?? []).sort((a, b) => `${a.le} ${a.heure}`.localeCompare(`${b.le} ${b.heure}`)),
-    regler: (heure: string, jours: string) => effectuer(() => reglerLePoint(heure, jours)),
     arreter: (id: string) => effectuer(() => arreterProgrammation(id)),
-    voirMaintenant: () => effectuer(async () => {
-      const { conversation_id: fil } = await preparerLePointMaintenant();
+    voirMaintenant: (id: string) => effectuer(async () => {
+      const { conversation_id: fil } = await preparerLePointMaintenant(id);
       await ouvrirLeFil(fil);
     }),
   };

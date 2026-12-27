@@ -28,11 +28,11 @@ _FREQUENCE = (
 )
 _POLITESSE = r"(?:\s*,?\s*(?:stp|svp|s['’]il\s+te\s+pla[iî]t|merci))?"
 _OBJET = (
-    r"(?:un|le|mon)\s+(?:petit\s+)?(?:point|briefing|brief|r[ée]cap(?:itulatif)?)"
+    r"(?:un(?:\s+autre)?|le|mon)\s+(?:petit\s+)?(?:point|briefing|brief|r[ée]cap(?:itulatif)?)"
     r"(?:\s+(?:du\s+matin|du\s+soir|du\s+jour|quotidien|de\s+(?:la|ma)\s+journ[ée]e))?"
 )
 _VERBE = (
-    r"(?:(?:pr[ée]pare|fais|donne|envoie|programme)(?:[- ]moi)?|(?:peux[- ]tu|tu\s+peux|pourrais[- ]tu)\s+me\s+"
+    r"(?:(?:pr[ée]pare|fais|donne|envoie|programme|ajoute)(?:[- ]moi)?|(?:peux[- ]tu|tu\s+peux|pourrais[- ]tu)\s+me\s+"
     r"(?:pr[ée]parer|faire|donner|envoyer|programmer)|je\s+(?:veux|voudrais|souhaite|souhaiterais))"
 )
 _FIN = r"\s*[.!?]*$"

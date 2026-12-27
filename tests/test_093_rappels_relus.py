@@ -1,7 +1,7 @@
 """0.93 : « quels rappels j'ai ? » répondait qu'il n'y en a pas, et « j'ai quoi demain ? » les oubliait.
 
 La liste des tâches, l'agenda de la période et le point du jour citent maintenant les rappels posés ;
-un point redemandé dit qu'il remplace l'ancien. Données inventées."""
+la 0.94 garde le point du matin quand on ajoute celui du vendredi. Données inventées."""
 import json
 from datetime import datetime, time, timedelta
 
@@ -63,12 +63,14 @@ async def test_le_point_du_jour_ouvre_sur_les_rappels(client):
     assert "**Rappels**\n- 14\u00a0h\u00a030 : Appeler le maçon" in point and "loyer" not in point
 
 
-async def test_un_second_point_dit_ce_qu_il_remplace(client):
+async def test_un_second_point_garde_le_premier_sans_doublon(client):
     premier = json.loads(await executer("programmer", {"type": "point", "heure": "08:00", "jours": "1234567"}))["message"]
     assert "remplace" not in premier
     second = json.loads(await executer("programmer", {"type": "point", "heure": "17:00", "jours": "5"}))["message"]
-    assert "Il remplace celui de 8\u00a0h, tous les jours" in second
+    assert "remplace" not in second and "le vendredi" in second and "17\u00a0h" in second
     assert "remplace" not in json.loads(await executer("programmer", {"type": "point", "heure": "17:00", "jours": "5"}))["message"]
+    points = (await client.get("/api/programmations")).json()
+    assert [(p["jours"], p["heure"]) for p in points] == [("1234567", "08:00"), ("5", "17:00")]
 
 
 async def test_un_rappel_passe_ne_se_liste_plus(client):

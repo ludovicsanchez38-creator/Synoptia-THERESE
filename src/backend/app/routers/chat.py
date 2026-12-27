@@ -6681,6 +6681,15 @@ async def _executer_outils_et_continuer(
         if requires_confirmation(tc.name):
             arguments_appel = tc.arguments
             consigne_du_changement = ""
+            if tc.name == "programmer" and tc.arguments.get("type") == "point" and session is not None:
+                from app.services.outils_metier import preparer_ajout_point
+
+                try:
+                    arguments_appel = await preparer_ajout_point(tc.arguments, session)
+                except changements.Refus as refus_point:
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=str(refus_point), is_error=True))
+                    exec_records.append((tc.name, "point sans carte", True))
+                    continue
             if tc.name == changements.OUTIL and session is not None:
                 # 0.93 : l'élément est retrouvé AVANT la carte ; le doute repart au modèle, sans carte.
                 perimetre, perimetre_id = await _perimetre_de_conversation(conversation_id, session)
@@ -6921,6 +6930,7 @@ async def _executer_outils_et_continuer(
                     "Présente seulement la tâche à confirmer et le contact si sa fiche est indiquée."
                 )
             if tc.name == "send_email" and session is not None:
+                from app.services import mail_aux_clients
                 from app.services.email_response_generator import texte_de_courriel
                 from app.services.workspace_tools import (
                     MAIL_A_REVOIR,
@@ -6933,6 +6943,14 @@ async def _executer_outils_et_continuer(
                     pending_arguments["body"] = texte_de_courriel(pending_arguments["body"])
                 demande_mail = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 try:
+                    cci = await mail_aux_clients.preparer(
+                        pending_arguments, session, conversation_id, demande_mail, carnet_offert="read_contact" in noms_offerts,
+                    )
+                    if cci:
+                        if any(mail_aux_clients.PRIVE in autre for _, outil, autre in
+                               cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
+                            raise changements.Refus("Le mail à tous attend déjà ton accord sur une seule carte.")
+                        consigne_suite += f" Une seule carte pour {cci.destinataires()}. La liste est vérifiable sur la carte."
                     await pdf_au_mail.preparer(pending_arguments, session, conversation_id, demande_mail)
                 except Exception as erreur:
                     refus_pdf = pdf_au_mail.explication(erreur)
@@ -10207,11 +10225,23 @@ def _conversation_to_markdown(conversation: Conversation, messages: list[Message
 
 
 @router.get("/conversations/{conversation_id}/confirmations")
-async def cartes_en_attente(conversation_id: str) -> dict[str, list[dict[str, Any]]]:
+async def cartes_en_attente(
+    conversation_id: str, session: AsyncSession = Depends(get_session),
+) -> dict[str, list[dict[str, Any]]]:
     """0.91 (lot cartes, persona Camille) : les cartes encore sans réponse de ce
     fil. L'écran les reprend au retour dans la conversation ; une carte perdue
     au rechargement ne pouvait plus être validée sans redemander."""
-    return {"confirmations": cartes_du_fil(conversation_id)}
+    from app.services import mail_aux_clients
+
+    visibles = []
+    for carte in cartes_du_fil(conversation_id):
+        if carte["tool_name"] == "send_email" and mail_aux_clients.ECRAN in carte["arguments"]:
+            # Un fil peut avoir changé de dossier depuis la présentation de la liste.
+            arguments = arguments_en_attente(carte["confirmation_id"], fil=conversation_id)
+            if not arguments or not await mail_aux_clients.toujours_valide(session, arguments, conversation_id):
+                continue
+        visibles.append(carte)
+    return {"confirmations": visibles}
 
 
 @router.get("/conversations/{conversation_id}/export")

@@ -50,6 +50,8 @@ export interface MemoryReceipt { id: string; version: number; operation: string 
 /** 0.93 : ce qui se règle sous une réponse du poste (point, rappel, suivi d'une réponse). */
 export interface CarteLocale {
   type: 'point' | 'rappel' | 'suivi';
+  message_id?: string;
+  point_id?: string;
   heure?: string | null;
   jours?: string | null;
   le?: string | null;

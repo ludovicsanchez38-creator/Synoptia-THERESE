@@ -40,6 +40,8 @@ from imap_tools import AND, OR, H, MailAttachment, MailBox, MailMessage, MailMes
 from imap_tools.errors import MailboxLoginError, MailboxUidsError
 from imap_tools.folder import FolderInfo
 
+from .base_provider import EnvoiPartiel
+
 logger = logging.getLogger(__name__)
 
 # Timeout for IMAP operations (seconds).
@@ -890,7 +892,7 @@ class ImapSmtpProvider(EmailProvider):
         # décoché) passait le TEST mais l'ENVOI partait en clair et expirait
         # (retour Dr_logic-3D, 05/07/2026).
         try:
-            await aiosmtplib.send(
+            reponse_smtp = await aiosmtplib.send(
                 msg,
                 hostname=self._smtp_host,
                 port=self._smtp_port,
@@ -943,7 +945,14 @@ class ImapSmtpProvider(EmailProvider):
         except Exception as e:
             logger.warning("Copie dans Envoyés impossible (message envoyé) : %s", e)
 
-        return identifiant or f"sent_{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}"
+        recu = identifiant or f"sent_{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}"
+        # Si au moins une adresse est acceptée, SMTP ne lève pas d'exception.
+        # La copie dans Envoyés est due même en cas de refus partiel.
+        if request.bcc and not request.to and not request.cc and reponse_smtp[0]:
+            partiel = EnvoiPartiel(recu)
+            partiel.refusees = tuple(a for a in all_recipients if a in reponse_smtp[0])
+            return partiel
+        return recu
 
     def _message_du_brouillon(self, request: SendEmailRequest) -> MIMEMultipart:
         """MIME d'un brouillon, identique qu'on le crée ou qu'on le remplace."""

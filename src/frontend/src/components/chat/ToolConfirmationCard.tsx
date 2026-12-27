@@ -215,10 +215,44 @@ function PdfDuMail({ confirmation, piece }: { confirmation: PendingConfirmation;
   );
 }
 
+interface CopieCachee {
+  nombre: number;
+  adresses: string[];
+  sans_adresse: string[];
+}
+
+function DestinatairesCaches({ liste }: { liste: CopieCachee }) {
+  const sansAdresse = liste.sans_adresse.length;
+  return (
+    <div className="my-2 rounded-md border border-border p-2 text-text [overflow-wrap:anywhere]">
+      <dt className="font-semibold">{liste.nombre} destinataire{liste.nombre > 1 ? 's' : ''} en copie cachée</dt>
+      <dd>
+        <p>Chaque adresse reste invisible aux autres clients.</p>
+        {sansAdresse > 0 && <p className="mt-1 text-agent-amber">
+          {sansAdresse === 1 ? '1 client sans adresse valide ne recevra pas le mail.'
+            : `${sansAdresse} clients sans adresse valide ne recevront pas le mail.`}
+        </p>}
+        <details className="mt-1">
+          <summary className="cursor-pointer underline">Vérifier les adresses</summary>
+          <div className="mt-1 max-h-48 overflow-y-auto" tabIndex={0}>
+            {sansAdresse > 0 && <>
+              <p className="font-medium">Sans adresse valide</p>
+              <ul>{liste.sans_adresse.map((nom, i) => <li key={i}>{nom}</li>)}</ul>
+            </>}
+            <p className="font-medium">Copie cachée (Cci)</p>
+            <ul>{liste.adresses.map(adresse => <li key={adresse}>{adresse}</li>)}</ul>
+          </div>
+        </details>
+      </dd>
+    </div>
+  );
+}
+
 function EmailDetails({ confirmation }: { confirmation: PendingConfirmation }) {
   const args = confirmation.arguments;
   const destination = (args._confirmation_destination || {}) as Record<string, unknown>;
   const piece = pieceDuMail(confirmation);
+  const cci = args._cci_ecran as CopieCachee | undefined;
   const expediteur = value(destination, 'account');
   const erreurDestination = value(destination, 'error');
   return (
@@ -229,6 +263,7 @@ function EmailDetails({ confirmation }: { confirmation: PendingConfirmation }) {
       {erreurDestination && (
         <div className="mt-1 rounded-md border border-error/30 bg-error/10 p-2 text-error">{erreurDestination}</div>
       )}
+      {cci && <DestinatairesCaches liste={cci} />}
       <Detail label="À">{value(args, 'to')}</Detail>
       <Detail label="Adresse de réponse (Reply-To)">{value(args, 'reply_to')}</Detail>
       {/* B-1293 : la copie part avec le message, elle se voit avant l'envoi. */}
@@ -265,7 +300,7 @@ const TITRES_DES_OUTILS: Record<string, string> = {
   poursuivre_la_tache: 'Continuer la tâche : 25 étapes de plus',
 };
 
-const GESTES_QUI_CHANGENT_UNE_LISTE = new Set(['modifier_ou_annuler', 'create_task', 'create_calendar_event']);
+const GESTES_QUI_CHANGENT_UNE_LISTE = new Set(['modifier_ou_annuler', 'create_task', 'create_calendar_event', 'programmer']);
 
 /** 0.93 : changer ou annuler ce qui existe. Le titre dit le geste, la carte dit l'élément, avant et après. */
 const TITRES_DU_CHANGEMENT: Record<string, string> = {

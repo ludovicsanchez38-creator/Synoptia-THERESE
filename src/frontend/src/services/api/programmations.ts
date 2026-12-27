@@ -17,12 +17,12 @@ const chemin = '/api/programmations';
 
 export const listerProgrammations = (signal?: AbortSignal) => request<Programmation[]>(chemin, { signal });
 
-export const reglerLePoint = (heure: string, jours: string) =>
-  request<Programmation>(`${chemin}/point`, { method: 'PUT', body: JSON.stringify({ heure, jours }) });
+export const reglerLePoint = (heure: string, jours: string, id?: string, messageId?: string) =>
+  request<Programmation>(`${chemin}/point`, { method: 'PUT', body: JSON.stringify({ heure, jours, id, message_id: messageId }) });
 
 /** Relit la boîte et les agendas : peut durer. */
-export const preparerLePointMaintenant = () =>
-  request<{ conversation_id: string }>(`${chemin}/point/maintenant`, { method: 'POST', timeoutMs: null });
+export const preparerLePointMaintenant = (id: string) =>
+  request<{ conversation_id: string }>(`${chemin}/point/maintenant?programmation_id=${encodeURIComponent(id)}`, { method: 'POST', timeoutMs: null });
 
 export const poserUnRappel = (rappel: { texte: string; le: string; heure: string }) =>
   request<Programmation>(`${chemin}/rappels`, { method: 'POST', body: JSON.stringify(rappel) });

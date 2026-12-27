@@ -31,7 +31,8 @@ async def test_les_comptes_portent_sur_tout_le_carnet(db_session):
     assert lu["total"] == 297 and lu["comptes"]["fiches_clients"] == 293
     assert lu["comptes"]["clients_differents"] == 290 and len(lu["comptes"]["doublons_probables"]) == 3
     assert lu["comptes"]["adresses_differentes"] == 248 and lu["comptes"]["clients_sans_email"] == 42
-    assert "sans redemander qui sont les clients" in lu["consigne"] and "N'appelle pas send_email" in lu["consigne"]
+    assert "sans redemander qui sont les clients" in lu["consigne"] and "un seul appel send_email avec to=tous_mes_clients" in lu["consigne"]
+    assert "copie cachée" in lu["consigne"] and "N'appelle pas send_email" not in lu["consigne"]
     assert all(c["etape"] == "Actif" for c in lu["contacts"]), "les clients passent avant les simples contacts"
 
 
@@ -57,7 +58,8 @@ async def test_un_petit_carnet_se_dit_encore_nom_par_nom(db_session):
 async def test_vingt_clients_se_nomment_mais_ne_font_pas_vingt_cartes(db_session):
     await _garage(db_session, 20)
     lu = json.loads(await execute_read_contact({"query": "tous"}, db_session, "global"))
-    assert "lesquelles" in lu["consigne"] and "N'appelle pas send_email" in lu["consigne"]
+    assert "lesquelles" in lu["consigne"] and "un seul appel send_email avec to=tous_mes_clients" in lu["consigne"]
+    assert "copie cachée" in lu["consigne"] and "N'appelle pas send_email" not in lu["consigne"]
 
 
 @pytest.mark.parametrize(("a", "b", "meme"), [
