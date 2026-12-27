@@ -138,7 +138,7 @@ def statut_reel(piece: Any) -> str:
     return str(statut_effectif_facture(piece.status, piece.document_type, piece.due_date))
 
 
-def _libelle(piece: Any) -> str:
+def libelle_de_la_piece(piece: Any) -> str:
     statut = statut_reel(piece)
     libelle: str = libelle_statut_pdf(statut, piece.document_type)
     if getattr(piece, "envoi_non_confirme", False):
@@ -212,7 +212,7 @@ def numero(piece: Any) -> str:
 
 def en_une_ligne(piece: Any, contact: Any, *, detail: bool) -> str:
     texte = (f"- {_TYPES.get(piece.document_type, piece.document_type)} {numero(piece)} : {nom_du_client(piece, contact)}, "
-             f"{_montants(piece)}, statut : {_libelle(piece).lower()}, {_dates(piece)}")
+             f"{_montants(piece)}, statut : {libelle_de_la_piece(piece).lower()}, {_dates(piece)}")
     if (piece.client_address or "").strip():
         texte += f", adresse du client : {' '.join(piece.client_address.split())[:160]}"
     if detail:
@@ -248,7 +248,7 @@ def par_statut(pieces: Sequence[Any]) -> str:
     """« 2 factures (brouillon), 937.50 EUR TTC (…) ; 1 devis (accepté), … »"""
     groupes: dict[tuple[str, str, str], list[Any]] = {}
     for piece in pieces:
-        libelle = _libelle(piece).lower()
+        libelle = libelle_de_la_piece(piece).lower()
         groupes.setdefault((_TYPES.get(piece.document_type, piece.document_type).lower(), libelle, piece.currency), []).append(piece)
     # Chaque groupe est d'un seul type : son total se dit positif, avoir compris.
     return " ; ".join(f"{len(lot)} {type_}{_s(len(lot)) if type_ != 'devis' else ''} ({libelle}), {_sommes(lot).replace('-', '')}"
@@ -331,7 +331,7 @@ def tableau(pieces: Sequence[Any], noms: dict[str, str]) -> str:
             _TYPES.get(p.document_type, p.document_type), p.client_name or noms[p.id], f"{signe * _dec(p.subtotal_ht):.2f}",
             *(f"{des_taux.get(t, (Decimal(0), Decimal(0)))[1]:.2f}" for t in taux), *([f"{signe * _dec(p.total_tax):.2f}"] if len(taux) != 1 else []),
             f"{signe * _dec(p.total_ttc):.2f}", *([p.currency] if devises else []),
-            _libelle(p), f"{p.due_date:%d/%m/%Y}" if p.document_type != "avoir" else "",
+            libelle_de_la_piece(p), f"{p.due_date:%d/%m/%Y}" if p.document_type != "avoir" else "",
             *([] if des_devis else [f"{p.payment_date:%d/%m/%Y}" if p.payment_date and p.status == "paid" else ""]),
             *([societes[p.id]] if avec_societe else []),
         ])
@@ -357,7 +357,7 @@ def tableau_a_lire(pieces: Sequence[Any], noms: dict[str, str]) -> str:
         rendu.append([
             f"{p.issue_date:%d/%m/%Y}", ("Brouillon" if str(p.invoice_number).startswith("PROV-") else p.invoice_number) + genre,
             cellule_pour_classeur(noms[p.id]), *(_a_lire(signe * _dec(m), p.currency) for m in (p.subtotal_ht, p.total_tax, p.total_ttc)),
-            _libelle(p)])
+            libelle_de_la_piece(p)])
     for devise in dict.fromkeys(p.currency for p in ordre):
         lot = [(s, p) for s, p in signes if p.currency == devise]
         rendu.append(["**Total**", "", "", *(f"**{_a_lire(sum((s * _dec(getattr(p, c)) for s, p in lot), Decimal(0)), devise)}**"

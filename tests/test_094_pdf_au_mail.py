@@ -502,3 +502,19 @@ async def test_un_rendu_invalide_ne_pose_pas_de_carte(client, boite, monkeypatch
     assert not cartes
     assert (await lire(piece.id)).status == "draft"
     boite.send_message.assert_not_called()
+
+
+@pytest.mark.parametrize("genre", ["facture", "devis"])
+async def test_le_suivi_du_client_ne_presume_pas_la_reception(client, boite, monkeypatch, genre):
+    import json
+
+    from app.services.memory_tools import execute_read_contact
+
+    piece = await creer(genre)
+    fil, carte = await proposer(client, monkeypatch, piece)
+    boite.send_message.side_effect = TimeoutError()
+    await accord(client, fil, carte)
+    async with get_session_context() as session:
+        fiche = json.loads(await execute_read_contact({"query": "Vidal"}, session, scope="global"))
+    etat = fiche["contacts"][0]["realisations"]["devis_et_factures"][0]["statut"]
+    assert "envoi non confirmé" in etat and "envoyé" not in etat
