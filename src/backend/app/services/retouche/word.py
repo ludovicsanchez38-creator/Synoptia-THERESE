@@ -11,6 +11,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from app.services.images_word import images_declarees
 from app.services.retouche.commun import (
     PART_RETROUVEE,
     PUCE_RE,
@@ -28,6 +29,7 @@ from app.services.retouche.commun import (
     sans_marques,
     une_case,
 )
+from app.services.retouche.couleurs import ouvrir
 from app.services.retouche.numerotation import Numerotation
 from app.services.retouche.texte_xml import (
     XML_ESPACE,
@@ -650,7 +652,9 @@ class _Copie:
     """Une copie du Word, et les gestes qui y reportent les différences."""
 
     def __init__(self, chemin: Path, permis: Permis) -> None:
-        self.document = Document(str(chemin))
+        with ouvrir(chemin) as archive:
+            corrige = images_declarees(archive)
+        self.document = Document(corrige or str(chemin))
         self.corps = self.document.element.body
         self.permis = permis
         self.bilan = Bilan()
