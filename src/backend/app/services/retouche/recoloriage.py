@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from zipfile import ZipFile
 
+from app.services.images_word import images_declarees
 from app.services.retouche.aspect_classeur import colorer_entetes
 from app.services.retouche.aspect_texte import changer_aspect
 from app.services.retouche.commun import Bilan, NonRetouchable
@@ -326,8 +327,11 @@ def ecrire(
 ) -> tuple[Recoloration, Bilan | None]:
     """La copie recolorée dans `sortie`. Avec `contenu`, les autres changements demandés d'abord, sur la même copie."""
     with TemporaryDirectory(prefix="therese-couleurs-") as dossier:
-        with ouvrir(source):
-            pass  # Avant tout changement de texte, qui pourrait faire disparaître une signature.
+        # Avant tout changement de texte, qui pourrait faire disparaître une signature.
+        with ouvrir(source) as archive:
+            if fmt == "docx" and not contenu and (corrige := images_declarees(archive)):
+                source = Path(dossier) / "images.docx"
+                source.write_bytes(corrige.getvalue())
         depart, bilan = source, None
         if contenu:
             etape = Path(dossier) / f"texte{source.suffix.lower()}"

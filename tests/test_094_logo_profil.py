@@ -5,7 +5,7 @@ from io import BytesIO
 
 import pytest
 from app.services.user_profile import get_cached_profile, set_cached_profile
-from PIL import Image, PngImagePlugin
+from PIL import Image, ImageFile, PngImagePlugin
 
 PROFIL = "/api/config/profile"
 
@@ -29,7 +29,9 @@ async def test_logo_relu_apres_redemarrage_hors_contexte_et_retrait_explicite(cl
     assert enregistre.status_code == 200
     logo = enregistre.json().get("logo_png")
     assert logo
-    with Image.open(BytesIO(b64decode(logo))) as image:
+    lecteur = ImageFile.Parser()
+    lecteur.feed(b64decode(logo))
+    with lecteur.close() as image:
         assert image.format == "PNG" and image.size == (720, 240)
         assert "Comment" not in image.info
         if fmt == "PNG":
