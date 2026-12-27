@@ -112,18 +112,26 @@ pub fn restart_backend(app: tauri::AppHandle) -> Result<u64, String> {
     }
 }
 
-/// Marque l'arrêt du backend comme VOLONTAIRE avant un POST /api/shutdown
-/// (updater) : la fin du sidecar ne déclenchera aucune relance automatique
-/// (revue 0.40.1, F8 - une relance pendant l'installation Windows reprenait
-/// un verrou sur l'exécutable et faisait échouer la mise à jour).
+/// US-005. Ne pas relancer le moteur pendant l’installation. Si l’arrêt
+/// est refusé, réarmer la surveillance sans tuer le moteur qui travaille.
 #[tauri::command]
-pub fn prepare_backend_shutdown(app: tauri::AppHandle) {
+pub async fn prepare_backend_shutdown(app: tauri::AppHandle) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     use tauri::Manager;
 
-    app.state::<crate::SidecarState>()
-        .shutting_down
-        .store(true, Ordering::SeqCst);
+    let state = app.state::<crate::SidecarState>();
+    let port = *app.state::<crate::BackendPort>().0.lock().unwrap();
+    state.shutting_down.store(true, Ordering::SeqCst);
+    if state.sidecar_termine.load(Ordering::SeqCst) || state.child.lock().unwrap().is_none() {
+        return Ok(());
+    }
+    let arret = tauri::async_runtime::spawn_blocking(move || crate::arret_moteur::demander(port))
+        .await
+        .unwrap_or(Err("Arrêt interrompu"));
+    if arret.is_err() {
+        state.shutting_down.store(false, Ordering::SeqCst);
+    }
+    arret.map_err(str::to_owned)
 }
 
 /// Ouvre seulement le PDF de la facture résolue par le moteur authentifié.

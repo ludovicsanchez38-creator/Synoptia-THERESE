@@ -1,36 +1,70 @@
-"""US-005 : /api/shutdown doit être exempté de l'auth middleware.
+"""US-005 en 0.94. Quitter et installer exigent la session privée du moteur.
 
-En production, le token de session est défini. Sans exemption, l'appel de
-Tauri (TcpStream à la fermeture) et d'UpdateBanner, qui n'envoient pas le
-token, repart en 401 : le shutdown graceful n'a jamais lieu (force-kill, et
-verrou backend.exe pendant l'auto-update Windows, BUG-099).
-
-NB : le lifespan de test ne génère pas de session_token, donc l'auth est
-inopérante par défaut en test. On force un token pour activer le middleware.
+Ces essais réactivent le contrôle coupé par le profil de test. L'arrêt différé
+est intercepté dès sa programmation, avant tout signal au processus.
 """
+import asyncio
 import os
 
 import pytest
 from app.main import app
 
 
+@pytest.fixture
+def arrets(monkeypatch):
+    demandes = []
+    creer = asyncio.create_task
+
+    def intercepter(coro, *args, **kwargs):
+        if getattr(coro, "__name__", "") == "_delayed_shutdown":
+            demandes.append("arrêt")
+            coro.close()
+            return None
+        return creer(coro, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_task", intercepter)
+    monkeypatch.setattr(os, "kill", lambda *a, **k: demandes.append("signal"))
+    monkeypatch.setattr(app.state, "session_token", "session-fictive", raising=False)
+    monkeypatch.setattr(app.state, "auth_disabled", False)
+    return demandes
+
+
 @pytest.mark.asyncio
-async def test_shutdown_exempte_du_token_de_session(client, monkeypatch):
-    # Le handler programme un os.kill différé : on le neutralise pour le test.
-    monkeypatch.setattr(os, "kill", lambda *a, **k: None)
-    # Activer l'auth middleware (absent en test) avec un token de session.
-    monkeypatch.setattr(app.state, "session_token", "tok-test", raising=False)
+@pytest.mark.parametrize("entetes", [
+    {},
+    {"Origin": "tauri://localhost"},
+    {"X-Therese-Token": "ancienne-session"},
+])
+async def test_shutdown_exige_le_jeton_de_session(client, arrets, entetes):
+    resp = await client.post("/api/shutdown", headers=entetes)
+    assert resp.status_code == 401
+    assert resp.json()["code"] == "UNAUTHORIZED"
+    assert arrets == []
 
-    # Aucun header X-Therese-Token : doit passer (exempté), pas 401.
+
+@pytest.mark.asyncio
+async def test_shutdown_attend_la_session(client, arrets, monkeypatch):
+    monkeypatch.setattr(app.state, "session_token", None)
     resp = await client.post("/api/shutdown")
+    assert resp.status_code == 503
+    assert resp.json()["code"] == "AUTH_NOT_READY"
+    assert arrets == []
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reprise", [None, "trousseau", True])
+async def test_shutdown_prive_a_la_fermeture_meme_en_recuperation(client, arrets, monkeypatch, reprise, caplog):
+    monkeypatch.setattr(app.state, "reprise_donnees", reprise, raising=False)
+    resp = await client.post("/api/shutdown", headers={"X-Therese-Token": "session-fictive"})
     assert resp.status_code == 200
     assert resp.json()["status"] == "shutting_down"
+    assert arrets == ["arrêt"]
+    assert "session-fictive" not in resp.text + caplog.text
 
 
 @pytest.mark.asyncio
 async def test_endpoint_protege_reste_401_sans_token(client, monkeypatch):
-    """Garde-fou : l'exemption du shutdown ne désactive pas l'auth globale."""
+    """Le changement d’arrêt préserve l’authentification des autres routes."""
     monkeypatch.setattr(app.state, "session_token", "tok-test", raising=False)
 
     resp = await client.get("/api/notifications/count")
@@ -38,42 +72,26 @@ async def test_endpoint_protege_reste_401_sans_token(client, monkeypatch):
     assert resp.status_code == 401
 
 
-# ============================================================
-# B-164 : l'exemption d'auth ouvre /api/shutdown au CSRF
-# ============================================================
-#
-# RB-007 : POST /api/shutdown sans aucun en-tête rend 200 et le backend
-# s'arrête réellement. L'exemption est nécessaire (le TcpStream brut de
-# lib.rs n'a pas le jeton), mais elle laisse n'importe quelle page web
-# visitée par l'utilisateur éteindre l'application : un POST simple est
-# envoyé sans préflight, et le navigateur y met un en-tête Origin.
-
-
 @pytest.mark.asyncio
-async def test_shutdown_refuse_une_origine_de_navigateur_non_autorisee(client, monkeypatch):
-    """Une page web tierce ne doit pas pouvoir éteindre l'application."""
-    tue = []
-    monkeypatch.setattr(os, "kill", lambda *a, **k: tue.append(a))
-    monkeypatch.setattr(app.state, "session_token", "tok-test", raising=False)
-
+@pytest.mark.parametrize("jeton", [{}, {"X-Therese-Token": "session-fictive"}])
+async def test_shutdown_refuse_une_origine_de_navigateur_non_autorisee(client, arrets, jeton):
+    """B-164. Une page web tierce ne doit pas pouvoir éteindre l'application."""
     resp = await client.post(
-        "/api/shutdown", headers={"Origin": "http://evil.example"}
+        "/api/shutdown", headers={"Origin": "http://evil.example", **jeton}
     )
 
     assert resp.status_code == 403, resp.text
     assert resp.json()["code"] == "ORIGINE_NON_AUTORISEE"
-    assert tue == []
+    assert arrets == []
 
 
 @pytest.mark.asyncio
-async def test_shutdown_accepte_l_origine_de_la_fenetre_tauri(client, monkeypatch):
-    """UpdateBanner appelle la route depuis la webview : elle doit passer."""
-    monkeypatch.setattr(os, "kill", lambda *a, **k: None)
-    monkeypatch.setattr(app.state, "session_token", "tok-test", raising=False)
-
+async def test_shutdown_accepte_l_origine_de_la_fenetre_tauri(client, arrets):
+    """L’origine de la fenêtre reste autorisée avec une session en cours."""
     resp = await client.post(
-        "/api/shutdown", headers={"Origin": "tauri://localhost"}
+        "/api/shutdown", headers={"Origin": "tauri://localhost", "X-Therese-Token": "session-fictive"}
     )
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"] == "shutting_down"
+    assert arrets == ["arrêt"]

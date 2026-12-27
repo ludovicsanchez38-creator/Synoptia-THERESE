@@ -12,6 +12,7 @@ use tauri::RunEvent;
 
 /// IPC Commands module
 mod commands;
+mod arret_moteur;
 
 #[cfg(target_os = "linux")]
 mod placement_linux;
@@ -767,27 +768,9 @@ pub fn run() {
                 log_sidecar(&format!("Arrêt du sidecar (PID: {}, port: {})", pid, port));
 
                 // Étape 1 : Shutdown graceful via HTTP POST /api/shutdown
-                let addr: std::net::SocketAddr = format!("127.0.0.1:{}", port)
-                    .parse()
-                    .unwrap();
-                if let Ok(mut stream) = std::net::TcpStream::connect_timeout(
-                    &addr,
-                    std::time::Duration::from_secs(2),
-                ) {
-                    use std::io::Write;
-                    let request = format!(
-                        "POST /api/shutdown HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                        port
-                    );
-                    let _ = stream.write_all(request.as_bytes());
-                    let _ = stream.set_read_timeout(
-                        Some(std::time::Duration::from_secs(2))
-                    );
-                    let mut buf = [0u8; 256];
-                    let _ = std::io::Read::read(&mut stream, &mut buf);
-                    log_sidecar("Shutdown HTTP envoyé, attente du shutdown graceful...");
-                } else {
-                    log_sidecar("Backend injoignable (timeout 2s), passage au force kill");
+                match arret_moteur::demander(port) {
+                    Ok(()) => log_sidecar("Arrêt accepté par le moteur"),
+                    Err(motif) => log_sidecar(motif),
                 }
 
                 // Étape 2 : Attendre le shutdown graceful (uvicorn + lifespan cleanup)

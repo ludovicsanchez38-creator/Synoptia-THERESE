@@ -100,19 +100,20 @@ export function useControleMiseAJourNative() {
       }
       setState({ phase: 'downloading', version, progress: 0 });
 
-      arretDemande = true;
-      // BUG-099 : Arrêter le backend sidecar AVANT l'installation
-      // pour éviter le verrou backend.exe sur Windows
+      // BUG-099 et US-005. La commande native suspend la relance automatique
+      // et demande l’arrêt avec le même jeton privé qu’à la fermeture.
       try {
-        // Revue 0.40.1 (F8) : marquer l'arrêt comme volontaire côté Rust,
-        // sinon le watcher relance le backend pendant l'installation.
-        try {
-          const { invoke } = await import('@tauri-apps/api/core');
-          await invoke('prepare_backend_shutdown');
-        } catch {
-          // Hors Tauri (dev navigateur) : rien à préparer.
-        }
-        await fetch(`${API_BASE}/api/shutdown`, { method: 'POST' });
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('prepare_backend_shutdown');
+      } catch {
+        setState({
+          phase: 'error',
+          message: 'L’arrêt du moteur a échoué. Ferme THÉRÈSE, puis rouvre-la avant de relancer la mise à jour.',
+        });
+        return;
+      }
+      arretDemande = true;
+      try {
         // Health check poll : attendre que le backend soit vraiment mort
         const MAX_WAIT = 10_000;
         const POLL_INTERVAL = 500;
