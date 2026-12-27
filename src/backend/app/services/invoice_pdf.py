@@ -18,6 +18,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+from app.services.logo import sur_papier
 from app.services.pdf_theme import SYNOPTIA_THEME, PDFTheme
 from app.services.signes_pdf import signes_imprimables
 from app.services.user_profile import forme_juridique
@@ -1018,7 +1019,7 @@ class InvoicePDFGenerator:
 
         user_profile = dict(user_profile)
         image = user_profile.pop("logo_png", None)
-        logo = ImageReader(BytesIO(b64decode(image, validate=True))) if image else None
+        logo = ImageReader(BytesIO(sur_papier(b64decode(image, validate=True)))) if image else None
         on_first, on_later = _make_header_footer(theme, footer_lines, logo)
 
         # Document

@@ -5,6 +5,8 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+from app.services.logo import fond_du_logo, sur_papier
+from app.services.skills.pptx_mise_en_page import couleur
 from app.services.user_profile import get_cached_profile
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Mm, Pt
@@ -13,8 +15,7 @@ from openpyxl.drawing.image import Image as ImageExcel
 from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
 from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.utils.units import pixels_to_EMU
-from PIL import Image, ImageStat
-from pptx.dml.color import RGBColor
+from PIL import Image
 from pptx.enum.shapes import MSO_SHAPE
 
 
@@ -49,7 +50,7 @@ def logo_word(document: Any) -> bool:
     ligne.paragraph_format.line_spacing = 1.0
     run = ligne.add_run()
     run.font.size = Pt(1)
-    run.add_picture(BytesIO(logo), width=largeur, height=hauteur)
+    run.add_picture(BytesIO(sur_papier(logo)), width=largeur, height=hauteur)
     return True
 
 
@@ -66,15 +67,13 @@ def logo_powerpoint(presentation: Any) -> bool:
     # Un logo bleu et transparent devenait illisible sur le fond marine.
     # Le support reste derrière l'image sans changer un pixel du logo.
     with Image.open(BytesIO(logo), formats=["PNG"]) as image:
-        alpha = image.getchannel("A") if "A" in image.getbands() else None
-        if alpha is not None and alpha.histogram()[255] < image.width * image.height:
-            clair = ImageStat.Stat(image.convert("L"), mask=alpha).mean[0] > 170
+        if fond := fond_du_logo(image):
             bord = min(Mm(2), y)
             support = couverture.shapes.add_shape(
                 MSO_SHAPE.ROUNDED_RECTANGLE, x - bord, y - bord, largeur + 2 * bord, hauteur + 2 * bord,
             )
             support.fill.solid()
-            support.fill.fore_color.rgb = RGBColor.from_string("0B1226" if clair else "FFFFFF")
+            support.fill.fore_color.rgb = couleur(fond)
             support.line.fill.background()
             support.shadow.inherit = False
     couverture.shapes.add_picture(BytesIO(logo), x, y, width=largeur, height=hauteur)
@@ -103,6 +102,7 @@ def logo_excel(source: Workbook | Path) -> None:
     logo = _logo()
     if not logo:
         return
+    logo = sur_papier(logo)
     classeur = load_workbook(source, rich_text=True) if isinstance(source, Path) else source
     for feuille in classeur.worksheets:
         if feuille.sheet_state == "visible":

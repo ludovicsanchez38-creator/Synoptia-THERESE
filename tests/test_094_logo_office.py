@@ -230,3 +230,22 @@ async def test_le_logo_transparent_reste_visible_sur_la_couverture_sombre(tmp_pa
     assert support.top + support.height > logo.top + logo.height
     assert support.left + support.width > logo.left + logo.width
     assert str(support.fill.fore_color.rgb) == "FFFFFF"
+
+
+def test_un_logo_blanc_transparent_se_lit_sur_le_papier_sans_modifier_le_profil(tmp_path):
+    flux = BytesIO()
+    marque = Image.new("RGBA", (90, 60))
+    marque.paste("white", (15, 15, 65, 45))
+    marque.save(flux, format="PNG")
+    profil = UserProfile(name="Inès")
+    profil.logo_png = b64encode(flux.getvalue()).decode("ascii")
+    set_cached_profile(profil)
+    chemin = tmp_path / "contraste.docx"
+    render_markdown_docx(TEXTE, chemin)
+    with ZipFile(chemin) as archive:
+        logo = Image.open(BytesIO(archive.read("word/media/image1.png"))).convert("RGBA")
+    papier = Image.new("RGBA", logo.size, "white")
+    papier.alpha_composite(logo)
+    assert papier.getpixel((40, 30)) == (255, 255, 255, 255)
+    assert max(papier.getpixel((5, 5))[:3]) < 100
+    assert profil.logo_png == b64encode(flux.getvalue()).decode("ascii")

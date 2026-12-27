@@ -238,7 +238,11 @@ export function ProfileTab({
             }}
           />
           <div className="flex flex-wrap items-center gap-2">
-            {apercu && <img alt="Aperçu du logo" src={apercu} className="h-14 w-28 rounded-sm border border-border bg-white object-contain p-1" />}
+            {apercu && (
+              <span className="rounded-sm border border-border bg-white p-1">
+                <img alt="Aperçu du logo" src={apercu} className="h-12 w-28 object-contain drop-shadow-[0_0_1px_#0B1226]" />
+              </span>
+            )}
             <Button type="button" variant="secondary" disabled={logoOccupe}
               aria-describedby="settings-profile-logo-desc" onClick={() => fichierLogo.current?.click()}>
               {apercu ? 'Changer le logo' : 'Choisir un logo'}
