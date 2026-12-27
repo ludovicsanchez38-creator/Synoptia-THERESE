@@ -74,11 +74,12 @@ export function grantCloudConsent(
   provider: string,
   dataCategories?: string[],
   timestamp: string = new Date().toISOString(),
+  textVersion: '3' | '4' = '3',
 ): CloudGrant {
   const store = loadStore();
-  const grant: CloudGrant = { purpose, provider, timestamp, dataCategories, textVersion: '3' };
+  const grant: CloudGrant = { purpose, provider, timestamp, dataCategories, textVersion };
   store.grants[grantKey(purpose, provider)] = grant;
-  queueConsentDecision(purpose, provider, true, dataCategories, timestamp, () => saveStore(store));
+  queueConsentDecision(purpose, provider, true, dataCategories, timestamp, () => saveStore(store), textVersion);
   return grant;
 }
 

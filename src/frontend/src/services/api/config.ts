@@ -347,6 +347,7 @@ export async function getSystemResources(): Promise<SystemResources> {
 
 // Onboarding
 export interface OnboardingStatus {
+  accord_messages_4_lu?: boolean;
   completed: boolean;
   completed_at: string | null;
 }

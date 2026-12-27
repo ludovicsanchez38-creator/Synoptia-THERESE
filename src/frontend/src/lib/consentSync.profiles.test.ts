@@ -108,3 +108,30 @@ it('l’effacement ne laisse pas un accord en attente revenir après le retrait 
     .map(([, options]) => JSON.parse(options.body));
   expect(decisions.at(-1)).toMatchObject({ granted: false });
 });
+
+it('retrouve l’ancien texte sous un accord de mémoire ultérieur, sans réactiver les retraits', async () => {
+  localStorage.setItem(DATA_PROFILE_STORAGE_KEY, '/profils/A');
+  const message = { purpose: 'llm', provider: 'mistral', granted: true, text_version: '3',
+    data_categories: JSON.stringify(['messages', 'contexte utile']) };
+  const memoire = { ...message, data_categories: JSON.stringify(['message saisi', 'memory_cards_r2_v1']) };
+  const grants = [{ purpose: 'llm', provider: 'mistral', textVersion: '3', dataCategories: ['message saisi', 'memory_cards_r2_v1'] }];
+  request.mockResolvedValueOnce({ grants, history: [message, memoire] });
+  expect(await synchroniserConsentements()).toEqual(['mistral']);
+  request.mockResolvedValueOnce({ grants, history: [message, { ...message, granted: false }, memoire] });
+  expect(await synchroniserConsentements()).toEqual([]);
+  request.mockResolvedValueOnce({ grants, history: [message, { ...message, text_version: '4' }, memoire] });
+  expect(await synchroniserConsentements()).toEqual([]);
+  request.mockResolvedValueOnce({ grants: [], history: [message, { ...message, granted: false }] });
+  expect(await synchroniserConsentements()).toEqual([]);
+  expect(hasCloudConsent('llm', 'mistral')).toBe(false);
+});
+
+it('un ancien détail illisible ne bloque pas la synchronisation du profil', async () => {
+  localStorage.setItem(DATA_PROFILE_STORAGE_KEY, '/profils/A');
+  const grants = [{ purpose: 'llm', provider: 'mistral', textVersion: '3', dataCategories: ['messages'] }];
+  const ligne = { purpose: 'llm', provider: 'mistral', granted: true, text_version: '3' };
+  request.mockResolvedValueOnce({ grants, history: [{ ...ligne, data_categories: '?' },
+    { ...ligne, data_categories: '["messages"]' }] });
+  expect(await synchroniserConsentements()).toEqual(['mistral']);
+  expect(hasCloudConsent('llm', 'mistral')).toBe(true);
+});

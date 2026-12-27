@@ -2000,15 +2000,21 @@ async def get_onboarding_status(session: AsyncSession = Depends(get_session)):
     """
     from app.models.entities import Contact, Conversation
     from sqlalchemy import func
+    from sqlmodel import col
 
+    # Le repère de lecture reste dans ce profil, indépendant des accords et de leurs retraits.
     result = await session.execute(
-        select(Preference).where(Preference.key == "onboarding_completed")
+        select(Preference).where(col(Preference.key).in_(("onboarding_completed", "accord_messages_4_lu")))
     )
-    pref = result.scalar_one_or_none()
+    etapes = {p.key: p for p in result.scalars()}
+    pref = etapes.get("onboarding_completed")
+    lecture = etapes.get("accord_messages_4_lu")
+    deja_lu = lecture is not None and lecture.value == "true"
 
     if pref and pref.value == "true":
         return {
             "completed": True,
+            "accord_messages_4_lu": deja_lu,
             "completed_at": pref.updated_at.isoformat() if pref.updated_at else None,
         }
 
@@ -2031,6 +2037,7 @@ async def get_onboarding_status(session: AsyncSession = Depends(get_session)):
         repaired_pref = await _mark_onboarding_completed(session)
         return {
             "completed": True,
+            "accord_messages_4_lu": deja_lu,
             "completed_at": repaired_pref.updated_at.isoformat()
             if repaired_pref.updated_at
             else None,

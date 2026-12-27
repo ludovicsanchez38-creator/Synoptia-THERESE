@@ -1,16 +1,4 @@
-/**
- * B-242 — « … soient envoyées à Mistralpour traitement. »
- *
- * Le piège n'est pas dans le texte, il est dans la mise en page du source :
- * `{providerLabel}` termine une ligne et « pour traitement » commence la
- * suivante. Babel comme esbuild suppriment l'indentation de tête des lignes de
- * continuation d'un JSXText, si bien que le littéral compilé vaut
- * « pour traitement… » sans espace initiale et que les deux mots se collent.
- * Le défaut ne dépend pas du fournisseur : il vient de la coupure de ligne.
- *
- * Aucun test ne lisait cette phrase — les trois tests de SecurityStep passaient
- * au vert avec le défaut à l'écran.
- */
+/** B-242. Préserver les espaces autour du fournisseur dans le texte effectivement lu. */
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -22,22 +10,24 @@ function texteDuConsentement(): string {
   return consentement?.textContent ?? '';
 }
 
-describe('SecurityStep — le consentement sépare le nom du fournisseur du mot suivant', () => {
+describe('SecurityStep — le consentement isole le nom du fournisseur', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('écrit « envoyées à Mistral pour traitement »', () => {
+  it('sépare le nom de Mistral de la suite du texte', () => {
     render(<SecurityStep provider="mistral" onNext={vi.fn()} onBack={vi.fn()} />);
 
     const texte = texteDuConsentement();
     expect(texte).not.toMatch(/Mistralpour/);
-    expect(texte).toMatch(/envoyées à Mistral pour traitement/);
+    expect(texte).toContain("J'accepte que THÉRÈSE envoie mes demandes à Mistral Ce qui part avec chaque message");
+    expect(screen.getByRole('checkbox')).toHaveAccessibleName("J'accepte que THÉRÈSE envoie mes demandes à Mistral");
+    expect(screen.getByRole('checkbox')).toHaveAccessibleDescription(/^Ce qui part avec chaque message : ta demande,/);
   });
 
   it('donne à la case le nom du choix et décrit à part les données transmises', () => {
     render(<SecurityStep provider="mistral" onNext={vi.fn()} onBack={vi.fn()} />);
     const consentement = screen.getByRole('checkbox');
-    expect(consentement).toHaveAccessibleName('Je consens au transfert de mes données vers Mistral');
-    expect(consentement).toHaveAccessibleDescription(/Données transmises : mes messages, le contexte utile/);
+    expect(consentement).toHaveAccessibleName("J'accepte que THÉRÈSE envoie mes demandes à Mistral");
+    expect(consentement).toHaveAccessibleDescription(/Ce qui part avec chaque message : ta demande, le fil de la conversation, ton profil et tes consignes/);
   });
 
   it('vaut pour n’importe quel fournisseur cloud', () => {
@@ -45,6 +35,8 @@ describe('SecurityStep — le consentement sépare le nom du fournisseur du mot 
 
     const texte = texteDuConsentement();
     expect(texte).not.toMatch(/Anthropicpour/);
-    expect(texte).toMatch(/envoyées à Anthropic pour traitement/);
+    expect(texte).toContain("J'accepte que THÉRÈSE envoie mes demandes à Anthropic Ce qui part avec chaque message");
+    expect(screen.getByRole('checkbox')).toHaveAccessibleName("J'accepte que THÉRÈSE envoie mes demandes à Anthropic");
+    expect(screen.getByRole('checkbox')).toHaveAccessibleDescription(/^Ce qui part avec chaque message : ta demande,/);
   });
 });

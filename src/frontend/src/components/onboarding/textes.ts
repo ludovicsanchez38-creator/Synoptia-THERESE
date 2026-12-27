@@ -24,7 +24,7 @@ export const TEXTES_ONBOARDING = {
       id: 'cloud',
       title: 'Services d’IA cloud',
       description:
-        'Tes messages sont envoyés aux serveurs des services d’IA (Anthropic, OpenAI, Gemini...). Ne partage jamais de données sensibles (mots de passe, secrets, données clients).',
+        "Tes messages, et ce que THÉRÈSE lit pour y répondre, sont envoyés aux serveurs du service choisi (Mistral, Anthropic, OpenAI...). Rien ne part tant que tu n'as pas donné ton accord, service par service.",
       severity: 'high',
     },
     {
