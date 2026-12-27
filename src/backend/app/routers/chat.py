@@ -3837,6 +3837,23 @@ def retirer_outils_deja_en_attente(
     ]
 
 
+async def _salutation_seule(session: AsyncSession, message: str, systeme: str | None, avec_fiches: bool) -> bool:
+    """« Bonjour » peut aussi vouloir dire « lis mon agenda », sur consigne personnelle."""
+    if not re.fullmatch(r"(?:bonjour|bonsoir|salut|coucou)(?:(?:,\s*|\s+)th[eé]r[eè]se)?\s*[!.]*", message.strip(), re.I):
+        return False
+    if not systeme or "## Consignes de Thérèse:" in systeme or "### Contexte utilisateur:" in systeme:
+        return False
+    if not avec_fiches:
+        return True
+
+    # Les fiches ne seront relues qu'au départ vers le fournisseur. En présence
+    # d'une fiche active dans le périmètre, garder le choix complet sans la lire ici.
+    from app.models.entities import MemoryCard
+
+    active = select(MemoryCard.id).where(MemoryCard.scope == "global", MemoryCard.state == "active").limit(1)
+    return await session.scalar(active) is None
+
+
 async def _do_stream_response(
     conversation_id: str,
     user_message: str,
@@ -4225,10 +4242,23 @@ async def _do_stream_response(
                     "d’enregistrement ou de relecture. Le logiciel indique comment activer le dossier."
                 )
 
+    # 0.94. Décider sur le fil avant toute coupe, jamais sur sa seule partie visible au modèle.
+    context.fil_vide = not (
+        history or file_paths or context.contient_documents or dossier or actions_context or pending_confirmations
+    )
+    salutation = (
+        not disable_tools and context.fil_vide and _perimetre_conv == "global"
+        and not (skill_id or memory_context or email_message_id or repertoire_ouvert or preamble or avis_tour)
+        and detection_source.strip() == user_message.strip()
+        and await _salutation_seule(session, user_message, context.system_prompt, include_memory)
+    )
     # BUG-097 : disable_tools pour le mini-chat RFC (pas d'outils = pas de boucle)
     if disable_tools:
         tools: list[dict] = []
         logger.info("Tools disabled for this request (RFC mini-chat)")
+    elif salutation:
+        # La demande suivante retrouve ses outils et ses cartes.
+        tools = []
     elif dossier and page_projet and page_demandee and (avis_page := await asyncio.to_thread(
         dossier_projet.avis_dossier_de_page, dossier.root, detection_source,
     )):
@@ -4373,7 +4403,7 @@ async def _do_stream_response(
             if (dossier_lu := _perimetre_local_du_connecteur(mcp_service, nom)) is not None
         }
         context.system_prompt += capacites_outils(
-            tool_names, dossier=dossier is not None, lectures_locales=lectures_fichiers.keys())
+            tool_names, dossier=dossier is not None, lectures_locales=lectures_fichiers.keys(), fil_vide=context.fil_vide)
         if lectures_fichiers:
             context.system_prompt += (
                 "\nAprès confirmation d’une lecture locale par Fichiers, le résultat est affiché à la personne "
@@ -4466,7 +4496,8 @@ async def _do_stream_response(
                 "en nombre. Inscris les formules demandées dans les cellules de données, jamais dans les en-têtes. "
                 "Pour un délai en jours, ajoute ce nombre de jours à la date de la ligne."
             )
-    if not noms_offerts.intersection({"read_emails", "search_emails", "summarize_emails", "send_email"}):
+    # Ne rien déduire sur la boîte quand on a écarté le catalogue pour saluer.
+    if not salutation and not noms_offerts.intersection({"read_emails", "search_emails", "summarize_emails", "send_email"}):
         context.system_prompt = (context.system_prompt or "") + (
             "\n## Messagerie disponible pour ce tour\n"
             "Aucune boîte mail native n'est branchée ou accessible par les outils de ce tour. "
@@ -4474,7 +4505,7 @@ async def _do_stream_response(
             "ni d'envoyer des mails sans outil réellement offert. Un connecteur externe "
             "ne permet que les opérations explicitement présentes dans sa liste d'outils.\n"
         )
-    elif "send_email" not in noms_offerts:
+    elif not salutation and "send_email" not in noms_offerts:
         context.system_prompt = (context.system_prompt or "") + "\nLa messagerie est en lecture seule : ne propose pas d'envoyer des mails.\n"
 
     # BUG-160 : le modèle n'a aucun outil qui lise un fichier local, et la
@@ -4578,7 +4609,9 @@ async def _do_stream_response(
     try:
         # Stream from LLM with tool support
         attente.etape = "premier jeton"
-        async for event in llm_service.stream_response_with_tools(context, tools if tools else None):
+        # Sans fonctions déclarées, Gemini pourrait ajouter sa recherche Web.
+        options_flux: dict[str, Any] = {"enable_grounding": False} if salutation else {}
+        async for event in llm_service.stream_response_with_tools(context, tools or None, **options_flux):
             if event.type == "text" and event.content:
                 # Record first token latency (US-PERF-01)
                 if not first_token_recorded:

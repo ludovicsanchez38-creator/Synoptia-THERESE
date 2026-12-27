@@ -54,6 +54,8 @@ class ContextWindow:
     # Chemins déjà lus avec accord, uniquement pour le contrôle des citations de ce tour.
     references_dossier: tuple[str, ...] = ()
     suivi_generation: SuiviGeneration | None = None
+    # Avant toute réduction de l'historique, sans pièce ni carte en attente.
+    fil_vide: bool = False
 
     def estimate_tokens(self, text: str) -> int:
         """Rough token estimation (4 chars = 1 token for most languages)."""
