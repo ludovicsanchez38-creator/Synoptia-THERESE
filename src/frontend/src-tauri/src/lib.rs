@@ -16,6 +16,8 @@ mod arret_moteur;
 
 #[cfg(target_os = "linux")]
 mod placement_linux;
+#[cfg(target_os = "linux")]
+mod reprise_linux;
 
 /// Port fixe du backend THÉRÈSE (port obscur, pas de conflit réaliste)
 const BACKEND_PORT: u16 = 17293;
@@ -664,6 +666,13 @@ pub fn run() {
         .setup(|app| {
             // Get main window
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                if let Err(erreur) = window.with_webview(|vue| {
+                    reprise_linux::surveiller(&vue.inner());
+                }) {
+                    log_sidecar(&format!("Surveillance de l’affichage indisponible ({erreur})"));
+                }
+
                 // macOS: Make the title bar transparent
                 #[cfg(target_os = "macos")]
                 {

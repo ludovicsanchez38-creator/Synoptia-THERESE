@@ -35,6 +35,11 @@ tauri-plugin-window-state = "2"
 # 2.4 : la 2.5 exige tauri 2.12, ce dépôt est en 2.10.
 tauri-plugin-single-instance = "~2.4.5"
 
+# Mêmes bibliothèques et mêmes versions que la fenêtre de Tauri.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+webkit2gtk = { version = "2", features = ["v2_20"] }
+
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
