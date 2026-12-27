@@ -240,7 +240,7 @@ export function ProfileTab({
           <div className="flex flex-wrap items-center gap-2">
             {apercu && (
               <span className="rounded-sm border border-border bg-white p-1">
-                <img alt="Aperçu du logo" src={apercu} className="h-12 w-28 object-contain drop-shadow-[0_0_1px_#0B1226]" />
+                <img alt="Aperçu du logo" src={apercu} className="h-12 w-28 rounded-sm bg-accent-ink/50 object-contain" />
               </span>
             )}
             <Button type="button" variant="secondary" disabled={logoOccupe}
