@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from zipfile import ZipFile
 
+from app.services.retouche.aspect_classeur import colorer_entetes
 from app.services.retouche.commun import Bilan, NonRetouchable
 from app.services.retouche.couleurs import (
     Recoloration,
@@ -137,7 +138,13 @@ def _dites(message: str, plates: str) -> str:
 def demande_de_couleur(message: str, style: dict[str, Any] | None = None, fichiers: Sequence[str] = ()) -> DemandeDeCouleur | None:
     """La couleur demandée pour tout le fichier, ou None : des lignes, un fond ou une police suivent leur propre chemin."""
     message = nuances_accolees(_sans_les_constats(_JOINTS_RE.sub("", message)))
+    message = re.sub(r"\ben t[eê]tes?\b", lambda m: m[0].replace(" ", "-"), message, flags=re.IGNORECASE)
     siens = style_dans(message) or {}
+    inverse = re.search(rf"\ben (?P<c>{_SUITE_DE_COULEURS})\s+(?:(?:juste|uniquement|seulement) )?(?:les |mes |ces |l')?(?:en-tetes?|titres?)\b", _plat(message))
+    if siens.get("titres") and re.search(r"\ben-tetes? (?:du (?:classeur|tableau|fichier)|de (?:la feuille|l'excel)) en ", _plat(message)):
+        siens.pop("mots", None)
+    if inverse and not _TOUT_EN_RE.search(_plat(message)):
+        siens = {"titres": _couleur_lue(inverse["c"])}
     if (tableaux := _LES_TABLEAUX_RE.search(_plat(message))) and not any(siens.get(x) for x in ("fond", "theme", "police", "grand", "centre", "titres")):
         siens = {"accents": [c for m in _UNE_COULEUR_RE.finditer(tableaux["c"]) if (c := _couleur_lue(m[0]))]}
     if any(siens.get(x) for x in ("mots", "fond", "theme", "police", "grand", "centre")) or re.search(r"-les\b|\bles\s+(?:tous\s+|toutes\s+)?en\s|\bsurlign", message, re.IGNORECASE):
@@ -301,15 +308,18 @@ def ecrire(
             return rendu, bilan
         if demande.anciennes:
             raise NonRetouchable("je n'y trouve pas la couleur à remplacer", 1.0)
-        if demande.titres and fmt == "xlsx":
-            raise NonRetouchable("dans un Excel, je change toutes les couleurs à la fois, pas encore les seuls en-têtes", 1.0)
+        if fmt == "xlsx":
+            return colorer_entetes(depart, sortie, demande.cibles[0], demandes=demande.titres), bilan
         return _colorer_les_titres(fmt, depart, sortie, demande.cibles[0], demandes=demande.titres), bilan
 
 
 def _titres_a_part(fmt: str, sortie: Path, etape: Path, couleur: str, rendu: Recoloration) -> None:
     """« Et le titre en bleu » : la seconde couleur, posée sur les titres de la copie déjà recolorée."""
     try:
-        _colorer_les_titres(fmt, sortie, etape, couleur, demandes=True)
+        if fmt == "xlsx":
+            colorer_entetes(sortie, etape, couleur, demandes=True)
+        else:
+            _colorer_les_titres(fmt, sortie, etape, couleur, demandes=True)
     except NonRetouchable:
         rendu.avis.append("Attention : je ne sais pas y colorer les titres à part, ils suivent le reste du fichier.")
         return
@@ -323,6 +333,8 @@ def en_clair(demande: DemandeDeCouleur, rendu: Recoloration, bilan: Bilan | None
     if demande.dites == SANS_NOM:
         return f"les couleurs demandées{suite}"
     en = f"en {demande.dites}"
+    if rendu.titres and fmt == "xlsx":
+        return f"{rendu.titres} en-tête{'s' if rendu.titres > 1 else ''} {en}{suite}"
     if rendu.titres:
         return f"{rendu.titres} titre{'s' if rendu.titres > 1 else ''} {en}{suite}"
     if demande.tableaux and fmt != "xlsx":
