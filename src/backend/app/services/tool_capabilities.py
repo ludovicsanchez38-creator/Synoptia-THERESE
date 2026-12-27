@@ -153,6 +153,7 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
     if "modifier_ou_annuler" in tool_names:
         capabilities += (
             "- **modifier_ou_annuler** : Changer ce qui existe déjà : reporter ou annuler un rappel, déplacer ou supprimer un rendez-vous, "
+            "pour une série donne une seule date dans moment_actuel, la personne choisira sur la carte ce jour ou toute la série, "
             "noter une tâche faite, la reporter ou la supprimer, corriger le téléphone, l'e-mail ou l'adresse d'un contact, effacer une fiche "
             "mémoire (« oublie ce que je t'ai dit sur… »), changer les jours ou l’heure d’un point ou l’arrêter. Appelle-le au lieu de renvoyer la personne vers un écran, et au "
             "lieu de créer un second élément à côté du premier. « Même heure » : donne seulement la date. Plusieurs éléments : un appel "

@@ -58,3 +58,36 @@ describe('la carte d’un changement', () => {
     await waitFor(() => expect(listes).toHaveBeenCalledOnce());
   });
 });
+
+describe('le choix sur la série du lundi', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useChatStore.setState({ currentConversationId: 'fil-test' });
+    useToolConfirmationStore.setState({ pending: [] });
+    vi.mocked(confirmTool).mockResolvedValue({ status: 'executed', result: 'Décalé.' } as never);
+  });
+
+  const lundi = {
+    geste: 'modifier', element: 'Réunion', avant: 'lundi à 9 h', apres: 'lundi à 11 h',
+    _choix_serie: { ensemble: 'Toute la série, y compris les dates passées.' },
+  };
+
+  it.each([['Ce jour seulement', 'jour'], ['Toute la série', 'serie']])('%s, sans choix initial', async (nom, valeur) => {
+    poser(lundi);
+    const accord = screen.getByRole('button', { name: 'Confirmer' });
+    expect(accord).toBeDisabled();
+    expect(screen.getByText(/dates passées/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: new RegExp(nom) }));
+    expect(confirmTool).not.toHaveBeenCalled();
+    fireEvent.click(accord);
+    await waitFor(() => expect(confirmTool).toHaveBeenCalledWith('m-1', true, {
+      conversation_id: 'fil-test', portee_rendez_vous: valeur,
+    }));
+  });
+
+  it('peut refuser sans choisir', async () => {
+    poser(lundi);
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    await waitFor(() => expect(confirmTool).toHaveBeenCalledWith('m-1', false, { conversation_id: 'fil-test' }));
+  });
+});

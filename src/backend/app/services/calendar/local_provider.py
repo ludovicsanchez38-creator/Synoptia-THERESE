@@ -454,7 +454,7 @@ class LocalCalendarProvider(CalendarProvider):
         event_id: str,
     ) -> CalendarEventDTO:
         """Get a single event."""
-        event = await self._session.get(CalendarEvent, event_id)
+        event = await self._session.get(CalendarEvent, event_id, populate_existing=True)
         if not event or event.calendar_id != calendar_id:
             raise ValueError(f"Event {event_id} not found in calendar {calendar_id}")
         return self._event_to_dto(event)
@@ -510,6 +510,57 @@ class LocalCalendarProvider(CalendarProvider):
 
         logger.info(f"Created local event: {event.id} ({request.summary})")
         return self._event_to_dto(event)
+
+    async def modifier_serie(
+        self, agenda: str, souche: CalendarEventDTO, seance: CalendarEventDTO,
+        demande: UpdateEventRequest, ensemble: bool,
+    ) -> None:
+        """Une écriture conditionnelle, l’exclusion et la nouvelle séance dans la même transaction."""
+        import json
+
+        from sqlalchemy import update
+        from sqlmodel import col
+
+        from .base_provider import ConflitDeVersion
+
+        ligne = await self._session.get(CalendarEvent, souche.id, populate_existing=True)
+        if not ligne or ligne.calendar_id != agenda or self._event_to_dto(ligne) != souche or not seance.start:
+            raise ConflitDeVersion
+        maintenant = datetime.now(UTC)
+        champs: dict[str, object] = {"synced_at": maintenant}
+        if demande.summary is not None:
+            champs["summary"] = demande.summary
+        if demande.location is not None:
+            champs["location"] = demande.location
+        debut, fin = demande.start or seance.start, demande.end or seance.end
+        if not fin:
+            raise ValueError
+        if not ensemble or demande.start is not None:
+            if isinstance(debut, datetime) and isinstance(fin, datetime):
+                champs.update(start_datetime=_borne_murale_paris(debut), end_datetime=_borne_murale_paris(fin))
+            else:
+                champs.update(start_date=debut.isoformat(), end_date=fin.isoformat())
+        if ensemble:
+            if demande.recurrence:
+                champs["recurrence"] = json.dumps(demande.recurrence)
+        else:
+            # La séance indépendante garde le dossier, le blocage, les rappels et les participants.
+            copie = CalendarEvent(**{**ligne.model_dump(), **champs, "id": generate_uuid(), "recurrence": None})
+            if isinstance(seance.start, datetime):
+                exclusion = "EXDATE;TZID=Europe/Paris:" + seance.start.strftime("%Y%m%dT%H%M%S")
+            else:
+                exclusion = "EXDATE;VALUE=DATE:" + seance.start.strftime("%Y%m%d")
+            champs = {"recurrence": json.dumps([*(souche.recurrence or []), exclusion]), "synced_at": maintenant}
+        requete = update(CalendarEvent).where(
+            col(CalendarEvent.id) == souche.id, col(CalendarEvent.calendar_id) == agenda,
+            col(CalendarEvent.synced_at) == ligne.synced_at, col(CalendarEvent.recurrence) == ligne.recurrence,
+            col(CalendarEvent.project_id) == ligne.project_id,
+        ).values(**champs).returning(col(CalendarEvent.id))
+        if (await self._session.execute(requete)).scalar_one_or_none() is None:
+            raise ConflitDeVersion
+        if not ensemble:
+            self._session.add(copie)
+        await self._session.commit()
 
     async def update_event(
         self,
@@ -657,4 +708,5 @@ class LocalCalendarProvider(CalendarProvider):
             status=event.status,
             created_at=event.synced_at,
             updated_at=event.synced_at,
+            project_id=event.project_id,
         )

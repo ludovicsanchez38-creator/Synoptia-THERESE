@@ -274,6 +274,7 @@ class CalendarService:
         location: str | None = None,
         attendees: list[str] | None = None,
         recurrence: list[str] | None = None,
+        version_attendue: str | None = None,
     ) -> dict[str, Any]:
         """
         Met à jour un événement existant.
@@ -294,6 +295,11 @@ class CalendarService:
         """
         # Fetch current event first
         current_event = await self.get_event(calendar_id, event_id)
+
+        if version_attendue and current_event.get("etag") != version_attendue:
+            from .calendar.base_provider import ConflitDeVersion
+
+            raise ConflitDeVersion
 
         # Update only provided fields
         if summary is not None:

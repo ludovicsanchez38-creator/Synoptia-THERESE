@@ -9,7 +9,7 @@ import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +97,13 @@ class CalendarEventDTO:
     # External reference
     remote_id: str | None = None  # External provider event ID
 
+    # Série dans la conversation. Ces repères restent dans le moteur.
+    version: str | None = None
+    date_originale: date | None = None
+    regle_outlook: dict[str, Any] | None = None
+    exceptions: bool = False
+    project_id: str | None = None
+
 
 @dataclass
 class CreateEventRequest:
@@ -133,6 +140,8 @@ class UpdateEventRequest:
     recurrence: list[str] | None = None
     status: Literal["confirmed", "tentative", "cancelled"] | None = None
     reminders: list[int] | None = None
+    version_attendue: str | None = None
+    regle_outlook: dict[str, Any] | None = None
 
 
 class CalendarProvider(ABC):

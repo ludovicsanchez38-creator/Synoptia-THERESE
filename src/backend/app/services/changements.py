@@ -125,6 +125,7 @@ class _Carte:
     apres: str = ''
     a_savoir: list[str] = field(default_factory=list)
     valeurs: dict[str, Any] = field(default_factory=dict)
+    choix_serie: dict[str, str] | None = None
 
 
 def _nomme(genre: str, nom: str) -> str:
@@ -341,6 +342,7 @@ async def preparer(
         'geste': geste, 'element': carte.element,
         **({'avant': carte.avant} if carte.avant else {}), **({'apres': carte.apres} if carte.apres else {}),
         **({'a_savoir': ' '.join(carte.a_savoir)} if carte.a_savoir else {}),
+        **({'_choix_serie': carte.choix_serie} if carte.choix_serie else {}),
         '_cible': {'quoi': quoi, **carte.cible}, '_valeurs': carte.valeurs,
     }
 
@@ -348,6 +350,8 @@ async def preparer(
 def pour_le_modele(carte: dict[str, Any]) -> str:
     """Ce que la carte montre vraiment, pour que la phrase du modèle dise la même chose."""
     details = ' ; '.join(f'{nom} : {carte[cle]}' for cle, nom in (('avant', 'avant'), ('apres', 'après'), ('a_savoir', 'à savoir')) if carte.get(cle))
+    if carte.get('_choix_serie'):
+        details += ' ; la personne choisit sur la carte la portée du changement. Ne décide pas pour elle.'
     return ' Sur la carte : ' + _donnees(f'{carte["element"]}' + (f' ; {details}' if details else '')) + ' Dis-le avec ces mots, au futur.'
 
 
@@ -362,6 +366,15 @@ async def _dossier(session: AsyncSession, conversation_id: str | None) -> str | 
 
     dossier: str | None = await _dossier_de_la_conversation(conversation_id, session)
     return dossier
+
+
+async def _verifier_dossier(session: AsyncSession, cible: dict[str, Any]) -> None:
+    if fil := cible.get('fil'):
+        from app.models.entities import Conversation
+
+        conversation = await session.get(Conversation, fil, populate_existing=True)
+        if not conversation or (conversation.project_id if conversation.memory_scope == 'project' else None) != cible.get('dossier'):
+            raise Refus('Le dossier du fil a changé. Rien n’a été fait. Demande une nouvelle carte.')
 
 
 def _echeance(quand: datetime | None) -> str:
@@ -591,33 +604,78 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
 
     depart = datetime.now(UTC) - timedelta(days=1)
     vu = _lire_moment(arguments.get('moment_actuel'))
+    if arguments.get('moment_actuel') and vu is None:
+        raise Refus('Vérifie la date actuelle du rendez-vous, au format AAAA-MM-JJ ou AAAA-MM-JJTHH:MM.')
+    fin_recherche = depart + timedelta(days=400)
     if vu is not None:
-        depart = min(depart, civil_time.a_l_heure_du_poste(datetime.combine(vu[0], time.min)))
+        # Chercher ce jour même, y compris au-delà des 250 premières occurrences.
+        depart = civil_time.a_l_heure_du_poste(datetime.combine(vu[0], time.min))
+        fin_recherche = civil_time.a_l_heure_du_poste(datetime.combine(vu[0] + timedelta(days=1), time.min))
     elements: list[_Element] = []
     ou: dict[int, _Agenda] = {}
     agendas = await _agendas(session)
+    dossier = await _dossier(session, perimetre.conversation_id) if any(isinstance(a.fournisseur, LocalCalendarProvider) for a in agendas) else None
     for lu in agendas:
-        dossier = await _dossier(session, perimetre.conversation_id) if isinstance(lu.fournisseur, LocalCalendarProvider) else None
         try:
-            evenements, _ = await lu.fournisseur.list_events(
-                calendar_id=lu.reference, time_min=depart, time_max=depart + timedelta(days=400), max_results=250, **({'project_id': dossier} if dossier else {}))
+            options: dict[str, Any] = {}
+            if isinstance(lu.fournisseur, LocalCalendarProvider):
+                options.update(expand_recurring=True, journees_du_poste=True, project_id=dossier)
+            evenements, suite = await lu.fournisseur.list_events(
+                calendar_id=lu.reference, time_min=depart, time_max=fin_recherche, max_results=250, **options)
+            # Une réunion quotidienne remplit à elle seule une page. Garder une limite
+            # et signaler une recherche incomplète plutôt que choisir parmi les premiers.
+            for _ in range(3):
+                if not suite:
+                    break
+                page, suite = await lu.fournisseur.list_events(
+                    calendar_id=lu.reference, time_min=depart, time_max=fin_recherche, max_results=250, page_token=suite, **options)
+                evenements.extend(page)
         except Exception as exc:
             logger.warning('Agenda illisible avant un changement (%s)', type(exc).__name__)
             raise Refus('L’agenda n’a pas pu être lu : aucune carte n’est posée. Dis-le et propose de réessayer.') from exc
-        siens = [_evenement(e) for e in evenements if e.start is not None]
+        if suite or (isinstance(lu.fournisseur, LocalCalendarProvider) and lu.fournisseur.recurrence_warnings):
+            raise Refus('La liste des rendez-vous est incomplète. Précise le jour dans moment_actuel ou vérifie dans Agenda.')
+        siens = [_evenement(e) for e in evenements if e.start is not None and getattr(e, 'status', None) != 'cancelled']
         ou |= {id(e): lu for e in siens}
         elements += siens
-    choisi = _un_seul(elements, arguments, ('Aucun rendez-vous', 'Plusieurs rendez-vous'), 'event')
+    cible = str(arguments.get('cible') or '').strip()
+    trouves = _choisir(elements, cible, arguments.get('moment_actuel'))
+    if vu and cible and trouves and not any(e.identifiant == cible for e in trouves):
+        # Un identifiant lu qui ne correspond plus ce jour-là ne devient pas
+        # une recherche par mots sur la séance détachée.
+        from app.models.entities import CalendarEvent
+
+        locaux = [a.reference for a in agendas if isinstance(a.fournisseur, LocalCalendarProvider)]
+        if locaux:
+            identification = select(CalendarEvent.id).where(CalendarEvent.id == cible, col(CalendarEvent.calendar_id).in_(locaux))
+            if dossier:
+                identification = identification.where((CalendarEvent.project_id == dossier) | col(CalendarEvent.project_id).is_(None))
+            if await session.scalar(identification):
+                trouves = []
+    if vu:
+        # Les occurrences locales portent toutes l’identifiant du parent.
+        trouves = [e for e in trouves if _au_moment(e, vu)]
+    elif len(trouves) > 1:
+        # Sans date, ne proposer que la prochaine séance d’une même série.
+        # Deux séries homonymes, même sur deux agendas, restent ambiguës.
+        parents = {(id(ou[id(e)]), e.objet.dto.recurring_event_id) for e in trouves}
+        if len(parents) == 1 and trouves[0].objet.dto.recurring_event_id:
+            maintenant = civil_time.a_l_heure_du_poste(datetime.now(UTC)).replace(tzinfo=None)
+            prochaines = [e for e in trouves if e.moment is not None and (
+                e.moment >= maintenant if isinstance(e.moment, datetime) else e.moment >= maintenant.date())]
+            trouves = prochaines[:1]
+    choisi = _departager(elements, trouves, ('Aucun rendez-vous', 'Plusieurs rendez-vous'), 'event')
     source = ou[id(choisi)]
     destination = source.destination
     local = isinstance(source.fournisseur, LocalCalendarProvider)
     dto, debut, fin = choisi.objet.dto, choisi.objet.debut, choisi.objet.fin
-    if dto.recurrence or dto.recurring_event_id or str(dto.id).startswith('occurrence:'):
-        raise Refus(f'{choisi.en_clair()} se répète : une série ne se change pas d’ici. Dis à la personne de l’ouvrir dans Agenda.')
+    serie = bool(dto.recurrence or dto.recurring_event_id or str(dto.id).startswith('occurrence:'))
+    if serie and (geste != 'modifier' or not dto.recurring_event_id):
+        raise Refus(f'{choisi.en_clair()} se répète. Pour une suppression ou une date non identifiable, ouvre l’agenda d’origine.')
     carte = _Carte(_nomme('Rendez-vous' if isinstance(debut, datetime) else 'Dans ton agenda,', choisi.nom), {
         'id': str(dto.id), 'agenda': destination['calendar_id'], 'compte': source.compte, 'destination': destination,
         'debut': debut.isoformat(), 'fin': fin.isoformat()}, avant=choisi.quand)
-    if not local or len(agendas) > 1 or destination.get('par_defaut'):
+    if serie or not local or len(agendas) > 1 or destination.get('par_defaut'):
         libelle = 'Agenda par défaut' if destination.get('par_defaut') else 'Agenda'
         nom = _court(destination['calendar_name'], 80)
         compte = f" ({destination['account']})" if destination.get('account') else ''
@@ -647,7 +705,7 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
         if _en_date(nouveau_debut) < date.today():
             carte.a_savoir.append('Cette date est déjà passée.')
         pris = await _deja_pris(source.fournisseur, source.reference, SimpleNamespace(
-            id=dto.id, start=depart_poste, end=fin_poste, all_day=not isinstance(nouveau_debut, datetime)))
+            id=dto.id, start=depart_poste, end=fin_poste, all_day=not isinstance(nouveau_debut, datetime), project_id=dossier))
         if pris:
             carte.a_savoir.append(pris.removeprefix('. ') + '.')
     if titre and titre != dto.summary:
@@ -659,6 +717,13 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
     if not carte.valeurs:
         raise Refus(f'{choisi.en_clair()} : rien ne change avec ces valeurs. Demande la nouvelle date ou la nouvelle heure.')
     carte.apres = ', '.join(apres)
+    if serie:
+        from .calendar import series
+
+        carte.cible['serie'], carte.choix_serie = await series.preparer(source.fournisseur, source.reference, dto, carte.valeurs)
+        if local:
+            carte.cible['serie'].update(fil=perimetre.conversation_id, dossier=dossier)
+        carte.a_savoir.append('Ce rendez-vous se répète.')
     return carte
 
 
@@ -779,6 +844,8 @@ async def _faire_rendez_vous(geste: str, cible: dict[str, Any], valeurs: dict[st
     )
 
     async def verifier_destination() -> None:
+        if 'serie' in cible:
+            await _verifier_dossier(session, cible['serie'])
         if 'destination' in cible and await get_calendar_confirmation_destination(session, cible['agenda']) != cible['destination']:
             raise Refus('L’agenda a changé. Rien n’a été fait. Demande une nouvelle carte.')
 
@@ -786,11 +853,17 @@ async def _faire_rendez_vous(geste: str, cible: dict[str, Any], valeurs: dict[st
     fournisseur, agenda, erreur = await _get_calendar_provider(session, calendar_id=cible['agenda'])
     if erreur is not None:
         raise Refus(f'{erreur} Rien n’a été fait.')
+    if 'serie' in cible:
+        from .calendar import series
+
+        return await series.appliquer(fournisseur, agenda, cible['serie'], valeurs, carte, verifier_destination)
     try:
         actuel = _evenement(await fournisseur.get_event(agenda, cible['id'])).objet
     except Exception as exc:
         logger.info('Rendez-vous introuvable au moment du changement (%s)', type(exc).__name__)
         raise Refus(f'{carte["element"]} : introuvable dans l’agenda. Rien n’a été fait.') from exc
+    if actuel.dto.recurrence or actuel.dto.recurring_event_id:
+        raise Refus(f'{carte["element"]} {_A_CHANGE}')
     if (actuel.debut.isoformat(), actuel.fin.isoformat()) != (cible['debut'], cible['fin']):
         raise Refus(f'{carte["element"]} {_A_CHANGE}')
     await verifier_destination()

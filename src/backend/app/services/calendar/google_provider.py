@@ -223,6 +223,7 @@ class GoogleCalendarProvider(CalendarProvider):
             location=request.location,
             attendees=request.attendees,
             recurrence=request.recurrence,
+            **({"version_attendue": request.version_attendue} if request.version_attendue else {}),
         )
 
         return self._gevent_to_dto(result, calendar_id)
@@ -301,6 +302,7 @@ class GoogleCalendarProvider(CalendarProvider):
             timezone=start_obj.get("timeZone", "Europe/Paris"),
             recurrence=gevent.get("recurrence"),
             recurring_event_id=gevent.get("recurringEventId"),
+            version=gevent.get("etag"),
             attendees=attendees,
             organizer=organizer,
             status=gevent.get("status", "confirmed"),
