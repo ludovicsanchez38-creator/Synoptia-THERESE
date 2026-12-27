@@ -215,6 +215,40 @@ describe('InvoiceForm - confirmations métier 0.40', () => {
     updateInvoiceMock.mockResolvedValue(invoice);
   });
 
+  it('ventile le reste et la date sur une seule carte de paiement', async () => {
+    const onSave = vi.fn();
+    const piece = { ...invoice, status: 'partial' as const, reste_du: 90.01, montant_regle: 29.99,
+      versements: [{ date: '2026-03-06', montant: 29.99 }] };
+    markInvoicePaidMock.mockResolvedValue({ ...piece, reste_du: 60 });
+    render(
+      <PrototypeExternalActionConfirmationProvider>
+        <InvoiceForm invoice={piece} onClose={vi.fn()} onSave={onSave} />
+      </PrototypeExternalActionConfirmationProvider>,
+    );
+    expect(screen.getByText(/06.03.2026.*29,99/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Montant reçu/), { target: { value: '30,01' } });
+    fireEvent.change(screen.getByLabelText('Payée le'), { target: { value: '2026-03-07' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le paiement' }));
+    const carte = screen.getByTestId('external-action-confirmation');
+    for (const texte of ['FAC-2026-001', '120,00', '90,01', '30,01', '60,00', '07/03/2026', 'Partiellement payée']) {
+      expect(carte).toHaveTextContent(texte);
+    }
+    expect(markInvoicePaidMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer le paiement' }));
+    await waitFor(() => expect(markInvoicePaidMock).toHaveBeenCalledWith(
+      'invoice-1', '2026-03-07', { montant: 30.01, reste_attendu: 90.01 }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ reste_du: 60 }));
+    expect(updateInvoiceMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['0', '-30', '12,333', '120,01', '1e2'])('refuse la saisie %s sans solder', async (montant) => {
+    render(<InvoiceForm invoice={invoice} onClose={vi.fn()} onSave={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/Montant reçu/), { target: { value: montant } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le paiement' }));
+    expect(screen.getByTestId('invoiceform-validation')).toHaveTextContent(/montant/i);
+    expect(markInvoicePaidMock).not.toHaveBeenCalled();
+  });
+
   it('attend la confirmation avant de marquer une facture payée', async () => {
     render(
       <PrototypeExternalActionConfirmationProvider>
@@ -309,4 +343,27 @@ it('B-1081 : la confirmation d’un avoir payé dit Remboursé', async () => {
   fireEvent.change(await screen.findByLabelText('Statut'), { target: { value: 'paid' } });
   fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour' }));
   expect(screen.getByTestId('external-action-confirmation')).toHaveTextContent('Nouveau statutRemboursé');
+});
+
+it.each([
+  [undefined, 'Envoyée'],
+  [false, 'Envoyée'],
+  [true, 'Envoi non confirmé'],
+] as const)('B-1081 : la carte de paiement précise le statut actuel de la facture, envoi non confirmé %s', async (incertain, attendu) => {
+  vi.clearAllMocks();
+  useBillingProfileStore.setState({ missing: null });
+  render(<PrototypeExternalActionConfirmationProvider>
+    <InvoiceForm invoice={{ ...invoice, envoi_non_confirme: incertain }} onClose={vi.fn()} onSave={vi.fn()} />
+  </PrototypeExternalActionConfirmationProvider>);
+
+  fireEvent.change(await screen.findByLabelText('Statut'), { target: { value: 'paid' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour' }));
+
+  const carte = screen.getByTestId('external-action-confirmation');
+  expect(carte).toHaveTextContent(`Statut actuel${attendu}`);
+  expect(carte).not.toHaveTextContent('Statut actuelsent');
+  expect(carte).toHaveTextContent('Nouveau statutPayée');
+  if (incertain) expect(carte).not.toHaveTextContent('Envoyée');
+  expect(markInvoicePaidMock).not.toHaveBeenCalled();
+  expect(updateInvoiceMock).not.toHaveBeenCalled();
 });

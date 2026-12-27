@@ -23,6 +23,7 @@ from app.models.entities import (
     Preference,
     Task,
 )
+from app.services import reglements
 from app.services.civil_time import date_civile_paris, instant_pour_ecran
 from app.services.email_cache import identifiant_fournisseur
 from app.services.invoice_status import statut_effectif_facture
@@ -484,7 +485,7 @@ async def get_today_dashboard(session: AsyncSession = Depends(get_session)):
             Invoice.document_type == "facture",
             or_(
                 Invoice.status == "overdue",
-                and_(Invoice.status == "sent", Invoice.due_date < today_dt),
+                and_(Invoice.status.in_(("sent", "partial")), Invoice.due_date < today_dt),
             ),
         )
         invoices_total = await _compter(session, stmt_invoices)
@@ -504,7 +505,7 @@ async def get_today_dashboard(session: AsyncSession = Depends(get_session)):
                     inv.client_name
                     or (getattr(inv.contact, "display_name", None) if inv.contact else None)
                 ),
-                "total_ttc": inv.total_ttc,
+                "total_ttc": reglements.reste_du(inv),
                 "currency": inv.currency,
                 "due_date": inv.due_date.isoformat() if inv.due_date else None,
                 "status": statut_effectif_facture(
@@ -617,12 +618,12 @@ async def get_semaine(session: AsyncSession = Depends(get_session)) -> dict[str,
         # 0.93 : « Rien de daté » avec trois factures à échéance dans la semaine. Une facture émise et pas encore réglée en fait partie.
         factures = (await session.execute(
             select(Invoice).where(
-                Invoice.document_type == "facture", Invoice.status.in_(["sent", "overdue"]),
+                Invoice.document_type == "facture", Invoice.status.in_(reglements.OUVERTES),
                 Invoice.due_date >= demain, Invoice.due_date < horizon,
             ).order_by(Invoice.due_date.asc()).limit(PLAFOND_SEMAINE)
         )).scalars().all()
         for facture in factures:
-            du = f"{float(facture.total_ttc or 0.0):,.2f}".replace(",", "\u202f").replace(".", ",")
+            du = f"{reglements.reste_du(facture):,.2f}".replace(",", "\u202f").replace(".", ",")
             devise = {"EUR": "€", None: "€"}.get(facture.currency, facture.currency)
             a_venir.append({
                 "kind": "facture", "id": facture.id, "contact_id": facture.contact_id,
@@ -668,14 +669,16 @@ async def get_semaine(session: AsyncSession = Depends(get_session)) -> dict[str,
         payees = (await session.execute(
             select(Invoice).where(
                 Invoice.document_type == "facture",
-                Invoice.status == "paid",
-                Invoice.payment_date >= debut_du_mois,
-                Invoice.payment_date < fin_du_mois,
+                Invoice.status.in_(("paid", "partial")),
+                or_(col(Invoice.versements).is_not(None),
+                    and_(Invoice.payment_date >= debut_du_mois, Invoice.payment_date < fin_du_mois)),
             )
         )).scalars().all()
         for facture in payees:
             devise = facture.currency or "EUR"
-            encaisse[devise] = round(encaisse.get(devise, 0.0) + float(facture.total_ttc or 0.0), 2)
+            mouvements = reglements.pendant(facture, debut_du_mois.date(), mois_suivant - timedelta(days=1))
+            if mouvements:
+                encaisse[devise] = round(encaisse.get(devise, 0.0) + sum(v.centimes for v in mouvements) / 100, 2)
     except Exception as e:
         logger.warning(f"Erreur lecture de l'encaissé : {e}")
         indisponibles.append("encaisse")

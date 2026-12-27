@@ -31,7 +31,7 @@ export interface Invoice {
   currency: string;
   issue_date: string;
   due_date: string;
-  status: 'draft' | 'sent' | 'paid' | 'overdue' | 'cancelled' | 'converted' | 'accepted' | 'refused' | 'expired';
+  status: 'draft' | 'sent' | 'partial' | 'paid' | 'overdue' | 'cancelled' | 'converted' | 'accepted' | 'refused' | 'expired';
   subtotal_ht: number;
   total_tax: number;
   total_ttc: number;
@@ -43,6 +43,10 @@ export interface Invoice {
   converted_from_id: string | null;
   validite_jours: number | null;
   payment_date: string | null;
+  montant_regle?: number | null;
+  reste_du?: number | null;
+  en_retard?: boolean;
+  versements?: { date: string; montant: number }[];
   /** P-139 : date du premier envoi ; absente sur les pièces anciennes. */
   sent_at?: string | null;
   envoi_non_confirme?: boolean;
@@ -170,11 +174,13 @@ export async function deleteInvoice(invoiceId: string): Promise<any> {
   return response.json();
 }
 
-export async function markInvoicePaid(invoiceId: string, paymentDate?: string): Promise<Invoice> {
+export async function markInvoicePaid(
+  invoiceId: string, paymentDate?: string, versement?: { montant: number; reste_attendu: number },
+): Promise<Invoice> {
   const response = await apiFetch(`${API_BASE}/api/invoices/${invoiceId}/mark-paid`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ payment_date: paymentDate }),
+    body: JSON.stringify({ payment_date: paymentDate, ...versement }),
   });
   if (!response.ok) { const d = await response.json().catch(() => ({})); throw new Error(d.detail || d.message || `Erreur ${response.status}`); }
   return response.json();

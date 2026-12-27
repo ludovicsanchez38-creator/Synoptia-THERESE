@@ -37,6 +37,10 @@ vi.mock('./usePrototypeDeliverablesData', () => ({
           id: 'inv-emise', invoice_number: 'FACT-2026-001', document_type: 'facture',
           status: 'sent', envoi_non_confirme: true, total_ttc: 320,
           currency: 'EUR', issue_date: '2026-09-29T00:00:00Z',
+        }, {
+          id: 'inv-partielle', invoice_number: 'FACT-2026-002', document_type: 'facture',
+          status: 'partial', total_ttc: 120, reste_du: 32.60,
+          currency: 'EUR', issue_date: '2026-09-29T00:00:00Z',
         }],
         error: null,
       },
@@ -65,4 +69,9 @@ it('le livrable ne dit pas que la facture est envoyée avant le reçu', async ()
   render(<DeliverablesWorkspaceCanvas onClose={vi.fn()} onOpenProjects={vi.fn()} onOpenInvoices={vi.fn()} />);
   expect(await screen.findByText(/Envoi non confirmé/)).toBeInTheDocument();
   expect(screen.queryByText(/Envoyé/)).not.toBeInTheDocument();
+});
+
+it('montre aussi la somme restant à encaisser pour la facture du projet', async () => {
+  render(<DeliverablesWorkspaceCanvas onClose={vi.fn()} onOpenProjects={vi.fn()} onOpenInvoices={vi.fn()} />);
+  expect(await screen.findByText(/Reste dû.*32,60/)).toBeInTheDocument();
 });

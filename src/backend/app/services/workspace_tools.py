@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
+from app.services import reglements
 from app.services.civil_time import PARIS, a_l_heure_du_poste, heure_agenda_au_poste, heure_locale
 from app.services.contexte_execution import ContexteExecution
 from app.services.demande_comprise import CHAMPS_DU_DOCUMENT
@@ -339,7 +340,8 @@ GENERATE_DOCUMENT_TOOL = {
 #: 0.93 : « combien j'ai de devis en attente ? » cherchait un client nommé
 #: « devis en attente », et la réponse disait « aucun devis ».
 _STATUTS_DEMANDES: dict[str, tuple[str, ...]] = {
-    "en_attente": ("draft", "sent", "overdue"), "brouillon": ("draft",), "envoye": ("sent", "overdue"),
+    "en_attente": ("draft", *reglements.OUVERTES), "brouillon": ("draft",), "envoye": reglements.OUVERTES,
+    "partiel": ("partial",),
     "en_retard": ("overdue",), "accepte": ("accepted",), "refuse": ("refused",), "expire": ("expired",),
     "converti": ("converted",), "paye": ("paid",), "annule": ("cancelled",),
 }
@@ -682,7 +684,7 @@ def _totaux_des_documents(documents: list[Any], maintenant: Any) -> dict[str, An
     # encours de 2,01 et un detail qui sommait a 2,00, alors meme que la
     # consigne affirme « la somme du detail vaut l'encours ».
     def _montant(document: Any) -> float:
-        brut = document.total_ttc or 0
+        brut: float = reglements.reste_du(document)
         return round(-brut if document.document_type == "avoir" else brut, 2)
 
     montants = {id(d): _montant(d) for d in documents}
@@ -921,7 +923,7 @@ async def _invoice_totals(
         .options(selectinload(Invoice.contact))
         .where(
             Invoice.document_type.in_(["facture", "avoir"]),
-            Invoice.status.in_(["sent", "overdue"]),
+            Invoice.status.in_(reglements.OUVERTES),
             *([Invoice.contact_id == client_id] if cloisonne else []),
         )
     )
@@ -946,7 +948,7 @@ async def _invoice_totals(
 _GENRES_DITS = {"devis": "devis", "facture": "facture", "avoir": "avoir"}
 _STATUTS_DITS = {
     "attente": "en_attente", "cours": "en_attente", "brouillon": "brouillon", "envoye": "envoye", "retard": "en_retard",
-    "impaye": "envoye", "accepte": "accepte", "signe": "accepte", "refuse": "refuse", "expire": "expire",
+    "partiel": "partiel", "partiellement": "partiel", "impaye": "envoye", "accepte": "accepte", "signe": "accepte", "refuse": "refuse", "expire": "expire",
     "converti": "converti", "paye": "paye", "regle": "paye", "annule": "annule",
 }
 _MOTS_VIDES = {"mes", "mon", "ma", "les", "le", "la", "l", "des", "de", "du", "d", "en", "tous", "toutes", "tout", "liste",
@@ -967,7 +969,7 @@ def _filtres_de_facturation(args: dict[str, Any]) -> tuple[str, str | None, str 
     connus = [mot in _MOTS_VIDES or any(f in _GENRES_DITS or f in _STATUTS_DITS for f in (mot, s, s + "e"))
               for mot, s in zip(mots, singuliers, strict=True)]
     if mots and all(connus) and (genres or statuts):
-        lu = statuts.pop() if len(statuts) == 1 else None
+        lu = "partiel" if "partiel" in statuts else statuts.pop() if len(statuts) == 1 else None
         if lu and {"non", "pas"} & set(mots):
             lu = {"paye": "envoye", "envoye": "brouillon"}.get(lu, "en_attente")
         return "", genre or (genres.pop() if len(genres) == 1 else None), statut or lu
@@ -1017,24 +1019,27 @@ async def _search_invoices(
         select(Invoice, Contact)
         .outerjoin(Contact, Contact.id == Invoice.contact_id)
         .options(selectinload(Invoice.lines))
-        .where(*releve.dans_la_periode(Invoice.payment_date if sur_paiement else Invoice.issue_date, *periode))
         .order_by(Invoice.issue_date.desc(), Invoice.created_at.desc())
     )
     if sur_paiement:
-        statement = statement.where(Invoice.status == "paid", Invoice.payment_date.is_not(None))
+        # La date de solde ne suffit pas pour retrouver un versement d'un mois précédent.
+        statement = statement.where(Invoice.status.in_(("partial", "paid")))
+    else:
+        statement = statement.where(*releve.dans_la_periode(Invoice.issue_date, *periode))
     if genre:
         # Un avoir corrige une facture : l'écarter gonflait la TVA et le chiffre d'affaires, avec une phrase qui le disait déduit.
         statement = statement.where(Invoice.document_type.in_(("facture", "avoir") if genre == "facture" and not statut else (genre,)))
     if statut == "en_retard":
         # Le retard est un état du calendrier (B-315) : le mot « overdue » n'est presque jamais écrit en base.
-        statement = statement.where(Invoice.status.in_(("sent", "overdue")))
-    elif statut:
+        statement = statement.where(Invoice.status.in_(reglements.OUVERTES))
+    elif statut and not (sur_paiement and statut == "paye"):
         statement = statement.where(Invoice.status.in_(_STATUTS_DEMANDES[statut]))
     if cloisonne:
         statement = statement.where(Invoice.contact_id == client_id)
     toutes = [
         (piece, contact) for piece, contact in (await session.execute(statement)).all()
-        if (not query or releve.correspond(piece, contact, query)) and (statut != "en_retard" or releve.statut_reel(piece) == "overdue")
+        if (not query or releve.correspond(piece, contact, query)) and (statut != "en_retard" or reglements.en_retard(piece))
+        and (not sur_paiement or reglements.pendant(piece, *periode))
     ]
     rows = toutes[:releve.LISTEES]
 
@@ -1048,6 +1053,8 @@ async def _search_invoices(
                 + (f" Ce que contient le module, à dire en deux phrases : {releve.par_statut(presentes)}. Un brouillon n’est ni facturé "
                    "ni encaissé ; une facture envoyée se marque « Payée » dans Devis et factures quand l’argent arrive."
                    if presentes else " Le module ne contient encore aucune pièce."))
+    if not rows and query and sur_paiement:
+        return "Aucun règlement trouvé pour ce client ou cette référence sur la période demandée. Encaissé : 0,00."
     if not rows and query:
         lues = (await session.execute(statement)).all()
         if deja := releve.prix_pratiques([p for p, _ in lues], {p.id: releve.nom_du_client(p, c) for p, c in lues}, query):
@@ -1084,7 +1091,10 @@ async def _search_invoices(
     # réinjectées dans la boucle LLM - mêmes délimiteurs que les emails.
     from app.services.prompt_security import get_prompt_security
 
-    relances = "" if sur_paiement else releve.a_relancer(pieces, noms)
+    if sur_paiement and any(p.versements for p in pieces):
+        return str(releve.encaissements(pieces, noms, periode, conversation_id))
+    avec_avoir = await reglements.avoirs_ouverts(session, [p.id for p in pieces if p.status in reglements.OUVERTES])
+    relances = "" if sur_paiement else releve.a_relancer(pieces, noms, avec_avoir)
     listing = get_prompt_security().sanitize_for_context(
         "\n".join(lines) + releve.totaux(pieces, noms, sur_paiement=sur_paiement) + relances, source="factures")
     guidance = (
@@ -2206,7 +2216,7 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
     import asyncio
     import re
 
-    from app.services import pdf_au_mail
+    from app.services import pdf_au_mail, relances_factures
     from app.services.email.base_provider import SendEmailRequest
     from app.services.tool_result import ResultatOutil
 
@@ -2272,6 +2282,12 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
         )
         if destinataires and (origine := await _message_auquel_repondre(provider, destinataires[0], subject)) is not None:
             request.in_reply_to, request.references, request.reply_to_message_id = origine
+        # La lecture du fil peut prendre plusieurs secondes. Revoir le solde juste avant l’envoi.
+        if relances_factures.GARDE in args:
+            try:
+                await relances_factures.verifier(session, args[relances_factures.GARDE])
+            except Exception:
+                return echec("Le solde de la facture a changé ou n’a pas pu être vérifié. Aucun mail envoyé. Redemande la relance.")
         if pdf is not None:
             try:
                 await pdf_au_mail.valider(session, args, pdf)

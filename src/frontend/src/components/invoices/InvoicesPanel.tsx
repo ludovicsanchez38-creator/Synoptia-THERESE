@@ -287,7 +287,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   const filtreEffectif = Boolean(
     (filters.status && filters.status !== 'all') || filters.document_type || filters.contact_id,
   );
-  const echues = filteredInvoices.filter((invoice) => invoice.status === 'overdue').length;
+  const echues = filteredInvoices.filter((invoice) => invoice.status === 'overdue' || invoice.en_retard).length;
   const tableauActif = effectiveOpen && !isLoading && !loadError && filteredInvoices.length > 0;
 
   // P162 : le repère décrit le vrai cadre horizontal, pas la Carte qui
@@ -587,9 +587,12 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                 </td>
                 <td className={cn(COLONNE_COLLEE, 'px-4 py-2.5 border-b border-border align-middle')}>
                   <div className="flex items-center justify-end gap-2">
-                    <span className="font-semibold tabular-nums whitespace-nowrap text-text">
-                      {montantAvecDevise(invoice.total_ttc, invoice.currency)}
-                    </span>
+                    <div className="text-right whitespace-nowrap text-text">
+                      <span className="font-semibold tabular-nums">{montantAvecDevise(invoice.total_ttc, invoice.currency)}</span>
+                      {invoice.status === 'partial' && invoice.reste_du != null && (
+                        <p className="text-xs tabular-nums">Reste dû {montantAvecDevise(invoice.reste_du, invoice.currency)}</p>
+                      )}
+                    </div>
                     <Button
                       variant="ghost"
                       size="md"

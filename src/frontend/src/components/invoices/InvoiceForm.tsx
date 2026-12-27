@@ -237,6 +237,10 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
   // B-1039 : un champ requis manquant se dit dans le pied de la modale. Une
   // notification, en bas à droite, recouvrait entièrement le bouton « Créer ».
   const [erreurValidation, setErreurValidation] = useState<string | null>(null);
+  const [montantRecu, setMontantRecu] = useState('');
+  const resteDu = invoice?.reste_du ?? invoice?.total_ttc ?? 0;
+  const fractionne = invoice?.status === 'partial' || (invoice?.versements?.length ?? 0) > 1;
+  const saisiePaiement = documentType === 'facture' && pieceEmise && invoice?.status !== 'paid';
   // B-1147 : reprendre la date enregistrée lors d'un aller-retour de statut.
   const [datePaiement, setDatePaiement] = useState(
     () => invoice?.payment_date?.split('T')[0] || localDateKey(new Date()),
@@ -560,6 +564,10 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
     if (validLines === null) return;
 
     const passagePaye = invoice && invoice.status !== 'paid' && status === 'paid';
+    if (saisiePaiement && (montantRecu || (passagePaye && fractionne))) {
+      handleMarkPaid();
+      return;
+    }
     if (passagePaye && (!datePaiement || datePaiement > localDateKey(new Date()))) {
       setErreurValidation('Indique une date passée ou celle d’aujourd’hui.');
       return;
@@ -649,6 +657,16 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
       return;
     }
     if (!retouchesPretes()) return;
+    const saisi = montantRecu.trim().replace(',', '.');
+    const montant = saisi ? Number(saisi) : resteDu;
+    if (saisiePaiement && montantRecu && (!/^\d+(?:\.\d{1,2})?$/.test(saisi) || montant <= 0 || montant > resteDu)) {
+      setErreurValidation(`Indique un montant positif de ${montantAvecDevise(resteDu, currency)} au maximum, au centime près.`);
+      return;
+    }
+    const versement = saisiePaiement && (montantRecu || fractionne)
+      ? { montant, reste_attendu: resteDu } : null;
+    const apres = arrondirAuCentime(resteDu - montant);
+    const partiel = Boolean(versement && apres > 0);
     const [annee, mois, jour] = datePaiement.split('-');
     // P-138 : un brouillon n'a jamais été émis ; le marquer payé se signale.
     const brouillon = invoice.status === 'draft';
@@ -661,18 +679,31 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
           : 'Cette action changera le statut de l’avoir et enregistrera sa date de remboursement.'
         : brouillon
           ? 'Cette facture est encore un brouillon : elle n’a jamais été émise. La confirmation la marque payée à la date indiquée.'
-          : 'Cette action changera le statut de la facture et enregistrera sa date de paiement.',
+          : 'Le paiement sera enregistré sur cette facture. Aucun virement ne sera effectué.',
       confirmLabel: estAvoir ? 'Confirmer le remboursement' : 'Confirmer le paiement',
       details: [
         { label: estAvoir ? 'Avoir' : 'Facture', value: numeroAffiche(invoice.invoice_number) },
         { label: 'Montant TTC', value: montantDesActions() },
         { label: estAvoir ? 'Date du remboursement' : 'Date du paiement', value: `${jour}/${mois}/${annee}` },
-        { label: 'Nouveau statut', value: libelleStatutPiece('paid', invoice.document_type) },
+        ...(versement ? [
+          { label: 'Reste dû avant', value: montantAvecDevise(resteDu, currency) },
+          { label: 'Montant reçu', value: montantAvecDevise(montant, currency) },
+          { label: 'Reste dû après', value: montantAvecDevise(apres, currency) },
+        ] : []),
+        { label: 'Nouveau statut', value: libelleStatutPiece(partiel ? 'partial' : 'paid', invoice.document_type) },
       ],
     }, async () => {
       if (!(await enregistrerRetouchesAvantAction())) return;
       try {
-        const updatedInvoice = await markInvoicePaid(invoice.id, datePaiement);
+        const updatedInvoice = versement
+          ? await markInvoicePaid(invoice.id, datePaiement, versement)
+          : await markInvoicePaid(invoice.id, datePaiement);
+        if (updatedInvoice.status === 'partial' && updatedInvoice.reste_du != null) {
+          addNotification({ type: 'success', title: 'Paiement enregistré',
+            message: `Reste dû sur ${numeroAffiche(updatedInvoice.invoice_number)} : ${montantAvecDevise(updatedInvoice.reste_du, currency)}` });
+          onSave(updatedInvoice);
+          return;
+        }
         addNotification({ type: 'success', title: estAvoir ? 'Avoir remboursé' : 'Facture payée', message: estAvoir
           ? `L’avoir ${numeroAffiche(updatedInvoice.invoice_number)} est marqué remboursé.`
           : `La facture ${numeroAffiche(updatedInvoice.invoice_number)} est marquée payée.` });
@@ -917,7 +948,9 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                   data-dialog-autofocus={pieceEmise ? true : undefined}
                   value={status}
                   onChange={(e) => setStatus(e.target.value as typeof status)}
-                  options={(documentType === 'devis' ? OPTIONS_STATUT_DEVIS : OPTIONS_STATUT_FACTURE).map(
+                  options={(fractionne
+                    ? (invoice.status === 'partial' ? [{ value: 'partial' }, { value: 'paid' }] : [{ value: 'paid' }])
+                    : documentType === 'devis' ? OPTIONS_STATUT_DEVIS : OPTIONS_STATUT_FACTURE).map(
                     (option) => ({
                       ...option,
                       label: libelleStatutPiece(option.value, documentType, invoice.envoi_non_confirme),
@@ -1169,6 +1202,16 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
           </FormField>
           </fieldset>
 
+          {invoice && fractionne && (
+            <div className="space-y-1 text-sm tabular-nums">
+              <h3 className="font-semibold">Paiements reçus</h3>
+              {invoice.versements?.map((v, i) => (
+                <p key={i}>{v.date.split('-').reverse().join('/')} · {montantAvecDevise(v.montant, invoice.currency)}</p>
+              ))}
+              <p className="font-semibold">Reste dû {montantAvecDevise(resteDu, invoice.currency)}</p>
+            </div>
+          )}
+
           {invoice?.payment_terms && (
             <div className="p-4 rounded-md bg-surface-2 border border-border space-y-2">
               <h3 className="text-sm font-medium text-text mb-2">Conditions de paiement</h3>
@@ -1219,6 +1262,17 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
           <div hidden={abandonDemande} style={abandonDemande ? { display: 'none' } : undefined} className="flex flex-wrap items-center gap-2">
             {invoice && invoice.document_type !== 'devis' && invoice.status !== 'paid' && invoice.status !== 'cancelled' && invoice.status !== 'converted' && (
               <div className="flex flex-wrap items-center gap-2 [&>button]:shrink-0 [&>button]:whitespace-nowrap">
+                {saisiePaiement && (
+                  <label className="text-sm text-text-muted">
+                    Montant reçu ({currency}){' '}
+                    <input
+                      type="text" inputMode="decimal" value={montantRecu}
+                      placeholder={montantAvecDevise(resteDu, currency)}
+                      onChange={(e) => { setMontantRecu(e.target.value); setErreurValidation(null); }}
+                      className="w-28 min-h-9 rounded-md border border-border bg-surface px-2 text-sm text-text"
+                    />
+                  </label>
+                )}
                 <label htmlFor="invoiceform-date-paiement" className="text-sm text-text-muted whitespace-nowrap">{invoice.document_type === 'avoir' ? 'Remboursé le' : 'Payée le'}</label>
                 <input
                   id="invoiceform-date-paiement"
@@ -1229,7 +1283,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                   className="min-h-9 rounded-md border border-border bg-surface px-2 text-sm text-text"
                 />
                 <Button variant="secondary" size="md" type="button" onClick={handleMarkPaid}>
-                  {invoice.document_type === 'avoir' ? 'Marquer comme remboursé' : 'Marquer comme payée'}
+                  {invoice.document_type === 'avoir' ? 'Marquer comme remboursé' : montantRecu || fractionne ? 'Enregistrer le paiement' : 'Marquer comme payée'}
                 </Button>
               </div>
             )}
