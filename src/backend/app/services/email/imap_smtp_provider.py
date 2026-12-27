@@ -31,7 +31,6 @@ from app.services.email.base_provider import (
     EmailFolderDTO,
     EmailMessageDTO,
     EmailProvider,
-    EnvoiPartiel,
     LimiteTailleCourriel,
     SendEmailRequest,
 )
@@ -40,6 +39,8 @@ from app.services.html_sanitizer import sanitize_html
 from imap_tools import AND, OR, H, MailAttachment, MailBox, MailMessage, MailMessageFlags
 from imap_tools.errors import MailboxLoginError, MailboxUidsError
 from imap_tools.folder import FolderInfo
+
+from .base_provider import EnvoiPartiel
 
 logger = logging.getLogger(__name__)
 
