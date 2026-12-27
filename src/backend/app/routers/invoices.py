@@ -12,7 +12,8 @@ import os
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -106,6 +107,17 @@ async def _verrouiller_emission(session: AsyncSession) -> None:
             status_code=409,
             detail="La base de facturation est occupée. Réessaie dans quelques secondes.",
         ) from erreur
+
+
+@asynccontextmanager
+async def reservation_de_carte(session: AsyncSession) -> AsyncIterator[None]:
+    """Lever le verrou avant que le journal inscrive un refus dans une autre session."""
+    await _verrouiller_emission(session)
+    try:
+        yield
+    except BaseException:
+        await session.rollback()
+        raise
 
 
 async def _get_invoice_with_lines(session: AsyncSession, invoice_id: str) -> Invoice | None:

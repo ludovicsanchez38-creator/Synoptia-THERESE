@@ -370,27 +370,22 @@ async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], cart
         choix = PremierNumero.model_validate(valeurs)
         if carte.get("apres") != f"FACT-{choix.annee}-{choix.rang:03d}":
             raise Refus("Le numéro de départ a changé. Vérifie une nouvelle carte.")
-        await invoices._verrouiller_emission(session)
-        try:
+        async with invoices.reservation_de_carte(session):
             await _client(session, None, cible["fil"])
             await invoices._fixer_premier_numero(choix, session)
-        except (HTTPException, Refus):
-            # Le journal du refus écrit dans une autre session avant la fin de la requête.
-            await session.rollback()
-            raise
         return f"Premier numéro de facture fixé à {carte['apres']}. Aucune facture émise."
 
-    await invoices._verrouiller_emission(session)
-    client = await _client(session, cible["projet"], cible["fil"])
-    piece = (await session.execute(select(Invoice).where(Invoice.id == cible["id"])
-             .options(selectinload(Invoice.lines)).execution_options(populate_existing=True))).scalar_one_or_none()
-    if not piece or (client and client != piece.contact_id) or piece.document_type != cible["quoi"]:
-        raise Refus("Ce brouillon n’est plus accessible. Rien n’a été fait.")
-    _verifier_brouillon(piece)
-    if piece.updated_at.isoformat() != cible["version"] or _resume(piece, piece.lines) != carte["avant"]:
-        raise Refus(f"{carte['element']} {_A_CHANGE}")
-    demande = UpdateInvoiceRequest(lines=valeurs["lines"])
-    if not demande.lines or _resume(piece, invoices._lignes_calculees(piece, demande.lines)) != carte["apres"]:
-        raise Refus("Le calcul du brouillon a changé. Vérifie une nouvelle carte.")
-    resultat = await invoices._modifier_piece_verrouillee(piece, demande, session)
-    return f"{carte['element']} modifié. Total : {_montant(resultat.total_ttc, piece)}. Il reste en brouillon."
+    async with invoices.reservation_de_carte(session):
+        client = await _client(session, cible["projet"], cible["fil"])
+        piece = (await session.execute(select(Invoice).where(Invoice.id == cible["id"])
+                 .options(selectinload(Invoice.lines)).execution_options(populate_existing=True))).scalar_one_or_none()
+        if not piece or (client and client != piece.contact_id) or piece.document_type != cible["quoi"]:
+            raise Refus("Ce brouillon n’est plus accessible. Rien n’a été fait.")
+        _verifier_brouillon(piece)
+        if piece.updated_at.isoformat() != cible["version"] or _resume(piece, piece.lines) != carte["avant"]:
+            raise Refus(f"{carte['element']} {_A_CHANGE}")
+        demande = UpdateInvoiceRequest(lines=valeurs["lines"])
+        if not demande.lines or _resume(piece, invoices._lignes_calculees(piece, demande.lines)) != carte["apres"]:
+            raise Refus("Le calcul du brouillon a changé. Vérifie une nouvelle carte.")
+        resultat = await invoices._modifier_piece_verrouillee(piece, demande, session)
+        return f"{carte['element']} modifié. Total : {_montant(resultat.total_ttc, piece)}. Il reste en brouillon."
