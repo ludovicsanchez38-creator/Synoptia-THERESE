@@ -123,9 +123,9 @@ def _tailles_forme(forme: Any, diapo: Any) -> int:
 
 
 def _powerpoint(source: Path, fond: str, grand: bool, changements: dict[str, bytes], rendu: Recoloration) -> None:
+    from app.services.skills.pptx_mise_en_page import couleur as couleur_pptx
     from app.services.skills.pptx_mise_en_page import taille_qui_tient
     from pptx import Presentation
-    from pptx.dml.color import RGBColor
     from pptx.util import Pt
 
     presentation = Presentation(str(source))
@@ -136,7 +136,7 @@ def _powerpoint(source: Path, fond: str, grand: bool, changements: dict[str, byt
             if decor is not None and decor.find(f".//{_A}blipFill") is not None:
                 raise NonRetouchable("une diapositive a déjà une image de fond à conserver", 1.0)
             diapo.background.fill.solid()
-            diapo.background.fill.fore_color.rgb = RGBColor.from_string(fond)
+            diapo.background.fill.fore_color.rgb = couleur_pptx(fond)
         for forme in diapo.shapes:
             if not forme.has_text_frame or not forme.text.strip():
                 continue
@@ -151,7 +151,7 @@ def _powerpoint(source: Path, fond: str, grand: bool, changements: dict[str, byt
                 for r in runs:
                     crayon = r._r.find(f"{_A}rPr/{_A}solidFill/{_A}srgbClr")
                     ancienne = crayon.get("val", "") if crayon is not None else ""
-                    r.font.color.rgb = RGBColor.from_string(_encre(surface, ancienne))
+                    r.font.color.rgb = couleur_pptx(_encre(surface, ancienne))
             if grand and runs:
                 defaut = _tailles_forme(forme, diapo) / 100
                 tailles = [r.font.size.pt if r.font.size else defaut for r in runs]

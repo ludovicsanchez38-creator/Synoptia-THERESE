@@ -67,10 +67,11 @@ def respecter(fmt: str, source: Path, teinte: Path, sortie: Path, dites: str) ->
     explicites des autres passages viennent de la copie vérifiée par recolorer.
     """
     zones = _zones(dites)
-    if fmt == "xlsx" and zones <= {"titres", "entetes"}:
-        return garder_entetes(source, teinte, sortie)
-    trouvees: set[str] = set()
     couples: set[tuple[str, str]] = set()
+    if fmt == "xlsx" and zones <= {"titres", "entetes"}:
+        couples = garder_entetes(source, teinte, sortie)
+        return couples
+    trouvees: set[str] = set()
     modifications: dict[str, bytes] = {}
     with ouvrir(source) as avant, ZipFile(teinte) as apres:
         for nom in avant.namelist():
