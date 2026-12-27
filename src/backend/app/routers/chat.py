@@ -6988,7 +6988,13 @@ async def _executer_outils_et_continuer(
                 note_d_aspect = note_sur_l_aspect(pending_arguments, demande_document)
                 # 0.93 : un fichier joint se retouche, il ne se refait pas.
                 deja_ecrit = "\n".join([*(tour.assistant_content or "" for tour in prior_turns or []), assistant_content or ""])
-                note_d_aspect += await poser_la_retouche(pending_arguments, session, conversation_id, demande_document, deja_ecrit)
+                note_retouche = await poser_la_retouche(pending_arguments, session, conversation_id, demande_document, deja_ecrit)
+                # La copie a déjà été essayée. La limite du gabarit pour la
+                # taille du texte en PowerPoint ne la concerne pas.
+                if (pending_arguments.get(CLE_RETOUCHE) or {}).get("couleurs"):
+                    note_d_aspect = note_retouche
+                else:
+                    note_d_aspect += note_retouche
                 if couleurs_refusees := pending_arguments.pop(CLE_REFUS, None):
                     # 0.93 : « mets tout en vert » sur un fichier qu'on ne sait pas recolorer. Rien ne se refait à sa place.
                     tool_results.append(ToolResult(tool_call_id=tc.id, result=couleurs_refusees, is_error=True))
@@ -10267,6 +10273,8 @@ async def export_conversation(
         profile, profile_warning = load_export_profile()
         if profile_warning:
             logger.warning("Export DOCX : %s", profile_warning)
+        if get_cached_profile() is None:
+            await get_user_profile(session)  # Logo après un démarrage ou une restauration.
         render_markdown_docx(markdown, output_path, profile=profile)
         from app.services.marquage_ia import marquer_document, provenance_ia
         generations = [(m.provider, m.model) for m in messages if m.provider and modele_lisible(m)]

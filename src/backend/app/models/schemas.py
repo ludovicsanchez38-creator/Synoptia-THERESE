@@ -850,6 +850,8 @@ class UserProfileUpdate(BaseModel):
     legal_form: str = ""
     share_capital: str = ""
     billing_address: str = ""
+    # Omission pour garder le logo enregistré, chaîne vide pour le retirer.
+    logo: str | None = Field(default=None, repr=False)
     # P-119 : régime de TVA déclaré, qui choisit la mention légale du PDF.
     regime_tva: Literal["normal", "franchise", "exoneration_formation"] = "normal"
 
@@ -874,6 +876,7 @@ class UserProfileResponse(BaseModel):
     share_capital: str = ""
     billing_address: str = ""
     regime_tva: str = "normal"
+    logo_png: str | None = Field(default=None, repr=False)
     display_name: str
 
 

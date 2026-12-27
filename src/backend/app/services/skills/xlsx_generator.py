@@ -54,6 +54,7 @@ from app.services.skills.habillage_classeur import (
     preparer_l_impression,
     retoucher_l_aspect,
 )
+from app.services.skills.logo_office import logo_excel
 from app.services.skills.markdown_table import cellules_markdown
 from app.services.skills.prompts_de_code import PROMPTS
 from app.services.skills.tableau_sans_entete import rendre_l_entete_aux_formules
@@ -154,6 +155,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             Résultat avec chemin vers le fichier généré
         """
         wb, constats = self.construire_classeur_et_constats(params)
+        logo_excel(wb)
         wb.save(str(output_path))
 
         # Calculer la taille
@@ -1411,6 +1413,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         if du_code:
             erreurs.extend(reparer_classeur(chemin))
         erreurs.extend(verifier_classeur(chemin))
+        if du_code and not erreurs:
+            logo_excel(chemin)
         return erreurs
 
     def _auto_fit_columns(self, ws) -> None:

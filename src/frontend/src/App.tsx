@@ -19,6 +19,7 @@ import * as api from './services/api';
 import { AuthentificationNavigateurImpossible } from './services/api/core';
 import { useAccessibilityRoot } from './hooks/useAccessibilityRoot';
 import { isolateDataProfilePersistence } from './lib/profileStorageIsolation';
+import { RelireAccord } from './components/onboarding/RelireAccord';
 import { EcranDeChargement } from './components/EcranDeChargement';
 
 // Lazy-loaded : ecrans non-critiques (UltraJury perf)
@@ -51,6 +52,7 @@ function ApplicationBootstrap() {
 
   const [backendReady, setBackendReady] = useState(!IS_TAURI_PRODUCTION);
   const [isReady, setIsReady] = useState(false);
+  const [servicesARevoir, setServicesARevoir] = useState<string[]>([]);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [checkingOnboarding, setCheckingOnboarding] = useState(true);
   const lienEvitement = useRef<HTMLAnchorElement>(null);
@@ -181,8 +183,9 @@ function ApplicationBootstrap() {
           // vérification de mise en route était sautée.
           const { synchroniserConsentements } = await import('./lib/consentSync');
           if (!actif) return;
+          let anciensAccords: string[] = [];
           try {
-            await synchroniserConsentements();
+            anciensAccords = await synchroniserConsentements();
           } catch (err) {
             if (actif) console.warn('Synchronisation des accords reportée au prochain démarrage :', err);
           }
@@ -192,6 +195,7 @@ function ApplicationBootstrap() {
           // Vérifier le statut onboarding
           const status = await api.getOnboardingStatus();
           if (!actif) return;
+          if (status.completed && !status.accord_messages_4_lu) setServicesARevoir(anciensAccords);
           setShowOnboarding(!status.completed);
           setCheckingOnboarding(false);
           return;
@@ -336,6 +340,7 @@ function ApplicationBootstrap() {
             elles restent visibles quelle que soit l'interface active. */}
         <CommonToolConfirmationLayer />
         <Notifications />
+        {servicesARevoir.length > 0 && <RelireAccord services={servicesARevoir} />}
         <Suspense fallback={null}>
           <OnboardingWizard
             isOpen={showOnboarding}

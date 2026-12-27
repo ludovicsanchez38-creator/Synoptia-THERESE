@@ -17,6 +17,7 @@ from app.services.skills.base import FileFormat, SkillParams, SkillResult
 from app.services.skills.code_executor import CodeGenSkill, LivrableInexploitable
 from app.services.skills.demande_de_document import nombre_de_diapositives
 from app.services.skills.guides_de_format import GUIDE_POWERPOINT
+from app.services.skills.logo_office import logo_powerpoint
 from app.services.skills.marques_document import est_un_saut_de_page
 from app.services.skills.pptx_composition import (
     MAX_LIGNES_DE_TABLEAU,
@@ -1069,7 +1070,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         if not du_code:
             return []
         prs = Presentation(str(chemin))
-        modifie = False
+        modifie = logo_powerpoint(prs)
         for slide in prs.slides:
             for forme in slide.shapes:
                 if forme.has_text_frame and _retirer_prefixe_du_paragraphe(
@@ -1160,6 +1161,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                     colorer_les_passages(paragraphe, style, palette.fond, _encrer)
 
         # Sauvegarder
+        logo_powerpoint(prs)
         prs.save(str(output_path))
 
         # Calculer la taille

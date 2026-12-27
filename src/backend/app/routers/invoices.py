@@ -1900,6 +1900,11 @@ async def _donnees_du_pdf(session: AsyncSession, invoice: Invoice) -> dict[str, 
         "regime_tva": user_profile.get("regime_tva", "normal"),
     }
 
+    # Le logo fait partie de l'identité archivée. Une réédition après
+    # paiement reprend celui de la pièce, même si le profil a changé.
+    if invoice.document_type in ("devis", "facture") and user_profile.get("logo_png"):
+        user_profile_data["logo_png"] = user_profile["logo_png"]
+
     # Générer le PDF (dans le dossier de travail si configuré)
     # et le joindre à un mail exigent les mêmes informations d'identité.
     return {

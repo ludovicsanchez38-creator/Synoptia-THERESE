@@ -11,12 +11,14 @@ avec la palette Synoptia (primary #2451FF, cyan #22D3EE, dark #0B1226).
 import logging
 import os
 import tempfile
+from base64 import b64decode
 from datetime import datetime
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+from app.services.logo import sur_papier
 from app.services.pdf_theme import SYNOPTIA_THEME, PDFTheme
 from app.services.signes_pdf import signes_imprimables
 from app.services.user_profile import forme_juridique
@@ -25,6 +27,7 @@ from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
 from reportlab.platypus import (
     KeepTogether,
     Paragraph,
@@ -184,6 +187,7 @@ def _draw_header_band(
     canvas: Any,
     doc: Any,
     theme: PDFTheme,
+    logo: ImageReader | None = None,
 ) -> None:
     """Dessine la bande de couleur en haut de page."""
     page_w, page_h = A4
@@ -191,6 +195,15 @@ def _draw_header_band(
     canvas.saveState()
     canvas.setFillColor(theme.c_primary_dark)
     canvas.rect(0, page_h - band_h, page_w, band_h, fill=1, stroke=0)
+    if logo and band_h > 8 * mm:
+        # Aucune place prise au corps de la pièce, même sur plusieurs pages.
+        largeur, hauteur = logo.getSize()
+        facteur = min(50 * mm / largeur, (band_h - 8 * mm) / hauteur)
+        largeur, hauteur = largeur * facteur, hauteur * facteur
+        x, y = (theme.margin_left + 2) * mm, page_h - (band_h + hauteur) / 2
+        canvas.setFillColor(colors.white)
+        canvas.roundRect(x - 2 * mm, y - 2 * mm, largeur + 4 * mm, hauteur + 4 * mm, 2 * mm, fill=1, stroke=0)
+        canvas.drawImage(logo, x, y, largeur, hauteur, mask="auto")
     canvas.restoreState()
 
 
@@ -237,11 +250,12 @@ def _draw_footer(
 def _make_header_footer(
     theme: PDFTheme,
     footer_lines: list[str],
+    logo: ImageReader | None = None,
 ):
     """Fabrique les callbacks onFirstPage / onLaterPages pour SimpleDocTemplate."""
 
     def on_page(canvas: Any, doc: Any) -> None:
-        _draw_header_band(canvas, doc, theme)
+        _draw_header_band(canvas, doc, theme, logo)
         _draw_footer(canvas, doc, theme, footer_lines)
 
     return on_page, on_page
@@ -1026,7 +1040,10 @@ class InvoicePDFGenerator:
         footer_lines = [" - ".join(footer_parts)] if footer_parts else []
         footer_lines.append(f"Document généré par THÉRÈSE - {datetime.now().strftime('%d/%m/%Y')}")
 
-        on_first, on_later = _make_header_footer(theme, footer_lines)
+        user_profile = dict(user_profile)
+        image = user_profile.pop("logo_png", None)
+        logo = ImageReader(BytesIO(sur_papier(b64decode(image, validate=True)))) if image else None
+        on_first, on_later = _make_header_footer(theme, footer_lines, logo)
 
         # Document
         contenu = BytesIO()
