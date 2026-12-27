@@ -18,13 +18,13 @@ _NOTES_DE_THERESE = (
 )
 
 
-#: L'analyse d'un dossier n'a pas de fichier joint, et son prompt est déjà ajusté à la fenêtre du modèle : elle s'en passe.
-# 0.93 (Plateau, passe 5) : « Ajoute 10 % de remise », devis à peine créé : THÉRÈSE dictait une ligne à −50,40 €
-# que l'écran refuse, puis tous les totaux à recopier.
 _CHANGER_UN_BROUILLON = (
-    "  Changer un brouillon déjà créé (remise, ligne, prix, quantité) : prépare tout de suite un nouveau brouillon complet, avec les "
-    "mêmes lignes, les mêmes taux et le changement, puis dis que l'ancien, par sa référence, reste à supprimer dans Devis et factures. "
-    "Ne fais jamais saisir une ligne à prix négatif : cet écran la refuse.\n")
+    "  Pour changer un brouillon déjà enregistré, appelle modifier_ou_annuler, quoi devis ou facture, geste modifier. "
+    "cible=ce_brouillon pour celui créé dans ce fil, sinon référence exacte lue avec search_invoices ou client. « Ajoute 10 % de remise » : "
+    "remise_pourcent=10, sans refaire les lignes. Pour changer le prix ou la quantité, désigne la ligne et donne "
+    "seulement ce qui change. Ne crée jamais de double. Ne fais jamais saisir une ligne à prix négatif.\n")
+
+#: L'analyse d'un dossier n'a pas de fichier joint, et son prompt est déjà ajusté à la fenêtre du modèle : elle s'en passe.
 _FICHIER_JOINT = (
     " Pour modifier un fichier joint, même un devis ou une facture (« 8 volets au lieu de 6 », « la même pour Mme X », « trie-le », « ajoute un client », « mets-le en vert » (tout le fichier), de nouvelles valeurs données avec le fichier) : "
     "prépare-le avec cet outil sans attendre, pas avec create_invoice ni create_contact ; "
@@ -144,10 +144,14 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
             "mémoire (« oublie ce que je t'ai dit sur… »), arrêter le point. Appelle-le au lieu de renvoyer la personne vers un écran, et au "
             "lieu de créer un second élément à côté du premier. « Même heure » : donne seulement la date. Plusieurs éléments : un appel "
             "chacun, dans la même réponse. « C'est fait » : cherche la tâche ouverte qui correspond. Un numéro ou une adresse qui change se "
-            "corrige sur la fiche du contact, pas dans une fiche mémoire. Une facture, un projet, un mail déjà envoyé ne se changent pas ici.\n"
+            "corrige sur la fiche du contact, pas dans une fiche mémoire. Une facture émise, un projet, un mail déjà envoyé ne se changent pas ici.\n"
         )
+        capabilities += _CHANGER_UN_BROUILLON
+    elif "create_invoice" in tool_names:
+        capabilities += ("  Un brouillon existant se modifie dans Devis et factures. Ne crée jamais de double. "
+                         "Ne fais jamais saisir une ligne à prix négatif.\n")
     if "create_invoice" in tool_names:
-        capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et aucun réglage ne permet de choisir le premier numéro, dis-le au lieu de le retenir comme une préférence. Le PDF est toujours en français, même pour un client étranger : dis-le.\n" + _CHANGER_UN_BROUILLON
+        capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et aucun réglage ne permet de choisir le premier numéro, dis-le au lieu de le retenir comme une préférence. Le PDF est toujours en français, même pour un client étranger : dis-le.\n"
         if "create_contact" in tool_names:
             capabilities += (
                 "  Client sans fiche : prépare create_contact et create_invoice dans le même tour, avec "

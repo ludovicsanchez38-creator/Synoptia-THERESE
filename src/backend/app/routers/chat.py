@@ -41,6 +41,7 @@ from app.services import (
     accord_de_tache,
     brouillon_facture,
     changements,
+    changements_factures,
     devis_du_contact,
     dossier_projet,
     dossiers_du_chat,
@@ -179,6 +180,7 @@ from app.services.tool_confirmations import (
     FICHIER_AVANT_LES_DONNEES,
     OUTILS_DOSSIER_LOCAL,
     OUVRIR_DOSSIER,
+    _arguments_de_la_carte,
     _base_tool_name,
     arguments_de_page_pour_l_ecran,
     arguments_en_attente,
@@ -6422,7 +6424,9 @@ async def _executer_outils_et_continuer(
         )
         if nom == "create_contact" and devis_lie is not None and devis_du_contact.joindre(conversation_id, devis_lie):
             phrases_moteur.append(devis_du_contact.phrase(devis_lie))
-        pour_l_ecran = arguments_de_page_pour_l_ecran(arguments) or arguments
+        # Comme à la réouverture du fil, les données de réécriture restent côté moteur.
+        pour_l_ecran = (_arguments_de_la_carte(nom, arguments) if nom == changements.OUTIL
+                        else arguments_de_page_pour_l_ecran(arguments) or arguments)
         carte = StreamChunk(type="confirmation_required", conversation_id=conversation_id, tool_name=nom,
                             confirmation={"confirmation_id": identifiant, "tool_name": nom, "arguments": pour_l_ecran}
                             | proposition_d_accord_de_tache(nom))
@@ -6447,6 +6451,8 @@ async def _executer_outils_et_continuer(
         if tc.name == "create_invoice":
             lignes_ecrites.append((tc, tc.arguments))
             tc.arguments, refus_du_brouillon = brouillon_facture.preparer(tc.arguments)
+            refus_du_brouillon = changements_factures.refus_de_double(
+                next(iter(_messages_de_la_personne(context, 1)), ""), tc.arguments) or refus_du_brouillon
             if tc.arguments.get("lines") and refus_du_brouillon is None and session is not None:
                 rattacher = (brouillon_facture.rattacher_l_avoir if tc.arguments.get("document_type") == "avoir"
                              else brouillon_facture.rattacher_le_devis)
@@ -9463,7 +9469,8 @@ async def _executer_action_confirmee(
         # reçu rejoint le fil, comme celui d'un dossier. Un rattachement de
         # tâche introuvable y laisse aussi son refus pour le tour suivant.
         recu = Message(conversation_id=conversation_id, role="assistant", content=texte_recu,
-                       model=MODELE_RECU_CONFIRME)
+                       model=MODELE_RECU_CONFIRME,
+                       extra_data=changements_factures.repere_du_recu(result) if tool_name == "create_invoice" else None)
         if await _ecrire_reponse(session, recu, origines_documentaires.en_ecriture()):
             payload["message_id"] = recu.id
     elif conversation_id is not None and tool_name == "generate_document":

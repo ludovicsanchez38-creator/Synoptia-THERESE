@@ -767,6 +767,18 @@ def _montants_de_ligne(
     return total_ht, total_ttc
 
 
+def _lignes_calculees(invoice: Invoice, lignes: list[InvoiceLineRequest]) -> list[InvoiceLine]:
+    """La carte avant accord et l'écriture du brouillon partagent les mêmes arrondis."""
+    resultat = []
+    for ligne in lignes:
+        ht, ttc = _montants_de_ligne(ligne, invoice.tva_applicable)
+        resultat.append(InvoiceLine(
+            invoice_id=invoice.id, description=ligne.description, quantity=ligne.quantity,
+            unit_price_ht=ligne.unit_price_ht, tva_rate=ligne.tva_rate, total_ht=ht, total_ttc=ttc,
+        ))
+    return resultat
+
+
 def _calculate_invoice_totals(lines: list[InvoiceLine]) -> tuple[float, float, float]:
     """
     Calcule les totaux d'une facture, a partir de lignes DEJA arrondies.
@@ -1152,7 +1164,7 @@ async def update_invoice(
     invoice_id: str,
     request: UpdateInvoiceRequest,
     session: AsyncSession = Depends(get_session),
-):
+) -> InvoiceResponse:
     """
     Met à jour une facture.
 
@@ -1164,6 +1176,13 @@ async def update_invoice(
     if not invoice:
         raise HTTPException(status_code=404, detail="Pièce introuvable.")
 
+    return await _modifier_piece_verrouillee(invoice, request, session)
+
+
+async def _modifier_piece_verrouillee(
+    invoice: Invoice, request: UpdateInvoiceRequest, session: AsyncSession,
+) -> InvoiceResponse:
+    """L'écran et la carte écrivent après la même réservation et la lecture de la pièce à jour."""
     # 0.55 : `status` etait une chaine LIBRE sur cette route generique. Poser
     # « accepted » (un statut de DEVIS) sur une facture la sortait de l'encours,
     # qui ne regarde que `sent` et `overdue` : une creance de 1 200 EUR
@@ -1350,21 +1369,8 @@ async def update_invoice(
         await session.flush()
 
         # Créer les nouvelles lignes
-        db_lines = []
-        for line_req in request.lines:
-            total_ht, total_ttc = _montants_de_ligne(line_req, invoice.tva_applicable)
-
-            line = InvoiceLine(
-                invoice_id=invoice.id,
-                description=line_req.description,
-                quantity=line_req.quantity,
-                unit_price_ht=line_req.unit_price_ht,
-                tva_rate=line_req.tva_rate,
-                total_ht=total_ht,
-                total_ttc=total_ttc,
-            )
-            session.add(line)
-            db_lines.append(line)
+        db_lines = _lignes_calculees(invoice, request.lines)
+        session.add_all(db_lines)
 
         # La session tourne en expire_on_commit=False : la relecture finale
         # repasse par l'identity map et ne repeuple PAS une relation déjà
@@ -1387,11 +1393,12 @@ async def update_invoice(
     await session.commit()
 
     # Recharger avec eager loading
-    invoice = await _get_invoice_with_lines(session, invoice.id)
+    relue = await _get_invoice_with_lines(session, invoice.id)
+    if relue is None:
+        raise HTTPException(status_code=404, detail="Pièce introuvable après la mise à jour.")
+    logger.info(f"Invoice updated: {relue.invoice_number}")
 
-    logger.info(f"Invoice updated: {invoice.invoice_number}")
-
-    return _invoice_to_response(invoice)
+    return _invoice_to_response(relue)
 
 
 @router.delete("/{invoice_id}")
