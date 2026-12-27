@@ -10,6 +10,9 @@ use tauri::Emitter;
 use tauri::Manager;
 use tauri::RunEvent;
 
+#[cfg(any(target_os = "macos", test))]
+mod arret_mac;
+
 /// IPC Commands module
 mod commands;
 mod arret_moteur;
@@ -809,13 +812,19 @@ pub fn run() {
                 ));
 
                 // Étape 3 : Force kill si toujours vivant
+                // B-667. Sur Mac, relever et arrêter les enfants tant que
+                // le lanceur nous appartient encore. Après, ils changent de parent.
+                #[cfg(target_os = "macos")]
+                if !state.sidecar_termine.load(std::sync::atomic::Ordering::SeqCst) {
+                    arret_mac::arreter_enfants(pid);
+                }
                 let _ = child.kill();
                 log_sidecar("Force kill envoyé");
 
                 // Étape 4 : Nettoyer les processus enfants orphelins
                 // PyInstaller onefile = 2 process (bootloader + Python child)
                 // child.kill() ne tue que le process direct, les enfants survivent
-                #[cfg(unix)]
+                #[cfg(all(unix, not(target_os = "macos")))]
                 {
                     let _ = std::process::Command::new("pkill")
                         .args(["-9", "-P", &pid.to_string()])
