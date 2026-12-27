@@ -587,10 +587,10 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                 </td>
                 <td className={cn(COLONNE_COLLEE, 'px-4 py-2.5 border-b border-border align-middle')}>
                   <div className="flex items-center justify-end gap-2">
-                    <div className="text-right tabular-nums whitespace-nowrap text-text">
-                      <span className="font-semibold">{montantAvecDevise(invoice.total_ttc, invoice.currency)}</span>
+                    <div className="text-right whitespace-nowrap text-text">
+                      <span className="font-semibold tabular-nums">{montantAvecDevise(invoice.total_ttc, invoice.currency)}</span>
                       {invoice.status === 'partial' && invoice.reste_du != null && (
-                        <p className="text-xs">Reste dû {montantAvecDevise(invoice.reste_du, invoice.currency)}</p>
+                        <p className="text-xs tabular-nums">Reste dû {montantAvecDevise(invoice.reste_du, invoice.currency)}</p>
                       )}
                     </div>
                     <Button

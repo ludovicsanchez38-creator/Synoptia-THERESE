@@ -77,6 +77,8 @@ describe('InvoicesPanel suppression', () => {
     await screen.findAllByText('FAC-001');
     expect(screen.getByText(/120,00/)).toBeInTheDocument();
     expect(screen.getByText(/Reste dû.*90,01/)).toBeInTheDocument();
+    expect(screen.getByText(/120,00/)).toHaveClass('tabular-nums');
+    expect(screen.getByText(/Reste dû.*90,01/)).toHaveClass('tabular-nums');
     expect(screen.getAllByText('Partiellement payée').length).toBeGreaterThan(0);
     expect(screen.getByText(/dont 1 pièce échue/)).toBeInTheDocument();
     expect(screen.getByText('Envoi non confirmé')).toBeInTheDocument();
