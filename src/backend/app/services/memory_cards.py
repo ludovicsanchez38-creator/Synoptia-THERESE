@@ -328,15 +328,35 @@ def _reecrite_entierement(existante: MemoryCard, donnees: dict[str, Any]) -> boo
     return remplace('title') and remplace('content') and raison_neutre
 
 
+async def _verifier_textes(session: Any, textes: list[str], scope: str, scope_id: str | None,
+                           conversation_id: str | None) -> None:
+    """Seule la base peut reconnaître une référence locale dans les mots de la personne."""
+    from app.services.memory_card_security import UUID_ISOLE, message_refus
+    from app.services.memory_tools import _cloison_projets
+
+    candidats = {valeur for texte in textes for valeur in UUID_ISOLE.findall(texte.lower())}
+    visibles: set[str] = set()
+    # Pas de lecture supplémentaire pour une phrase ordinaire. Au-delà de la
+    # limite, conserver le refus prudent sans construire de requête démesurée.
+    if 0 < len(candidats) <= 100 and scope in ('global', 'project', 'all'):
+        projets = _cloison_projets(select(col(Project.id)).where(col(Project.id).in_(candidats)),
+                                   scope, scope_id, conversation_id)
+        contacts = cloison_contacts(select(col(Contact.id)).where(col(Contact.id).in_(candidats)),
+                                     scope, scope_id, conversation_id)
+        visibles.update((await session.execute(projets)).scalars())
+        visibles.update((await session.execute(contacts)).scalars())
+    if refus := message_refus(textes, identifiants=frozenset(visibles)):
+        raise RefusMemoire(refus)
+
+
 async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, scope: str,
                   scope_id: str | None, conversation_id: str | None, message_id: str | None,
                   contient_documents: bool | None = None) -> dict[str, Any]:
-    from app.services.memory_card_security import message_refus
     for champ in ("title", "content", "reason", "subject", "kind", "state"):
         if champ in donnees and not isinstance(donnees[champ], str):
             raise RefusMemoire("Les champs de la fiche doivent être du texte.")
-    if refus := message_refus([donnees.get(champ, '') for champ in ('title', 'content', 'reason', 'subject')]):
-        raise RefusMemoire(refus)
+    await _verifier_textes(session, [donnees.get(champ, '') for champ in ('title', 'content', 'reason', 'subject')],
+                           scope, scope_id, conversation_id)
     if automatique:
         source_verifiee = await session.get(Message, message_id) if message_id else None
         if not source_verifiee or source_verifiee.role != 'user' or source_verifiee.conversation_id != conversation_id:
@@ -371,8 +391,7 @@ async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, s
         if not source or source.role != 'user' or source.conversation_id != conversation_id:
             raise RefusMemoire('Une source utilisateur vérifiable est nécessaire.')
         source_content = source.content
-        if refus := message_refus(source_content):
-            raise RefusMemoire(refus)
+        await _verifier_textes(session, [source_content], scope, scope_id, conversation_id)
         # Une correction peut conserver les faits de la fiche autorisée.
         # Aucun mot nouveau hors de ces deux sources n'est accepté.
         provenance = source.content
@@ -487,8 +506,7 @@ async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, s
     if len(f.title) > 120 or len(f.content) > 1200 or len(f.reason) > 600 or (f.kind == 'decision' and not f.reason.strip()):
         raise RefusMemoire('Cette fiche dépasse les limites ou la décision manque de raison.')
     await _liens(session, f, automatique, scope, scope_id, conversation_id)
-    if refus := message_refus([f.title, f.content, f.reason, f.subject]):
-        raise RefusMemoire(refus)
+    await _verifier_textes(session, [f.title, f.content, f.reason, f.subject], scope, scope_id, conversation_id)
     if automatique:
         protegees = (await session.execute(select(MemoryCard).where(col(MemoryCard.protected) == True))).scalars().all()  # noqa: E712
         contacts_projet = {c.id: c.scope_id for c in (await session.execute(select(Contact).where(col(Contact.scope) == 'project'))).scalars().all()}

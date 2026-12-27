@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import date
 from typing import Any
 
 MESSAGE_REFUS = 'Cette donnée sensible ne peut pas devenir une fiche mémoire.'
@@ -111,11 +112,49 @@ def _contient_identifiant_secret(valeur: str) -> bool:
                for m in _IDENTIFIANT_SECRET.finditer(identifiants))
 
 
-def motif_sensible(valeur: Any) -> str | None:
+_ETABLISSEMENT = re.compile(
+    r"\b(?:syndicats?\s+(?:mixtes?|intercommunal|intercommunaux|d['’]initiative|de\s+copropriete)"
+    r"|syndics?\s+de\s+copropriete)\b"
+)
+_EAU = re.compile(r"\b(?:(?:traitement|politique)\s+de\s+l['’]eau|diagnostic\s+du\s+reseau)\b")
+
+
+def _contexte_professionnel(texte: str) -> str:
+    """Seule l'expression reconnue est neutre. Le reste de la phrase garde ses motifs."""
+    contexte = _EAU.sub(' ', texte)
+    contexte, nombre = _ETABLISSEMENT.subn(' ', contexte)
+    if nombre and not _APPARTENANCE.search(texte) and not _SYNDICAT.search(texte):
+        contexte = re.sub(r'\ble\s+syndicat\b', ' ', contexte)
+    return contexte
+
+
+UUID_ISOLE = re.compile(r'(?<![\w/-])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\w/-])')
+_JETON_LONG = re.compile(r'\b(?=[a-z0-9_/-]{24,}\b)(?=(?:[a-z_/-]*\d){4})(?=[a-z0-9_/-]*[a-z])[a-z0-9_/-]+\b')
+_DATE_FICHIER = re.compile(r'(?:^|(?<=[_-]))(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8}|[0-9]{6})(?=[_-]|$)')
+
+
+def _nom_date(nom: str) -> bool:
+    """Reconnaître un nom composé avec une date isolée, sans absoudre une suite opaque."""
+    def sans_date(m: re.Match[str]) -> str:
+        valeur = m.group()
+        try:
+            date.fromisoformat(valeur + '01' if len(valeur) == 6 else valeur)
+        except ValueError:
+            return valeur
+        return ''
+
+    reste = _DATE_FICHIER.sub(sans_date, nom)
+    if reste == nom or len(re.findall(r'\d', reste)) >= 4:
+        return False
+    mots = re.split(r'[-_]+', reste.strip('-_'))
+    return len(mots) >= 2 and all(re.fullmatch(r'[a-z][a-z0-9]{0,18}', mot) for mot in mots)
+
+
+def motif_sensible(valeur: Any, *, identifiants: frozenset[str] = frozenset()) -> str | None:
     if isinstance(valeur, dict):
-        return next((motif for k, v in valeur.items() if (motif := motif_sensible([k, v]))), None)
+        return motif_sensible(list(valeur.items()), identifiants=identifiants)
     if isinstance(valeur, (list, tuple)):
-        return next((motif for v in valeur if (motif := motif_sensible(v))), None)
+        return next((motif for v in valeur if (motif := motif_sensible(v, identifiants=identifiants))), None)
     if not isinstance(valeur, str):
         return None
     texte = _normaliser(valeur)
@@ -127,13 +166,12 @@ def motif_sensible(valeur: Any) -> str | None:
         return 'un mot de passe ou une clé secrète'
     if any(m.search(texte) for m in MOTIFS[1:4]):
         return 'une coordonnée bancaire ou un jeton secret'
-    # Comme la base : traitement et diagnostic restent des motifs de santé
-    # (faux positifs professionnels différés au portail humain, B-1088).
-    if MOTIFS[4].search(texte):
+    contexte = _contexte_professionnel(texte)
+    if MOTIFS[4].search(contexte):
         return 'une information de santé'
     # « prie » reste une conviction religieuse comme dans la base (politesse
     # différée au portail humain, B-1088) ; « parti en » n'est pas un parti.
-    contexte = re.sub(r'\bparti(?:e|s|es)?\s+(?=en\b)', '', texte)
+    contexte = re.sub(r'\bparti(?:e|s|es)?\s+(?=en\b)', '', contexte)
     categories = ('une origine ethnique ou raciale', 'une opinion politique',
                   'une conviction religieuse ou philosophique', 'une appartenance syndicale',
                   'une donnée génétique ou biométrique', 'une information de vie sexuelle')
@@ -156,23 +194,25 @@ def motif_sensible(valeur: Any) -> str | None:
                     for i, n in enumerate(valeurs))
         if somme % 10 == 0:
             return 'une coordonnée bancaire (carte)'
-    # Valeurs isolées de jetons : alphabets mixtes longs. Pas les mots métier.
-    return 'un jeton secret' if re.search(r'\b(?=[a-z0-9_/-]{24,}\b)(?=(?:[a-z_/-]*\d){4})(?=[a-z0-9_/-]*[a-z])[a-z0-9_/-]+\b', texte) else None
+    # Un UUID inconnu reste suspect même avec moins de quatre chiffres.
+    if any(m.group() not in identifiants for m in UUID_ISOLE.finditer(texte)):
+        return 'un jeton secret'
+    for m in _JETON_LONG.finditer(texte):
+        if m.group() not in identifiants and not _nom_date(m.group()):
+            return 'un jeton secret'
+    return None
 
 
 def contient_sensible(valeur: Any) -> bool:
     return motif_sensible(valeur) is not None
 
 
-def message_refus(valeur: Any) -> str | None:
+def message_refus(valeur: Any, *, identifiants: frozenset[str] = frozenset()) -> str | None:
     if isinstance(valeur, dict):
-        return next((message for k, v in valeur.items() if (message := message_refus([k, v]))), None)
+        return message_refus(list(valeur.items()), identifiants=identifiants)
     if isinstance(valeur, (list, tuple)):
-        return next((message for v in valeur if (message := message_refus(v))), None)
-    motif = motif_sensible(valeur)
-    if isinstance(valeur, str):
-        texte = _normaliser(valeur)
-        if ((motif == 'une opinion politique' and re.search(r'\bpolitiques?\s+de\s+confidentialite\b', texte))
-                or (motif == 'une appartenance syndicale' and re.search(r'\bsyndics?\s+de\s+copropriete\b', texte))):
-            return f'{MESSAGE_REFUS} Vérifie son contenu.'
+        return next((message for v in valeur if (message := message_refus(v, identifiants=identifiants))), None)
+    motif = motif_sensible(valeur, identifiants=identifiants)
+    if motif == 'une opinion politique' and re.search(r'\bpolitiques?\s+de\s+confidentialite\b', _normaliser(valeur)):
+        return f'{MESSAGE_REFUS} Vérifie son contenu.'
     return f'{MESSAGE_REFUS} Motif : {motif}.' if motif else None
