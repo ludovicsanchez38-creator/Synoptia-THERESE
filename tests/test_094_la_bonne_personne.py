@@ -144,6 +144,31 @@ async def test_un_prenom_inconnu_en_debut_de_phrase_se_verifie(carnet, monkeypat
     assert "Vérifie le prénom" in await _part(monkeypatch, "Sandrine Roy veut un devis", Index([]))
 
 
+@pytest.mark.parametrize(("phrase", "attendus", "doute"), [
+    ("Quel est son numéro ?", ["Paul Martin"], False),
+    ("M. Martin a rappelé, note-le", ["Paul Martin"], False),
+    ("Demande à Zoé Le Goff si elle le connaît", ["Zoé Le Goff", "Paul Martin"], False),
+    ("C'est quoi un DTU ?", ["Paul Martin"], False),
+])
+async def test_dans_un_projet_son_client_est_toujours_la(carnet, monkeypatch, phrase, attendus, doute):
+    from app.models.entities import Conversation
+
+    async with get_session_context() as session:
+        projet = Project(name="Escalier", contact_id=carnet[1].id, scope="global")
+        session.add(projet)
+        await session.flush()
+        fil = Conversation(title="Escalier", project_id=projet.id, memory_scope="project")
+        session.add(fil)
+        await session.commit()
+        cle = fil.id
+    monkeypatch.setattr(chat, "get_qdrant_service", lambda: Index(carnet[4:9]))
+    async with get_session_context() as session:
+        contexte = str(await chat._get_memory_context(phrase, conversation_id=cle, session=session, inclure_fichiers=True) or "")
+    assert contexte.count("**Contact**") == len(attendus) and all(nom in contexte for nom in attendus)
+    assert "**Contact**, le client de ce projet: Paul Martin" in contexte and carnet[1].email in contexte and carnet[0].email not in contexte
+    assert ("Plusieurs personnes" in contexte) is doute
+
+
 async def test_un_projet_sans_rapport_reste_la_ou_il_est(client, monkeypatch):
     async with get_session_context() as session:
         projet = Project(name="Chantier de la rue Grande", description="Toiture", scope="global")

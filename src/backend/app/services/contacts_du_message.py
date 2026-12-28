@@ -241,6 +241,8 @@ class Fiches:
     contacts: list[Contact]
     #: À dire au modèle quand un nom désigne plusieurs personnes, ou peut-être quelqu'un d'autre.
     doute: str = ""
+    #: Le client du projet de cette conversation.
+    client: str | None = None
 
 
 async def contacts_du_message(
@@ -256,9 +258,15 @@ async def contacts_du_message(
     lignes = (await session.execute(visibles(select(  # type: ignore[call-overload]
         Contact.id, Contact.first_name, Contact.last_name, Contact.company, Contact.phone, Contact.email)))).all()
     nommees = personnes_nommees(message, lignes)
+    client = await _client_du_projet(session, scope, scope_id)
+    if client in nommees:
+        # « M. Martin », dans la conversation du projet de Paul Martin : c'est lui.
+        nommees = {i: p for i, p in nommees.items() if i == client or p != nommees[client]}
     # Quelqu'un est nommé : lui seul. Sinon l'index propose, et la fiche doit porter les mots de la recherche.
     attendus = partages_attendus(message)
     voulus = list(nommees) or (list(dict.fromkeys(rapproches)) if attendus else [])
+    if client and client not in voulus:
+        voulus.append(client)
     if not voulus:
         return Fiches([])
     lues = {c.id: c for c in (await session.execute(visibles(select(Contact).where(col(Contact.id).in_(voulus))))).scalars().all()}
@@ -270,7 +278,10 @@ async def contacts_du_message(
     if nommees:
         gardees = sorted((lues[i] for i in nommees if i in lues), key=lambda c: (-len(nommees[c.id]), -communs(c), c.display_name))
     else:
-        gardees = [lues[i] for i in voulus if i in lues and communs(lues[i]) >= attendus]
+        gardees = [lues[i] for i in voulus if i in lues and i != client and communs(lues[i]) >= attendus]
+    if client in lues and client not in nommees:
+        # « Quel est son numéro ? » : le client du projet est toujours concerné, comme ses fiches mémoire. En tête si personne d'autre n'est nommé.
+        gardees.insert(min(len(gardees), AU_PLUS - 1) if nommees else 0, lues[client])
     doutes = []
     for places in dict.fromkeys(nommees.values()):
         memes = [lues[i] for i, p in nommees.items() if p == places and i in lues]
@@ -282,7 +293,14 @@ async def contacts_du_message(
           "sans écrire ni préparer quoi que ce soit au nom de l'une d'elles.")
     if any(prenom_a_verifier(message, c, nommees[c.id]) for c in gardees if c.id in nommees):
         doute = f"{doute} Vérifie le prénom : si la demande en donne un autre que celui de la fiche, c'est quelqu'un d'autre.".strip()
-    return Fiches(gardees[:AU_PLUS], doute)
+    return Fiches(gardees[:AU_PLUS], doute, client)
+
+
+async def _client_du_projet(session: AsyncSession, scope: str | None, scope_id: str | None) -> str | None:
+    from app.models.entities import Project
+
+    projet = await session.get(Project, scope_id) if scope == "project" and scope_id else None
+    return projet.contact_id if projet is not None else None
 
 
 async def _projets(session: AsyncSession, message: str, rapproches: Sequence[str], scope: str | None, scope_id: str | None, conversation_id: str | None) -> list[Any]:
@@ -316,7 +334,8 @@ async def blocs_du_carnet(
     blocs: list[str] = []
     issus = False
     for genre, ligne, texte in (
-        *(("contact", c, f"**Contact**: {c.display_name}\n{texte_de_la_fiche(c)}") for c in fiches.contacts),
+        *(("contact", c, f"**Contact**{', le client de ce projet' if c.id == fiches.client else ''}: {c.display_name}\n{texte_de_la_fiche(c)}")
+          for c in fiches.contacts),
         *(("project", p, f"**Projet** ({p.status}): {p.name}\n{_project_to_embedding_text(p)}") for p in projets),
     ):
         if (genre, ligne.id) in documentaires:
