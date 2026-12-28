@@ -343,7 +343,7 @@ async def preparer(
     """Remplace la référence du modèle par les seules données relues sur le poste.
 
     `piece_id` : la pièce que la personne vient de changer, dont le mail attendait ce oui.
-    `ailleurs` : les adresses que servent déjà les autres mails du même tour."""
+    `ailleurs` : les adresses dictées pour une autre carte du même tour, un second mail ou une fiche."""
     from app.routers import invoices
 
     if any(cle in mail for cle in (PRIVE, ECRAN, "attachments", "attachment", "piece_jointe")):
@@ -390,9 +390,9 @@ async def preparer(
         raise Refus("Indique l’adresse e-mail du destinataire ou complète sa fiche avant l’envoi.")
     adresses = set(re.findall(r"[\w.+-]+@[\w.-]+\w", demande.casefold()))
     copies = {copie.strip().casefold() for copie in mail.get("cc", "").split(",") if copie.strip()}
-    if (any(not format_adresse.fullmatch(copie) for copie in copies) or copies - adresses
-            # « À Zoé et à ma comptable, cabinet@… » : l'adresse dictée sert à l'autre mail, celui-ci va au client.
-            or cible.casefold() not in (adresses - copies - ailleurs or {adresse.casefold()})):
+    # « À Zoé et à ma comptable, cabinet@… » : l'adresse dictée sert à l'autre mail, celui-ci va au client.
+    permises = (adresses - copies) | (set() if adresses - copies - ailleurs else {adresse.casefold()})
+    if any(not format_adresse.fullmatch(copie) for copie in copies) or copies - adresses or cible.casefold() not in permises:
         raise Refus("Vérifie à qui envoyer le PDF et les adresses en copie.")
     emission = piece.status == "draft"
     prevue = await _projection(session, piece)
