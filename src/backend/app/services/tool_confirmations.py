@@ -508,6 +508,8 @@ def empreinte_action(tool_name: str, arguments: dict[str, Any]) -> str | None:
         "to", "cc", "subject", "is_html", *_ALIAS_CORPS,
         "_compte_ecran", "_confirmation_destination", "_ai_provenance", "_provenance_documents",
         "prevenir_sans_reponse_le",
+        # Ce que le moteur ajoute à la carte ne change pas l'envoi : le même mail redemandé reste le même.
+        "a_savoir", "_crochets_repris",
     }
     if arguments.keys() - connus:
         # Une copie cachée, une pièce jointe ou tout autre champ inconnu peut

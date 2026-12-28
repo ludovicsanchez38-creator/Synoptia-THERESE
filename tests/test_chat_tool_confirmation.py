@@ -415,16 +415,19 @@ async def test_deux_destinataires_differents_gardent_deux_cartes(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_destinataire_absent_emet_quand_meme_la_carte(monkeypatch):
-    """Fail-open : une empreinte incalculable ne doit jamais avaler une carte."""
+async def test_une_empreinte_incalculable_garde_ses_deux_cartes(monkeypatch):
+    """Fail-open : une empreinte incalculable ne doit jamais avaler une carte.
+
+    Un champ inconnu peut changer l'envoi. L'absence de destinataire, qui servait ici d'exemple, n'a plus
+    de carte du tout : le clic la refusait toujours (relecture du 28/12/2026)."""
     async def _jamais(*args, **kwargs):  # pragma: no cover
         raise AssertionError("send_email exécuté sans confirmation")
 
     monkeypatch.setattr(chat_mod, "execute_workspace_tool", _jamais)
 
     appels = [
-        ToolCall(id="t1", name="send_email", arguments={"subject": "A"}),
-        ToolCall(id="t2", name="send_email", arguments={"subject": "B"}),
+        ToolCall(id=f"t{rang}", name="send_email", arguments={"to": "x@y.fr", "subject": "A", "body": "Corps", "priorite": "haute"})
+        for rang in (1, 2)
     ]
 
     raw = [
@@ -434,6 +437,25 @@ async def test_destinataire_absent_emet_quand_meme_la_carte(monkeypatch):
         )
     ]
     assert len(_cartes(_parse_chunks(raw))) == 2
+
+
+@pytest.mark.asyncio
+async def test_un_mail_sans_destinataire_se_complete_sans_carte():
+    modele = _FakeLLM()
+    appels = [ToolCall(id="t1", name="send_email", arguments={"subject": "A", "body": "Corps"})]
+    raw = [chunk async for chunk in _execute_tools_and_continue(
+        modele, None, ContextWindow(messages=[]), "", appels, _offerts(appels), "conv1", 3, session=MagicMock())]
+    assert _cartes(_parse_chunks(raw)) == []
+    assert "adresse du destinataire" in modele.received_tool_results[0].result
+
+
+@pytest.mark.asyncio
+async def test_le_meme_mail_avec_une_mention_reste_une_seule_carte(monkeypatch):
+    """La mention que le moteur pose (« À savoir ») ne fait pas deux envois d'un seul."""
+    from app.services.tool_confirmations import empreinte_action
+
+    mail = {"to": "x@y.fr", "subject": "Sujet", "body": "Corps"}
+    assert empreinte_action("send_email", {**mail, "a_savoir": "Vérifie", "_crochets_repris": ["[ville]"]}) == empreinte_action("send_email", mail)
 
 
 @pytest.mark.asyncio

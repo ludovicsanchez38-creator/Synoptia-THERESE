@@ -412,7 +412,9 @@ async def preparer(
             'rendez_vous': 'Un rendez-vous se modifie ou s’annule ; il ne se termine pas.',
             'rappel': 'Un rappel se modifie ou s’annule. « C’est fait » avant l’heure : geste=annuler.',
         }.get(quoi, 'Pour une tâche, geste vaut modifier, terminer, rouvrir ou annuler.'))
-    arguments = _sans_les_vides(arguments)
+    if quoi in _MODIFIABLES:
+        # Les brouillons et les paiements nomment eux-mêmes leurs champs vides.
+        arguments = _sans_les_vides(arguments)
     if geste != 'modifier' and (dits := _mots(str(arguments.get('titre') or ''))) and dits <= _mots(str(arguments.get('cible') or '')):
         # Le titre répété en terminant ou en annulant nomme l'élément, il n'en change pas.
         arguments.pop('titre')
