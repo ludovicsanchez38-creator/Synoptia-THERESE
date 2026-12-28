@@ -41,7 +41,7 @@ _MENTIONS = {
 }
 PROPRIETES: dict[str, Any] = {
     "due_date": {"type": "string", "description": (
-        "Brouillon uniquement. Nouvelle fin de validité du devis ou échéance de la facture, AAAA-MM-JJ. "
+        "Nouvelle fin de validité d’un devis, même déjà envoyé, ou échéance d’une facture en brouillon, AAAA-MM-JJ. "
         "Ce champ seul suffit, sans réécrire les lignes.")},
     "service_date": {"type": "string", "description": "Date de prestation ou de livraison du brouillon, AAAA-MM-JJ."},
     "purchase_order": {"type": "string", "description": "Nouveau numéro du bon de commande du client."},
