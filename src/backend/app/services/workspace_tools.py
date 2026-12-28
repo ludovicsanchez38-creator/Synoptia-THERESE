@@ -2999,9 +2999,9 @@ def _instant_dit(texte: str, maintenant: datetime) -> datetime:
     return heure
 
 
-def normaliser_arguments_agenda(arguments: dict[str, Any]) -> dict[str, Any]:
+def normaliser_arguments_agenda(arguments: dict[str, Any], demande: str = "") -> dict[str, Any]:
     """Fige avant confirmation les heures interprétées par le moteur."""
-    normalises = _journees_dites(dict(arguments))
+    normalises = _journees_dites(dict(arguments), demande)
     maintenant = datetime.now().astimezone()
     for champ in ("start", "end"):
         valeur = normalises.get(champ)
@@ -3015,7 +3015,7 @@ def normaliser_arguments_agenda(arguments: dict[str, Any]) -> dict[str, Any]:
     return normalises
 
 
-def _journees_dites(arguments: dict[str, Any]) -> dict[str, Any]:
+def _journees_dites(arguments: dict[str, Any], demande: str = "") -> dict[str, Any]:
     """« En congés du 11 au 15 », écrit start=2027-01-11, end=2027-01-15 ou all_day=true : le 15 est compris. Une heure donnée l'emporte."""
     debut, fin = (str(arguments.get(champ) or "").strip() for champ in ("start", "end"))
     try:
@@ -3027,6 +3027,12 @@ def _journees_dites(arguments: dict[str, Any]) -> dict[str, Any]:
         arguments.pop("timezone", None)
     journee = str(arguments.pop("all_day", "")).strip().lower() in ("true", "1")
     if premier.time() == time.min and (len(fin) == 10 and dernier.date() > premier.date() or journee and (not fin or len(fin) == 10)):
+        # Une fin sans heure peut aussi être le premier jour libre, comme dans un fichier de calendrier.
+        # Ne la reculer que si la personne a explicitement donné les deux bornes de cette période.
+        from app.services.dates_du_mail import periode_dite
+
+        if demande and dernier.date() > premier.date() and periode_dite(demande, premier.date(), dernier.date() - timedelta(days=1)):
+            dernier -= timedelta(days=1)
         arguments.update(start=f"{premier.date()}T00:00:00", end=f"{dernier.date()}T23:59:00")
     return arguments
 

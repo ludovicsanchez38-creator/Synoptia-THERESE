@@ -7234,10 +7234,11 @@ async def _executer_outils_et_continuer(
             ):
                 # Lot odoo4 : la carte d'Odoo se lit en une phrase ; le détail reste dessous.
                 pending_arguments["_resume_ecran"] = resume
+            demande_de_date = next(iter(_messages_de_la_personne(context, 1)), "")
             if tc.name == "create_calendar_event":
                 from app.services.workspace_tools import normaliser_arguments_agenda
 
-                pending_arguments = normaliser_arguments_agenda(pending_arguments)
+                pending_arguments = normaliser_arguments_agenda(pending_arguments, demande_de_date)
                 # Seuls le choix de la personne et la base déterminent la destination.
                 for cle_agenda in ("calendar_id", "_agenda_ecran", "_confirmation_destination"):
                     pending_arguments.pop(cle_agenda, None)
@@ -7598,7 +7599,6 @@ async def _executer_outils_et_continuer(
                     continue
                 logger.info("Accord de tâche : %s garde sa carte (%s)", tc.name, motif_carte)
             consigne_suite += carte_executable.mettre_en_forme(tc.name, pending_arguments)
-            demande_de_date = next(iter(_messages_de_la_personne(context, 1)), "")
             impossible = carte_executable.motif(tc.name, pending_arguments) or date_de_la_carte.annee_a_verifier(tc.name, pending_arguments, demande_de_date)
             if impossible is not None:
                 logger.info("%s écarté avant la carte : le clic le refuserait", tc.name)
