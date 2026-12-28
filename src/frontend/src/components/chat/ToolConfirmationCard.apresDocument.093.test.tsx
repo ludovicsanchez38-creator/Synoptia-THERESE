@@ -72,3 +72,35 @@ it('sans document, la carte reste celle d’avant', () => {
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect((screen.getByRole('button', { name: 'Confirmer' }) as HTMLButtonElement).disabled).toBe(false);
 });
+
+it('un seul total pour l’ensemble du devis, en plus des deux montants à relire', () => {
+  poser(DEVIS);
+  const totaux = screen.getAllByTestId('carte-total');
+  expect(totaux).toHaveLength(1);
+  expect(totaux[0]).toHaveTextContent('Total : 4 653,00 € TTC (4 230,00 € HT + 423,00 € de TVA)');
+  expect(totaux[0].closest('label')).toBeNull();
+  expect(screen.getByRole('checkbox', { name: /Ligne 1 .*Sous-total : 3\s960,00\s€ TTC/ })).toBeTruthy();
+  expect(screen.getByRole('checkbox', { name: /Ligne 2 .*Sous-total : 693,00\s€ TTC/ })).toBeTruthy();
+  expect(screen.getAllByRole('checkbox')).toHaveLength(4);
+});
+
+it('une seule ligne à relire ne répète pas la somme', () => {
+  poser({ ...DEVIS, lines: DEVIS.lines.slice(0, 1), _champs_a_valider: DEVIS._champs_a_valider.slice(0, 3) });
+  expect(screen.getByTestId('carte-total')).toHaveTextContent('Total : 3 960,00 € TTC');
+  expect(screen.getByTestId('carte-total').closest('label')).toBeNull();
+  expect(screen.queryByText(/Sous-total/)).toBeNull();
+});
+
+it('le total du document à deux taux additionne les lignes arrondies', () => {
+  poser({ ...DEVIS, document_type: 'facture', lines: [
+    { description: 'Verres', quantity: 3, unit_price_ht: 1.125, tva_rate: 20 },
+    { description: 'Buffet', quantity: 3, unit_price_ht: 24, tva_rate: 10 },
+  ] });
+  expect(screen.getByTestId('carte-total')).toHaveTextContent('Total : 83,26 € TTC (75,38 € HT + 7,88 € de TVA)');
+});
+
+it('le devis à vérifier sans TVA reste sans taxe', () => {
+  poser({ ...DEVIS, tva_applicable: false });
+  expect(screen.getByTestId('carte-total')).toHaveTextContent(/^Total : 4 230,00 €$/);
+  expect(screen.getByTestId('tool-confirmation')).not.toHaveTextContent('TVA');
+});
