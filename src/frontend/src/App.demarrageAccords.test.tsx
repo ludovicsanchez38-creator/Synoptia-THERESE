@@ -66,6 +66,8 @@ import { generateEmailResponse, generateNewEmail } from './services/api/email';
 import { lireDestinationSynthese } from './services/api/meetingNotes';
 import { generateTemplate } from './services/api/commands-v3';
 import { executeSkill } from './services/api/skills';
+import { AgentSession } from './components/atelier/AgentSession';
+import * as agents from './services/api/agents';
 import { RFCChat } from './components/rfc/RFCChat';
 import * as api from './services/api';
 import { servicesAncienAccord, synchroniserConsentements } from './lib/consentSync';
@@ -386,5 +388,54 @@ describe('Première demande hors de la conversation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fermer sans choisir' }));
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(texte));
     expect(api.streamMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('Préversion choisie dans l’Atelier', () => {
+  const flash = 'mistral-5-0-flash';
+  const large = 'mistral-large-4-0';
+  const texte = 'Relève les dates de mon dossier';
+  beforeEach(() => {
+    installLocalStorageStub();
+    vi.clearAllMocks();
+    vi.mocked(api.getStats).mockResolvedValue({ data_dir: '/profils/test' } as Awaited<ReturnType<typeof api.getStats>>);
+    isolation.mockReturnValue('unchanged');
+    synchro.mockResolvedValue([]);
+    statut.mockResolvedValue({ completed: true, completed_at: null });
+    vi.spyOn(agents, 'getAgentProfiles').mockResolvedValue([]);
+    vi.spyOn(agents, 'getAgentConsent').mockImplementation(async (_id, model) => ({
+      model: model.includes('::') ? model : 'mistral::' + model, provider: 'mistral', label: 'Mistral',
+      purposes: ['llm'], granted_purposes: ['llm'],
+    }));
+    vi.spyOn(agents, 'streamAgentSpawn').mockImplementation(async function* () {
+      yield { type: 'done', content: 'Terminé' };
+    });
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+  it.each(['openai', 'mistral'] as const)('le modèle de la mission peut différer du fil réglé sur %s', async provider => {
+    const principal = { provider, model: provider === 'mistral' ? flash : 'gpt-6', available_models: [] };
+    vi.mocked(api.getLLMConfig).mockResolvedValue(principal);
+    vi.mocked(api.setLLMConfig).mockResolvedValue({ provider: 'mistral', model: large,
+      available_models: [flash, large], choix_mistral_fait: true });
+    render(<App />);
+    await screen.findByTestId('canevas-double');
+    localStorage.setItem('therese-agent-model', flash);
+    render(<AgentSession profileId="researcher" model={flash} onBack={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/Message à l/), { target: { value: texte } });
+    fireEvent.click(screen.getByTitle('Envoyer'));
+    fireEvent.click(await screen.findByRole('button', { name: "Confirmer l'appel" }));
+    await act(async () => {});
+    expect(agents.streamAgentSpawn).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Passer à Mistral Large 4.0' }));
+    await waitFor(() => expect(agents.streamAgentSpawn).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(agents.streamAgentSpawn).mock.calls[0][1]).toBe(texte);
+    expect(vi.mocked(agents.streamAgentSpawn).mock.calls[0][3]).toBe('mistral::' + large);
+    expect(localStorage.getItem('therese-agent-model')).toBe(large);
+    if (provider === 'openai') {
+      expect(api.setLLMConfig).not.toHaveBeenCalled();
+      expect(api.setPreference).toHaveBeenCalledWith('choix_preversion_mistral_1', true, 'onboarding');
+    } else {
+      expect(api.setLLMConfig).toHaveBeenCalledWith('mistral', large, undefined, undefined, undefined, flash);
+    }
   });
 });

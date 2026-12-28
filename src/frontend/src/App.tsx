@@ -19,7 +19,7 @@ import * as api from './services/api';
 import { AuthentificationNavigateurImpossible } from './services/api/core';
 import { useAccessibilityRoot } from './hooks/useAccessibilityRoot';
 import { isolateDataProfilePersistence } from './lib/profileStorageIsolation';
-import { installerVerification } from './lib/demandeInteractive';
+import { DemandeReportee, installerVerification } from './lib/demandeInteractive';
 import { preversionMistral } from './lib/catalogueModeles';
 import { ChoixMistral } from './components/llm/ChoixMistral';
 import { RelireAccord } from './components/onboarding/RelireAccord';
@@ -56,30 +56,31 @@ function ApplicationBootstrap() {
   const [backendReady, setBackendReady] = useState(!IS_TAURI_PRODUCTION);
   const [isReady, setIsReady] = useState(false);
   const [preversion, setPreversion] = useState<string | null>(null);
-  const [demande, setDemande] = useState<{ modele: string; terminer: (choisi: boolean) => void } | null>(null);
+  const [demande, setDemande] = useState<{ modele: string; independant: boolean; terminer: (choisi?: string) => void } | null>(null);
   useLayoutEffect(() => {
     let actif = true;
     let annuler: (() => void) | undefined;
-    const retirer = installerVerification(async signal => {
+    const retirer = installerVerification(async (signal, explicite) => {
       // Relire la destination effective, y compris si elle vient de changer.
       const cfg = await api.getLLMConfig({ sansCatalogue: true });
-      const modele = preversionMistral(cfg.provider, cfg.model, cfg.choix_mistral_fait);
-      const refus = new Error('Aucune demande envoyée. Tu peux reprendre après avoir choisi ton modèle.');
+      const principal = preversionMistral(cfg.provider, cfg.model);
+      const modele = explicite ?? principal;
+      const refus = new DemandeReportee();
       if (!actif || signal?.aborted) throw refus;
-      if (!modele) return;
+      if (!modele || cfg.choix_mistral_fait) return;
       if (annuler) throw refus;
-      await new Promise<void>((resolve, reject) => {
-        function fermer() { terminer(false); }
-        function terminer(choisi: boolean) {
+      return new Promise<string>((resolve, reject) => {
+        function fermer() { terminer(); }
+        function terminer(choisi?: string) {
           signal?.removeEventListener('abort', fermer);
           annuler = undefined;
           if (actif) setDemande(null);
-          if (choisi) resolve();
+          if (choisi) resolve(choisi);
           else reject(refus);
         }
         annuler = fermer;
         signal?.addEventListener('abort', fermer);
-        setDemande({ modele, terminer });
+        setDemande({ modele, independant: modele !== principal, terminer });
       });
     });
     return () => {
@@ -381,8 +382,8 @@ function ApplicationBootstrap() {
           ? <RelireAccord services={servicesARevoir} onFermer={() => setServicesARevoir([])} />
           : preversion ? <ChoixMistral demarrage modele={preversion}
               onFermer={() => setPreversion(null)} onChoix={() => setPreversion(null)} />
-          : demande && <ChoixMistral modele={demande.modele}
-              onFermer={() => demande.terminer(false)} onChoix={() => demande.terminer(true)} />}
+          : demande && <ChoixMistral modele={demande.modele} independant={demande.independant}
+              onFermer={() => demande.terminer()} onChoix={demande.terminer} />}
         <Suspense fallback={null}>
           <OnboardingWizard
             isOpen={showOnboarding}

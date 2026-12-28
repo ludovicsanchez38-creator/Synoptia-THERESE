@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Shield, X } from '../../lib/icones';
-import { setLLMConfig } from '../../services/api';
+import { setLLMConfig, setPreference } from '../../services/api';
 import { Button } from '../ui/Button';
 import { DialogShell } from '../ui/DialogShell';
 
@@ -10,12 +10,13 @@ const LARGE = 'mistral-large-4-0';
 interface Props {
   modele: string;
   demarrage?: boolean;
+  independant?: boolean;
   onFermer: () => void;
   onChoix: (modele: string) => void;
 }
 
 /** Le choix du modèle ne remplace aucun accord d’envoi. */
-export function ChoixMistral({ modele, demarrage, onFermer, onChoix }: Props) {
+export function ChoixMistral({ modele, demarrage, independant, onFermer, onChoix }: Props) {
   const description = useId();
   const enCours = useRef(false);
   const [occupe, setOccupe] = useState(false);
@@ -30,6 +31,13 @@ export function ChoixMistral({ modele, demarrage, onFermer, onChoix }: Props) {
     setOccupe(true);
     setErreur(false);
     try {
+      if (independant) {
+        // La mission garde son propre réglage. Ne pas remplacer le service du fil.
+        await setPreference('choix_preversion_mistral_1', true, 'onboarding');
+        window.dispatchEvent(new Event('therese:llm-config-changed'));
+        onChoix(cible);
+        return;
+      }
       const cfg = await setLLMConfig('mistral', cible, undefined, undefined, undefined, modele);
       if (cfg.provider !== 'mistral' || cfg.model !== cible || !cfg.choix_mistral_fait) {
         throw new Error('Choix non confirmé');

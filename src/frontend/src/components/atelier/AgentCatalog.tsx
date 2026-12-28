@@ -70,6 +70,14 @@ const PROFILE_ICONS: Record<string, LucideIcon> = {
   creative: Palette,
 };
 
+function modeleDuCatalogue(id: string) {
+  // Les anciens défauts du profil portent aussi le préfixe du service.
+  if (['mistral-large-4', 'mistral::mistral-large-4', 'mistral::mistral-large-4-0'].includes(id)) {
+    return 'mistral-large-4-0';
+  }
+  return id;
+}
+
 const STORAGE_KEY = "therese-agent-model";
 const CUSTOM_MODEL_STORAGE_KEY = "therese-agent-custom-model";
 
@@ -81,7 +89,7 @@ export function AgentCatalog({ onSelectAgent }: Props) {
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [availableModels, setAvailableModels] = useState<AgentModelInfo[]>([]);
   const [selectedModel, setSelectedModel] = useState<string>(() =>
-    localStorage.getItem(STORAGE_KEY) || "",
+    modeleDuCatalogue(localStorage.getItem(STORAGE_KEY) || ""),
   );
   const [customModel, setCustomModel] = useState<string>(() =>
     localStorage.getItem(CUSTOM_MODEL_STORAGE_KEY) || "",
@@ -104,7 +112,7 @@ export function AgentCatalog({ onSelectAgent }: Props) {
             setAvailableModels(configResp.available_models);
           }
           // Un choix indisponible reste visible ; seul un geste explicite le remplace.
-          const retenu = selectedModel || profilesData[0]?.default_model || "";
+          const retenu = selectedModel || modeleDuCatalogue(profilesData[0]?.default_model || "");
           if (retenu && retenu !== selectedModel) {
             setSelectedModel(retenu);
             localStorage.setItem(STORAGE_KEY, retenu);
