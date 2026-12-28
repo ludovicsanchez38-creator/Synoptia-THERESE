@@ -57,6 +57,7 @@ from app.services.email.base_provider import (
     EmailFolderDTO,
     EmailMessageDTO,
     EmailProvider,
+    EnvoiPartiel,
     LimiteTailleCourriel,
 )
 from app.services.email.base_provider import SendEmailRequest as ProviderSendRequest
@@ -1793,7 +1794,9 @@ async def _envoyer_courriel(
                 status_code=502,
                 detail=message_pour_ecran(e, ou="avec le serveur SMTP"),
             )
-        return {"id": message_id, "labelIds": ["SENT"]}
+        # Le serveur a pu en servir certains et refuser les autres : l'écran nomme ceux qui n'ont rien reçu.
+        refusees = {"refusees": list(message_id.refusees)} if isinstance(message_id, EnvoiPartiel) else {}
+        return {"id": str(message_id), "labelIds": ["SENT"], **refusees}
     else:
         gmail = await get_gmail_service_for_account(account_id, session)
         try:

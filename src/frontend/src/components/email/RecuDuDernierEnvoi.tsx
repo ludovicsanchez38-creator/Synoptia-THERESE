@@ -84,7 +84,9 @@ export function RecuDuDernierEnvoi({ envoi }: { envoi: DernierEnvoi }) {
   }
 
   const message: EnvoiRetrouve | null = verification?.etat === 'retrouve' ? verification.message : null;
-  const inquietant = !enCours && verification?.etat !== 'retrouve';
+  const refusees = envoi.refusees ?? [];
+  const servis = envoi.destinataires.filter((adresse) => !refusees.includes(adresse));
+  const inquietant = refusees.length > 0 || (!enCours && verification?.etat !== 'retrouve');
 
   return (
     <section aria-label="Dernier envoi" data-testid="recu-dernier-envoi"
@@ -94,7 +96,13 @@ export function RecuDuDernierEnvoi({ envoi }: { envoi: DernierEnvoi }) {
           : inquietant ? <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
             : <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" />}
         <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          <p className="font-semibold">Mail envoyé à {envoi.destinataires.join(', ')}</p>
+          <p className="font-semibold">{servis.length ? `Mail envoyé à ${servis.join(', ')}` : 'Mail envoyé en copie seulement'}</p>
+          {refusees.length > 0 && (
+            <p role="alert" className="text-warning">
+              Refusé par le serveur : {refusees.join(', ')}. {refusees.length > 1 ? 'Ces personnes n’ont' : 'Cette personne n’a'} rien reçu.
+              Vérifie l’adresse, et ne renvoie pas le mail aux autres.
+            </p>
+          )}
           <p className="text-text-muted">{envoi.objet}</p>
           <p role="status" className="mt-1">{phraseDuConstat(verification, enCours, compteImap)}</p>
         </div>
@@ -103,7 +111,7 @@ export function RecuDuDernierEnvoi({ envoi }: { envoi: DernierEnvoi }) {
           <X className="h-4 w-4" />
         </Button>
       </div>
-      {inquietant && verification?.etat !== 'non_remis' && (
+      {!enCours && verification?.etat !== 'retrouve' && verification?.etat !== 'non_remis' && (
         <Button type="button" variant="secondary" size="sm" onClick={() => void verifier([])}>Vérifier de nouveau</Button>
       )}
       {message && !suivi && (

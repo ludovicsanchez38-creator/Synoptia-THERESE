@@ -18,6 +18,8 @@ export interface DernierEnvoi {
   destinataires: string[];
   objet: string;
   messageId?: string;
+  /** Adresses que le serveur a refusées alors qu'il a servi les autres. */
+  refusees?: string[];
   depuis: string;
   /** Déjà constaté par la Rédaction, quand l'accusé du serveur s'était perdu. */
   verification?: VerificationEnvoi;

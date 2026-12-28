@@ -259,6 +259,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
       let delai: ReturnType<typeof setTimeout> | undefined;
       let demandePartie = false;
       let messageId: string | undefined;
+      let refusees: string[] = [];
       const depuis = new Date().toISOString();
       tentativeRef.current = { accountId: compteEnvoiId, destinataires: recipients, objet: email.subject, depuis };
       try {
@@ -274,9 +275,10 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
             reject(erreur);
           }, 35_000);
           void api.sendEmail(compteEnvoiId, charge, abandon.signal).then(
-            (resultat: { id?: unknown } | undefined) => {
+            (resultat: { id?: unknown; refusees?: unknown } | undefined) => {
               if (delai !== undefined) clearTimeout(delai);
               if (typeof resultat?.id === 'string') messageId = resultat.id;
+              if (Array.isArray(resultat?.refusees)) refusees = resultat.refusees.filter((a): a is string => typeof a === 'string');
               resolve();
             },
             (erreur: unknown) => {
@@ -290,7 +292,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
           fermerBrouillon();
           useEmailStore.setState({ dernierEnvoi: {
             cle: `${depuis}:${messageId ?? ''}`, accountId: compteEnvoiId, destinataires: recipients,
-            objet: email.subject, depuis, ...(messageId ? { messageId } : {}),
+            objet: email.subject, depuis, ...(messageId ? { messageId } : {}), ...(refusees.length ? { refusees } : {}),
           } });
         }
       } catch (err) {

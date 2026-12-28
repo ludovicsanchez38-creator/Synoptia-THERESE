@@ -189,3 +189,15 @@ async def test_un_message_ordinaire_ne_gagne_aucune_mention(client, boite, monke
     recu = demande_du_site(from_email=CLIENTE, from_name="Claire Vidal", reply_to_emails=[CLIENTE.upper()])
     lecture, carte = await repondre(client, monkeypatch, boite, CLIENTE, recu)
     assert "demande de répondre" not in lecture and not carte["confirmation"]["arguments"].get("a_savoir")
+
+
+async def test_l_ecran_mail_recoit_aussi_les_refus(client, boite, smtp, monkeypatch):
+    """Le même envoi depuis la Rédaction : la réponse nomme l'adresse refusée, l'écran la montre."""
+    from app.routers import email
+
+    monkeypatch.setattr(email, "get_email_provider", lambda **_: smtp)
+    monkeypatch.setattr(email, "decrypt_value", lambda valeur: valeur)
+    for a, attendu in (["karim@exemple.test", "paul@exemple.inconnu"], ["paul@exemple.inconnu"]), (["karim@exemple.test"], None):
+        reponse = await client.post("/api/email/messages?account_id=atelier", json={"to": a, "subject": "Mardi", "body": CORPS})
+        assert reponse.status_code == 200, reponse.text
+        assert reponse.json().get("refusees") == attendu
