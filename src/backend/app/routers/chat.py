@@ -7272,6 +7272,7 @@ async def _executer_outils_et_continuer(
                         pending_arguments["_echeance_30_jours"] = True
                 plages = poser_apercu_du_classeur(
                     pending_arguments, demande=demande_document,
+                    tableau_du_fil=next((m.content for m in reversed(context.messages) if m.role == "assistant"), ""),
                     premiere_demande=not prior_turns and sum(m.role == "user" for m in context.messages) == 1,
                 )
                 if CLE_RETOUCHE in pending_arguments:
