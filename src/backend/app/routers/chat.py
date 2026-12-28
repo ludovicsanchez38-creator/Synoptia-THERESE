@@ -7327,7 +7327,8 @@ async def _executer_outils_et_continuer(
                     exec_records.append((tc.name, refus_pdf, True))
                     continue
                 if pdf_au_mail.PRIVE in pending_arguments:
-                    consigne_suite += " Le PDF sera joint. Une seule carte, le brouillon éventuel sera émis avant l’envoi."
+                    consigne_suite += (f" Le PDF sera joint, {pending_arguments[pdf_au_mail.ECRAN]['montant']}. "
+                                       "Une seule carte, le brouillon éventuel sera émis avant l’envoi.")
                 if courrier is None:
                     courrier = await lire_le_courrier(pending_arguments, session)
                     objets_connus += _objets_du_courrier(courrier)
