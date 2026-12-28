@@ -6895,6 +6895,7 @@ async def _executer_outils_et_continuer(
                         arguments_appel = await corrections.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
                     else:
                         arguments_appel = await changements.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
+                        changements.verifier_heure_arret(arguments_appel)
                     if any(changements.meme_cible(arguments_appel, deja_posee) for _, outil, deja_posee in
                            cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
                         raise changements.Refus("Ce changement attend DÉJÀ la validation de l'utilisateur sur sa carte. Ne le redemande pas.")

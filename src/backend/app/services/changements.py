@@ -297,6 +297,46 @@ def texte_venu_d_ailleurs(arguments: dict[str, Any], message: str) -> bool:
 # --- Préparer la carte --------------------------------------------------------------------------------
 
 
+# Les genres financiers vérifient leurs propres opérations, y compris les lignes imbriquées.
+_MODIFIABLES = {
+    'tache': {'date', 'heure', 'titre', 'priority'},
+    'rappel': {'date', 'heure', 'titre'},
+    'rendez_vous': {'date', 'heure', 'fin', 'titre', 'lieu'},
+    'point': {'heure', 'jours'},
+    'contact': set(CHAMPS_DU_CONTACT),
+    'fiche_memoire': set(),
+    'projet': {'titre'},
+}
+
+
+def _verifier_champs(arguments: dict[str, Any], quoi: str, geste: str) -> None:
+    """Refuser aussi les demandes mixtes avant de proposer la partie réalisable."""
+    if quoi not in _MODIFIABLES:
+        return
+    permis = {'quoi', 'geste', 'cible'}
+    if quoi in ('tache', 'rappel', 'rendez_vous'):
+        permis.add('moment_actuel')
+    if geste == 'modifier':
+        permis.update(_MODIFIABLES[quoi])
+        if quoi == 'rendez_vous':
+            permis.add('portee_rendez_vous')
+    elif geste == 'annuler' and quoi in ('point', 'rendez_vous'):
+        # L’heure désigne ce qui doit être arrêté. Ce n’est jamais une nouvelle heure.
+        permis.add('heure')
+    recus = {k for k, valeur in arguments.items() if valeur is not None}
+    inconnus = sorted(recus - permis)
+    if inconnus:
+        suite = ' Pour un point, donne les jours de la semaine dans jours, sans date.' if quoi == 'point' and 'date' in inconnus else ''
+        raise Refus(f'Champs non pris en charge pour {geste} sur {quoi} : {", ".join(inconnus)}. Aucune carte proposée.{suite}')
+    if 'priority' in recus and arguments['priority'] not in tuple(PRIORITES):
+        raise Refus('Pour priority, choisis low, medium, high ou urgent.')
+    if 'moment_actuel' in recus and _lire_moment(arguments['moment_actuel']) is None:
+        raise Refus('Précise moment_actuel au format AAAA-MM-JJ ou AAAA-MM-JJTHH:MM.')
+    for champ in sorted(recus.intersection(CHAMPS_DE_TEXTE)):
+        if not _nouveau_texte(arguments, champ):
+            raise Refus(f'Indique le texte voulu dans {champ}. Une valeur vide ne permet pas de le supprimer.')
+
+
 async def preparer(
     arguments: dict[str, Any], session: AsyncSession, conversation_id: str | None,
     scope: str | None = None, scope_id: str | None = None,
@@ -325,6 +365,7 @@ async def preparer(
             'rendez_vous': 'Un rendez-vous se modifie ou s’annule ; il ne se termine pas.',
             'rappel': 'Un rappel se modifie ou s’annule. « C’est fait » avant l’heure : geste=annuler.',
         }.get(quoi, 'Pour une tâche, geste vaut modifier, terminer, rouvrir ou annuler.'))
+    _verifier_champs(arguments, quoi, geste)
     preparations: dict[str, Any] = {
         'tache': _preparer_tache, 'rendez_vous': _preparer_rendez_vous, 'rappel': _preparer_rappel, 'point': _preparer_point,
         'contact': _preparer_contact, 'fiche_memoire': _preparer_fiche}
@@ -336,6 +377,11 @@ async def preparer(
         preparations['projet'] = _projets.preparer
     perimetre = SimpleNamespace(conversation_id=conversation_id, scope=scope or 'global', scope_id=scope_id)
     carte: _Carte = await preparations[quoi](arguments, geste, session, perimetre)
+    if quoi == 'rendez_vous' and arguments.get('portee_rendez_vous') is not None:
+        if not carte.choix_serie:
+            raise Refus('portee_rendez_vous concerne seulement un rendez-vous qui se répète.')
+        # Ce choix appartient toujours à la personne au clic.
+        carte.a_savoir.append('À toi de choisir la séance ou la série sur la carte.')
     if geste == 'modifier' and carte.avant == carte.apres:
         raise Refus(f'{carte.element} : c’est déjà le cas ({carte.avant or "rien ne change"}). Aucune carte n’est posée, dis-le.')
     return {
@@ -497,14 +543,16 @@ async def _preparer_point(arguments: dict[str, Any], geste: str, session: AsyncS
     trouves = [e for e in elements if e.identifiant == cible] or [
         e for e in elements if programmations.correspond_au_point(e.objet, cible)
     ]
+    heure = _nouvelle_heure(arguments)
+    if geste == 'annuler' and heure and len(trouves) > 1:
+        trouves = [e for e in trouves if e.objet.heure == heure.strftime('%H:%M')]
     choisi = _departager(elements, trouves, ('Aucun point', 'Plusieurs points'), 'programmation')
     prog: Programmation = choisi.objet
     carte = _Carte('Point du jour', {'id': prog.id, 'version': f'{prog.jours} {prog.heure}'}, avant=choisi.quand, apres='arrêté')
     if geste == 'annuler':
+        if heure:
+            carte.cible['heure_attendue'] = heure.strftime('%H:%M')
         return carte
-    if arguments.get('date'):
-        raise Refus('Pour un point qui revient, donne les jours de la semaine dans jours, sans date.')
-    heure = _nouvelle_heure(arguments)
     try:
         reglage = ReglagePoint.model_validate({
             'heure': heure.strftime('%H:%M') if heure else prog.heure, 'jours': arguments.get('jours', prog.jours),
@@ -517,6 +565,14 @@ async def _preparer_point(arguments: dict[str, Any], geste: str, session: AsyncS
     carte.apres = programmations.horaire_du_point(jours, reglage.heure)
     carte.valeurs = {'jours': jours, 'heure': reglage.heure}
     return carte
+
+
+def verifier_heure_arret(carte: dict[str, Any]) -> None:
+    """Avant de montrer la carte et à l’accord, comparer la cible à l’heure demandée."""
+    cible = carte.get('_cible') or {}
+    if cible.get('quoi') == 'point' and (heure := cible.get('heure_attendue')):
+        if heure != cible['version'].rsplit(' ', 1)[-1]:
+            raise Refus('Le champ heure ne correspond pas au point choisi. Vérifie le point à arrêter.')
 
 
 @dataclass(frozen=True)
@@ -569,14 +625,22 @@ def _nouveau_creneau(arguments: dict[str, Any], debut: Any, fin: Any) -> tuple[A
         if ':' in fin_dite:
             arrivee = datetime.combine(base.date(), _nouvelle_heure(arguments, 'fin') or time.min)
             return base, arrivee if arrivee > base else arrivee + timedelta(days=1)
-        if fin_dite and isinstance(fin, datetime) and (dernier := _nouvelle_date(arguments, 'fin')) and dernier >= base.date():
-            return base, datetime.combine(dernier, fin.time())
+        if fin_dite:
+            dernier = _nouvelle_date(arguments, 'fin')
+            if not isinstance(fin, datetime) or not dernier:
+                raise Refus('Pour fin, donne une heure de fin avec l’heure de début.')
+            arrivee = datetime.combine(dernier, fin.time())
+            if arrivee <= base:
+                raise Refus('La fin doit être après le début du rendez-vous. Vérifie les deux dates.')
+            return base, arrivee
         return base, base + (fin - debut if isinstance(debut, datetime) and isinstance(fin, datetime) and fin > debut else timedelta(hours=1))
     premier = jour or debut
-    if fin_dite and ':' not in fin_dite:
+    if ':' in fin_dite:
+        raise Refus('Pour une journée entière, fin attend une date. Pour fixer une heure de fin, précise aussi l’heure de début.')
+    if fin_dite:
         dernier = _nouvelle_date(arguments, 'fin') or premier
         if dernier < premier:
-            raise Refus('Le dernier jour est avant le premier : vérifie les deux dates.')
+            raise Refus('Le dernier jour est avant le premier. Vérifie la date de fin.')
         return premier, dernier
     return premier, premier + (fin - debut)
 
@@ -688,7 +752,11 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
     dto, debut, fin = choisi.objet.dto, choisi.objet.debut, choisi.objet.fin
     serie = bool(dto.recurrence or dto.recurring_event_id or str(dto.id).startswith('occurrence:'))
     if serie and (geste != 'modifier' or not dto.recurring_event_id):
-        raise Refus(f'{choisi.en_clair()} se répète. Pour une suppression ou une date non identifiable, ouvre l’agenda d’origine.')
+        precision = ' Le champ heure ne permet pas d’annuler une séance.' if arguments.get('heure') else ''
+        raise Refus(f'{choisi.en_clair()} se répète.{precision} Pour une suppression ou une date non identifiable, ouvre l’agenda d’origine.')
+    if geste == 'annuler' and (heure := _nouvelle_heure(arguments)):
+        if not isinstance(debut, datetime) or heure != debut.time():
+            raise Refus('Le champ heure ne correspond pas au rendez-vous à annuler. Vérifie le début.')
     carte = _Carte(_nomme('Rendez-vous' if isinstance(debut, datetime) else 'Dans ton agenda,', choisi.nom), {
         'id': str(dto.id), 'agenda': destination['calendar_id'], 'compte': source.compte, 'destination': destination,
         'debut': debut.isoformat(), 'fin': fin.isoformat()}, avant=choisi.quand)
@@ -843,13 +911,15 @@ async def _faire_programmation(geste: str, cible: dict[str, Any], valeurs: dict[
     from app.routers import programmations as routes
     from app.services import programmations
 
-    prog = await session.get(Programmation, cible['id'])
+    # Une autre session a pu déplacer le point depuis sa lecture dans le fil.
+    prog = await session.get(Programmation, cible['id'], populate_existing=True)
     if prog is None or not prog.actif:
         raise Refus(f'{carte["element"]} : déjà passé ou déjà annulé. Rien n’a été fait.')
     actuelle = f'{prog.jours} {prog.heure}' if prog.genre == programmations.POINT else f'{prog.le} {prog.heure} {prog.texte}'
     if actuelle != cible['version']:
         raise Refus(f'{carte["element"]} {_A_CHANGE}')
     if geste == 'annuler':
+        verifier_heure_arret(carte)
         await routes.arreter(prog.id, session, version=cible['version'] if prog.genre == programmations.POINT else None)
         return f'{carte["element"]} : {carte.get("apres")}.'
     if prog.genre == programmations.POINT:
