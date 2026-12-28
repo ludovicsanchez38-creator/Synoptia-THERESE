@@ -32,7 +32,7 @@ PRIVE = "_pdf_confirme"
 ECRAN = "_piece_ecran"
 _A_REFAIRE = "La pièce, le client ou le numéro prévu a changé. Vérifie une nouvelle carte."
 _MANQUE = ("Aucun mail préparé. Pour joindre le PDF d’un devis ou d’une facture locale, rappelle send_email "
-           "avec piece_facturation, référence exacte de search_invoices ou ce_brouillon pour le dernier créé dans ce fil. "
+           "avec piece_facturation, référence exacte de search_invoices ou ce_brouillon pour le dernier créé ou corrigé dans ce fil. "
            "Utilise to=client pour sa propre adresse. Ne propose jamais un mail sans la pièce demandée.")
 _REFERENCE = re.compile(r"\b(?:FACT|DEV|PROV)-[\w-]+", re.I)
 

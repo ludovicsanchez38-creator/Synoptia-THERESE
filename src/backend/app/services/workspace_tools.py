@@ -170,7 +170,7 @@ SEND_EMAIL_TOOL = {
                     "type": "string",
                     "description": (
                         "PDF à joindre sur demande : référence exacte de search_invoices ou ce_brouillon pour le dernier "
-                        "créé dans ce fil. to=client utilise sa fiche. Le brouillon sera émis à la confirmation."
+                        "créé ou corrigé dans ce fil. to=client utilise sa fiche. Le brouillon sera émis à la confirmation."
                     ),
                 },
                 "prevenir_sans_reponse_le": {

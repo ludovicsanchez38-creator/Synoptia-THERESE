@@ -22,9 +22,9 @@ _AIDE_DU_LOGICIEL = (
 
 _CHANGER_UN_BROUILLON = (
     "  Pour changer un brouillon déjà enregistré, appelle modifier_ou_annuler, quoi devis ou facture, geste modifier. "
-    "cible=ce_brouillon pour celui créé dans ce fil, sinon référence exacte lue avec search_invoices ou client. « Ajoute 10 % de remise » : "
-    "remise_pourcent=10, sans refaire les lignes. Pour changer le prix ou la quantité, désigne la ligne et donne "
-    "seulement ce qui change. Ne crée jamais de double. Ne fais jamais saisir une ligne à prix négatif.\n")
+    "cible=ce_brouillon pour le dernier créé ou corrigé dans ce fil, sinon référence exacte lue avec search_invoices ou client. « Ajoute 10 % de remise » : "
+    "remise_pourcent=10, sans refaire les lignes. Pour une ou plusieurs lignes, un seul appel avec operations, "
+    "une entrée par ligne du brouillon initial, seulement ce qui change. Annonce le total de la carte finale. Ne crée jamais de double. Ne fais jamais saisir une ligne à prix négatif.\n")
 
 #: L'analyse d'un dossier n'a pas de fichier joint, et son prompt est déjà ajusté à la fenêtre du modèle : elle s'en passe.
 _FICHIER_JOINT = (
@@ -104,7 +104,7 @@ def capacites_outils(
                              "Jamais pour un sous-groupe.\n")
         if "search_invoices" in tool_names:
             capabilities += ("  « Envoie-lui le devis » ou la facture : send_email avec to=client et piece_facturation=ce_brouillon "
-                             "pour la pièce créée dans ce fil, sinon sa référence exacte lue avec search_invoices. En cas de doute, demande laquelle. "
+                             "pour la dernière pièce créée ou corrigée dans ce fil, sinon sa référence exacte lue avec search_invoices. En cas de doute, demande laquelle. "
                              "Une seule carte pour émettre le brouillon puis envoyer son PDF. Ne recopie pas un numéro provisoire.\n")
         if "read_emails" in tool_names:
             # 0.93 (Plateau, passe 5) : « Écris à la mairie pour avoir le cahier des charges » demandait

@@ -6340,6 +6340,7 @@ async def _executer_outils_et_continuer(
     accord: AccordDeTache | None = None,
     resultats_deja_obtenus: bool = False,
     apres_une_carte: bool = False,
+    corrections: changements_factures.CorrectionsDuTour | None = None,
 ) -> AsyncGenerator[str, None]:
     """
     Execute MCP tools and continue the conversation.
@@ -6379,6 +6380,9 @@ async def _executer_outils_et_continuer(
             echec_suite["limite_outils"] = True
         return
 
+    premier_tour = corrections is None
+    if corrections is None:
+        corrections = changements_factures.CorrectionsDuTour()
     if tool_outcomes is None:
         tool_outcomes = []
 
@@ -6618,7 +6622,7 @@ async def _executer_outils_et_continuer(
                 exec_records.append((tc.name, "rappel déjà posé", True))
                 continue
 
-        if ((tc.name in ECRITURES_SANS_DOCUMENT or (tc.name == changements.OUTIL and changements.texte_venu_d_ailleurs(
+        if ((tc.name in ECRITURES_SANS_DOCUMENT or (tc.name == changements.OUTIL and changements_factures.texte_venu_d_ailleurs(
                 tc.arguments, "\n".join(_messages_de_la_personne(context, 2)))))
                 and (origine_ecriture := origine_contexte(context)) != "sans_document"
                 and not (origine_ecriture == "documents" and _origine_conservable(
@@ -6757,7 +6761,10 @@ async def _executer_outils_et_continuer(
                         changements_factures.verifier_numero_demande(tc.arguments, next(iter(_messages_de_la_personne(context, 1)), ""))
                     if tc.arguments.get("quoi") == "paiement":
                         changements_paiements.verifier_demande(tc.arguments, next(iter(_messages_de_la_personne(context, 1)), ""))
-                    arguments_appel = await changements.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
+                    if changements_factures.est_correction(tc.arguments):
+                        arguments_appel = await corrections.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
+                    else:
+                        arguments_appel = await changements.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
                     if any(changements.meme_cible(arguments_appel, deja_posee) for _, outil, deja_posee in
                            cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
                         raise changements.Refus("Ce changement attend DÉJÀ la validation de l'utilisateur sur sa carte. Ne le redemande pas.")
@@ -7204,6 +7211,8 @@ async def _executer_outils_et_continuer(
                         "avec lier_au_contact_en_attente=true et sans contact_id. "
                         "Ne demande pas à nouveau la création du contact."
                     )
+            elif tc.name == changements.OUTIL and changements_factures.est_correction(tc.arguments):
+                corrections.cartes[pending_arguments["_cible"]["id"]] = pending_arguments
             elif tc.name == "web_search":
                 # 0.91 (17 duodecies, cartes empilées) : les recherches d'un
                 # même tour forment un seul lot, une carte et une reprise.
@@ -8008,6 +8017,7 @@ async def _executer_outils_et_continuer(
                     accord=accord,
                     resultats_deja_obtenus=resultats_deja_obtenus,
                     apres_une_carte=apres_une_carte or tache_a_presenter,
+                    corrections=corrections,
                     # Le tour qui vient de se jouer rejoint l'historique :
                     # le prochain continue_with_tool_results rejouera TOUS
                     # les tours dans l'ordre avant le nouveau.
@@ -8090,6 +8100,10 @@ async def _executer_outils_et_continuer(
 
     if contact_differe is not None and not annulation_observee():
         yield evenement_confirmation("create_contact", contact_differe)
+
+    if premier_tour and not annulation_observee():
+        for correction in corrections.cartes.values():
+            yield evenement_confirmation(changements.OUTIL, correction)
 
     for phrase in phrases_moteur:
         if annulation_observee():
@@ -9363,6 +9377,10 @@ def _recu_a_garder(tool_name: str, arguments: dict[str, Any], resultat: Any) -> 
         except (ValueError, TypeError):
             issue = None
     echec = isinstance(issue, dict) and (issue.get("success") is False or bool(issue.get("error")))
+    if tool_name == changements.OUTIL and isinstance(issue, dict) and issue.get("success") is True and not echec:
+        cible = arguments.get("_cible") or {}
+        if cible.get("quoi") in ("devis", "facture") and "lines" in (arguments.get("_valeurs") or {}):
+            return {"brouillon_id": cible["id"]}
     return {"echec_apres_accord": True} if echec else {}
 
 
