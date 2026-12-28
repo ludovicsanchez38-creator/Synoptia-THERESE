@@ -55,14 +55,14 @@ async def _pieces(fil, deja=()):
 async def test_six_devis_restent_sous_les_yeux(client, tmp_path):
     devis = [tmp_path / f"devis-{r}.txt" for r in range(6)]
     for rang, chemin in enumerate(devis):
-        chemin.write_text(f"Devis {rang} : {1000 + rang} €")
+        chemin.write_text(f"Devis {rang} : {1000 + rang} €", encoding="utf-8")
     fil = await _fil(("Compare ces devis", devis, "Le premier est le moins cher."))
     assert await _pieces(fil) == [str(d) for d in devis]
 
 
 async def test_les_photos_ne_chassent_pas_le_contrat(client, tmp_path):
     contrat = tmp_path / "contrat.txt"
-    contrat.write_text("Acompte de 30 %")
+    contrat.write_text("Acompte de 30 %", encoding="utf-8")
     photos = [_photo(tmp_path / f"p{r}.png") for r in range(4)]
     pieces = await _pieces(await _fil(("Voici le contrat", [contrat], "Lu."), ("Et le chantier", photos, "Je vois un mur.")))
     assert pieces == [str(contrat)] and pieces.images == [str(p) for p in photos] and pieces.avis() == []
@@ -71,7 +71,7 @@ async def test_les_photos_ne_chassent_pas_le_contrat(client, tmp_path):
 async def test_au_dela_du_plafond_les_documents_laisses_se_nomment(client, tmp_path):
     fichiers = [tmp_path / f"note-{r:02d}.txt" for r in range(DOCUMENTS_RELUS + 2)]
     for chemin in fichiers:
-        chemin.write_text("x")
+        chemin.write_text("x", encoding="utf-8")
     pieces = await _pieces(await _fil(("Lis tout", fichiers, "Lu.")))
     assert len(pieces) == DOCUMENTS_RELUS
     [avis] = pieces.avis()
