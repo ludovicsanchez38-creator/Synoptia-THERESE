@@ -45,14 +45,31 @@ async def accepter(client, carte):
     (["Karim <karim@exemple.test>", "lea@exemple.test"], ["karim@exemple.test", "lea@exemple.test"]),
     ("karim@exemple.test et lea@exemple.test", ["karim@exemple.test", "lea@exemple.test"]),
     ("karim@exemple.test, KARIM@exemple.test", ["karim@exemple.test"]), ("mailto:karim@exemple.test", ["karim@exemple.test"]),
-    ("jean-pierre.d'arc+devis@mon-site.exemple.test", None),
+    ("s.o'connor+devis@mon-site.exemple.test", ["s.o'connor+devis@mon-site.exemple.test"]), ("'karim@exemple.test'", ["karim@exemple.test"]),
+    ("Seán O'Connor <s.o'connor@exemple.test>", ["s.o'connor@exemple.test"]), ("« karim@exemple.test »", ["karim@exemple.test"]),
 ])
 def test_ce_qu_un_logiciel_de_courrier_copie(colle, attendues):
-    if attendues is None:
-        # Une apostrophe dans une adresse est rare et refusée par la fiche aussi : elle se dit, elle ne se coupe pas en silence.
-        assert adresses_du_mail.lire(colle) != ([colle], None)
-    else:
-        assert adresses_du_mail.lire(colle) == (attendues, None)
+    assert adresses_du_mail.lire(colle) == (attendues, None)
+
+
+def test_une_adresse_ne_se_coupe_jamais_en_silence():
+    """Toute adresse que la fiche d'un contact accepte ressort entière. Tirées au hasard, graine 94."""
+    import random
+
+    from app.models.schemas import adresse_unique_valide
+
+    tirage = random.Random(94)
+    permis = "abcdefghijklmnopqrstuvwxyzABCXYZ0123456789.!#$%&'*+/=?^_`{|}~-éàüñ"
+    essayees = 0
+    for _ in range(5000):
+        locale = "".join(tirage.choice(permis) for _ in range(tirage.randrange(1, 14)))
+        adresse = f"{locale}@{tirage.choice(['exemple.test', 'mon-site.co.test', 'écurie.test'])}"
+        if not adresse_unique_valide(adresse) or locale[0] in "'" or locale.endswith("'"):
+            continue
+        essayees += 1
+        assert adresses_du_mail.lire(adresse) == ([adresse], None)
+        assert adresses_du_mail.lire(f"Nom, Prénom <{adresse}>; autre@exemple.test") == ([adresse, "autre@exemple.test"], None)
+    assert essayees > 4000
 
 
 @pytest.mark.parametrize("colle", ["Paul", "Paul, karim@exemple.test", "paul@exemple", ["karim@exemple.test", "Paul"], "a@exemple.test\nBcc: b@exemple.test"])

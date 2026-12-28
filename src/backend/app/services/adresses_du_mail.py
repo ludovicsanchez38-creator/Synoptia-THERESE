@@ -9,7 +9,8 @@ from app.models.schemas import adresse_unique_valide
 
 #: Ce que le modèle écrit à la place d'une adresse, et que le moteur lit dans le carnet.
 DESIGNES = ("client", "tous_mes_clients")
-_ADRESSE = re.compile(r"[^\s<>,;:\"'()\[\]]+@[^\s<>,;:\"'()\[\]]+")
+#: L'apostrophe est permise dans une adresse : la couper enverrait « o'connor@… » à « connor@… ».
+_ADRESSE = re.compile(r"[^\s<>,;:\"()\[\]«»]+@[^\s<>,;:\"()\[\]«»]+")
 _ENTRE_CHEVRONS = re.compile(r"<([^<>]*@[^<>]*)>")
 
 
@@ -38,7 +39,7 @@ def lire(valeur: Any) -> tuple[list[str], str | None]:
                 return list(adresses.values()), nom_en_tete
             nom_en_tete = None
             for lue in lues:
-                adresse = lue.strip().removeprefix("mailto:").rstrip(".")
+                adresse = lue.strip().removeprefix("mailto:").strip("'’").rstrip(".")
                 if not adresse_unique_valide(adresse):
                     return list(adresses.values()), morceau
                 adresses.setdefault(adresse.casefold(), adresse)
