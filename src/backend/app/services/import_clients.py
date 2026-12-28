@@ -168,6 +168,10 @@ def meme_client(fiche: dict[str, Any], contacts: Sequence[Any]) -> list[Any]:
     return [c for c in contacts if memes(c) and not (courriel and _courriel(c)) and not _homonyme(fiche, c)]
 
 
+def _telephone(porteur: Any) -> str:
+    return re.sub(r"\D", "", str((porteur.get("phone") if isinstance(porteur, dict) else porteur.phone) or ""))[-9:]
+
+
 def rapprocher(fiches: Sequence[dict[str, Any]], contacts: Sequence[Any]) -> list[tuple[list[Any], str]]:
     """Pour chaque ligne du fichier, les fiches déjà là, et ce qu'il faut dire quand elle en ouvre une à côté d'une autre.
 
@@ -176,20 +180,38 @@ def rapprocher(fiches: Sequence[dict[str, Any]], contacts: Sequence[Any]) -> lis
     par_identite: dict[tuple[frozenset[str], str], list[Any]] = {}
     for contact in contacts:
         par_identite.setdefault(_identite(contact), []).append(contact)
-    exactes: dict[int, Any] = {}
-    prises: set[str] = set()
+    prises: dict[str, tuple[tuple[frozenset[str], str], str]] = {}
+
+    def libre(contact: Any, fiche: dict[str, Any]) -> bool:
+        """Deux lignes pour la même personne complètent la même fiche ; deux personnes, jamais."""
+        identite, courriel = prises.get(contact.id, (_identite(fiche), ""))
+        return identite == _identite(fiche) and (not courriel or _courriel(fiche) in ("", courriel))
+
+    def prendre(contact: Any, fiche: dict[str, Any]) -> list[Any]:
+        prises[contact.id] = (_identite(fiche), _courriel(fiche) or prises.get(contact.id, ((), ""))[1])
+        return [contact]
+
+    def memes_noms(fiche: dict[str, Any]) -> list[Any]:
+        """Même nom et même entreprise. À plusieurs, l'adresse mail puis le téléphone départagent."""
+        justes = [c for c in par_identite.get(_identite(fiche), []) if any(_identite(fiche)) and libre(c, fiche)
+                  and (_courriel(fiche) in ("", _courriel(c)) or not _courriel(c)) and not _homonyme(fiche, c)]
+        for cle in (_courriel, _telephone):
+            if (voulu := cle(fiche)) and len(seule := [c for c in justes if cle(c) == voulu]) == 1:
+                return seule
+        return justes
+
+    rendu: list[tuple[list[Any], str]] = [([], "")] * len(fiches)
+    # D'abord les lignes qui portent la même adresse que leur fiche, puis celles qui n'ont que le nom.
+    for avec_courriel in (True, False):
+        for rang, fiche in enumerate(fiches):
+            if not rendu[rang][0] and len(justes := memes_noms(fiche)) == 1 and (not avec_courriel or (_courriel(fiche) and _courriel(fiche) == _courriel(justes[0]))):
+                rendu[rang] = (prendre(justes[0], fiche), "")
     for rang, fiche in enumerate(fiches):
-        justes = [c for c in par_identite.get(_identite(fiche), []) if _courriel(fiche) in ("", _courriel(c)) or not _courriel(c)]
-        justes = [c for c in justes if not _homonyme(fiche, c)] if any(_identite(fiche)) else []
-        if len(justes) == 1 and justes[0].id not in prises:
-            exactes[rang] = justes[0]
-            prises.add(justes[0].id)
-    rendu: list[tuple[list[Any], str]] = []
-    for rang, fiche in enumerate(fiches):
-        if rang in exactes:
-            rendu.append(([exactes[rang]], ""))
+        if rendu[rang][0]:
             continue
-        trouvees = [c for c in meme_client(fiche, contacts) if c.id not in prises]
+        trouvees = [c for c in meme_client(fiche, contacts) if libre(c, fiche)] or memes_noms(fiche)
+        if len(trouvees) == 1:
+            prendre(trouvees[0], fiche)
         note = ""
         nom = " ".join(str(fiche.get(c) or "") for c in ("first_name", "last_name")).strip() or str(fiche.get("company") or "")
         if len(trouvees) == 1 and (ici := _identite(fiche)[0]) and (la := _identite(trouvees[0])[0]) and not (ici <= la or la <= ici):
@@ -200,5 +222,5 @@ def rapprocher(fiches: Sequence[dict[str, Any]], contacts: Sequence[Any]) -> lis
             elif homonyme := next((c for c in par_identite.get(_identite(fiche), []) if _homonyme(fiche, c)), None):
                 note = (f"{nom} a sa propre fiche : un autre {homonyme.display_name} est déjà là, avec un autre téléphone et une autre adresse. "
                         "Si c’est la même personne, garde une seule des deux.")
-        rendu.append((trouvees, note))
+        rendu[rang] = (trouvees, note)
     return rendu
