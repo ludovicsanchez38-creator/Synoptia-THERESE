@@ -211,7 +211,7 @@ def _piece_annoncee(mail: dict[str, Any]) -> bool:
 
 
 def _montants_du_premier_envoi(mail: dict[str, Any], piece: Invoice) -> None:
-    """Lire les montants du mail au regard du brouillon qui vient d’être créé."""
+    """Avant émission, le brouillon est la seule source des montants du mail."""
     corps = mail["body"]
     if mail.get("is_html"):
         corps = unescape(re.sub(r"<[^>]*>", "", corps))
@@ -281,7 +281,7 @@ async def preparer(
     if (any(not format_adresse.fullmatch(copie) for copie in copies) or copies - adresses
             or cible.casefold() not in (adresses - copies or {adresse.casefold()})):
         raise Refus("Vérifie à qui envoyer le PDF et les adresses en copie.")
-    if brouillon_id is not None:
+    if piece.status == "draft":
         _montants_du_premier_envoi(mail, piece)
     texte = f"{mail['subject']} {mail['body']}"
     attendu = reglements.reste_du(piece) if piece.status == "partial" and relances_factures.est_une_relance(demande, mail) else piece.total_ttc

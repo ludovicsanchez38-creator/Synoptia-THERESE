@@ -166,6 +166,13 @@ SEND_EMAIL_TOOL = {
                     "type": "boolean",
                     "description": "Si true, le body est du HTML (defaut: false)",
                 },
+                "relance_facture": {
+                    "type": "string",
+                    "description": (
+                        "Seulement pour réclamer un impayé local, numéro exact de la facture déjà émise, lu avec "
+                        "search_invoices. Réclame uniquement le reste dû. Omettre pour un premier envoi ou un rappel personnel."
+                    ),
+                },
                 "joindre_pdf": {
                     "type": "string",
                     "enum": ["devis", "facture"],
@@ -2318,7 +2325,7 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
         return ResultatOutil(emission + message, {'success': None if indetermine else False})
 
     pdf = args.get(pdf_au_mail.PRIVE)
-    if (any(cle in args for cle in (pdf_au_mail.CHAMP, pdf_au_mail.GENRE, "attachments", "attachment", "piece_jointe"))
+    if (any(cle in args for cle in (relances_factures.CHAMP, pdf_au_mail.CHAMP, pdf_au_mail.GENRE, "attachments", "attachment", "piece_jointe"))
             or ((pdf_au_mail.ECRAN in args or pdf_au_mail.PRIVE in args) and not isinstance(pdf, pdf_au_mail.PdfConfirme))):
         return echec("PDF non vérifié. Aucun mail envoyé. Demande une nouvelle carte.")
 
