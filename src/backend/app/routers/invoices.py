@@ -914,6 +914,7 @@ def _invoice_to_response(invoice: Invoice) -> InvoiceResponse:
         )
 
     societe = invoice.client_company or getattr(contact, "company", None)
+    anomalie = reglements.anomalie(invoice)
     return InvoiceResponse(
         id=invoice.id,
         invoice_number=invoice.invoice_number,
@@ -942,11 +943,12 @@ def _invoice_to_response(invoice: Invoice) -> InvoiceResponse:
         legal_mentions=invoice.legal_mentions,
         converted_from_id=invoice.converted_from_id,
         acompte_sur_id=invoice.acompte_sur_id,
-        acomptes_deduits=solde_devis.lire_lien(invoice)["acomptes"] if invoice.solde_devis else [],
+        acomptes_deduits=solde_devis.lire_lien(invoice)["acomptes"] if invoice.solde_devis and not anomalie else [],
         validite_jours=invoice.validite_jours,
-        payment_date=invoice.payment_date.isoformat() if invoice.payment_date else None,
+        payment_date=invoice.payment_date.isoformat() if invoice.payment_date and not anomalie else None,
         envoi_non_confirme=invoice.envoi_non_confirme,
-        **reglements.bilan(invoice),
+        anomalie=anomalie,
+        **({} if anomalie else reglements.bilan(invoice)),
         # P-139 : toujours en UTC explicite (relue de SQLite, la date perd son fuseau).
         sent_at=(invoice.sent_at if invoice.sent_at.tzinfo else invoice.sent_at.replace(tzinfo=UTC)).isoformat() if invoice.sent_at else None,
         created_at=invoice.created_at.isoformat(),
@@ -1308,6 +1310,7 @@ async def _modifier_piece_verrouillee(
     invoice: Invoice, request: UpdateInvoiceRequest, session: AsyncSession,
 ) -> InvoiceResponse:
     """L'écran et la carte écrivent après la même réservation et la lecture de la pièce à jour."""
+    reglements.verifier_suivi(invoice)
     invoice = await _appliquer_modification(invoice, request, session)
     await session.commit()
 
@@ -1564,6 +1567,7 @@ async def delete_invoice(
     if not invoice:
         raise HTTPException(status_code=404, detail="Pièce introuvable.")
 
+    reglements.verifier_suivi(invoice)
     if _facture_emise(invoice):
         raise HTTPException(
             status_code=409,
@@ -1672,6 +1676,7 @@ async def mark_invoice_paid(
             ),
         )
 
+    reglements.verifier_suivi(invoice)
     jour = reglements.jour_du_paiement(request.payment_date)
     if {"montant", "reste_attendu"} & request.model_fields_set:
         _verifier_numero_attendu(invoice, request.numero_attendu, False)
@@ -1935,6 +1940,7 @@ async def generate_invoice_pdf(
     if not invoice:
         raise HTTPException(status_code=404, detail="Pièce introuvable.")
 
+    reglements.verifier_suivi(invoice)
     output_dir = await _get_invoice_output_dir(session)
     if _facture_emise(invoice):
         try:

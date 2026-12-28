@@ -229,6 +229,21 @@ def en_une_ligne(piece: Any, contact: Any, *, detail: bool) -> str:
     return texte
 
 
+def liste_a_verifier(
+    lignes: Sequence[tuple[Any, Any]], anomalies: dict[str, str], paiement: tuple[date | None, date | None] | None,
+) -> str:
+    """Signaler aussi une anomalie au-delà des premières lignes de la liste."""
+    from app.services.prompt_security import get_prompt_security
+
+    avis = [f"- {numero(p)}, {nom_du_client(p, c)} · à vérifier. {anomalies[p.id]}"
+            for p, c in lignes if p.id in anomalies]
+    saines = [(p, c) for p, c in lignes if p.id not in anomalies and (not paiement or reglements.pendant(p, *paiement))]
+    texte = avis[:LISTEES] + [en_une_ligne(p, c, detail=False) for p, c in saines[:LISTEES]]
+    contenu = get_prompt_security().sanitize_for_context("\n".join(texte), source="factures")
+    return (f"{len(avis)} pièce(s) à vérifier dans Devis et factures. Paiements incertains. "
+            f"Aucun total ni relance à proposer. {len(saines)} autre(s) pièce(s) pour ce filtre.\n{contenu}")
+
+
 def _sommes(pieces: Sequence[Any]) -> str:
     """« 1524.00 EUR TTC (1270.00 HT, TVA 254.00) », avoirs retranchés."""
     signees = [(-1 if p.document_type == "avoir" else 1, p) for p in pieces]

@@ -155,6 +155,8 @@ async def _piece(session: AsyncSession, fil: str, projet: str | None, reference:
     if len(pieces) != 1 or pieces[0].document_type not in ("devis", "facture"):
         raise Refus("Référence absente ou ambiguë dans ce dossier. " + _MANQUE)
     piece = pieces[0]
+    if raison := reglements.anomalie(piece):
+        raise Refus(raison)
     if piece.status in {"cancelled", "refused", "expired"} or (piece.status == "draft" and (piece.sent_at or piece.payment_date)):
         raise Refus("Le statut de cette pièce ne permet pas de l’envoyer. Vérifie-la dans Devis et factures.")
     if not piece.lines:

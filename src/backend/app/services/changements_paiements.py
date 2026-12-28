@@ -225,6 +225,8 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
     if not str(arguments.get("cible") or "").strip():
         raise Refus("Retrouve la facture avec search_invoices et donne sa référence exacte.")
     piece = await changements_factures._retrouver({**arguments, "quoi": "facture"}, session, client, fil, paiement=True)
+    if raison := reglements.anomalie(piece):
+        raise Refus(raison)
     if piece.status == "paid":
         raise Refus("Cette facture est déjà payée. Aucun autre paiement à enregistrer.")
     if piece.status not in reglements.OUVERTES:
