@@ -69,14 +69,16 @@ it('le devis montre la déduction et le solde avant la conversion', async () => 
 
 it('un refus ne propose pas de facturer le montant entier', async () => {
   ouvrir({ ...devis, solde: { erreur: 'L’acompte est encore en brouillon.' } });
-  expect(await screen.findByText(/acompte est encore en brouillon/)).toBeVisible();
+  // Le dialogue est monté avant sa première image. Vérifier la visibilité
+  // dans le délai de recherche du texte, y compris si l’animation démarre tard.
+  await waitFor(() => expect(screen.getByText(/acompte est encore en brouillon/)).toBeVisible());
   expect(screen.queryByRole('button', { name: 'Convertir en facture' })).toBeNull();
   expect(convertir).not.toHaveBeenCalled();
 });
 
 it('une déduction reste lisible et ne repart pas comme un prix saisi à l’émission', async () => {
   ouvrir(facture);
-  expect(await screen.findByText(/FACT-2026-007/)).toBeVisible();
+  await waitFor(() => expect(screen.getByText(/FACT-2026-007/)).toBeVisible());
   expect(screen.queryByRole('button', { name: 'Ajouter une ligne' })).toBeNull();
   fireEvent.change(screen.getByLabelText('Statut'), { target: { value: 'sent' } });
   fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour' }));
