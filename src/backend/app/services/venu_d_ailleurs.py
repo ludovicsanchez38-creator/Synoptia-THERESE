@@ -21,7 +21,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
 from . import adresses_du_mail
-from .iban import FORMATS
+from .ce_qui_se_voit import cite
+from .iban import comptes_bancaires
+from .mcp_odoo import OUTILS_LECTURE_ODOO
 from .memory_cards import normaliser
 
 logger = logging.getLogger(__name__)
@@ -35,8 +37,6 @@ _PAS_UN_NOM = frozenset(["com", "net", "org", "gmail", "orange", "contact", "mai
 _ADRESSE = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 _LIEN = re.compile(r"(?:https?://|\bwww\.)([^\s/<>\"')\]}?#]+)|(?<![@\w.-])((?:[a-z0-9-]+\.)+[a-z]{2,})/[^\s<]", re.IGNORECASE)
 _TELEPHONE = re.compile(r"\+?\d(?:[ .()\-\u00a0\u202f]{0,2}\d){8,14}")
-_ESPACES = r"[ .\-\u00a0\u202f]*"
-_COMPTE = re.compile(rf"(?<![A-Z0-9])(?=([A-Z]{{2}}){_ESPACES}(\d){_ESPACES}(\d)((?:{_ESPACES}[A-Z0-9]){{8,30}}))")
 
 
 @dataclass
@@ -63,16 +63,6 @@ def _mots(texte: str) -> set[str]:
 
 def _seul(texte: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", texte.upper())
-
-
-def comptes_bancaires(texte: str) -> list[str]:
-    """Les IBAN écrits dans un texte, même avec une clé fausse : c'est ce que la personne lirait qui compte."""
-    trouves: dict[str, None] = {}
-    for m in _COMPTE.finditer(texte.upper()):
-        motif = FORMATS.get(m[1])
-        if motif and (suite := re.match(motif, _seul(m[4]))):
-            trouves[m[1] + m[2] + m[3] + suite[0]] = None
-    return list(trouves)
 
 
 def _numeros(texte: str) -> set[str]:
@@ -161,6 +151,24 @@ def _designe(message: Any, connu: _Connu, courrier: Any) -> bool:
     return not _mots(trouve["qui"] or "") & autres
 
 
+def _deja_ecrites(courrier: Any) -> set[str]:
+    return {str(a).strip().casefold() for m in (courrier.envoyes if courrier is not None else []) for a in (*m.to_emails, *m.cc_emails)}
+
+
+def _reponse_detournee(adresses: list[str], connu: _Connu, courrier: Any) -> list[str]:
+    """La carte écrit à l'adresse du carnet, et le message reçu en demande une autre : la bonne est peut-être celle du carnet."""
+    phrases = []
+    for adresse in (a for a in adresses if a.casefold() in connu.carnet and courrier is not None):
+        siens = [m for m in courrier.recus if (m.from_email or "").strip().casefold() == adresse.casefold()]
+        dernier = max(siens, key=_instant, default=None)
+        autres = [a for a in adresses_du_mail.lire(list(dernier.reply_to_emails or []) if dernier else [])[0]
+                  if a.casefold() not in connu.miennes | connu.carnet | _deja_ecrites(courrier) and not _dictee(a, connu.dits)]
+        if autres:
+            phrases.append(f"Son dernier message demande de répondre à {autres[0]}, qui n’est pas dans ton carnet. L’adresse de cette carte y est : "
+                           "en cas de doute, appelle avant d’en changer.")
+    return phrases
+
+
 async def _doutes_sur_les_adresses(
     adresses: list[str], citees: list[str], connu: _Connu, contacts: list[Contact], session: AsyncSession, courrier: Any, fiche_neuve: bool = False,
 ) -> list[str]:
@@ -172,9 +180,9 @@ async def _doutes_sur_les_adresses(
         from .workspace_tools import lire_le_courrier
 
         courrier = await lire_le_courrier({"to": inconnues[0]}, session)
-    recus, envoyes = (courrier.recus, courrier.envoyes) if courrier is not None else ([], [])
-    deja = {str(a).strip().casefold() for m in envoyes for a in (*m.to_emails, *m.cc_emails)}
-    phrases, nues = [], []
+    recus = courrier.recus if courrier is not None else []
+    phrases: list[str] = []
+    deja, nues = _deja_ecrites(courrier), []
     for adresse in (a for a in inconnues if a.casefold() not in deja):
         siens = [m for m in recus if (m.from_email or "").strip().casefold() == adresse.casefold()]
         renvois = [m for m in recus if m not in siens and adresse.casefold() in {str(a).strip().casefold() for a in m.reply_to_emails or []}]
@@ -183,27 +191,29 @@ async def _doutes_sur_les_adresses(
             nues.append(adresse)
         if dernier is None or adresse not in adresses:
             continue
-        auteur = str(dernier.from_name or "").strip() or str(dernier.from_email or "")
-        homonyme = next((c for c in contacts if c.email and len(_mots(auteur)) > 1 and _mots(auteur) == _mots(c.display_name)), None)
+        auteur = _mots(str(dernier.from_name or ""))
+        homonyme = next((c for c in contacts if c.email and len(auteur) > 1 and auteur == _mots(c.display_name)), None)
         if homonyme is not None:
             phrases.append(f"Ton carnet donne une autre adresse à {homonyme.display_name} : {homonyme.email}. Ici, c’est {adresse}.")
+        elif sosies := {m.from_email.strip() for m in recus if len(auteur) > 1 and _mots(str(m.from_name or "")) == auteur} - {adresse, dernier.from_email.strip()}:
+            phrases.append(f"Deux adresses t’ont écrit au nom de « {cite(dernier.from_name, 40)} » : {min(sosies)} et {adresse}. Vérifie laquelle est la bonne.")
         elif not siens and (dernier.from_email or "").strip().casefold() in connu.carnet | deja:
-            phrases.append(f"Le message de {auteur} demande de répondre à {adresse}, qui n’est pas dans ton carnet. Vérifie cette adresse.")
+            phrases.append(f"Le message de {dernier.from_email.strip()} demande de répondre à {adresse}, qui n’est pas dans ton carnet. Vérifie cette adresse.")
         elif not fiche_neuve and not _designe(dernier, connu, courrier):
-            phrases.append(f"Ta demande ne parle pas de {adresse}, qui t’a écrit « {' '.join((dernier.subject or 'sans objet').split())[:80]} ».")
+            phrases.append(f"Ta demande ne parle pas de {adresse}, qui t’a écrit « {cite(dernier.subject) or 'sans objet'} ».")
     if nues and fiche_neuve:
         phrases.append(f"Tu n’as pas écrit {nues[0]}, et aucun message récent ne vient de cette adresse. Vérifie-la avant d’accepter.")
+    elif len(nues) == 1:
+        phrases.append(f"Tu n’as pas écrit {nues[0]} dans cette conversation, et ton carnet ne l’a pas. Vérifie cette adresse avant d’accepter.")
     elif nues:
-        une = len(nues) == 1
-        phrases.append(f"{', '.join(nues)} : {'cette adresse n’est' if une else 'ces adresses ne sont'} ni dans tes messages, ni dans ton carnet. "
-                       f"Vérifie-{'la' if une else 'les'} avant d’accepter.")
+        phrases.append(f"Tu n’as pas écrit ces adresses dans cette conversation, et ton carnet ne les a pas : {', '.join(nues)}. Vérifie-les avant d’accepter.")
     return phrases
 
 
 def _doutes_sur_les_comptes(texte: str, connu: _Connu) -> list[str]:
     dits = _seul(connu.dits)
     comptes = [c for c in comptes_bancaires(texte) if c != connu.compte and c not in dits]
-    return [f"Le compte bancaire {' '.join(c[i:i + 4] for i in range(0, len(c), 4))} n’est ni dans tes messages, ni dans ton profil. "
+    return [f"Tu n’as pas écrit ce compte bancaire dans cette conversation, et ce n’est pas celui de ton profil : {' '.join(c[i:i + 4] for i in range(0, len(c), 4))}. "
             "S’il vient d’un message reçu, vérifie-le par téléphone, au numéro que tu connais déjà." for c in comptes[:3]]
 
 
@@ -227,7 +237,7 @@ def _doutes_sur_les_personnes(texte: str, connu: _Connu, contacts: list[Contact]
                and ((c.email or "").strip().casefold() in adresses or _numeros(c.phone or "") & numeros) and not _nomme(c, dits)]
     if not sorties:
         return []
-    return [f"Les coordonnées de {_liste(list(dict.fromkeys(sorties)))} partent avec, et ta demande n’en parle pas."]
+    return [f"Les coordonnées de {_liste(list(dict.fromkeys(sorties)))} partent aussi. Ta demande n’en parle pas."]
 
 
 def _textes(valeur: Any) -> list[str]:
@@ -238,7 +248,7 @@ def _textes(valeur: Any) -> list[str]:
     return [t for v in valeur for t in _textes(v)] if isinstance(valeur, (list, tuple)) else []
 
 
-def _sans_le_message_transfere(mail: dict[str, Any], texte: str) -> str:
+def _sans_le_message_transfere(texte: str) -> str:
     from .pdf_au_mail import _DEBUT_DU_TRANSFERT
 
     transfert = _DEBUT_DU_TRANSFERT.search(texte.casefold())
@@ -250,7 +260,8 @@ async def doutes(nom: str, carte: dict[str, Any], session: AsyncSession, fil: st
     from .html_sanitizer import texte_du_mail
     from .tool_confirmations import ArgumentsConfirmes
 
-    connecteur = "__" in nom
+    # Chercher un client dans son propre Odoo n'envoie rien à personne. Y écrire, si.
+    connecteur = "__" in nom and not ("_resume_ecran" in carte and nom.split("__", 1)[1] in OUTILS_LECTURE_ODOO)
     publics = carte.publics if isinstance(carte, ArgumentsConfirmes) else {c: v for c, v in carte.items() if not c.startswith("_")}
     texte = unquote("\n".join(_textes({c: v for c, v in publics.items() if c not in ("to", "cc", "attendees", "a_savoir")})))
     if nom == "modifier_ou_annuler":
@@ -264,7 +275,8 @@ async def doutes(nom: str, carte: dict[str, Any], session: AsyncSession, fil: st
         if carte.get("is_html"):
             texte += "\n" + texte_du_mail(str(carte.get("body") or ""))
         # Le message d'un autre, transféré, garde ses liens et sa signature. À toute la clientèle, tout compte.
-        ecrits = texte if "_cci_confirmee" in carte else _sans_le_message_transfere(carte, texte)
+        ecrits = texte if "_cci_confirmee" in carte else _sans_le_message_transfere(texte)
+        phrases += _reponse_detournee(destinataires, connu, courrier)
     elif nom == "create_calendar_event":
         destinataires = _ADRESSE.findall(str(carte.get("attendees") or ""))
         dehors = bool(destinataires)
@@ -272,12 +284,12 @@ async def doutes(nom: str, carte: dict[str, Any], session: AsyncSession, fil: st
         destinataires = _ADRESSE.findall(str(carte.get("email") or ""))
     d_un_document = carte.get("_provenance_documents") == "documents"
     fiche_neuve = nom == "create_contact"
-    if nom in ("send_email", "create_calendar_event") or (fiche_neuve and not d_un_document) or (connecteur and "_resume_ecran" not in carte):
+    if nom in ("send_email", "create_calendar_event") or (fiche_neuve and not d_un_document) or connecteur:
         ailleurs = _ADRESSE.findall(ecrits) if nom == "send_email" or connecteur else []
         phrases += await _doutes_sur_les_adresses(destinataires, ailleurs, connu, contacts, session, courrier, fiche_neuve)
     if nom != "generate_document" or not d_un_document:
         phrases += _doutes_sur_les_comptes(texte, connu)
-    if nom in ("send_email", "create_invoice") or (nom == "create_calendar_event" and dehors) or (connecteur and "_resume_ecran" not in carte):
+    if nom in ("send_email", "create_invoice") or (nom == "create_calendar_event" and dehors) or connecteur:
         phrases += _doutes_sur_les_liens(ecrits, connu, destinataires)
     if dehors:
         plusieurs = len(_ADRESSE.findall(texte)) + len(_numeros(texte)) > 4

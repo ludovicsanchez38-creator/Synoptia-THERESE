@@ -410,6 +410,12 @@ const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   value: 'Valeur',
 };
 
+/** Jumeau de OUTILS_LECTURE_ODOO (services/mcp_odoo.py). Un nom inconnu passe pour une écriture : son détail reste ouvert. */
+const LECTURES_ODOO = new Set([
+  'search_records', 'get_record', 'get_fields', 'get_current_context', 'list_models', 'list_resource_templates', 'read_attachment',
+  'list_record_attachments', 'aggregate_records',
+]);
+
 function estOutilDeConnecteur(toolName: string): boolean {
   return toolName.includes('__');
 }
@@ -562,7 +568,8 @@ function GenericDetails({ confirmation }: { confirmation: PendingConfirmation })
     // Lot odoo4 : la phrase est dans le titre ; tout ce qui part reste lisible, replié.
     if (!resumeDeCarte(confirmation)) return brut;
     return (
-      <details className="mb-3 text-xs text-text-muted">
+      // 0.94 : « Publier un message sur le contact n° 12 » ne dit pas le message. Ce qui s'écrit dans Odoo se lit sans un clic.
+      <details className="mb-3 text-xs text-text-muted" open={!LECTURES_ODOO.has(baseToolName(confirmation.tool_name))}>
         <summary className="cursor-pointer">Détail technique</summary>
         <div className="mt-1">{brut}</div>
       </details>

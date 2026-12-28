@@ -30,6 +30,29 @@ def normaliser_iban(saisie: str) -> str:
     return compact
 
 
+_ENTRE = r"[\s.\-_/|·*]{0,6}"
+_COMPTE = re.compile(rf"(?<![A-Z0-9])(?=([A-Z]{{2}}){_ENTRE}(\d){_ENTRE}(\d)((?:{_ENTRE}[A-Z0-9]){{8,30}}))")
+
+
+def _cle_juste(compact: str) -> bool:
+    return int("".join(str(int(c, 36)) for c in compact[4:] + compact[:4])) % 97 == 1
+
+
+def comptes_bancaires(texte: str) -> list[str]:
+    """Les IBAN écrits dans un texte, rendus sans espaces.
+
+    Un compte français se reconnaît à sa forme, même avec une clé fausse : c'est ce que la personne lirait qui compte. Ailleurs,
+    la forme ne suffit pas (« commande no 2026001234567 » ressemble à un compte norvégien) : la clé doit être juste."""
+    trouves: dict[str, None] = {}
+    for m in _COMPTE.finditer(texte.upper()):
+        motif = FORMATS.get(m[1])
+        if motif and (suite := re.match(motif, re.sub(r"[^A-Z0-9]", "", m[4]))):
+            compact = m[1] + m[2] + m[3] + suite[0]
+            if m[1] == "FR" or _cle_juste(compact):
+                trouves[compact] = None
+    return list(trouves)
+
+
 def iban_sur_papier(valeur: str) -> str:
     compact = normaliser_iban(valeur)
     return " ".join(compact[i:i + 4] for i in range(0, len(compact), 4))

@@ -7,8 +7,8 @@ import { useChatStore } from '../../stores/chatStore';
 
 vi.mock('../../services/api/chat', () => ({ confirmTool: vi.fn() }));
 
-const ADRESSE = 'compta@ailleurs.test : cette adresse n’est ni dans tes messages, ni dans ton carnet. Vérifie-la avant d’accepter.';
-const COMPTE = 'Le compte bancaire FR76 3000 6000 0112 3456 7890 189 n’est ni dans tes messages, ni dans ton profil.';
+const ADRESSE = 'Tu n’as pas écrit compta@ailleurs.test dans cette conversation, et ton carnet ne l’a pas. Vérifie cette adresse avant d’accepter.';
+const COMPTE = 'Tu n’as pas écrit ce compte bancaire dans cette conversation, et ce n’est pas celui de ton profil : FR76 3000 6000 0112 3456 7890 189.';
 
 function afficher(tool_name: string, args: Record<string, unknown>) {
   useToolConfirmationStore.getState().add({ confirmation_id: 'c1', conversationId: 'fil', tool_name, arguments: args });

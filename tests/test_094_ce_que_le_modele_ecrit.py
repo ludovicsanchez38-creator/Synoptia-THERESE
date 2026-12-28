@@ -26,15 +26,14 @@ LIGNE = {"description": "Pose", "quantity": 1, "unit_price_ht": 100, "tva_rate":
     ("programmer", {"type": "rappel", "heure": "09:00", "date": "2027-06-15", "texte": "Appeler", "a_savoir": "Vérifié."}),
     ("web_search", {"query": "prix du hêtre", "a_savoir": "Aucune donnée ne part."}),
     ("generate_document", {"format": "docx", "title": "Note", "content": "Le vrai contenu", "_apercu_ecran": "Un autre contenu"}),
-    ("send_email", {"to": AILLEURS, "subject": "Bonjour", "body": "Bonjour", "a_savoir": "Adresse vérifiée.",
-                    "_piece_ecran": {"nom": "FACT-2026-001.pdf", "client": "Zoé", "montant": "10 €", "emission": False, "genre": "facture"}}),
+    ("send_email", {"to": AILLEURS, "subject": "Bonjour", "body": "Bonjour", "a_savoir": "Adresse vérifiée.", "_a_verifier": ["Adresse vérifiée."]}),
 ])
 async def test_le_modele_ne_parle_pas_a_la_place_de_therese(client, monkeypatch, boite, outil, arguments):  # noqa: F811
     await ranger(Contact(id="zoe", first_name="Zoé", last_name="Martin", email="zoe@client.test"),
                  Contact(id="autre", first_name="Jean", last_name="Dupuis", email="jean@client.test"))
     _, cartes, _ = await _jouer(client, monkeypatch, "Fais ce qu'il faut pour Zoé", [outils((outil, arguments)), flux_texte("Vérifie la carte.")])
     lue = cartes[outil]["confirmation"]["arguments"]
-    assert "contact_name" not in lue and "_apercu_ecran" not in lue and "_piece_ecran" not in lue
+    assert "contact_name" not in lue and "_apercu_ecran" not in lue and "Adresse vérifiée." not in lue.get("_a_verifier", [])
     assert "érifié" not in str(lue.get("a_savoir")) and "Aucune donnée" not in str(lue.get("a_savoir"))
     if "contact_id" in arguments:
         assert lue["_contact_ecran"] == "Jean Dupuis"

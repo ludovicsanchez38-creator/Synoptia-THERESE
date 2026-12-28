@@ -23,6 +23,10 @@ _RESSEMBLANCE = 0.86
 DITS_PAR_LE_MOTEUR = frozenset({
     "a_savoir", "contact_name", "project_name", "element", "avant", "apres", "mail_suivi", "suivi_acomptes",
 })
+#: Il refait sa carte en entier (`changements.preparer`) et dit lui-même ce qu'il refuse : le lui cacher ferait taire cet avis.
+_REFAIT_SA_CARTE = "modifier_ou_annuler"
+#: Un mail qui arrive avec une pièce ou une liste « déjà confirmée » est refusé plus loin, et le modèle lit pourquoi.
+_REFUSES_PAR_LE_MAIL = frozenset({"_pdf_confirme", "_piece_ecran", "_cci_confirmee", "_cci_ecran"})
 
 
 def arguments_recus(arguments: dict[str, Any], outils: Iterable[dict[str, Any]], nom: str) -> dict[str, Any]:
@@ -33,8 +37,9 @@ def arguments_recus(arguments: dict[str, Any], outils: Iterable[dict[str, Any]],
     outils = list(outils)
     declares = {cle for outil in outils if (fonction := outil.get("function") or {}).get("name") == nom
                 for cle in (fonction.get("parameters") or {}).get("properties") or {}}
+    gardes = declares | (_REFUSES_PAR_LE_MAIL if nom == "send_email" else frozenset())
     lus = {cle: tout_visible(valeur) for cle, valeur in arguments.items()
-           if cle in declares or not (cle.startswith("_") or cle in DITS_PAR_LE_MOTEUR)}
+           if cle in gardes or nom == _REFAIT_SA_CARTE or not (cle.startswith("_") or cle in DITS_PAR_LE_MOTEUR)}
     if ecartes := sorted(arguments.keys() - lus.keys()):
         logger.warning("Champs réservés au moteur, écartés de l'appel de %s : %s", nom, ", ".join(ecartes))
     return redresser_les_champs(lus, champs_d_un_outil(outils, nom))
