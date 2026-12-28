@@ -49,11 +49,12 @@ export const lireDerniersEnvois = (signal?: AbortSignal) =>
 export const listerSuivis = (signal?: AbortSignal) =>
   request<SuiviReponse[]>('/api/email/suivis', { signal });
 
-export const suivreReponse = (envoi: EnvoiRetrouve, echeance: string) =>
+export const suivreReponse = (envoi: EnvoiRetrouve, echeance: string, carteMessageId?: string) =>
   request<SuiviReponse>('/api/email/suivis', {
     method: 'POST', timeoutMs: null,
     body: JSON.stringify({
       account_id: envoi.account_id, message_id: envoi.message_id, message_rfc: envoi.message_rfc, echeance,
+      carte_message_id: carteMessageId,
     }),
   });
 

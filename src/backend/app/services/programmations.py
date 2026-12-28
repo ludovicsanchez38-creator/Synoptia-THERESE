@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
-from app.models.entities import Conversation, Message, Notification, Programmation
+from app.models.entities import Conversation, EmailFollowUp, Message, Notification, Programmation
 from app.services.civil_time import heure_en_clair, jour_en_clair
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -199,6 +199,15 @@ async def relire_la_carte(session: AsyncSession, message: Message, carte: dict[s
             suite = 'Pour le modifier ou l’arrêter, appelle modifier_ou_annuler, quoi point, cet identifiant dans cible.'
         return f'[Trace du logiciel, pas une réponse rédigée : point qui revient, {etat}. {suite}]'
     if carte.get('type') == 'suivi':
+        if suivi_id := carte.get('suivi_id'):
+            suivi = await session.get(EmailFollowUp, suivi_id)
+            if suivi is None or not suivi.attend_reponse:
+                etat_suivi = 'introuvable'
+            elif suivi.status == 'pending':
+                etat_suivi = f'en cours, vérification prévue le {suivi.due_date[:10]}'
+            else:
+                etat_suivi = 'arrêté' if suivi.status == 'cancelled' else 'terminé'
+            return f'[Trace du logiciel, suivi de réponse {etat_suivi}. Détail dans Mail, « En attente ».]'
         return ('[Trace du logiciel, pas une réponse rédigée : carte affichée pour surveiller la réponse '
                 f"{'de ' + str(carte['destinataire']) if carte.get('destinataire') else 'à un mail'}"
                 f"{', à vérifier le ' + str(carte['echeance']) if carte.get('echeance') else ''}. Le mail et la date se choisissent sur cette carte.]")
@@ -226,15 +235,19 @@ async def relire_les_cartes(session: AsyncSession, messages: list[Message], cart
             for m, suivante in zip(avec, [*avec[1:], None], strict=False)}
 
 
-async def lier_la_carte(session: AsyncSession, message_id: str, point_id: str) -> None:
-    """Le fil doit pouvoir désigner ce point après un changement d'heure ou de jours."""
+async def lier_la_carte(session: AsyncSession, message_id: str, identifiant: str, *, type_carte: str = POINT) -> None:
+    """Relier la carte à la programmation confirmée, même après un report."""
     message = await session.get(Message, message_id)
     if message is None or message.role != 'assistant' or message.model != 'action-deterministe':
+        if type_carte == 'suivi':
+            raise HTTPException(404, 'Carte introuvable. Reprends le suivi dans Mail, « En attente ».')
         raise HTTPException(404, 'La carte de ce point est introuvable. Reprends le réglage depuis l’accueil.')
     carte = _carte_du_message(message)
-    if not carte or carte.get('type') != POINT:
+    if not carte or carte.get('type') != type_carte:
+        if type_carte == 'suivi':
+            raise HTTPException(409, 'Cette carte ne propose pas de suivi.')
         raise HTTPException(409, 'Cette carte ne programme pas de point.')
-    carte['point_id'] = point_id
+    carte[f'{type_carte}_id'] = identifiant
     donnees = json.loads(message.extra_data or '{}')
     donnees['carte_locale'] = carte
     message.extra_data = json.dumps(donnees, ensure_ascii=False)

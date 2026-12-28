@@ -364,3 +364,76 @@ async def test_anonymiser_la_personne_retire_ses_suivis_et_leurs_alertes(client,
     async with get_session_context() as session:
         for modele in (EmailFollowUp, EmailMessage):
             assert (await session.execute(select(modele))).scalars().all() == []
+
+
+async def test_la_carte_du_fil_retrouve_le_suivi_meme_apres_report_et_arret(client, boite):
+    import json
+
+    from app.models.entities import Conversation, Message
+    from app.services.programmations import relire_la_carte
+
+    async with get_session_context() as session:
+        session.add(Conversation(id='fil', title='Buffet'))
+        await session.flush()
+        session.add(Message(id='carte', conversation_id='fil', role='assistant', model='action-deterministe',
+                            content='Choisis le mail.', extra_data=json.dumps({'carte_locale': {'type': 'suivi'}})))
+    suivi = await suivre(client, boite)
+    jour = (date_civile_paris() + timedelta(days=6)).isoformat()
+    demande = {'account_id': 'atelier', 'message_id': 'Sent::1', 'echeance': jour, 'carte_message_id': 'carte'}
+    reponse = await client.post('/api/email/suivis', json=demande)
+    assert reponse.status_code == 200 and reponse.json()['id'] == suivi['id']
+    async with get_session_context() as session:
+        bulle = await session.get(Message, 'carte')
+        carte = json.loads(bulle.extra_data)['carte_locale']
+        assert carte == {'type': 'suivi', 'suivi_id': suivi['id']}
+        trace = await relire_la_carte(session, bulle, carte)
+        assert 'en cours' in trace and jour in trace and CLIENTE not in trace and OBJET not in trace
+    await client.delete(f'/api/email/suivis/{suivi["id"]}')
+    async with get_session_context() as session:
+        assert 'arrêté' in await relire_la_carte(session, bulle, carte)
+
+
+async def test_les_programmations_comptent_les_reponses_attendues_sans_diffuser_le_mail(client, boite):
+    from app.services.outils_metier import _programme
+
+    suivi = await suivre(client, boite)
+    async with get_session_context() as session:
+        etat = await _programme(session, None)
+        assert etat['reponses_attendues']['echeances'] == [suivi['echeance']]
+        assert 'En attente' in str(etat) and CLIENTE not in str(etat) and OBJET not in str(etat)
+        assert 'reponses_attendues' not in await _programme(session, 'done')
+    await client.delete(f'/api/email/suivis/{suivi["id"]}')
+    async with get_session_context() as session:
+        assert 'reponses_attendues' not in await _programme(session, None)
+
+
+@pytest.mark.parametrize('demande', [
+    'Qu’est-ce qui est programmé ?',
+    'Tu dois vérifier quoi pour moi ces prochains jours ?',
+    'Montre mes tâches et les réponses qu’on attend encore.',
+    'J’ai des suivis de mails en cours ?',
+])
+async def test_le_fil_recoit_la_date_du_suivi_sans_les_coordonnees(client, boite, monkeypatch, demande):
+    from tests.test_092_relance_annoncee_sans_outil import _jouer, flux_texte
+    from tests.test_093_changer_depuis_la_conversation import outils
+
+    suivi = await suivre(client, boite)
+    appels, cartes, _ = await _jouer(client, monkeypatch, demande, [
+        outils(('list_tasks', {})), flux_texte('Une réponse à surveiller.'),
+    ])
+    assert not cartes
+    assert any(o['function']['name'] == 'list_tasks' for o in appels[0]['tools'])
+    retour = str(appels[1]['messages'])
+    assert 'reponses_attendues' in retour and suivi['echeance'] in retour
+    assert CLIENTE not in retour and OBJET not in retour
+    boite.send_message.assert_not_called()
+
+
+async def test_une_mauvaise_carte_ne_reporte_pas_la_verification(client, boite):
+    suivi = await suivre(client, boite)
+    rep = await client.post('/api/email/suivis', json={
+        'account_id': 'atelier', 'message_id': 'Sent::1', 'echeance': (date_civile_paris() + timedelta(days=7)).isoformat(),
+        'carte_message_id': 'inconnue',
+    })
+    assert rep.status_code == 404
+    assert (await client.get('/api/email/suivis')).json()[0]['echeance'] == suivi['echeance']

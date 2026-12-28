@@ -52,6 +52,7 @@ export interface CarteLocale {
   type: 'point' | 'rappel' | 'suivi';
   message_id?: string;
   point_id?: string;
+  suivi_id?: string;
   heure?: string | null;
   jours?: string | null;
   le?: string | null;

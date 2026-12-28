@@ -1176,7 +1176,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         } else if (chunk.type === 'done') {
           if (chunk.carte_locale) {
             const courant = useChatStore.getState().currentConversation()?.messages.find(m => m.id === assistantMessageId);
-            updateMessage(assistantMessageId, courant?.content ?? accumulatedContent, { carteLocale: chunk.carte_locale.type === 'point'
+            updateMessage(assistantMessageId, courant?.content ?? accumulatedContent, { carteLocale: (chunk.carte_locale.type === 'point' || chunk.carte_locale.type === 'suivi')
               ? { ...chunk.carte_locale, message_id: chunk.message_id ?? undefined } : chunk.carte_locale, isStreaming: true });
           }
           if (chunk.memory_used?.length || chunk.references_dossier?.length) {
