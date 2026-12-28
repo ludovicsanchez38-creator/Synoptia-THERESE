@@ -108,83 +108,103 @@ _MOTS_DE_CLIENT = ("nouveau", "nouvelle", "nouveaux", "nouvelles", "client", "cl
 
 #: « Me Roy » est un avocat ; « tu peux me la mettre » ne nomme personne.
 _CIVILITE = r"(?:\b(?:(?i:mr|mme|mlle|monsieur|madame|mademoiselle|dr|docteur|maître)\b\.?|M\b\.?|m\.|Me)\s+)"
-_NOM_PROPRE_RE = re.compile(rf"(?:{_CIVILITE}\w[\w'’-]*|\b[A-ZÀ-Ý][\w'’-]+)(?:\s+[A-ZÀ-Ý][\w'’-]+)*")
-#: Ce qui peut séparer « une fiche client » du nom de la personne à qui elle est destinée.
-_JUSQU_AU_NOM_RE = re.compile(r"[\s,:«\"]*(?:(?:de|du|des|la|le|les|pour|à|au|aux|c['’]est|l['’]|d['’])[\s:]*)*", re.IGNORECASE)
-
-
-#: « Rexel en simple contact », « Rexel, mon fournisseur », « Rexel (grossiste) », « Rexel qui est… » : ce nom a déjà sa qualité.
-_SA_PROPRE_SUITE_RE = re.compile(r"\s*,?\s*(?:\(|(?:en|comme|est|sera|c['’]est|lui|elle|qui|mon|ma|notre|un|une|le|la)\b)", re.IGNORECASE)
+#: Ce que la phrase peut dire d'une personne qui n'est pas cliente. Cela ne se lit que près de son nom.
+_AUTRE_ROLE_RE = re.compile(
+    r"\b(?:fournisseu(?:r|se)|grossiste|prestataire|partenaire|sous[\s-]traitante?|comptable|coll[èe]gue|salari[ée]e?|employ[ée]e?|apprentie?)s?\b"
+    r"|\bsimples?\s+contacts?\b|\b(?:à|dans|parmi|en|avec)\s+(?:(?:mes|nos|les|mon|le)\s+)?contacts?\b", re.IGNORECASE)
+#: Ce qui sépare deux personnes dans une phrase, et ce qui les met dans la même liste.
+_COUPE_RE = re.compile(r"\b(?:et|puis|ainsi\s+que|mais)\b|[.!?;](?=\s|$)|\n", re.IGNORECASE)
+_MEME_LISTE_RE = re.compile(r"[\s,&]*(?:(?:et|puis|ainsi\s+que)\s+)?(?:(?:de|du|des|la|le|les|pour|à|chez|avec)\s+|[ld]['’]\s*)*", re.IGNORECASE)
+_FICHE_DEJA_LA_RE = re.compile(rf"\b(?:la|ma|ta|cette|les|mes|tes|ces)\s+{_FICHE_CLIENT}", re.IGNORECASE)
+_PETITS_MOTS = frozenset(("aux", "avec", "chez", "dans", "des", "les", "mes", "nos", "pour", "sur", "une"))
 
 
 def _mots_du_nom(fiche: dict[str, Any]) -> set[str]:
     noms = " ".join(str(fiche.get(champ) or "") for champ in ("first_name", "last_name", "company"))
-    return {_replier(mot) for mot in re.findall(r"[^\W\d_]{3,}", noms)}
+    return {_replier(mot) for mot in re.findall(r"[^\W\d_]{3,}", noms)} - _PETITS_MOTS
 
 
-def _parle_de_lui(mention: re.Match[str], fiche: dict[str, Any], autres: Iterable[dict[str, Any]]) -> bool:
-    """« Une fiche fournisseur pour Rexel et une fiche client pour Mme Durand » : Rexel n'est pas un client.
+def _autour_du_nom(message: str, fiche: dict[str, Any], autres: Iterable[dict[str, Any]]) -> tuple[list[str], list[str]]:
+    """Les mots qui regardent cette personne : entre le nom d'avant et le nom d'après, sans passer un « et » ni une fin de phrase.
 
-    Une fiche nommée dans la phrase ne prend l'étape que si « client » la désigne. Sinon, le prochain mail
-    « à tous mes clients » partait aussi au fournisseur. Un nom lu ailleurs, dans un fichier, suit la phrase entière."""
-    texte, siens = mention.string, _mots_du_nom(fiche)
-    noms = [(n.start(), n.end(), {_replier(mot) for mot in re.findall(r"\w+", n.group())}) for n in _NOM_PROPRE_RE.finditer(texte)
-            if not re.search(r"(?:^|[.!?\n])\s*$", texte[:n.start()]) or est_civilite(n.group().split()[0])]
-    # Une demande dictée n'a pas de majuscule : les noms des fiches du tour s'y cherchent aussi.
-    noms += [(m.start(), m.end(), {_replier(m.group())}) for m in re.finditer(r"[^\W\d_]{3,}", texte)
-             if _replier(m.group()) in siens.union(*map(_mots_du_nom, autres))]
-    if not any(mots & siens for _, _, mots in noms):
-        return True
+    Puis ceux qu'elle partage avec la liste où elle est : « Rexel et Sanidis, mes fournisseurs ». Vides si la phrase ne la nomme pas."""
+    siens = _mots_du_nom(fiche)
+    connus = [_mots_du_nom(autre) for autre in autres] + [{_replier(m[1])} for m in re.finditer(rf"{_CIVILITE}([^\W\d_][\w'’-]*)", message)]
+    texte = re.sub(_CIVILITE, lambda m: " " * len(m.group()), message)
+    noms: list[tuple[int, int, set[str]]] = []
+    for mot in re.finditer(r"[^\W\d_]{3,}", texte):
+        if (replie := _replier(mot.group())) not in siens.union(*connus):
+            continue
+        if noms and re.fullmatch(r"[ '’-]*(?:(?:de|du|des|la|le|les) |[ld]['’])*", texte[noms[-1][1]:mot.start()], re.IGNORECASE):
+            noms[-1] = (noms[-1][0], mot.end(), noms[-1][2] | {replie})
+        else:
+            noms.append((mot.start(), mot.end(), {replie}))
+    # Avant chaque nom et après le dernier : ce qui reste au nom d'avant, ce qui va au nom d'après.
+    bords = [0, *(fin for _, fin, _ in noms)]
+    entre = [texte[debut:fin] for debut, fin in zip(bords, [*(debut for debut, _, _ in noms), len(texte)], strict=True)]
+    avant, apres = [""] * len(entre), [""] * len(entre)
+    for rang, morceau in enumerate(entre):
+        coupes = list(_COUPE_RE.finditer(morceau))
+        virgule = morceau.rfind(",") if 0 < rang < len(entre) - 1 else -1
+        if coupes:
+            avant[rang], apres[rang] = morceau[:coupes[0].start()], morceau[coupes[-1].end():]
+        elif virgule >= 0:
+            avant[rang], apres[rang] = morceau[:virgule], morceau[virgule:]
+        else:
+            avant[rang], apres[rang] = morceau, "" if rang else morceau
+    a_elle: list[str] = []
+    a_sa_liste: list[str] = []
+    for rang, (_, _, mots) in enumerate(noms):
+        if not mots & siens or (not mots <= siens and any(mots <= autre for autre in connus)):
+            continue
+        # « … que ma fiche client », après le nom, parle d'une autre fiche, déjà là.
+        a_elle += [apres[rang], _FICHE_DEJA_LA_RE.sub(" ", avant[rang + 1])]
+        premier, dernier = rang, rang + 1
+        while premier and _MEME_LISTE_RE.fullmatch(entre[premier]):
+            premier -= 1
+        while dernier < len(noms) and _MEME_LISTE_RE.fullmatch(entre[dernier]):
+            dernier += 1
+        a_sa_liste += [apres[premier], _FICHE_DEJA_LA_RE.sub(" ", avant[dernier])]
+    return a_elle, a_sa_liste
 
-    def designe(proches: list[tuple[int, int, set[str]]]) -> bool:
-        """Le nom le plus proche, et ceux qu'une virgule ou « et » lui attache : « Mme Durand et Paul Roy ».
-        Pas « …, et Rexel en simple contact », qui a sa propre suite."""
-        dernier = proches[0]
-        for nom in proches:
-            if not re.fullmatch(r"[\s,]*(?:et|puis|&)?\s*", texte[min(dernier[1], nom[1]):max(dernier[0], nom[0])]):
-                return False
-            if nom[2] & siens:
-                fin = nom[1]
-                while (mot := re.match(r"\s+([^\W\d_]{2,})", texte[fin:])) and _replier(mot[1]) in siens:
-                    fin += mot.end()  # « karim benali », lu mot à mot.
-                return nom[1] <= proches[0][1] or not _SA_PROPRE_SUITE_RE.match(texte, fin)
-            dernier = nom
-        return False
 
-    apres = sorted(n for n in noms if n[0] >= mention.end())
-    # « Mme Durand est une nouvelle cliente, Rexel mon fournisseur » : le verbe rattache la mention à ce qui précède.
-    attribut = re.search(r"\b(?:est|sont|c['’]est|devient|deviennent|était|reste)\s+(?:\w+\s+){0,2}$", texte[:mention.start()], re.IGNORECASE)
-    if apres and not attribut and _JUSQU_AU_NOM_RE.fullmatch(texte[mention.end():apres[0][0]]):
-        return designe(apres)
-    if mention.re is _TYPE_FICHE_RE and re.search(r"\b(?:la|ma|ta|cette)\s+$", texte[:mention.start()], re.IGNORECASE):
-        return False  # « comme ma fiche client » : une autre fiche, déjà là.
-    debut = max(texte.rfind(fin, 0, mention.start()) for fin in ".!?\n")
-    avant = sorted((n for n in noms if debut < n[0] and n[1] <= mention.start()), reverse=True)
-    return not avant or designe(avant)
+def _ce_qu_elle_en_dit(message: str, fiche: dict[str, Any], autres: Iterable[dict[str, Any]]) -> str:
+    """« client », « autre » (un fournisseur, un simple contact), « pas encore » (un prospect), ou rien de particulier."""
+    from app.services.oreille import entendu
+
+    for zones in _autour_du_nom(message, fiche, autres):
+        for motifs, verdict in (((_PAS_ENCORE_RE,), "pas encore"), ((_EN_CLIENT_RE, _TYPE_FICHE_RE), "client"), ((_AUTRE_ROLE_RE,), "autre")):
+            if any(entendu(motif, zone, _MOTS_DE_CLIENT) for motif in motifs for zone in zones):
+                return verdict
+    return ""
 
 
 def noter_l_etape(arguments: dict[str, Any], message: str, autres: Iterable[dict[str, Any]] = ()) -> dict[str, Any]:
     """L'étape dite par la personne, jamais celle qu'un modèle ajouterait de lui-même. « Garde-les avec ma clientèle », « ils m'ont acheté
     du vin au salon », « dan mes client » : le champ `deja_client` porte ce qu'il a compris, et la carte montre l'étape (passe 9).
 
+    La phrase parle de ranger des clients : les personnes nommées le sont toutes, sauf celle qu'elle appelle autrement, tout près de son
+    nom (« Rexel, mon fournisseur »). Le reste ne se devine pas : la carte dit où la fiche se range, avant l'accord.
+
     `autres` : les autres fiches demandées dans le même tour."""
-    from app.services.oreille import bien_ecrit, entendu
+    from app.services.oreille import entendu
+
+    def compris(fiche: dict[str, Any]) -> str:
+        return str(fiche.get("deja_client")).strip().lower()
 
     ranges = {k: v for k, v in arguments.items() if k not in ("stage", "etape", "deja_client")}
-    compris = str(arguments.get("deja_client")).strip().lower() == "true"
+    autres = list(autres)
     # « Sé dé nouvo clien de la foire, met lé dan mon carné » : la même phrase, entendue (passe 11). La carte montre l'étape.
     # Le type de fiche suffit, même sans verbe. Un nom de pièce jointe ne donne pas le statut.
     texte = re.sub(r"\[Fichiers joints\s*:[^\]]*\]", "", message or "", flags=re.IGNORECASE)
-    autres = list(autres)
-
-    def dit() -> bool:
-        # La phrase telle qu'elle est écrite, sinon telle qu'elle s'entend.
-        for lue in (texte, bien_ecrit(texte, _MOTS_DE_CLIENT)):
-            if mentions := [m for motif in (_TYPE_FICHE_RE, _EN_CLIENT_RE) for m in motif.finditer(lue)]:
-                return any(_parle_de_lui(m, ranges, autres) for m in mentions)
-        return False
-
-    if (compris or dit()) and not entendu(_PAS_ENCORE_RE, texte, _MOTS_DE_CLIENT):
+    dit = _ce_qu_elle_en_dit(texte, ranges, autres)
+    if not dit and entendu(_PAS_ENCORE_RE, texte, _MOTS_DE_CLIENT) and not any(
+            _ce_qu_elle_en_dit(texte, autre, [ranges, *(a for a in autres if a is not autre)]) == "pas encore" for autre in autres):
+        dit = "pas encore"  # Un prospect nommé à côté ne retient que lui.
+    if not dit and any(entendu(motif, texte, _MOTS_DE_CLIENT) for motif in (_TYPE_FICHE_RE, _EN_CLIENT_RE)):
+        # Le modèle qui a mis l'une parmi les clients et pas l'autre a fait la différence lui-même.
+        dit = "autre" if compris(arguments) == "false" and any(compris(autre) == "true" for autre in autres) else "client"
+    if dit == "client" or (compris(arguments) == "true" and dit != "pas encore"):
         ranges["etape"] = CLIENT
     return ranges
 

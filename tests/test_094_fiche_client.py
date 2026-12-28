@@ -132,3 +132,50 @@ def test_deux_personnes_une_seule_cliente(tournure, role):
         phrase = tournure.format(A=a, B=b, r=role)
         assert "etape" not in noter_l_etape(autre, phrase, [cliente]), phrase
         assert noter_l_etape(cliente, phrase, [autre]).get("etape") == CLIENT, phrase
+
+
+LUCIE, KARIM = {"first_name": "Lucie", "last_name": "Faure"}, {"first_name": "Karim", "last_name": "Haddad"}
+ISNARD, HADDAD, PINS = {"last_name": "Isnard"}, {"last_name": "Haddad"}, {"company": "SCI Les Pins"}
+
+
+@pytest.mark.parametrize(("phrase", "fiches"), [
+    ("Crée les fiches clients de Mme Isnard, 3 rue Haute à Manosque, et de M. Haddad, 5 chemin Bas à Volx.", [ISNARD, HADDAD]),
+    ("Ajoute à mes clients Mme Isnard (06 11 22 33 44) et M. Haddad (06 55 66 77 88).", [ISNARD, HADDAD]),
+    ("Ajoute à mes clients : Mme Isnard, M. Haddad et la SCI Les Pins.", [ISNARD, HADDAD, PINS]),
+    ("J'ai deux nouveaux clients : Mme Isnard, qui refait sa cuisine, et M. Haddad, pour une terrasse.", [ISNARD, HADDAD]),
+    ("Ajoute à mes clients :\nMme Isnard 06 11 22 33 44\nM. Haddad 06 55 66 77 88", [ISNARD, HADDAD]),
+    ("Mme Durand, pharmacienne à Manosque, et Paul Roy, mon voisin, vont dans mes clients", [DURAND, {"first_name": "Paul", "last_name": "Roy"}]),
+    ("Prépare un devis pour Lucie Faure, nouvelle cliente à Volx, 3 h de pose à 50 €.", [LUCIE]),
+    ("Ajoute Karim Haddad à mes clients, c'est Mme Vidal qui me l'envoie.", [KARIM]),
+    ("Ajoute Karim Haddad dans mes clients, de la part de Mme Vidal.", [KARIM]),
+    ("Ajoute Karim Haddad comme client pour le chantier de Volx.", [KARIM]),
+])
+def test_toutes_les_personnes_nommees_sont_clientes(phrase, fiches):
+    """Un téléphone, une adresse ou « et la » entre deux noms : seule la première devenait cliente, et le mail à tous oubliait l'autre."""
+    for fiche in fiches:
+        assert noter_l_etape(fiche, phrase, [f for f in fiches if f is not fiche]).get("etape") == CLIENT, fiche
+
+
+@pytest.mark.parametrize(("phrase", "autre"), [
+    ("Mme Isnard dans mes clients, Sanidis dans mes fournisseurs, stp", {"company": "Sanidis"}),
+    ("Mets Mme Isnard dans mes clients et M. Haddad en prospect", HADDAD),
+    ("Mets Mme Isnard dans mes clients. M. Haddad n'est pas encore client", HADDAD),
+    ("Mme Isnard dans mes clients. Rexel et Sanidis, mes fournisseurs, à part", {"company": "Rexel"}),
+    ("Range Mme Isnard avec mes clients : c'est une nouvelle cliente. Karim Haddad est mon apprenti", KARIM),
+])
+def test_celle_que_la_phrase_appelle_autrement_ne_l_est_pas(phrase, autre):
+    assert "etape" not in noter_l_etape(autre, phrase, [ISNARD, {"company": "Sanidis"}] if autre != {"company": "Sanidis"} else [ISNARD])
+    assert noter_l_etape(ISNARD, phrase, [autre]).get("etape") == CLIENT
+
+
+def test_un_prospect_a_cote_ne_retient_que_lui():
+    roux = {"last_name": "Roux"}
+    phrase = "Ajoute à mes clients Mme Isnard (06 11 22 33 44) et M. Haddad (06 55 66 77 88), et M. Roux en prospect"
+    assert [noter_l_etape(f, phrase, [a for a in (ISNARD, HADDAD, roux) if a is not f]).get("etape") for f in (ISNARD, HADDAD, roux)] == [CLIENT, CLIENT, None]
+
+
+def test_le_modele_qui_les_distingue_garde_le_dernier_mot():
+    phrase = "J'ai vu Rexel et Mme Durand au salon. Mme Durand est ma nouvelle cliente"
+    assert "etape" not in noter_l_etape({**REXEL, "deja_client": False}, phrase, [{**DURAND, "deja_client": True}])
+    assert noter_l_etape({**HADDAD, "deja_client": False}, "Ajoute à mes clients Mme Isnard (06 11 22 33 44) et M. Haddad", [{**ISNARD, "deja_client": False}])["etape"] == CLIENT
+    assert noter_l_etape({**REXEL, "deja_client": True}, "Ajoute Rexel, mon fournisseur : il m'a acheté des palettes")["etape"] == CLIENT
