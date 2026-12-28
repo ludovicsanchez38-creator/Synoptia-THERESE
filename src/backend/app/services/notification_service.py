@@ -425,6 +425,11 @@ async def planifier_notifications() -> None:
     horloge = asyncio.get_running_loop().time
     prochaine_generation = horloge()
     while True:
+        # Un rappel sonne à son heure : il n'attend pas une boîte mail qui ne répond pas.
+        try:
+            await passer_les_echeances()
+        except Exception as exc:
+            logger.warning('Point ou rappel programmé indisponible (%s)', type(exc).__name__)
         try:
             await verifier_rendez_vous_courrier()
         except Exception as exc:
@@ -433,10 +438,6 @@ async def planifier_notifications() -> None:
             await verifier_les_echeances()
         except Exception as exc:
             logger.warning('Suivi des réponses indisponible (%s)', type(exc).__name__)
-        try:
-            await passer_les_echeances()
-        except Exception as exc:
-            logger.warning('Point ou rappel programmé indisponible (%s)', type(exc).__name__)
         if horloge() >= prochaine_generation:
             try:
                 await generate_automatic_notifications()
