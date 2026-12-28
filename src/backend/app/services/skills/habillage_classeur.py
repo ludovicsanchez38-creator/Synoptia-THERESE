@@ -449,6 +449,13 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
     trouve = False
     tous = (demande or {}).get("mots") or []
     criteres = [m for m in tous if "critere" in m]
+    calcules: dict[tuple[str, int, int], Any] = {}
+    if criteres:
+        # 0.94 : « les restes de 180 et 190 en rouge » : ces restes sont des formules. Annoncés en couleur, ils restaient noirs.
+        try:
+            calcules = {cle: v for cle, v in valeurs_des_formules(wb).items() if v is not None}
+        except Exception:  # noqa: BLE001 - sans calcul, les cases saisies se lisent encore
+            logger.debug("Valeurs calculées illisibles pour le coloriage", exc_info=True)
     demande = {**(demande or {}), "mots": [m for m in tous if "critere" not in m]}
     entetes = {(p.feuille, p.ligne) for p in poses if p.genre == "entete"}
     donnees = {(p.feuille, p.ligne) for p in poses if p.genre == "donnee"}
@@ -495,9 +502,10 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
                     if all(v in (None, "") for v in valeurs) or any(isinstance(v, str) and _TOTAL_RE.match(v) for v in valeurs):
                         continue
                     case = ws.cell(ligne, col)
-                    dit = _dit(case)
+                    lue = calcules.get((ws.title, ligne, col), case.value)
+                    dit = _dit(SimpleNamespace(value=lue))
                     if vues is not None:
-                        vues.add(str(case.value if dit else "vide"))
+                        vues.add(str(lue if dit else "vide"))
                     if dit == voulu:
                         for c in plage:
                             a_colorer.setdefault((ligne, c), mot)

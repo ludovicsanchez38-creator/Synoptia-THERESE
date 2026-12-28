@@ -27,7 +27,7 @@ from docx.table import _Cell
 from docx.text.paragraph import Paragraph
 
 from .logo_office import logo_word
-from .markdown_table import cellules_markdown
+from .markdown_table import cellules_markdown, rang_complet
 from .marques_document import (
     SEPARATEUR,
     est_un_saut_de_page,
@@ -157,6 +157,16 @@ def texte_de_titre(texte: str) -> str:
     return re.sub(r"\*\*(.+?)\*\*", r"\1", texte)
 
 
+def _poser_le_titre(doc: DocumentObject, texte: str, niveau: int) -> Paragraph:
+    """« Couleur : ~~45 €~~ 35 € », « *Carte* des vins » : un titre garde son prix barré et son italique, jamais leurs marques."""
+    texte = montants_insecables(texte_de_titre(texte))
+    if not re.search(r"~~\S|(?<!\w)\*\S|`\S", texte):
+        return doc.add_heading(texte, level=niveau)
+    titre = doc.add_heading("", level=niveau)
+    _add_formatted_text(titre, texte)
+    return titre
+
+
 def _render_blocks(
     doc: DocumentObject,
     markdown: str,
@@ -220,18 +230,18 @@ def _render_blocks(
         elif line.startswith("|"):
             table_buffer.append(line)
         elif line.startswith("#### "):
-            doc.add_heading(montants_insecables(texte_de_titre(line[5:])), level=4)
+            _poser_le_titre(doc, line[5:], 4)
         elif line.startswith("### "):
-            doc.add_heading(montants_insecables(texte_de_titre(line[4:])), level=3)
+            _poser_le_titre(doc, line[4:], 3)
         elif line.startswith("## "):
-            doc.add_heading(montants_insecables(texte_de_titre(line[3:])), level=2)
+            _poser_le_titre(doc, line[3:], 2)
         elif line.startswith("# "):
             if first_h1_done:
-                doc.add_heading(montants_insecables(texte_de_titre(line[2:])), level=1)
+                _poser_le_titre(doc, line[2:], 1)
             else:
                 # Premier # = titre principal du document (style hero), les
                 # suivants redeviennent des Heading 1 ordinaires.
-                para = doc.add_heading(montants_insecables(texte_de_titre(line[2:])), level=0)
+                para = _poser_le_titre(doc, line[2:], 0)
                 _style_title(para, profile)
                 first_h1_done = True
         elif _HR_PATTERN.match(line):
@@ -359,7 +369,7 @@ def _bords_de_cellule(cellule: _Cell, teinte: str, *, cases: bool = False) -> No
     cellule._tc.get_or_add_tcPr().append(bords)
 
 
-def _largeurs_de_colonnes(lignes: list[list[str]], utile: int, taille: float) -> list[int]:
+def _largeurs_de_colonnes(lignes: list[list[str]], utile: int, taille: float, nombres: list[bool] | None = None) -> list[int]:
     """Chaque colonne loge d'abord ce qui ne se coupe pas (un mot, un montant
     entier), puis le reste se partage selon la longueur des textes."""
     signe = taille * 0.56 * 12700
@@ -374,15 +384,17 @@ def _largeurs_de_colonnes(lignes: list[list[str]], utile: int, taille: float) ->
     manques = [max(0, e - m) for e, m in zip(envies, minimums, strict=True)]
     reste = utile - sum(minimums)
     if sum(manques) <= reste:
-        # Tout tient sur une ligne : le surplus va à la colonne la plus longue.
+        # Tout tient sur une ligne : le surplus va au texte le plus long. Donné à « Prix unitaire HT », il laissait « Déménageur/s » coupé (0.94).
         largeurs = list(envies)
-        largeurs[envies.index(max(envies))] += utile - sum(envies)
+        textes = [j for j in range(len(envies)) if not (nombres and nombres[j])] or range(len(envies))
+        largeurs[max(textes, key=lambda j: envies[j])] += utile - sum(envies)
         return largeurs
     return [m + reste * manque // sum(manques) for m, manque in zip(minimums, manques, strict=True)]
 
 
 #: « | Pour l'atelier | Pour la boutique | », sans rien dessous : la place de deux signatures, pas l'en-tête d'un tableau vide.
-_SIGNATAIRE = re.compile(r"^\W*(?:pour\s|signatures?\b|cachet\b|l[ea]\s+\w+$|l['’]\w+$)", re.IGNORECASE)
+_SIGNATAIRE = re.compile(
+    r"^\W*(?:pour\s|(?:date et )?signatures?\b|cachet\b|bon pour accord\b|lu et approuvé\b|(?:l[ea]\s+|l['’])[\w-]+(?:\s*[(:,].*)?$)", re.IGNORECASE)
 
 
 def _place_des_signatures(lignes: list[list[str]]) -> bool:
@@ -394,7 +406,7 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
     texte, chiffres à droite, en-tête à la couleur du document et répété à
     chaque page, totaux relevés, aucune ligne coupée entre deux pages."""
     ncols = max(len(c) for c in lignes)
-    lignes = [c + [""] * (ncols - len(c)) for c in lignes]
+    lignes = [rang_complet(c, ncols) for c in lignes]
     signatures = avec_entete and _place_des_signatures(lignes)
     if signatures:
         lignes, avec_entete = lignes[:1], False
@@ -405,14 +417,14 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
     section = doc.sections[-1]
     utile = int(section.page_width or 0) - int(section.left_margin or 0) - int(section.right_margin or 0)
     propres = [[re.sub(r"\*\*|__|`", "", c) for c in ligne] for ligne in lignes]
-    largeurs = _largeurs_de_colonnes(propres, utile, float(doc.styles["Normal"].font.size.pt if doc.styles["Normal"].font.size else 11))
-    if signatures:
-        largeurs = [utile // ncols] * ncols  # Chacun signe dans une case aussi large que l'autre.
     droite = [
         any(ligne[j].strip() for ligne in corps)
         and all(_VALEUR_CHIFFREE.match(ligne[j]) for ligne in corps if ligne[j].strip() not in ("", "-", "–", "—"))
         for j in range(ncols)
     ]
+    largeurs = _largeurs_de_colonnes(propres, utile, float(doc.styles["Normal"].font.size.pt if doc.styles["Normal"].font.size else 11), droite)
+    if signatures:
+        largeurs = [utile // ncols] * ncols  # Chacun signe dans une case aussi large que l'autre.
     libres = [c for ligne in corps for c in ligne[1:] if ncols > 2 or not ligne[0].strip()]
     cases = not signatures and len(libres) > 1 and sum(not c.strip() for c in libres) * 2 >= len(libres)
     entete_clair = contraste("FFFFFF", palette.accent) >= 4.5

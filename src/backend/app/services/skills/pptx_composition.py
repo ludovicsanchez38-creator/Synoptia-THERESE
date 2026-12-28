@@ -16,7 +16,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from .markdown_table import cellules_markdown
+from .markdown_table import cellules_markdown, rang_complet
 
 _MOIS = (
     r"janv(?:ier|\.)?|févr?(?:ier|\.)?|fevrier|mars|avr(?:il|\.)?|mai|juin|juil(?:let|\.)?|août|aout|"
@@ -266,7 +266,7 @@ def _tableau_dans(points: list[str]) -> tuple[list[list[str]], list[str]]:
     if len(lignes) < 2 or max(len(ligne) for ligne in lignes) < 2:
         return [], points
     largeur = max(len(ligne) for ligne in lignes)
-    return [ligne + [""] * (largeur - len(ligne)) for ligne in lignes], points[:debut] + points[fin:]
+    return [rang_complet(ligne, largeur) for ligne in lignes], points[:debut] + points[fin:]
 
 
 def _genre_de_graphique(texte: str) -> str:

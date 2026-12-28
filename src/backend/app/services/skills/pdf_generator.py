@@ -8,6 +8,7 @@ from typing import Any
 
 from app.services.invoice_pdf import _draw_footer, _texte_pdf
 from app.services.pdf_theme import SYNOPTIA_THEME
+from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
@@ -26,8 +27,8 @@ from reportlab.platypus import (
 
 from .base import BaseSkill, FileFormat, SkillParams, SkillResult
 from .lettre_docx import est_une_lettre, lire_la_lettre
-from .markdown_docx import _place_des_signatures
-from .markdown_table import cellules_markdown
+from .markdown_docx import _LIGNE_DE_TOTAL, _VALEUR_CHIFFREE, _place_des_signatures
+from .markdown_table import cellules_markdown, rang_complet
 from .marques_document import (
     SEPARATEUR,
     est_un_saut_de_page,
@@ -87,6 +88,12 @@ def _texte(texte: str) -> str:
         return texte
     resultat.append(texte[position:])
     return "".join(resultat)
+
+
+def _est_une_separation(ligne: str) -> bool:
+    """« |---|:---:| », quel que soit le nombre de colonnes que le modèle y a mis."""
+    cellules = cellules_markdown(ligne)
+    return "-" in ligne and ("|" in ligne or len(cellules) == 1 and ligne.strip().startswith("|")) and all(re.fullmatch(r":?-+:?", c) for c in cellules)
 
 
 def _largeurs(rangs: list[list[Paragraph]], largeur: float) -> list[float]:
@@ -289,24 +296,36 @@ class PdfSkill(BaseSkill):
             elif (
                 "|" in ligne and i + 1 < len(lignes)
                 and 1 <= len(entete := cellules_markdown(ligne)) <= 12
-                and len(separateur := cellules_markdown(lignes[i + 1])) == len(entete)
-                and all(re.fullmatch(r":?-+:?", c) for c in separateur)
+                and _est_une_separation(lignes[i + 1])
             ):
                 terminer_paragraphe()
                 rangs = [entete]
                 i += 2
                 while i < len(lignes) and "|" in lignes[i]:
                     cellules = cellules_markdown(lignes[i])
-                    if len(cellules) != len(entete):
+                    if (len(cellules) != len(entete) and not lignes[i].strip().startswith("|")) or (
+                            i + 1 < len(lignes) and _est_une_separation(lignes[i + 1])):
                         break
                     rangs.append(cellules)
                     i += 1
+                # 0.94 : « | Total TTC | 1 543,20 € | », deux cases sous quatre titres, coupait le tableau et s'imprimait avec ses barres.
+                colonnes = max(len(r) for r in rangs)
+                rangs = [rang_complet(r, colonnes) for r in rangs]
+                entete = rangs[0]
                 # 0.94 : une fiche à compléter n'a pas de titres de colonnes ; on signe et on écrit à la main dans des lignes hautes.
                 signatures = _place_des_signatures(rangs)
                 sans_entete = len(entete) > 1 and len(rangs) > 1 and not any(c.strip() for c in entete[1:])
                 if sans_entete and not entete[0].strip():
                     rangs = rangs[1:]
-                donnees = [[Paragraph(_texte(c), styles["cell_header" if rang == 0 and not sans_entete else "cell"]) for c in cellules]
+                # Les montants à droite et le total en gras, comme dans un Word.
+                corps_du_tableau = rangs if sans_entete else rangs[1:]
+                a_droite = [any(r[j].strip() for r in corps_du_tableau) and all(
+                    _VALEUR_CHIFFREE.match(r[j]) for r in corps_du_tableau if r[j].strip() not in ("", "-", "–", "—")) for j in range(len(entete))]
+
+                def style_de_la_case(rang: int, j: int, cellules: list[str], sans_entete: bool = sans_entete, a_droite: list[bool] = a_droite) -> ParagraphStyle:
+                    nom = "cell_header" if rang == 0 and not sans_entete else "cell_bold" if any(_LIGNE_DE_TOTAL.match(c) for c in cellules) else "cell"
+                    return ParagraphStyle(f"{nom}_droite", parent=styles[nom], alignment=TA_RIGHT) if a_droite[j] else styles[nom]
+                donnees = [[Paragraph(_texte(c), style_de_la_case(rang, j, cellules)) for j, c in enumerate(cellules)]
                            for rang, cellules in enumerate(rangs)]
                 hauteurs = [
                     57 if rang and signatures else 25 if (rang or sans_entete) and not any(c.strip() for c in cellules[1:] or cellules) else None

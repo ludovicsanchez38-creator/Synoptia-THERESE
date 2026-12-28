@@ -202,7 +202,8 @@ _CENTRER_RE = re.compile(
     rf"|\b(?:{_A_CENTRER}|texte|contenu|mise\s+en\s+page|document|menu)\s+(?:soit\s+|bien\s+|entierement\s+)?centree?s?\b(?!-|\s+(?:de|du|d'|commercial|sur|social))"
     r"|\bau\s+(?:centre|milieu)\s+de\s+la\s+(?:page|feuille)\b"
     # « Écris gros, centré, souligne les prix » : le mot seul, entre deux virgules.
-    r"|(?:,|\bet|\ben)\s+(?:tout\s+|bien\s+)?centree?s?(?=\s*(?:[,.;!?\n]|$|et\b))"
+    # « Rosé 9,90. centrée, titres en lie de vin » : le mot ouvre aussi la phrase (0.94).
+    r"|(?:(?:,|\bet|\ben)\s+|(?:^|[.;!?\n])\s*)(?:tout\s+|bien\s+)?centree?s?(?=\s*(?:[,.;!?\n]|$|et\b))"
 )
 _CENTRER_LE_TITRE_RE = re.compile(r"\bcentre[rz]?(?:[-\s]moi)?\s+(?:le|les|mon)\s+(?:grand\s+)?titres?\b|\btitres?\s+(?:soit\s+|bien\s+)?centree?s?\b(?!-|\s+(?:de|du|d'|sur))")
 _ALIGNER_RE = re.compile(r"\b(?:aligne\w*|remets?|remettre|cale\w*)\b[^.;\n]{0,30}?\ba\s+gauche\b|\b(?:enleve|retire|annule)\w*\s+le\s+centrage\b|\b(?:pas|plus|ne\s+\w+\s+plus)\s+centree?s?\b")
@@ -601,11 +602,14 @@ def mise_en_valeur_demandee(message: str) -> bool:
         rf"\bmet(?:s|tre|tez)\b[^.;:!?\n]{{0,90}}\ben\s+(?:{_COULEUR}|gras\b)|\ben\s+(?:{_COULEUR}|gras\b)\s*,?\s+(?:tu |vous )?met(?:s|tre|tez)\b", plat))
 
 
+def demande_un_aspect(message: str) -> bool:
+    """Le message demande, sans doute possible, une couleur, une taille, une police ou un fond."""
+    return bool(style_dans(message)) or mise_en_valeur_demandee(message) or bool(aspects_hors_de_portee(message))
+
+
 def parle_d_aspect(message: str) -> bool:
-    """Le message demande un aspect : couleur, taille, police, fond."""
-    plat = _plat(message or "")
-    return bool(style_dans(message)) or bool(_PARLE_DE_STYLE_RE.search(plat)) or mise_en_valeur_demandee(message) or bool(
-        aspects_hors_de_portee(message))
+    """Le message contient un mot d'aspect ; « la couleur à 35 € » d'une coiffeuse en contient un aussi."""
+    return demande_un_aspect(message) or bool(_PARLE_DE_STYLE_RE.search(_plat(message or "")))
 
 
 _EN_UNE_COULEUR_RE = re.compile(r"\b(en|couleur)\s+([^\W\d_]{3,})", re.IGNORECASE)

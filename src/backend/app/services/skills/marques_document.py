@@ -46,9 +46,12 @@ _COUPURE_DE_MONTANT_RE = re.compile(
     r"(?<=\d) (?=\d{3}(?!\d)|(?:€|%|k€|M€|°C|m²|m2|m³|m3|km|kg|cm|mm)(?!\w))|(?<=«) | (?=[?!»])")
 
 
+_TELEPHONE_RE = re.compile(r"(?<!\d)(?:0\d|\+33 ?\d)(?: \d{2}){4}(?!\d)")
+
+
 def montants_insecables(texte: str) -> str:
-    """Ni « 19 000 € » ni « ? » ne se coupent en fin de ligne."""
-    return _COUPURE_DE_MONTANT_RE.sub("\u00a0", texte)
+    """Ni « 19 000 € », ni « 04 92 00 00 00 », ni « ? » ne se coupent en fin de ligne."""
+    return _COUPURE_DE_MONTANT_RE.sub("\u00a0", _TELEPHONE_RE.sub(lambda m: m[0].replace(" ", "\u00a0"), texte))
 
 
 #: Trois tirets, étoiles ou soulignés séparent deux parties. Une longue ligne de

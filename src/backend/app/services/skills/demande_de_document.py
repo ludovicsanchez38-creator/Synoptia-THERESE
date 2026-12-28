@@ -23,6 +23,7 @@ from app.services.skills.couleur_d_etat import entetes_du_contenu, etat_vise
 from app.services.skills.une_page import une_page_demandee
 from app.services.style_document import (
     aspects_hors_de_portee,
+    demande_un_aspect,
     est_sombre,
     fond_de_page,
     mise_en_valeur_demandee,
@@ -165,6 +166,10 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
         return ""
     if (arguments.get(CLE_COMPRISE) or {}).get("reprise") == REFAIRE and not style.get("mots"):
         return ""  # « Plus joli » : ce que le fichier devient se dit avec la retouche, une fois ses couleurs lues.
+    # « La couleur à 35 € », « 1 fond 200 x 80 » : un mot du métier, peut-être pas une demande. Le reçu ne reproche rien, le modèle tranche (0.94).
+    certain = bool(style) or demande_un_aspect(dernier_message)
+    if fmt == "pdf" and not certain:
+        return " Aspect : ce PDF garde la mise en page standard. Si le message demandait une couleur ou une taille, dis-le et propose un Word ; sinon n'en parle pas."
     if fmt == "pdf":
         arguments[ASPECT_INCHANGE] = "ce PDF garde la mise en page standard, sans l'aspect demandé. Un Word peut le porter."
         return (" Aspect : ce PDF garde la mise en page standard, sans la couleur ni la taille demandées. "
@@ -227,7 +232,8 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
     if absents:
         arguments[ASPECT_INCHANGE] = f"{' ; '.join(absents)}."
     note = f" Aspect que le fichier aura : {', '.join(appliques)}." if appliques else (
-        " Aspect : le fichier garde sa mise en page, aucune des retouches d'aspect du message n'a été comprise.")
+        " Aspect : le fichier garde sa mise en page, aucune des retouches d'aspect du message n'a été comprise." if certain else
+        " Aspect : le fichier garde sa mise en page. Si le message demandait une retouche d'aspect, dis qu'elle n'a pas été comprise ; sinon n'en parle pas.")
     if absents:
         note += f" À dire à l'utilisateur : {' ; '.join(absents)}."
     if (manquants and not presents) or sans_passage:
