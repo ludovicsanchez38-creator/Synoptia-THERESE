@@ -247,7 +247,13 @@ export function useConversationSync() {
     try {
       const source = useAgentMemoryStore.getState();
       const cible = source.sourceConversationId === conversationId ? source.sourceMessageId : null;
+      const filLocal = () => useChatStore.getState().conversations.find(c => c.id === conversationId);
+      const videAuDepart = !filLocal()?.messages.length;
       const messages = cible ? await getConversationMessages(conversationId, PAGE_MESSAGES, cible) : await getConversationMessages(conversationId);
+
+      // La première lecture peut finir après la première réponse. Un fil
+      // encore vide au départ ne doit pas effacer l’échange arrivé entre-temps.
+      if (videAuDepart && messages.length === 0 && filLocal()?.messages.length) return [];
 
       // Convert backend format to local format (restaure fichier de skill + provider)
       const formattedMessages = messages.map(formatMessageFromResponse);

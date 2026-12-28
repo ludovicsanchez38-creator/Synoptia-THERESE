@@ -63,6 +63,24 @@ describe('R7 : consulter les données ne réimporte pas le chat', () => {
     expect(useStatusStore.getState().notifications).toEqual([]);
   });
 
+  it('le retour tardif du fil vide conserve la demande et la réponse qui accompagne sa carte', async () => {
+    let rendre!: () => void;
+    vi.mocked(getConversationMessages).mockReturnValueOnce(new Promise(resolve => {
+      rendre = () => resolve([]);
+    }));
+    renderHook(() => useConversationSync());
+    await laisserPasserLaSauvegarde();
+    act(() => useChatStore.getState().loadConversation('conversation-history'));
+    expect(getConversationMessages).toHaveBeenCalledOnce();
+    act(() => {
+      useChatStore.getState().addMessage({ role: 'user', content: 'Résume mes mails' });
+      useChatStore.getState().addMessage({ role: 'assistant', content: 'Consulte la carte pour décider.' });
+    });
+    await act(async () => { rendre(); });
+    expect(useChatStore.getState().currentConversation()?.messages.map(m => m.content))
+      .toEqual(['Résume mes mails', 'Consulte la carte pour décider.']);
+  });
+
   it('une lecture concurrente conserve la sauvegarde d’un vrai message local', async () => {
     const { result } = renderHook(() => useConversationSync());
     await laisserPasserLaSauvegarde();
