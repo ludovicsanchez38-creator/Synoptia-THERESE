@@ -11,25 +11,26 @@ import re
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
+from app.services import civil_time
 from app.services.civil_time import _JOURS, _MOIS, jour_en_clair
 from app.services.dates_du_mail import MARQUE, jours_dits
 from app.services.memory_cards import normaliser
 
 logger = logging.getLogger(__name__)
 _JOURS_DITS, _MOIS_DITS = "|".join(_JOURS), "|".join(normaliser(m) for m in _MOIS)
-#: Ces mots déplacent la date (« la veille de mardi ») ou en nomment une autre (« le lundi de Pâques ») : rien à en conclure.
+#: Ces mots déplacent la date (« la veille de mardi »), en nomment une autre (« le lundi de Pâques ») ou une suite (« un mardi sur
+#: deux à partir du 5 ») : rien à en conclure.
 _SANS_AVIS = re.compile(
-    r"\b(?:mois|ans?|annees?|trimestre|veille|lendemain|surlendemain|avant|apres(?! (?:midi|demain))"
+    r"\b(?:mois|ans?|annees?|trimestre|veille|lendemain|surlendemain|avant|apres(?! (?:midi|demain))|sur deux|tou(?:s|tes) les|chaque"
     rf"|semaine (?:de |d')?(?:{_MOIS_DITS})|(?:{_JOURS_DITS}) (?:gras|saint|de (?!la semaine)))\b")
 #: « Le premier me va », « au premier créneau libre » ne parlent pas du 1er du mois.
 _LE_PREMIER = re.compile(rf"\b(?:le|au|du) premier\b(?! (?:{_MOIS_DITS}))")
 
 
 def _murale(texte: str) -> datetime:
-    from app.services.workspace_tools import _instant_dit, a_l_heure_du_poste
+    from app.services.workspace_tools import _instant_dit
 
-    instant: datetime = a_l_heure_du_poste(_instant_dit(texte, datetime.now().astimezone()))
-    return instant.replace(tzinfo=None)
+    return civil_time.a_l_heure_du_poste(_instant_dit(texte, datetime.now().astimezone())).replace(tzinfo=None)
 
 
 def moment_de_la_carte(nom: str, arguments: dict[str, Any]) -> tuple[datetime | date, datetime | date] | None:
@@ -37,10 +38,12 @@ def moment_de_la_carte(nom: str, arguments: dict[str, Any]) -> tuple[datetime | 
     from app.services import changements
     from app.services.workspace_tools import _journees_entieres
 
+    debut: datetime | date
+    fin: datetime | date
     try:
         if nom == "create_calendar_event":
-            debut, fin = _murale(str(arguments["start"])), _murale(str(arguments["end"]))
-            return _journees_entieres(debut, fin) or (debut, fin)
+            de, a = _murale(str(arguments["start"])), _murale(str(arguments["end"]))
+            return _journees_entieres(de, a) or (de, a)
         if nom == "programmer":
             jour = date.fromisoformat(str(arguments["date"]))
             if arguments.get("type") != "rappel":

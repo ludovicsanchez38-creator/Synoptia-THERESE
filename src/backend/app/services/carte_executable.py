@@ -102,10 +102,10 @@ async def _avis(nom: str, arguments: dict[str, Any], session: Any, fil: str | No
             from app.services.calendar.local_provider import LocalCalendarProvider
             from app.services.workspace_tools import _deja_pris, _dossier_de_la_conversation
 
-            journee = not isinstance(debut, datetime)
+            du_poste, au_poste = (a_l_heure_du_poste(h) if isinstance(h, datetime) else h for h in (debut, fin))
             pris = await _deja_pris(LocalCalendarProvider(session), destination["calendar_id"], SimpleNamespace(
-                id=None, start=debut if journee else a_l_heure_du_poste(debut), end=fin if journee else a_l_heure_du_poste(fin),
-                all_day=journee, project_id=await _dossier_de_la_conversation(fil, session)))
+                id=None, start=du_poste, end=au_poste, all_day=not isinstance(debut, datetime),
+                project_id=await _dossier_de_la_conversation(fil, session)))
             dits.append(pris.removeprefix(". ") + "." if pris else None)
     else:
         clair = changements._jour(changements._en_date(debut)) + (f" à {heure_en_clair(debut)}" if isinstance(debut, datetime) else "")

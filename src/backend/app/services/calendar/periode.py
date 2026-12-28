@@ -46,7 +46,7 @@ async def rendez_vous_de_la_periode(
             and_(col(CalendarEvent.all_day).is_(True), col(CalendarEvent.start_date) < apres.isoformat(),
                  or_(col(CalendarEvent.start_date) >= premier.isoformat(), col(CalendarEvent.end_date) >= premier.isoformat(),
                      col(CalendarEvent.end_date).is_(None))),
-            and_(col(CalendarEvent.recurrence).is_not(None), CalendarEvent.recurrence != "[]"),
+            and_(col(CalendarEvent.recurrence).is_not(None), col(CalendarEvent.recurrence) != "[]"),
         ),
     ).order_by(col(CalendarEvent.start_datetime), col(CalendarEvent.start_date), col(CalendarEvent.id)))).scalars().all()
     noter_lecture("event", [ligne.id for ligne in lignes])

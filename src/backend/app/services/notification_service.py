@@ -237,7 +237,8 @@ async def _check_overdue_tasks(session: AsyncSession) -> int:
     tasks = result.scalars().all()
 
     for task in tasks:
-        if task.due_date.time() == dt_time.min and task.due_date.date() >= date_civile_paris(now):
+        jour = task.due_date
+        if jour is not None and jour.time() == dt_time.min and jour.date() >= date_civile_paris(now):
             continue  # Sans heure, une tâche se fait dans la journée : « en retard » dès 1 h du matin était faux.
         days_overdue = (now - _as_aware_utc(task.due_date)).days
         # Verifier quon na pas deja une notif recente pour cette tache
@@ -298,7 +299,7 @@ async def _check_upcoming_events(session: AsyncSession) -> int:
         if len(occurrences) > 1000:
             raise ValueError("Trop d'occurrences dans une journée pour préparer les rappels.")
         for occurrence in occurrences:
-            if (occurrence.start if occurrence.all_day else occurrence.start.date()) < tomorrow_start.date():
+            if str(occurrence.start)[:10] < tomorrow_start.date().isoformat():
                 continue  # Commencée avant et toujours en cours.
             events.append(souche.model_copy(update={
                 'start_datetime': occurrence.start if not occurrence.all_day else None,
