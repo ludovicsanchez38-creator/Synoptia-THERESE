@@ -280,3 +280,37 @@ async def test_deux_versements_de_la_meme_facture_ne_font_qu_une_carte(client, m
     piece = await emettre(await piece_de(await client_de()))
     _, cartes, _, appels = await demander(client, monkeypatch, "Zoé m'a versé 120 € aujourd'hui", outils(versement_de(piece), versement_de(piece)))
     assert len(cartes) == 1 and "attend DÉJÀ" in str(appels[-1]["messages"])
+
+
+# --- Un client sans fiche : la fiche, la pièce, puis le mail ----------------------------------------------
+
+
+LUC = ("create_contact", {"first_name": "Luc", "last_name": "Petit", "email": "luc@exemple.test", "address": "3 rue Haute, 04100 Manosque"})
+DEMANDE_LUC = "Nouveau client : Luc Petit, luc@exemple.test. Fais-lui la facture de la pose, 200 € HT, et envoie-la-lui"
+
+
+def pour_luc(genre="facture", **options):
+    return ("create_invoice", {"document_type": genre, "lier_au_contact_en_attente": True, "lines": [POSE], **options})
+
+
+@pytest.mark.parametrize("forme", ["champ", "même tour", "tour suivant", "facture au tour suivant"])
+async def test_le_mail_demande_pour_un_client_neuf_arrive(client, monkeypatch, boite, forme):  # noqa: F811
+    mail = ("send_email", {"to": "client", "piece_facturation": "ce_brouillon", "subject": "Votre pose", "body": "Bonjour Luc,\n\nVotre facture est jointe.\n\nAda Fictive"})
+    flux = {"champ": [outils(LUC, pour_luc(preparer_envoi=True))], "même tour": [outils(LUC, pour_luc(), mail)],
+            "tour suivant": [outils(LUC, pour_luc()), outils(mail)], "facture au tour suivant": [outils(LUC), outils(pour_luc(preparer_envoi=True))]}[forme]
+    fil, (fiche,), texte, _ = await demander(client, monkeypatch, DEMANDE_LUC, *flux)
+    assert fiche["tool_name"] == "create_contact" and "juste après ton accord sur la fiche" in texte
+    facture, = (await accord(client, fil, fiche)).json()["confirmations"]
+    assert "Le mail avec le PDF sera proposé" in facture["arguments"]["a_savoir"] and "_mail_apres_brouillon" not in str(facture)
+    lettre, = (await accord(client, fil, facture)).json()["confirmations"]
+    assert lettre["arguments"]["to"] == "luc@exemple.test"
+    boite.send_message.assert_not_called()
+    assert "E-mail envoyé" in (await accord(client, fil, lettre)).json()["result"]
+    boite.send_message.assert_awaited_once()
+
+
+async def test_un_second_brouillon_pour_un_client_neuf_se_dit(client, monkeypatch, boite):  # noqa: F811
+    fil, (fiche,), texte, _ = await demander(client, monkeypatch, "Nouveau client Luc Petit : un devis pour la pose, un autre pour la dépose", outils(
+        LUC, pour_luc("devis"), pour_luc("devis", lines=[{**POSE, "description": "Dépose"}])))
+    assert "L’autre brouillon n’est pas préparé" in texte
+    assert len((await accord(client, fil, fiche)).json()["confirmations"]) == 1

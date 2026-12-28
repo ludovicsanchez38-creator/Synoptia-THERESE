@@ -34,6 +34,9 @@ CONSIGNE = (
     "les prix et le taux de TVA qu’il a donnés. N’appelle aucun autre outil. Si un prix manque, demande-le."
 )
 RESULTAT = "Le brouillon sera proposé juste après l’accord sur la fiche. Il n’est pas encore créé."
+UN_SEUL = ("Un seul brouillon peut attendre la fiche. Celui-ci n’est pas préparé : dis à la personne de te le "
+           "redemander une fois la fiche créée.")
+PHRASE_UN_SEUL = "L’autre brouillon n’est pas préparé. Redemande-le-moi une fois la fiche créée."
 SANS_FICHE = (
     "Aucune carte préparée : ce brouillon n’a pas de client. Cherche sa fiche avec read_contact et donne contact_id ; "
     "s’il n’a pas de fiche, appelle create_contact puis create_invoice avec lier_au_contact_en_attente=true."
@@ -41,8 +44,11 @@ SANS_FICHE = (
 
 
 def phrase(arguments: dict[str, Any]) -> str:
+    from app.services import mail_apres_brouillon
+
+    suite = ", puis le mail à envoyer." if mail_apres_brouillon.CLE in arguments else "."
     return ("La facture" if arguments.get("document_type") == "facture" else "Le devis") + (
-        " te sera proposé" + ("e" if arguments.get("document_type") == "facture" else "") + " juste après ton accord sur la fiche.")
+        " te sera proposé" + ("e" if arguments.get("document_type") == "facture" else "") + " juste après ton accord sur la fiche" + suite)
 
 
 PHRASE_NON_PREPARE = "Le devis ou la facture n’est pas encore préparé. Confirme la fiche, puis redemande-le-moi avec les prix."
@@ -90,9 +96,12 @@ def carte_apres_la_fiche(
     arguments: dict[str, Any], resultat: str, conversation_id: str | None, origine: str, documents: list[str] | None,
 ) -> dict[str, Any] | None:
     """La carte du brouillon, une fois la fiche créée ou retrouvée."""
+    from app.services import mail_apres_brouillon
+
     carte = avec_le_contact(arguments, resultat, origine)
     if carte is None:
         return None
+    mail_apres_brouillon.dire_la_suite(carte)
     origines_documentaires.poser_les_champs("create_invoice", carte, documents or [])
-    return {"confirmation_id": register_pending("create_invoice", carte, conversation_id),
-            "tool_name": "create_invoice", "arguments": carte}
+    return {"confirmation_id": register_pending("create_invoice", carte, conversation_id), "tool_name": "create_invoice",
+            "arguments": {cle: valeur for cle, valeur in carte.items() if cle != mail_apres_brouillon.CLE}}

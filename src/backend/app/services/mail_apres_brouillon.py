@@ -23,6 +23,7 @@ from app.services.changements import OUTIL, Refus
 from app.services.changements_factures import CorrectionsDuTour
 from app.services.tool_confirmations import (
     _arguments_de_la_carte,
+    cartes_soeurs,
     register_pending,
     tour_du_fil,
 )
@@ -80,7 +81,7 @@ async def mentions_du_pdf(session: AsyncSession, carte: dict[str, Any]) -> str:
 
 
 async def prevoir(
-    carte: dict[str, Any], session: AsyncSession, fil: str, demande: str, provenance: dict[str, str],
+    carte: dict[str, Any], session: AsyncSession, fil: str, demande: str, provenance: dict[str, str], origine: str,
 ) -> None:
     """Proposition simple pour le client de la pièce. Aucun numéro ni montant anticipé."""
     from app.services.workspace_tools import get_email_confirmation_destination
@@ -95,7 +96,7 @@ async def prevoir(
     mail = {
         "subject": titre, "body": f"Bonjour,\n\nVous trouverez votre {genre} en pièce jointe.",
         "to": "client", pdf_au_mail.CHAMP: "ce_brouillon", "_confirmation_destination": destination,
-        "_compte_ecran": destination.get("account_id"), "_provenance_documents": carte["_provenance_documents"],
+        "_compte_ecran": destination.get("account_id"), "_provenance_documents": origine,
         "_ai_provenance": provenance,
     }
     carte[CLE] = Envoi(mail, demande, tour_du_fil(fil), automatique=True)
@@ -110,28 +111,36 @@ class BrouillonsDuTour:
     #: Le mail prêt à montrer, et le même avant sa préparation : un changement de sa pièce peut encore arriver.
     envois: list[tuple[dict[str, Any], Envoi]] = field(default_factory=list)
 
-    def rattacher(self, mail: dict[str, Any], fil: str, demande: str) -> bool:
-        if mail.get(pdf_au_mail.CHAMP) != "ce_brouillon" or not self.creation_demandee:
+    def rattacher(self, mail: dict[str, Any], fil: str, demande: str, sans_fiche: dict[str, Any] | None = None) -> bool:
+        """Le mail de la pièce qui naît dans cette réponse attend avec elle.
+
+        `sans_fiche` : le brouillon d'un client neuf, qui attend lui-même l'accord sur la fiche."""
+        if mail.get(pdf_au_mail.CHAMP) != "ce_brouillon":
             return False
-        if not self.cartes:
+        lies = _avec_la_fiche(fil) + ([sans_fiche] if sans_fiche is not None else [])
+        if not lies and not self.creation_demandee:
+            return False
+        if not lies and not self.cartes:
             raise Refus("La pièce demandée n’est pas encore prête. Aucun mail préparé.")
-        carte, _ = self.cartes[0]
-        if len(self.cartes) != 1 or carte.get("document_type") not in ("devis", "facture"):
+        attendues = lies or [carte for carte, _ in self.cartes]
+        plusieurs = bool(self.cartes) if lies else len(self.cartes) != 1
+        if plusieurs or attendues[0].get("document_type") not in ("devis", "facture"):
             raise Refus("Plusieurs pièces ou un avoir. Précise la pièce à envoyer après sa création.")
-        carte.pop(CLE, None)
+        for carte in attendues:
+            carte.pop(CLE, None)
         acceptes = {"to", "subject", "body", "is_html", "cc", pdf_au_mail.CHAMP, pdf_au_mail.GENRE,
                     pdf_au_mail.ECRAN, pdf_au_mail.PRIVE,
                     "_confirmation_destination", "_compte_ecran", "_ai_provenance", "_provenance_documents"}
         if mail.keys() - acceptes or mail.get("cc") or mail.get("to") == "tous_mes_clients":
             raise Refus("Un seul destinataire pour ce PDF. Vérifie le mail après création du brouillon.")
-        carte[CLE] = Envoi(dict(mail), demande, tour_du_fil(fil))
+        for carte in attendues:
+            carte[CLE] = Envoi(dict(mail), demande, tour_du_fil(fil))
         return True
 
     def a_montrer(self, corrections: CorrectionsDuTour) -> list[tuple[str, dict[str, Any], list[str]]]:
         """Chaque carte gardée, une seule fois : son outil, ses arguments, ses documents d'origine."""
         for carte, _ in self.cartes:
-            if isinstance(carte.get(CLE), Envoi):
-                carte["a_savoir"] = (carte.get("a_savoir", "") + " " + SUITE).strip()
+            dire_la_suite(carte)
         changements = corrections.par_piece()
         seuls = []
         for mail, envoi in self.envois:
@@ -149,6 +158,20 @@ class BrouillonsDuTour:
         restantes += [("send_email", mail, []) for mail in seuls]
         self.cartes, self.envois, corrections.cartes, corrections.paiements = [], [], {}, {}
         return restantes
+
+
+def dire_la_suite(carte: dict[str, Any]) -> None:
+    """La carte du brouillon annonce le mail qui la suivra."""
+    if isinstance(carte.get(CLE), Envoi):
+        carte["a_savoir"] = (carte.get("a_savoir", "") + " " + SUITE).strip()
+
+
+def _avec_la_fiche(fil: str) -> list[dict[str, Any]]:
+    """Le brouillon d'un client sans fiche, joint à la carte de cette fiche."""
+    from app.services import devis_du_contact
+
+    return [carte[devis_du_contact.CLE] for _, outil, carte in cartes_soeurs(fil, tour_du_fil(fil))
+            if outil == "create_contact" and isinstance(carte.get(devis_du_contact.CLE), dict)]
 
 
 def _attendre(carte: dict[str, Any], envoi: Envoi) -> None:

@@ -6645,6 +6645,24 @@ async def _executer_outils_et_continuer(
     def annulation_observee() -> bool:
         return contexte.annulation_observee() if contexte is not None else _is_cancelled(conversation_id)
 
+    async def prevoir_l_envoi(brouillon: dict[str, Any]) -> None:
+        """Le mail au client demandé avec la pièce : il viendra après elle, à son propre accord."""
+        from app.services.marquage_ia import provenance_ia
+
+        if session is None:
+            return
+        effective = context.config_effective or llm_service.config
+        await mail_apres_brouillon.prevoir(
+            brouillon, session, conversation_id, next(iter(_messages_de_la_personne(context, 1)), ""),
+            provenance_ia(effective.provider.value, effective.model), origine_contexte(context),
+        )
+
+    async def brouillon_sans_fiche(arguments: dict[str, Any]) -> dict[str, Any] | None:
+        lu: dict[str, Any] | None = devis_du_contact.brouillon(arguments)
+        if lu is not None and arguments.get("preparer_envoi") is True and "send_email" in noms_offerts:
+            await prevoir_l_envoi(lu)
+        return lu
+
     result: _ResultatOutil
     refus_du_brouillon: str | None = None
     lignes_ecrites: list[tuple[ToolCall, dict[str, Any]]] = []
@@ -6836,23 +6854,28 @@ async def _executer_outils_et_continuer(
 
         if tc.name == "create_invoice" and "create_contact" in noms_offerts and (
                 not tc.arguments.get("contact_id") or tc.arguments.get("lier_au_contact_en_attente") is True):
-            sans_client = devis_du_contact.brouillon(tc.arguments)
+            sans_client = await brouillon_sans_fiche(tc.arguments)
             # La carte de la fiche existe déjà, ou naît plus loin dans ce tour.
             deja_jointe = sans_client is not None and devis_lie is None and devis_du_contact.joindre(conversation_id, sans_client)
             attend_la_fiche = deja_jointe or (sans_client is not None and devis_lie is None and "create_contact" in tool_names)
             if attend_la_fiche:
                 devis_lie = sans_client
                 devis_a_presenter = not deja_jointe
-            if deja_jointe:
-                phrases_moteur.append(devis_du_contact.phrase(tc.arguments))
+            if deja_jointe and sans_client is not None:
+                phrases_moteur.append(devis_du_contact.phrase(sans_client))
             logger.info("Brouillon sans client : %s", "joint à la fiche en attente" if attend_la_fiche else "refusé")
+            en_trop = sans_client is not None and devis_lie is not None and not attend_la_fiche
+            if en_trop and devis_du_contact.PHRASE_UN_SEUL not in phrases_moteur:
+                phrases_moteur.append(devis_du_contact.PHRASE_UN_SEUL)
+            refus_sans_fiche = devis_du_contact.UN_SEUL if en_trop else devis_du_contact.SANS_FICHE
+            suite_du_mail = " " + mail_apres_brouillon.SUITE if sans_client and mail_apres_brouillon.CLE in sans_client else ""
             tool_results.append(ToolResult(
                 tool_call_id=tc.id, is_error=not attend_la_fiche,
-                result=(devis_du_contact.RESULTAT + brouillon_facture.note_pour_le_modele(lignes_ecrites[-1][1], tc.arguments)
-                        if attend_la_fiche else devis_du_contact.SANS_FICHE),
+                result=(devis_du_contact.RESULTAT + suite_du_mail + brouillon_facture.note_pour_le_modele(lignes_ecrites[-1][1], tc.arguments)
+                        if attend_la_fiche else refus_sans_fiche),
             ))
             if not attend_la_fiche:
-                exec_records.append((tc.name, devis_du_contact.SANS_FICHE, True))
+                exec_records.append((tc.name, refus_sans_fiche, True))
             continue
 
         if (adresse_web := adresse_web_donnee_a_un_outil_de_fichiers(tc.name, tc.arguments)) is not None:
@@ -7161,13 +7184,7 @@ async def _executer_outils_et_continuer(
                     if mentions := await mail_apres_brouillon.mentions_du_pdf(session, pending_arguments):
                         consigne_suite += " " + mentions
                     if ecrits.get("preparer_envoi") is True and genre in ("facture", "devis") and "send_email" in noms_offerts:
-                        from app.services.marquage_ia import provenance_ia
-
-                        effective = context.config_effective or llm_service.config
-                        await mail_apres_brouillon.prevoir(
-                            pending_arguments, session, conversation_id, next(iter(_messages_de_la_personne(context, 1)), ""),
-                            provenance_ia(effective.provider.value, effective.model),
-                        )
+                        await prevoir_l_envoi(pending_arguments)
                         consigne_suite += " " + mail_apres_brouillon.SUITE
             if tc.name == "create_task" and (brouillons.cartes or any(
                 carte["tool_name"] == "create_invoice" for carte in en_attente_du_fil(conversation_id)
@@ -7220,7 +7237,7 @@ async def _executer_outils_et_continuer(
                                cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
                             raise changements.Refus("Le mail à tous attend déjà ton accord sur une seule carte.")
                         consigne_suite += f" Une seule carte pour {cci.destinataires()}. La liste est vérifiable sur la carte."
-                    if brouillons.rattacher(pending_arguments, conversation_id, demande_mail):
+                    if brouillons.rattacher(pending_arguments, conversation_id, demande_mail, devis_lie):
                         tool_results.append(ToolResult(tool_call_id=tc.id, result=mail_apres_brouillon.SUITE))
                         exec_records.append((tc.name, mail_apres_brouillon.SUITE, False))
                         continue
@@ -7852,6 +7869,7 @@ async def _executer_outils_et_continuer(
             carte_suite = devis_du_contact.avec_le_contact(suite, fiche_existante, origine_contexte(context)) if suite else None
             if carte_suite is not None:
                 sensitive_pending = True
+                mail_apres_brouillon.dire_la_suite(carte_suite)
                 yield evenement_confirmation(nom_suite, carte_suite)
                 exec_records.append((nom_suite, _ATTENTE_CONFIRMATION, False))
         for resultat_suite in tool_results:
@@ -8147,8 +8165,10 @@ async def _executer_outils_et_continuer(
                 # 0.93 : « fais un devis pour Mme Rolland », sans fiche. Le brouillon
                 # du même tour, de la suite du modèle ou d'une seule relance attend
                 # avec la fiche ; sinon, la phrase vraie.
-                devis_tardif = next((lu for a in new_tool_calls if devis_lie is None and a.name == "create_invoice"
-                                     and (lu := devis_du_contact.brouillon(a.arguments)) is not None), None)
+                devis_tardif = None
+                for appel_tardif in new_tool_calls if devis_lie is None else []:
+                    if devis_tardif is None and appel_tardif.name == "create_invoice":
+                        devis_tardif = await brouillon_sans_fiche(appel_tardif.arguments)
                 if (devis_lie is None and devis_tardif is None and "create_invoice" in noms_offerts
                         and ("create_invoice" not in tool_names or refus_du_brouillon is not None)
                         and _demande_de_devis(context) and origine_contexte(context) == "sans_document"):
@@ -8162,7 +8182,7 @@ async def _executer_outils_et_continuer(
                     logger.info("Devis du nouveau client redemandé une fois au modèle : %s",
                                 "obtenu" if relance_devis is not None else "absent")
                     if relance_devis is not None:
-                        devis_tardif = devis_du_contact.brouillon(relance_devis.arguments)
+                        devis_tardif = await brouillon_sans_fiche(relance_devis.arguments)
                     else:
                         phrases_moteur.append(devis_du_contact.PHRASE_NON_PREPARE)
                 if devis_tardif is not None and devis_du_contact.joindre(conversation_id, devis_tardif):
