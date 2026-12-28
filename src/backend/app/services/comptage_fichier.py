@@ -311,8 +311,8 @@ def _un_compte(compte: dict[str, Any], titres: list[str], lignes: list[list[str]
 _RECAPITULATIF_RE = re.compile(r"\b(?:recap\w*|synthese|total|totaux|bilan|annee|annuel\w*)\b")
 
 
-def _recapitulatifs(memes: list[tuple[str, dict[str, Any]]]) -> set[str]:
-    """La feuille qui reprend les autres ne s'ajoute pas à elles : son nom le dit, ou son total est exactement le leur."""
+def _recapitulatifs(memes: list[tuple[str, dict[str, Any]]], tableaux: list[tuple[str, list[str], list[list[str]]]]) -> set[str]:
+    """Sans titre explicite, vérifier aussi les libellés : mars peut valoir janvier plus février."""
     par_nom = {nom for nom, _ in memes if _RECAPITULATIF_RE.search(_cle(nom))}
     if par_nom and len(par_nom) < len(memes):
         # Après un filtre, un mois peut porter à lui seul tout le bilan. Garder ce mois.
@@ -320,7 +320,11 @@ def _recapitulatifs(memes: list[tuple[str, dict[str, Any]]]) -> set[str]:
     sommes = {nom: _nombres_de_la_colonne([str(rendu["somme"])])[0] or Decimal(0) for nom, rendu in memes if "somme" in rendu}
     entier = sum(sommes.values(), Decimal(0))
     candidats = {nom for nom, somme in sommes.items() if somme and 2 * somme == entier}
-    return candidats if len(sommes) > 2 and len(candidats) == 1 else set()
+    if len(sommes) <= 2 or len(candidats) != 1:
+        return set()
+    lignes = next(lignes for nom, _, lignes in tableaux if nom in candidats)
+    autres = {_cle(nom) for nom in sommes if nom not in candidats}
+    return candidats if autres <= {_cle(cellule) for ligne in lignes for cellule in ligne if cellule} else set()
 
 
 def _sur_les_feuilles(compte: dict[str, Any], tableaux: list[tuple[str, list[str], list[list[str]]]]) -> dict[str, Any]:
@@ -340,7 +344,7 @@ def _sur_les_feuilles(compte: dict[str, Any], tableaux: list[tuple[str, list[str
             motif = motif or str(erreur)
     if not seules:
         raise ValueError(motif)
-    reprises = _recapitulatifs(seules) if len(seules) > 1 else set()
+    reprises = _recapitulatifs(seules, tableaux) if len(seules) > 1 else set()
     gardees = [t for t in tableaux if t[0] in {nom for nom, _ in seules} - reprises]
     if len(gardees) == 1:
         rendu = {**next(r for nom, r in seules if nom == gardees[0][0]), "feuille": gardees[0][0], "sur": len(gardees[0][2])}

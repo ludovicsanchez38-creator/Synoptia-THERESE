@@ -3,6 +3,17 @@
 from app.services.comptage_fichier import compter
 from openpyxl import Workbook
 
+from tests.test_094_compter_toutes_les_feuilles import classeur, nombre
+
+
+def test_trois_mois_distincts_meme_si_mars_vaut_janvier_plus_fevrier(tmp_path):
+    chemin = classeur(tmp_path / "ventes.xlsx", [
+        (mois, [["Client", "Montant"], [qui, montant]])
+        for mois, qui, montant in [("Janvier", "Ali", 100), ("Février", "Lou", 200), ("Mars", "Zoé", 300)]])
+    [total] = compter(chemin, [{"somme": "Montant"}])["comptes"]
+    assert total["nombre"] == 3 and nombre(total["somme"]) == 600
+    assert "non_ajoutees" not in total
+
 
 def test_la_meme_somme_sur_le_bilan_et_un_seul_mois(tmp_path):
     chemin = tmp_path / "ventes.xlsx"
