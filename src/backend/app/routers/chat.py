@@ -5261,7 +5261,7 @@ async def _do_stream_response(
         resultats_repli = [
             outcome for outcome in tool_outcomes if _resultat_exploitable(*outcome)
         ] if plages_limites_recherche else tool_outcomes
-        fallback = _fallback_from_tool_outcomes(resultats_repli)
+        fallback = _fallback_from_tool_outcomes(resultats_repli, cartes=len(cartes_presentees))
         if fallback:
             logger.info(
                 "Réponse vide après %d outil(s) : repli sur le résultat réel (BUG-124)",
@@ -6105,6 +6105,7 @@ def _refus_de_fiche_pour_l_ecran(message: str, modification: bool) -> str | None
 
 def _fallback_from_tool_outcomes(
     tool_outcomes: list[tuple[str, str, bool]],
+    *, cartes: int = 0,
 ) -> str | None:
     """Message de repli quand le modèle n'a produit aucun texte (BUG-124).
 
@@ -6117,6 +6118,10 @@ def _fallback_from_tool_outcomes(
     for _name, result, is_error in reversed(tool_outcomes):
         if not _resultat_exploitable(_name, result, is_error):
             continue
+        if cartes and _name in {"read_emails", "search_emails", "summarize_emails", "list_calendar_events"}:
+            # Un message reçu ou un rendez-vous peut lui-même inviter à confirmer.
+            # Ne pas le recopier au-dessus de la décision quand le dernier tour reste muet.
+            return _CARTE_A_DECIDER if cartes == 1 else "Des actions attendent ta confirmation. Consulte les cartes pour décider."
         if _name == "upsert_memory_card" and not is_error:
             return "Fiche mémoire enregistrée. Tu peux la retrouver dans Mémoire."
         text = (result or "").strip()
