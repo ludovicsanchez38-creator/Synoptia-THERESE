@@ -62,11 +62,14 @@ async def test_la_date_inventee_est_corrigee_avant_la_carte(client, boutique, mo
     {"body": "Fermeture du 10 janvier au 5 février."}, {"body": "Fermeture jusqu’au jeudi 5 février."},
     {"body": "Fermeture jusqu’au 5 février 2028."},
 ])
-async def test_aucun_envoi_si_le_modele_persiste(client, boutique, monkeypatch, erreur):
+async def test_si_le_modele_persiste_la_carte_dit_la_date_a_verifier(client, boutique, monkeypatch, erreur):
+    """Refuser la carte empêchait aussi d'écrire « fermé lundi 4 janvier » : le doute se dit, la personne tranche."""
     proposition = outils(("send_email", {**JUSTE, **erreur}))
-    _, cartes, _ = await _jouer(client, monkeypatch, DEMANDES[3], [
+    appels, cartes, _ = await _jouer(client, monkeypatch, DEMANDES[3], [
         LECTURE, proposition, proposition, flux_texte("Il manque une date.")])
-    assert not cartes
+    assert len(appels) == 4 and "DATE À VÉRIFIER" in json.dumps(appels[2]["messages"], ensure_ascii=False)
+    note = cartes["send_email"]["confirmation"]["arguments"]["a_savoir"]
+    assert note.startswith("À vérifier avant d’envoyer") and any(d in note for d in ("8 février", "2027-02-08", "10 janvier", "5 février"))
     boutique.send_message.assert_not_called()
 
 

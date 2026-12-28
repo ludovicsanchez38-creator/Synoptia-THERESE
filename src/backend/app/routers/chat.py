@@ -6419,6 +6419,15 @@ def _messages_de_la_personne(context: ContextWindow, nombre: int = 4) -> list[st
     return [m.content for m in reversed(context.messages) if m.role == "user" and isinstance(m.content, str)][:nombre]
 
 
+def _sources_de_l_annonce(context: ContextWindow, conversation_id: str | None) -> list[str]:
+    """Ce que la personne a dit dans ce fil, et l'annonce déjà en carte : « plus court » n'en change pas les dates."""
+    from app.services import mail_aux_clients
+
+    avant = [m for _, outil, m in cartes_soeurs(conversation_id, tour_du_fil(conversation_id) - 1)
+             if outil == "send_email" and mail_aux_clients.PRIVE in m and not m.get("a_savoir")]
+    return [*_messages_de_la_personne(context, 6), *(f"{m.get('subject')}\n{m.get('body')}" for m in avant)]
+
+
 def _objets_du_courrier(courrier: Any) -> list[str]:
     return [m.subject for m in (*courrier.recus, *courrier.envoyes) if m.subject] if courrier is not None else []
 
@@ -7186,6 +7195,7 @@ async def _executer_outils_et_continuer(
                 # Un crochet déjà dans la demande, un mail lu ou l’objet auquel on répond n’est pas un blanc.
                 sources_du_mail = [*_messages_de_la_personne(context, 6), *(
                     r.result for tour in prior_turns or [] for r in tour.tool_results if isinstance(r.result, str))]
+                sources_de_l_annonce = _sources_de_l_annonce(context, conversation_id)
                 courrier = None
                 # Les adresses de la carte sont celles qui partiront : rien à refuser au clic.
                 adresse_a_corriger = adresses_du_mail.ranger(pending_arguments)
@@ -7217,10 +7227,16 @@ async def _executer_outils_et_continuer(
                     )
                     if cci:
                         jours_lus = contexte.jours_agenda if contexte else None
-                        if (dates_du_mail.sans_source(pending_arguments["subject"], jours_lus, demande_mail)
-                                or dates_du_mail.sans_source(pending_arguments["body"], jours_lus, demande_mail,
-                                                             html=bool(pending_arguments.get("is_html")))):
-                            raise changements.Refus(dates_du_mail.REPRENDRE)
+                        doutes = [d for texte_du_mail, en_html in (
+                            (pending_arguments["subject"], False), (pending_arguments["body"], bool(pending_arguments.get("is_html"))))
+                            for d in dates_du_mail.a_verifier(texte_du_mail, jours_lus, sources_de_l_annonce, html=en_html)]
+                        if doutes and remaining_iterations > 1 and not any(
+                                isinstance(r.result, str) and r.result.startswith(dates_du_mail.MARQUE)
+                                for tour in prior_turns or [] for r in tour.tool_results):
+                            raise changements.Refus(dates_du_mail.pour_le_modele(list(dict.fromkeys(doutes))))
+                        if doutes:
+                            # Rendue une fois au modèle, qui la garde : la personne tranche sur la carte.
+                            pending_arguments["a_savoir"] = dates_du_mail.pour_la_carte(list(dict.fromkeys(doutes)))
                         if any(mail_aux_clients.PRIVE in autre for _, outil, autre in
                                cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
                             raise changements.Refus("Le mail à tous attend déjà ton accord sur une seule carte.")
@@ -8183,12 +8199,10 @@ async def _executer_outils_et_continuer(
                 a_montrer = ""
             if verifier_annonce and (annonce_en_cours or any(
                     a.name == "send_email" and a.arguments.get("to") == mail_aux_clients.GROUPE for a in new_tool_calls)):
-                demande_annonce = next(iter(_messages_de_la_personne(context, 1)), "")
-                if dates_du_mail.sans_source(a_montrer, jours_du_tour, demande_annonce):
-                    if any(nom == "send_email" and _ATTENTE_CONFIRMATION in retour for nom, retour, _ in exec_records):
-                        a_montrer = "Vérifie les dates et les destinataires sur la carte avant l’envoi."
-                    else:
-                        a_montrer = "" if new_tool_calls else "Je ne peux pas confirmer ces dates avec ton agenda."
+                carte_posee = any(nom == "send_email" and _ATTENTE_CONFIRMATION in retour for nom, retour, _ in exec_records)
+                if (carte_posee or new_tool_calls) and dates_du_mail.sans_source(
+                        a_montrer, jours_du_tour, _sources_de_l_annonce(context, conversation_id)):
+                    a_montrer = "Vérifie les dates et les destinataires sur la carte avant l’envoi." if carte_posee else ""
             if blanc_refuse:
                 a_montrer = "" if new_tool_calls else blancs.reponse_apres_refus(a_montrer)
             if a_montrer:

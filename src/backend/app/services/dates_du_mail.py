@@ -1,11 +1,15 @@
-"""Contrôler les dates d’une annonce sur les événements du tour, avant de la montrer."""
+"""Les dates d’une annonce à toute la clientèle : d’où viennent-elles ?
+
+L’agenda lu, les mots de la personne et le calendrier les expliquent : « lundi » dit un mardi vaut « lundi 4 janvier 2027 ».
+Celle que rien n’explique revient une fois au modèle, puis se lit sur la carte. Elle n’empêche pas d’écrire.
+"""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from html import unescape
 
 from .civil_time import _JOURS, _MOIS
@@ -28,7 +32,7 @@ _DATE = re.compile(
     rf"(?:(?P<iso>\d{{4}})-(?P<mois_iso>\d{{2}})-(?P<j_iso>\d{{2}})"
     rf"|(?P<jj>{_QUANTIEME})\s+(?P<mois>{'|'.join(_MOIS_LUS)})\.?(?:\s+(?P<an>\d{{4}}))?"
     r"|(?P<j>\d{1,2})(?P<sep>[./-])(?P<m>\d{1,2})(?:(?P=sep)(?P<a>\d{4}|\d{2}))?"
-    rf"|(?P<court>(?(jour1){_QUANTIEME}|(?!)))(?!\s*h\b))(?!\w)"
+    rf"|(?P<court>(?(jour1){_QUANTIEME}|(?!)))(?!\s*(?:h|heures?)\b))(?!\w)"
 )
 
 
@@ -39,10 +43,14 @@ class _Mention:
     annee: int | None
     semaine: str | None
 
-    def correspond(self, source: _Mention) -> bool:
-        return (self.jour == source.jour and (self.mois is None or self.mois == source.mois)
-                and (not self.annee or self.annee == source.annee)
-                and (not self.semaine or self.semaine == source.semaine))
+    def designe(self, jour: date) -> bool:
+        """« Vendredi 15 janvier 2027 » précise « le 15 janvier », le calendrier le prouve. « Jeudi 15 janvier » non."""
+        return (self.jour == jour.day and self.mois in (None, jour.month) and self.annee in (None, jour.year)
+                and self.semaine in (None, _JOURS[jour.weekday()]))
+
+    def en_clair(self) -> str:
+        quantieme = "1er" if self.jour == 1 else str(self.jour)
+        return " ".join(filter(None, (self.semaine, quantieme, _MOIS[self.mois - 1] if self.mois else None, str(self.annee) if self.annee else None)))
 
 
 def _jour(valeur: str) -> int:
@@ -51,18 +59,15 @@ def _jour(valeur: str) -> int:
     return _JOURS_ECRITS[valeur.replace("-", " ")]
 
 
-def _date_courte(lu: re.Match[str], mois: int) -> bool:
-    """Distinguer les jours sans année des prix, fractions et heures."""
-    if not 1 <= mois <= 12:
+def _date_en_chiffres(lu: re.Match[str]) -> bool:
+    """« Le 8/2 », « du 11-01-2027 ». Ni « 8-12 ans », ni « 2-3 semaines », ni « 24/7 », ni « 06.12.34.56.78 »."""
+    avant, apres = lu.string[:lu.start("j")], lu.string[lu.end():]
+    if not (1 <= int(lu["m"]) <= 12 and 1 <= int(lu["j"]) <= 31):
         return False
-    if lu["sep"] == "-":
-        # Ni « 9-12 h » ni « 09:00-12:00 ».
-        return not re.match(r"\s*(?:h\b|:\d)", lu.string[lu.end():])
-    if lu["sep"] == "/" and (len(lu["j"]) == 2 or len(lu["m"]) == 2):
-        return True
-    # « Le 8/2 » ou « lundi 08.02 » ont un repère de date.
-    # Les mêmes séparateurs seuls peuvent donner « 1/2 journée » ou « 12.05 € ».
-    return bool(lu["jour1"] or lu["debut"] or re.search(r"\b(?:le|du|au)\s+$", lu.string[:lu.start()]))
+    if re.search(r"\d\s?[./-]$", avant) or re.match(r"[./-]?\d|\s*(?:h\b|:\d)", apres):
+        return False  # Un numéro de téléphone, des horaires.
+    # Sans année, il faut un repère de date : seuls, ces chiffres disent aussi un prix, un âge, une cote.
+    return bool(lu["a"] or lu["jour1"] or lu["debut"] or re.search(r"\b(?:le|du|au)\s+$", avant))
 
 
 def _dates(texte: str) -> Iterator[_Mention]:
@@ -74,11 +79,14 @@ def _dates(texte: str) -> Iterator[_Mention]:
         an = lu["iso"] or lu["an"] or lu["a"]
         annee = int(an) + (2000 if len(an) == 2 else 0) if an else None
         mois = _MOIS_LUS[lu["mois"]] if lu["mois"] else int(lu["m"] or lu["mois_iso"])
-        if lu["j"] and not an and not _date_courte(lu, mois):
+        if lu["j"] and not _date_en_chiffres(lu):
             continue
-        if lu["debut"]:
-            yield _Mention(_jour(lu["debut"]), mois, annee, lu["jour1"])
         jour = _jour(lu["jj"] or lu["j"] or lu["j_iso"])
+        if lu["debut"]:
+            debut = _jour(lu["debut"])
+            # « Du 24 au 2 janvier » commence en décembre.
+            recul = debut > jour
+            yield _Mention(debut, (mois - 1 or 12) if recul else mois, annee - 1 if recul and annee and mois == 1 else annee, lu["jour1"])
         yield _Mention(jour, mois, annee, lu["jour2"] if lu["debut"] else lu["jour1"])
 
 
@@ -105,28 +113,81 @@ def dates_ecrites(texte: str, bornes: set[date]) -> set[date]:
     return jours
 
 
-def _source(jour: date) -> _Mention:
-    return _Mention(jour.day, jour.month, jour.year, _JOURS[jour.weekday()])
+def _dits(demande: str, aujourd_hui: date) -> Iterator[date]:
+    """Les jours que désignent les mots de la personne, écrits en entier ou non."""
+    for mention in _dates(demande):
+        # Une année, pas deux : « le 15 janvier » dit en décembre ne désigne pas celui de l’année d’après.
+        proches = (aujourd_hui + timedelta(days=n) for n in range(-30, 335))
+        yield from (j for j in proches if mention.designe(j)) if mention.annee is None else (
+            [jour] if (jour := _jour_exact(mention)) else [])
+    texte = " ".join(normaliser(demande).replace("-", " ").split())
+
+    def dans(*jours: int) -> Iterator[date]:
+        return (aujourd_hui + timedelta(days=n) for n in jours)
+
+    lundi = -aujourd_hui.weekday()
+    for motif, jours in (
+        (r"aujourd.?hui|ce (?:matin|soir|midi)|cet apres midi", (0,)), (r"(?<!apres )demain", (1,)), (r"apres demain", (2,)),
+        (r"cette semaine", range(lundi, lundi + 7)), (r"semaine prochaine", range(lundi + 7, lundi + 14)),
+        (r"(?:week ?end|fin de semaine)", (lundi + 5, lundi + 6, lundi + 12, lundi + 13)),
+    ):
+        if re.search(rf"\b(?:{motif})\b", texte):
+            yield from dans(*jours)
+    for rang, nom in enumerate(_JOURS):
+        if re.search(rf"\b{nom}s?\b", texte):
+            yield from dans(lundi + rang, lundi + rang + 7, lundi + rang + 14)
+    for nombre, unite in re.findall(r"\bdans (\d{1,3}|une?|deux|trois|quatre|huit|dix|quinze) (jour|semaine)s?\b", texte):
+        combien = int(nombre) if nombre.isdigit() else {"un": 1, "une": 1}.get(nombre) or _JOURS_ECRITS[nombre]
+        yield from dans(combien * (7 if unite == "semaine" else 1))
+    # « Je ferme le 15 », sans mois : le prochain 15.
+    for quantieme in re.findall(r"\b(?:le|du|au) (premier|\d{1,2})(?:er)?\b(?! ?(?:h\b|heures?|euros?|€|%|ans|[./-]?\d))", texte):
+        numero = _jour(quantieme)
+        yield from [j for j in dans(*range(0, 62)) if j.day == numero][:1]
 
 
-def sans_source(texte: str, jours: DatesAgenda | set[date] | None, demande: str, *, html: bool = False) -> bool:
-    """La fin des congés n’est pas une preuve du jour de reprise."""
+def _jour_exact(mention: _Mention) -> date | None:
+    try:
+        jour = date(mention.annee or 1, mention.mois or 0, mention.jour)
+    except ValueError:
+        return None
+    return jour if mention.designe(jour) else None
+
+
+def a_verifier(
+    texte: str, jours: DatesAgenda | set[date] | None, demandes: str | Iterable[str], *, html: bool = False, aujourd_hui: date | None = None,
+) -> list[str]:
+    """Les dates du mail que ni l’agenda lu, ni la personne, ni le calendrier n’expliquent.
+
+    La fin des congés n’est pas une preuve du jour de reprise."""
     if html:
         texte = unescape(re.sub(r"<[^>]*>", "", texte))
     annonces = list(_dates(texte))
+    if not annonces:
+        return []
     bornes = jours.bornes if isinstance(jours, DatesAgenda) else jours or set()
-    sources = [_source(j) for j in bornes]
+    sources = set(bornes)
     if isinstance(jours, DatesAgenda):
         # Si le mail situe déjà l’événement, le titre d’un autre rendez-vous
         # ne peut pas lui attribuer une date supplémentaire.
-        cites = {j for j in bornes if any(m.correspond(_source(j)) for m in annonces)}
-        sources.extend(_source(j) for j, origine in jours.ecrites.items() if not cites or cites & origine)
-    sources.extend(_dates(demande))
-    return any(not any(mention.correspond(source) for source in sources) for mention in annonces)
+        cites = {j for j in bornes if any(m.designe(j) for m in annonces)}
+        sources.update(j for j, origine in jours.ecrites.items() if not cites or cites & origine)
+    for demande in (demandes,) if isinstance(demandes, str) else demandes:
+        sources.update(_dits(demande, aujourd_hui or date.today()))
+    return list(dict.fromkeys(m.en_clair() for m in annonces if not any(m.designe(j) for j in sources)))
 
 
-REPRENDRE = (
-    "Une date du mail ne figure ni dans les événements lus ni dans la demande. "
-    "Reprends tout de suite send_email avec les seules dates vérifiées. "
-    "Ne déduis aucune date de réouverture de la fin des congés, même dans ta réponse."
-)
+def sans_source(texte: str, jours: DatesAgenda | set[date] | None, demandes: str | Iterable[str], *, html: bool = False) -> bool:
+    return bool(a_verifier(texte, jours, demandes, html=html))
+
+
+MARQUE = "DATE À VÉRIFIER"
+
+
+def pour_le_modele(doutes: list[str]) -> str:
+    return (f"{MARQUE} : {', '.join(doutes)}. Ni l’agenda lu ni la personne ne la donnent, aucune carte n’est encore posée. "
+            "Rappelle tout de suite send_email : sans cette date si personne ne l’a dite, telle quelle si tu l’as bien lue. "
+            "Ne déduis aucune date de réouverture de la fin des congés, même dans ta réponse.")
+
+
+def pour_la_carte(doutes: list[str]) -> str:
+    return f"À vérifier avant d’envoyer : {', '.join(doutes)}. Je ne {'les' if len(doutes) > 1 else 'la'} trouve ni dans ton agenda ni dans ta demande."
