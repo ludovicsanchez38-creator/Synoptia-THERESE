@@ -22,6 +22,7 @@ from app.services.retouche.cartes_composees import (
     Grille,
     ajouter_une_carte,
     cadres_a_part,
+    carte_courte,
     carte_restante,
     cartes_neuves,
     decouper,
@@ -415,23 +416,36 @@ class _Copie:
                 suite = [b.texte for b in proposee.lignes()[j:fin]]
                 avant = dernieres.get(textes[j - 1]) if j else None
                 apres = premieres.get(textes[fin]) if fin < len(textes) else None
-                if len(suite) < hauteur or (avant is None and apres is None) or len(textes) <= len(lues):
+                if not suite or (avant is None and apres is None) or len(textes) <= len(lues):
                     j = fin + 1
                     continue
                 if avant is None:  # « Quatre formules », le titre corrigé, puis la carte neuve : elle touche la première.
-                    suite = suite[-hauteur:]
+                    suite = suite[-min(hauteur, len(textes) - len(lues)):]
                 rang = avant if avant is not None else (apres or 0) - 1
+                suite = suite[:hauteur]
+                reparties = suite if len(suite) == hauteur else carte_courte(suite, rangee.textes[max(rang, 0)])
+                if reparties is None:
+                    j = fin + 1
+                    continue
                 neuve = ajouter(arbre, rangee, rang, self.presentation.slide_width or 0, self.presentation.slide_height or 0)
-                for ligne, texte in zip(list(_lignes_de(neuve)), suite[:hauteur], strict=True):
+                lignes = list(_lignes_de(neuve))
+                if (not reparties[-1] and len(suite) > 2 and neuve.tag == qn("p:grpSp")
+                        and lignes[-1].element.getparent() is not lignes[-2].element.getparent()
+                        and lignes[-2].element.getparent() is lignes[-3].element.getparent()):
+                    # Un bandeau sous la description porte la dernière ligne.
+                    dernier = max(i for i, t in enumerate(reparties) if t)
+                    if lignes[dernier].element.getparent() is lignes[-2].element.getparent():
+                        reparties[-1], reparties[dernier] = reparties[dernier], ""
+                for ligne, texte in zip(lignes, reparties, strict=True):
                     self._changer(ligne, Bloc("texte", texte), dite=False)
-                self.bilan.ajoutes.append(f"« {' / '.join(sans_marques(x) for x in suite[:hauteur])} »")
+                self.bilan.ajoutes.append(f"« {' / '.join(sans_marques(x) for x in suite)} »")
                 rangee.formes.insert(rang + 1, neuve)
-                rangee.textes.insert(rang + 1, suite[:hauteur])
+                rangee.textes.insert(rang + 1, suite)
                 dernieres = {cle(x[-1]): r for r, x in enumerate(rangee.textes)}
                 premieres = {cle(x[0]): r for r, x in enumerate(rangee.textes)}
                 lues = [cle(x.texte) for x in _lignes(arbre)]
                 connues = set(lues)
-                j = fin + 1 if avant is None else j + hauteur
+                j = fin + 1 if avant is None else j + len(suite)
 
     @staticmethod
     def _sur(element: Any, cadres: list[Any]) -> bool:
