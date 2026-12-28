@@ -7,6 +7,7 @@ clic accepterait."""
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, time
@@ -14,6 +15,8 @@ from typing import Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
+
+logger = logging.getLogger(__name__)
 
 #: Les créations du poste : deux appels identiques du même tour ne font qu'une carte.
 CREATIONS = frozenset({"create_contact", "create_project", "create_task", "create_invoice", "create_calendar_event", "programmer"})
@@ -37,10 +40,13 @@ def motif(nom: str, arguments: dict[str, Any]) -> str | None:
     try:
         return controle(arguments)
     except HTTPException as refus:
-        return str(refus.detail)
+        return str(refus.detail)[:1].lower() + str(refus.detail)[1:]
     except ValidationError as refus:
         champs = dict.fromkeys(str(e["loc"][0]) for e in refus.errors() if e["loc"])
         return "champ absent ou mal écrit : " + ", ".join(_FORMES.get(champ, champ) for champ in champs) + "."
+    except Exception:  # noqa: BLE001 - un contrôle en panne ne retire pas une carte : le clic décidera
+        logger.warning("Contrôle avant la carte en panne : %s", nom, exc_info=True)
+        return None
 
 
 def meme_creation(nom: str, arguments: dict[str, Any]) -> str | None:

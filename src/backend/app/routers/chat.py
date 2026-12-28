@@ -8996,9 +8996,8 @@ async def apercu_du_mail(
     arguments = arguments_en_attente(confirmation_id, fil=conversation_id)
     pdf = arguments.get(pdf_au_mail.PRIVE) if arguments else None
     if (not isinstance(pdf, pdf_au_mail.PdfConfirme) or pdf.fil != conversation_id
-            or not await pdf_au_mail.accessible(session, pdf)):
+            or (pdf := await pdf_au_mail.a_jour(session, pdf)) is None):
         raise HTTPException(404, "Cet aperçu n’est plus disponible. Demande une nouvelle carte.")
-    pdf = await pdf_au_mail.a_jour(session, pdf)
     entetes = {"Cache-Control": "no-store"}
     if texte:
         # Certaines vues intégrées ne savent pas afficher un PDF. Relire le fichier même.

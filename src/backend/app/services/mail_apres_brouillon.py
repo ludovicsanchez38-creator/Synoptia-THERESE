@@ -206,6 +206,8 @@ async def rattacher_au_changement(
     if len(siennes) != 1:
         return False
     piece, carte = siennes[0], changements[siennes[0].id]
+    if pdf_au_mail.CHAMP not in mail:
+        await pdf_au_mail.preparer(dict(mail), session, fil, demande)  # Une pièce promise sans référence revient au modèle.
     _verifier_les_sommes(mail, demande, piece, carte.get("_valeurs") or {})
     _attendre(carte, Envoi(dict(mail), demande, tour_du_fil(fil)))
     return True

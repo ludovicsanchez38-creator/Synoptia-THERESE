@@ -142,6 +142,44 @@ async def test_un_mail_qui_cite_le_numero_pris_ne_part_pas(client, monkeypatch, 
     boite.send_message.assert_not_called()
 
 
+@pytest.mark.parametrize("genre", ["devis", "facture"])
+async def test_la_meme_piece_pour_deux_personnes(client, monkeypatch, boite, genre):  # noqa: F811
+    """« À Zoé et à ma comptable » : la première carte émet la pièce, la seconde envoie la pièce émise."""
+    comptable = "cabinet@exemple.test"
+    piece = await piece_de(await client_de(), genre)
+    fil, cartes, _, _ = await demander(client, monkeypatch, f"Envoie le {genre} à Zoé, et aussi à ma comptable, {comptable}, dans un autre mail", outils(
+        mail_de(piece, "Zoé"), mail_de(piece, "Claire", to=comptable, subject="Pour la comptabilité")))
+    # Une adresse dictée ne remplace pas celle du client : la première carte reste à écrire avec la sienne.
+    if len(cartes) == 1:
+        fil, autres, _, _ = await demander(client, monkeypatch, f"Envoie le {genre} à {ZOE} et à {comptable}, dans deux mails", outils(
+            mail_de(piece, "Zoé", to=ZOE), mail_de(piece, "Claire", to=comptable, subject="Pour la comptabilité")))
+        cartes = autres
+    assert len(cartes) == 2
+    premier = (await accord(client, fil, cartes[0])).json()["result"]
+    assert (await client.get(url(fil, cartes[1]))).status_code == 200
+    second = (await accord(client, fil, cartes[1])).json()["result"]
+    assert "E-mail envoyé" in premier and "E-mail envoyé" in second, second
+    envois = [a.args[0] for a in boite.send_message.await_args_list]
+    assert {e.to[0] for e in envois} == {ZOE, comptable}
+    assert envois[0].attachments[0][0] == envois[1].attachments[0][0]
+    assert (await lire(piece.id)).status == "sent"
+    async with get_session_context() as session:
+        assert len((await session.execute(select(Invoice))).scalars().all()) == 1
+
+
+async def test_une_piece_corrigee_puis_emise_ailleurs_ne_part_pas_avec_l_ancienne_carte(client, monkeypatch, boite):  # noqa: F811
+    from app.models.schemas import UpdateInvoiceRequest
+
+    piece = await piece_de(await client_de())
+    fil, (carte,), _, _ = await demander(client, monkeypatch, "Envoie la facture à Zoé", outils(mail_de(piece, "Zoé")))
+    async with get_session_context() as session:
+        await invoices.update_invoice(piece.id, UpdateInvoiceRequest(lines=[{**POSE, "quantity": 5}]), session)
+    await emettre(piece)
+    assert (await client.get(url(fil, carte))).status_code == 404
+    assert "Aucun mail envoyé" in (await accord(client, fil, carte)).json()["result"]
+    boite.send_message.assert_not_called()
+
+
 # --- L'adresse que la personne vient de donner ---------------------------------------------------------
 
 
