@@ -580,10 +580,10 @@ class CorrectionsDuTour:
         if deja is None:
             self._demandes[cle] = dict(arguments)
             return carte
-        if deja["geste"] != carte["geste"]:
-            raise changements.Refus(self.APRES)  # Retirer un paiement puis en noter un autre : l'un change ce que l'autre lit.
-        # Un versement ne s'additionne pas à un autre, et chaque séance d'une série a son propre changement.
-        if carte["geste"] != "modifier" or cible["quoi"] == "paiement" or deja["_cible"].get("debut") != cible.get("debut"):
+        if cible["quoi"] == "paiement":
+            raise changements.Refus(self.refus_du_second(carte, deja))
+        # Chaque séance d'une série a son propre changement.
+        if carte["geste"] != "modifier" or deja["_cible"].get("debut") != cible.get("debut"):
             raise changements.Refus(self.DEJA)
         premiers = self._demandes[cle]
         neufs = {champ: v for champ, v in arguments.items()
@@ -597,6 +597,14 @@ class CorrectionsDuTour:
         carte = await changements.preparer(fusion, session, fil, scope, projet)
         self._demandes[cle] = fusion
         return carte
+
+    def refus_du_second(self, carte: dict[str, Any], deja: dict[str, Any]) -> str:
+        """Le même appel redit est déjà sur sa carte. Deux paiements, ou un retrait et un paiement, se suivent : l'un change ce que
+        l'autre lit, et le second n'est sur aucune carte."""
+        def demande(c: dict[str, Any]) -> tuple[Any, Any]:
+            return c["geste"], (c.get("_valeurs") or {}).get("demande")
+
+        return self.DEJA if demande(carte) == demande(deja) else self.APRES
 
     async def preparer(
         self, arguments: dict[str, Any], session: AsyncSession, fil: str, scope: str | None, projet: str | None,

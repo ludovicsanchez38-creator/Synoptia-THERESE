@@ -5,7 +5,9 @@ qu'en chiffres était remplacée par celle du jour. Nous sommes le lundi 28 déc
 from datetime import date, timedelta
 
 import pytest
+from app.routers import chat
 from app.services import changements_paiements
+from app.services.sommes_dictees import chiffres_dans_les_sommes
 
 from tests.argent_094 import horloge
 from tests.argent_094.gestes import (
@@ -22,6 +24,8 @@ from tests.argent_094.gestes import (
 )
 from tests.test_092_relance_annoncee_sans_outil import _jouer, flux_texte
 from tests.test_093_changer_depuis_la_conversation import OUTIL, outils
+from tests.test_094_cartes_voisines import demander
+from tests.test_094_choix_versement import choisir
 from tests.test_094_paiements import emettre as facture_du_jour
 from tests.test_094_paiements import paiement
 
@@ -71,6 +75,16 @@ async def proposer(facture, phrase, montant=None, jour="2026-12-28", **champs):
     ("Zoé a payé 1 008 €, elle devait payer avant le 31 décembre", 1008, "2026-12-28"),
     ("Zoé m’a payé 400 €, le reste le 15 janvier", 400, "2026-12-28"),
     ("Zoé a payé la moitié de sa facture", 504, "2026-12-28"),
+    # Relecture croisée, X13 : dix phrases ordinaires sur cinquante restaient sans carte.
+    ("Zoé m’a viré 1.008 €", 1008, "2026-12-28"),
+    ("Zoé m’a viré 1.008,00 euros", 1008, "2026-12-28"),
+    ("Zoé a payé en CB, 1 008 €, ticket 4587", 1008, "2026-12-28"),
+    ("Zoé m’a payé 400 € par virement, réf. 88213", 400, "2026-12-28"),
+    ("Zoé m’a payé 400 € par virement, réf. 213", 400, "2026-12-28"),
+    ("Zoé m’a payé 400 € par virement, référence VIR 88213", 400, "2026-12-28"),
+    ("Zoé m’a payé 400 € et Paul 4 500 €", 400, "2026-12-28"),
+    ("Zoé m’a payé la moitié de sa facture de 1 008 €", 504, "2026-12-28"),
+    ("Zoé m’a payé 400 € le 24 décembre, elle réglera 608 € le 15 janvier", 400, "2026-12-24"),
 ])
 async def test_la_carte_montre_la_somme_et_le_jour_dits(client, facture, phrase, montant, jour):
     la_carte = await proposer(facture, phrase, montant, jour)
@@ -94,10 +108,29 @@ async def test_une_date_que_la_phrase_ne_chiffre_pas_se_verifie_sur_la_carte(cli
     ("Zoé a payé une partie de sa facture", 504, "2026-12-28"),
     ("Zoé a payé la moitié de sa facture", 500, "2026-12-28"),
     ("Reçu 400 € de Zoé et 250 € de Paul", 400, "2026-12-28"),
+    ("Zoé m’a payé 400 € et 50 € de pourboire", 400, "2026-12-28"),
+    ("Zoé a payé la moitié de sa facture de 1 008 €", 500, "2026-12-28"),
+    ("Zoé m’a payé 400 €, elle réglera 608 € le 15 janvier", 608, "2026-12-28"),
 ])
 async def test_ce_qui_contredit_la_phrase_ou_la_facture_reste_refuse(client, facture, phrase, montant, jour):
     with pytest.raises(changements.Refus):
         await proposer(facture, phrase, montant, jour)
+
+
+@pytest.mark.parametrize("promesse", ["elle réglera 608 € le 15 janvier", "elle paiera les 608 € restants en janvier"])
+async def test_une_somme_promise_se_distingue_en_citant_le_paiement(client, facture, promesse):
+    """Le moteur demande la proposition du paiement ; la donner ne suffisait pas quand la promesse portait une date."""
+    phrase, recu = f"Zoé m’a payé 400 €, {promesse}", "Zoé m’a payé 400 €"
+    with pytest.raises(changements.Refus, match="extrait_versement"):
+        await proposer(facture, phrase, 400)
+    assert "Reçu le 28/12/2026 : 400,00" in (await proposer(facture, phrase, 400, extrait_versement=recu))["apres"]
+    with pytest.raises(changements.Refus):
+        await proposer(facture, phrase, 608, extrait_versement=promesse if "15" in promesse else recu)
+
+
+@pytest.mark.parametrize("dit,lu", [("douze cents euros", 1200), ("onze cent cinquante euros", 1150), ("mille deux cents euros", 1200)])
+def test_les_centaines_au_dela_de_neuf_se_disent(dit, lu):
+    assert chiffres_dans_les_sommes(dit).strip() == f"{lu},00 euros"
 
 
 @pytest.mark.parametrize("phrase,autre", [("J’ai reçu 1 008 € de Zoé et 250 € de Paul", 250), ("Zoé a payé 400 sur les 1 008 €", 400)])
@@ -129,3 +162,39 @@ async def test_dans_le_fil_jusqu_a_l_enregistrement(client, monkeypatch):
     affichage = cartes[OUTIL]["confirmation"]["arguments"]
     assert f"Reçu le {jour:%d/%m/%Y} : 120,00" in affichage["apres"] and "Vérifie la date" in affichage["a_savoir"]
     assert not any(cle.startswith("_") and cle != "_provenance_documents" for cle in affichage), affichage
+
+
+DEUX = "Zoé m’a payé 400 € le 20 décembre et elle m’a payé 608 € le 24 décembre"
+
+
+@pytest.mark.parametrize("ensemble", [True, False], ids=["meme reponse", "l'un apres l'autre"])
+async def test_le_second_paiement_de_la_phrase_n_est_pas_dit_en_attente(client, facture, monkeypatch, ensemble):
+    """Le modèle lisait « ce changement attend DÉJÀ la validation » pour un paiement qui n'était sur aucune carte, et annonçait les deux."""
+    un, deux = ((OUTIL, {"quoi": "paiement", "geste": "modifier", "cible": facture["invoice_number"], "montant": somme, "date": jour})
+                for somme, jour in ((400, "2026-12-20"), (608, "2026-12-24")))
+    fil, cartes, _, appels = await demander(client, monkeypatch, DEUX, *([outils(un, deux)] if ensemble else [outils(un), outils(deux)]))
+    assert len(cartes) == 1
+    lu = appels[-1]["messages"][-1]["content"]
+    assert "Celui-ci n’est pas préparé" in lu and "DÉJÀ" not in lu, lu
+    # Le premier noté, le second a sa carte et solde la facture.
+    choix = next(o["id"] for o in cartes[0]["arguments"]["_choix_versement"] if "400" in o["montant"])
+    assert (await choisir(client, fil, cartes[0], choix)).json()["status"] == "executed"
+    _, (suite,), _, _ = await demander(client, monkeypatch, "Et les 608 € du 24 décembre aussi", outils(deux))
+    assert "Payée · Reste dû 0,00" in suite["arguments"]["apres"]
+
+
+async def test_le_meme_paiement_redit_attend_deja(client, facture, monkeypatch):
+    un = {"quoi": "paiement", "geste": "modifier", "cible": facture["invoice_number"], "montant": 400}
+    _, cartes, _, appels = await demander(client, monkeypatch, "Zoé m’a payé 400 € aujourd’hui", outils((OUTIL, un), (OUTIL, {**un, "date": "2026-12-28"})))
+    assert len(cartes) == 1 and "attend DÉJÀ" in appels[-1]["messages"][-1]["content"]
+
+
+async def test_un_second_paiement_apres_une_carte_deja_posee(client, facture, monkeypatch):
+    """La première carte est à l'écran et le même tour continue : même règle."""
+    posee = await proposer(facture, "Zoé m’a payé 400 € le 20 décembre", 400, "2026-12-20")
+    monkeypatch.setattr(chat, "cartes_soeurs", lambda *_: [("carte-1", OUTIL, posee)])
+    second = {"quoi": "paiement", "geste": "modifier", "cible": facture["invoice_number"], "montant": 100, "date": "2026-12-24"}
+    for appel, dit in ((second, "Celui-ci n’est pas préparé"), ({**second, "montant": 400, "date": "2026-12-20"}, "attend DÉJÀ")):
+        phrase = f"Zoé m’a payé {appel['montant']} € le {appel['date'][8:]} décembre"
+        _, cartes, _, appels = await demander(client, monkeypatch, phrase, outils((OUTIL, appel)))
+        assert not cartes and dit in appels[-1]["messages"][-1]["content"], appels[-1]["messages"][-1]

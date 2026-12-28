@@ -1,10 +1,10 @@
 /** Relecture du 28/12/2026 (A3) : avant d'émettre, l'écran dit l'échéance qui sera imprimée. */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { InvoiceForm } from './InvoiceForm';
 import { useBillingProfileStore } from '../../stores/billingProfileStore';
-import { type Invoice } from '../../services/api';
+import { createInvoice, type Invoice } from '../../services/api';
 import { ajouterJoursCivils, localDateKey } from '../../lib/civilDate';
 import { PrototypeExternalActionConfirmationProvider } from '../app/ExternalActionConfirmation';
 
@@ -12,6 +12,7 @@ vi.mock('../../services/api', async () => ({
   ...(await vi.importActual<typeof import('../../services/api')>('../../services/api')),
   listContacts: vi.fn().mockResolvedValue([{ id: 'contact-1', first_name: 'Zoé', last_name: 'Vidal' }]),
   listInvoices: vi.fn().mockResolvedValue([]),
+  createInvoice: vi.fn(),
   getBillingProfileStatus: vi.fn().mockResolvedValue({ is_complete: true, missing: [] }),
 }));
 
@@ -50,4 +51,36 @@ it.each([
   fireEvent.change(await screen.findByLabelText('Statut'), { target: { value: 'sent' } });
   fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour' }));
   expect(await screen.findByTestId('external-action-confirmation')).toHaveTextContent(`Échéance${enFrancais(attendue)}`);
+});
+
+it('une échéance posée ici reste à l’envoi, même à trente jours tout rond', async () => {
+  render(
+    <PrototypeExternalActionConfirmationProvider>
+      <InvoiceForm invoice={brouillon(dans(-8), dans(22), false)} onClose={vi.fn()} onSave={vi.fn()} />
+    </PrototypeExternalActionConfirmationProvider>,
+  );
+  fireEvent.change(await screen.findByLabelText(/Date d'échéance/), { target: { value: dans(12) } });
+  fireEvent.change(screen.getByLabelText(/Date d'échéance/), { target: { value: dans(22) } });
+  fireEvent.change(screen.getByLabelText('Statut'), { target: { value: 'sent' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour' }));
+  expect(await screen.findByTestId('external-action-confirmation')).toHaveTextContent(`Échéance${enFrancais(dans(22))}`);
+});
+
+it.each([
+  ['personne n’y a touché', null, dans(30), false],
+  ['la personne l’a posée', dans(20), dans(20), true],
+])('une facture neuve dit si son échéance a été choisie : %s', async (_cas, saisie, due_date, echeance_choisie) => {
+  vi.mocked(createInvoice).mockReset().mockResolvedValue(brouillon(AUJOURDHUI, due_date, echeance_choisie));
+  render(
+    <PrototypeExternalActionConfirmationProvider>
+      <InvoiceForm invoice={null} onClose={vi.fn()} onSave={vi.fn()} />
+    </PrototypeExternalActionConfirmationProvider>,
+  );
+  await screen.findByRole('option', { name: /Zoé/ });
+  fireEvent.change(screen.getByLabelText('Client *'), { target: { value: 'contact-1' } });
+  fireEvent.change(screen.getByLabelText(/^Description.*ligne 1/), { target: { value: 'Pose' } });
+  fireEvent.change(screen.getByLabelText(/^Prix.*ligne 1/), { target: { value: '100' } });
+  if (saisie) fireEvent.change(screen.getByLabelText(/Date d'échéance/), { target: { value: saisie } });
+  fireEvent.click(screen.getByRole('button', { name: /^(Créer|Enregistrer)/ }));
+  await waitFor(() => expect(createInvoice).toHaveBeenCalledWith(expect.objectContaining({ due_date, echeance_choisie })));
 });

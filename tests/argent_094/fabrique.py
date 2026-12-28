@@ -158,8 +158,21 @@ class Fabrique:
                 self.faits["un centime à la création"] += 1
         return p
 
+    def verifier_l_echeance_dite(self, p, echeance):
+        voulue = echeance.get("due_date") or (horloge.aujourdhui() + timedelta(days=30)).isoformat()
+        if p.echeance.isoformat() != voulue:
+            self.ecart("échéance à la création", p, f"demandée {voulue}, posée {p.echeance}")
+
     async def lire(self, identifiant):
         return (await self.http("get", f"{R}/{identifiant}")).json()
+
+    def echeance_dite(self) -> tuple[dict, str, bool]:
+        """Ce que la personne dit de l'échéance : rien, un délai ou une date. Le modèle en fait une date dans les deux cas."""
+        if self.h.random() >= .3:
+            return {}, "", False
+        jours, date_donnee = self.h.choice([1, 7, 15, 30, 45, 60]), self.h.random() < .5
+        jour = horloge.aujourdhui() + timedelta(days=jours)
+        return {"due_date": jour.isoformat()}, f", à régler pour le {jour:%d/%m/%Y}" if date_donnee else f", payable à {jours} jours", date_donnee
 
     # --- actions --------------------------------------------------------------------------------------
 
@@ -171,10 +184,10 @@ class Fabrique:
         lignes = self.lignes(ttc_possible=conversation and not sans_tva)
         jour = horloge.aujourdhui()
         champs = {"contact_id": client, "document_type": genre, "tva_applicable": not sans_tva, "currency": devise}
-        if self.h.random() < .3:
-            champs["due_date"] = (jour + timedelta(days=self.h.choice([1, 7, 15, 45, 60]))).isoformat()
+        echeance, dit, choisie = self.echeance_dite()
+        champs |= echeance
         if conversation:
-            prets, refus = await self.preparer_piece("Prépare la pièce", **champs, piece_distincte=True, lines=self.en_json(lignes, True))
+            prets, refus = await self.preparer_piece(f"Prépare la pièce{dit}", **champs, piece_distincte=True, lines=self.en_json(lignes, True))
             if refus:
                 return self.refuse("créer par la conversation", refus, str(self.en_json(lignes, True)))
             recu = json.loads(await self.outil("create_invoice", **prets))
@@ -183,12 +196,15 @@ class Fabrique:
                 return None
             rep = await self.lire(recu["invoice_id"])
         else:
-            retour = await self.http("post", R, json={**champs, "lines": self.en_json(lignes)})
+            # Le formulaire envoie toujours une date, et dit si la personne y a touché.
+            choisie = bool(echeance)
+            formulaire = {} if genre == "devis" else {"due_date": (jour + timedelta(days=30)).isoformat(), "echeance_choisie": choisie}
+            retour = await self.http("post", R, json={**formulaire, **champs, "lines": self.en_json(lignes)})
             if retour.status_code != 200:
                 return self.refuse("créer à l'écran", retour.text, str(champs))
             rep = retour.json()
-        p = self.ranger(rep, genre, attendu=[x.montants(sans_tva) for x in lignes], brutes=lignes)
-        p.choisie = genre == "facture" and "due_date" in champs
+        p = self.ranger(rep, genre, attendu=[x.montants(sans_tva) for x in lignes], brutes=lignes, choisie=genre == "facture" and choisie)
+        self.verifier_l_echeance_dite(p, echeance)
         self.note(f"créer {genre} {p.id[:8]} {'conversation' if conversation else 'écran'} {[(str(x.quantite), str(float(x.prix)), 'TTC' if x.ttc else 'HT', str(float(x.taux))) for x in lignes]}"
                   f"{' sans TVA' if sans_tva else ''} {devise} éch. {p.echeance} total {eur(p.ttc)}")
         return p
@@ -202,7 +218,8 @@ class Fabrique:
         jour = horloge.aujourdhui()
         due = p.echeance if self.h.random() < .6 else max(p.emission, jour) + timedelta(days=self.h.randrange(1, 60))
         corps = {"contact_id": p.client, "document_type": p.genre, "currency": p.devise, "issue_date": p.emission.isoformat(), "due_date": due.isoformat(),
-                 "client_address": "3 rue du Four, Manosque", "lines": self.en_json(lignes), "notes": p.notes or None}
+                 "client_address": "3 rue du Four, Manosque", "lines": self.en_json(lignes), "notes": p.notes or None,
+                 "echeance_choisie": True if p.genre == "facture" and due != p.echeance else None}
         if p.genre == "devis":
             corps["validite_jours"] = (due - p.emission).days
         corps = {k: v for k, v in corps.items() if v is not None}
@@ -211,7 +228,7 @@ class Fabrique:
         if rep.status_code != 200:
             return self.refuse("corriger à l'écran", rep.text, str(corps))
         if due != p.echeance:
-            p.choisie = p.genre == "facture" and (due - p.emission).days != 30
+            p.choisie = p.genre == "facture"
         p.echeance = due
         voulues = [(x.taux if not p.sans_tva else F(0), *x.montants(p.sans_tva)) for x in lignes]
         rendues = [(F(x["tva_rate"]) if not p.sans_tva else F(0), cents(x["total_ht"]), cents(x["total_ttc"])) for x in rep.json()["lines"]]
@@ -505,8 +522,9 @@ class Fabrique:
         if not d or any(p.solde_de == d.id for p in self.r.vivantes("facture")):
             return None
         pct = self.h.choice([30, 40, 50, 20, 33.33, 12.5])
-        dite = f"Facture un acompte de {str(pct).replace('.', ',')} % sur le devis {d.numero}"
-        prets, refus = await self.preparer_piece(dite, document_type="facture", acompte_sur=d.numero, pourcentage_acompte=pct, contact_id=d.client)
+        echeance, dit, choisie = self.echeance_dite()
+        dite = f"Facture un acompte de {str(pct).replace('.', ',')} % sur le devis {d.numero}{dit}"
+        prets, refus = await self.preparer_piece(dite, document_type="facture", acompte_sur=d.numero, pourcentage_acompte=pct, contact_id=d.client, **echeance)
         deja = sum(p.ttc for p in self.r.vivantes("facture") if p.acompte_sur == d.id and p.statut != "cancelled")
         self.note(f"acompte {pct} % sur le devis {d.id[:8]} {d.numero} ({eur(d.ttc)}, déjà {eur(deja)})")
         if refus:
@@ -516,7 +534,8 @@ class Fabrique:
             self.ecart("carte acceptée puis refusée", d, f"{dite} -> {recu}")
             return None
         rep = await self.lire(recu["invoice_id"])
-        p = self.ranger(rep, "facture", acompte_sur=d.id)
+        p = self.ranger(rep, "facture", acompte_sur=d.id, choisie=choisie)
+        self.verifier_l_echeance_dite(p, echeance)
         self.note(f"   né : acompte {p.id[:8]} de {eur(p.ttc)} pour le devis {d.id[:8]}")
         if p.ht != arr(Fraction(d.ht) * F(pct) / 100):
             self.ecart("montant de l'acompte", p, f"{pct} % de {eur(d.ht)} HT : {eur(p.ht)}")
@@ -541,16 +560,17 @@ class Fabrique:
             return None
         acomptes, avoirs, net = self.net_des_acomptes(d)
         conversation = self.h.random() < .5
+        echeance, dit, choisie = self.echeance_dite() if conversation else ({}, "", False)
         contexte = f"devis {d.id[:8]} {eur(d.ttc)} acomptes {[(eur(p.ttc), p.statut) for p in acomptes]} avoirs {[eur(a.ttc) for a in avoirs]}"
         self.note(f"facturer {contexte} {'conversation' if conversation else 'écran'}")
         if conversation:
             if acomptes:
-                prets, refus = await self.preparer_piece("Facture le solde", document_type="facture", solde_devis=d.numero, contact_id=d.client)
+                prets, refus = await self.preparer_piece(f"Facture le solde{dit}", document_type="facture", solde_devis=d.numero, contact_id=d.client, **echeance)
             else:
                 rep = await self.lire(d.id)
                 lignes = [{"description": x["description"], "quantity": x["quantity"], "unit_price_ht": x["unit_price_ht"], "tva_rate": x["tva_rate"]} for x in rep["lines"]]
-                prets, refus = await self.preparer_piece("Convertis le devis", document_type="facture", devis_origine=d.numero, contact_id=d.client,
-                                                         tva_applicable=not d.sans_tva, currency=d.devise, lines=lignes)
+                prets, refus = await self.preparer_piece(f"Convertis le devis{dit}", document_type="facture", devis_origine=d.numero, contact_id=d.client,
+                                                         tva_applicable=not d.sans_tva, currency=d.devise, lines=lignes, **echeance)
             if refus:
                 return self.refuse("facturer le devis par la conversation", refus, contexte)
             recu = json.loads(await self.outil("create_invoice", **prets))
@@ -568,7 +588,8 @@ class Fabrique:
             if retour.status_code != 200:
                 return self.refuse("facturer le devis à l'écran", retour.text, contexte)
             rep = retour.json()
-        p = self.ranger(rep, "facture", solde_de=d.id)
+        p = self.ranger(rep, "facture", solde_de=d.id, choisie=choisie)
+        self.verifier_l_echeance_dite(p, echeance)
         d.statut = "converted"
         self.note(f"   née : facture {p.id[:8]} de {eur(p.ttc)} pour le devis {d.id[:8]}")
         voulu = {t: (h - net.get(t, (0, 0))[0], x - net.get(t, (0, 0))[1]) for t, (h, x) in d.par_taux().items()}

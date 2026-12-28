@@ -191,7 +191,7 @@ def capacites_outils(
             "  Devis au forfait : un prix « tout compris » est un TTC. Prépare le devis avec unit_price_ttc sans demander les dates "
             "si elles ne changent pas le prix. Garde la durée annoncée dans le libellé et laisse la date de prestation vide si elle manque.\n"
             "  Facture d’acompte sur devis : acompte_sur et pourcentage_acompte ou une ligne par taux de TVA. Pour facturer le solde, "
-            "donne seulement document_type=facture et solde_devis avec la référence du devis, sans lines ni calcul.\n"
+            "donne seulement document_type=facture, solde_devis avec la référence du devis et l’échéance demandée, sans lines ni calcul.\n"
             "  Le logo du profil est imprimé automatiquement sur les devis et factures. Ne cherche pas de fichier. "
             "Pour le logo et les coordonnées, reprends les mentions du PDF indiquées par l’outil. "
             "L’IBAN se saisit dans Paramètres, rubrique Profil. Il figure sur les prochaines factures, jamais sur un devis. "

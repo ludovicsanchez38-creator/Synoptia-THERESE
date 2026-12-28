@@ -6986,9 +6986,9 @@ async def _executer_outils_et_continuer(
                     else:
                         arguments_appel = await corrections.changer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
                         changements.verifier_heure_arret(arguments_appel)
-                    if any(changements.meme_cible(arguments_appel, deja_posee) for _, outil, deja_posee in
-                           cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
-                        raise changements.Refus(corrections.DEJA)
+                    if (posee := next((carte for _, outil, carte in cartes_soeurs(conversation_id, tour_du_fil(conversation_id))
+                                       if outil == tc.name and changements.meme_cible(arguments_appel, carte)), None)) is not None:
+                        raise changements.Refus(corrections.refus_du_second(arguments_appel, posee))
                 except changements.Refus as refus_du_changement:
                     logger.info("modifier_ou_annuler sans carte : %s", str(refus_du_changement)[:60])
                     tool_results.append(ToolResult(tool_call_id=tc.id, result=str(refus_du_changement), is_error=False))

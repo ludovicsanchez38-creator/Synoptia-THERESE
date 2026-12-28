@@ -199,6 +199,8 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
     date.setDate(date.getDate() + 30);
     return localDateKey(date);
   });
+  // Des dates que la personne a touchées restent à l'envoi ; celles du formulaire sont un délai, qui repart alors du jour même.
+  const [datesPosees, setDatesPosees] = useState(false);
   const [status, setStatus] = useState(invoice?.status || 'draft');
   // B-1537 : une facture ou un avoir émis ne repasse pas en brouillon (B-1506,
   // numérotation continue) ; le moteur le refuse, la modale ne le propose plus.
@@ -541,6 +543,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
         currency,
         issue_date: issueDate,
         due_date: dueDate,
+        echeance_choisie: documentType !== 'facture' ? undefined : datesPosees || (invoice ? undefined : false),
         client_address: clientAddress || contacts.find((c) => c.id === contactId)?.address || null,
         client_billing_address: clientBillingAddress || null,
         service_date: serviceDate || null,
@@ -593,7 +596,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
   function echeanceALEnvoi() {
     const aujourdhui = localDateKey(new Date());
     const delai = joursCivilsEntre(issueDate, dueDate) ?? 0;
-    const choisie = dueDate === invoice?.due_date.split('T')[0] ? Boolean(invoice.echeance_choisie) : delai !== 30;
+    const choisie = datesPosees || Boolean(invoice?.echeance_choisie);
     if (choisie) return dueDate > aujourdhui ? dueDate : aujourdhui;
     return ajouterJoursCivils(aujourdhui, delai);
   }
@@ -1109,6 +1112,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
                 onChange={(e) => {
                   const date = e.target.value;
                   setIssueDate(date);
+                  setDatesPosees(true);
                   if (documentType === 'devis' && validiteJours !== '') setDueDate(ajouterJoursCivils(date, validiteJours));
                 }}
                 disabled={pieceEmise}
@@ -1124,6 +1128,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
                 onChange={(e) => {
                   const date = e.target.value;
                   setDueDate(date);
+                  setDatesPosees(true);
                   if (documentType === 'devis') setValiditeJours(joursCivilsEntre(issueDate, date) ?? '');
                 }}
                 disabled={pieceEmise}

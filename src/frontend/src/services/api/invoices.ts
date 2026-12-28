@@ -95,6 +95,7 @@ export interface ConvertDevisRequest {
 
 export interface CreateInvoiceRequest {
   contact_id: string;
+  echeance_choisie?: boolean;
   document_type?: 'devis' | 'facture' | 'avoir';
   tva_applicable?: boolean;
   currency?: string;
@@ -113,6 +114,7 @@ export interface CreateInvoiceRequest {
 
 export interface UpdateInvoiceRequest {
   numero_attendu?: string;
+  echeance_choisie?: boolean;
   contact_id?: string;
   currency?: string;
   issue_date?: string;
