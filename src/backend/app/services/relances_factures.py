@@ -147,6 +147,11 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
     ouvertes = [p for p in pieces if p.status in reglements.OUVERTES and not reglements.soldee_par_avoir(p)]
     if not ouvertes or (references and len(ouvertes) < len(pieces)):
         raise Refus("Facture déjà payée. Ne réclame pas cette somme.")
+    from app.services.brouillon_facture import plusieurs_echeances
+
+    if any(plusieurs_echeances(p.notes) for p in ouvertes):
+        avis = "Paiement en plusieurs fois. Vérifie le montant à réclamer aujourd’hui, le solde inclut aussi les versements à venir."
+        mail["a_savoir"] = " ".join(filter(None, (mail.get("a_savoir"), avis)))
     if len(ouvertes) != 1:
         if not references:
             if any(p.status == "partial" or reglements.avoirs_emis(p) for p in ouvertes):

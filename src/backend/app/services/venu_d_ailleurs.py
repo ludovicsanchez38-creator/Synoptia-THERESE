@@ -301,6 +301,11 @@ async def doutes(nom: str, carte: dict[str, Any], session: AsyncSession, fil: st
             return _doutes_sur_l_argent(str(carte.get("element") or ""), str(carte.get("apres") or ""), await _connu(session, fil), quoi == "paiement")
         return await _doutes_sur_la_fiche(carte, session, fil)
     connu, destinataires, phrases = await _connu(session, fil), [], []
+    if nom == "create_invoice" and carte.get("document_type") == "facture":
+        from .brouillon_facture import plusieurs_echeances
+
+        if plusieurs_echeances(carte.get("notes")):
+            phrases.append("La note prévoit plusieurs versements. La facture suit une seule échéance. Vérifie les dates et le montant de chaque versement.")
     if nom == "create_invoice" and carte.get("document_type") == "avoir":
         lignes = " ".join(str(v) for ligne in carte.get("lines") or [] if isinstance(ligne, dict) for v in ligne.values())
         phrases += _doutes_sur_l_argent(f"{carte.get('_contact_ecran') or ''} {carte.get('facture_origine') or ''}", lignes, connu)
