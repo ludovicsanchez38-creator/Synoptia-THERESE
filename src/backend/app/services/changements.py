@@ -17,6 +17,7 @@ Un seul outil, deux temps :
 import json
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from importlib import import_module
@@ -179,6 +180,33 @@ def _bien_nomme(cible: Any, contact: Contact) -> bool:
     prenom, reste = _mots(contact.first_name or ''), _mots(f'{contact.last_name or ""} {contact.company or ""} {contact.email or ""} {contact.phone or ""}')
     return str(cible).strip() == contact.id or any(_se_ressemblent(m, s) for m in voulus for s in reste) or all(
         any(_se_ressemblent(m, s) for s in prenom) for m in voulus)
+
+
+def _seul_de_ce_prenom(cible: Any, contacts: Sequence[Contact]) -> Contact | None:
+    """« Paul le plombier », « Paul de Volx », « mon beau-frère Paul » : un seul Paul au carnet. La carte se pose et demande de vérifier.
+
+    « Jean Morel » n'est pas Jean Duval : un nom collé au prénom désigne quelqu'un d'autre."""
+    texte = str(cible or '')
+    mots = list(re.finditer(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*", texte))
+
+    def colle(gauche: re.Match[str], droite: re.Match[str]) -> bool:
+        return not texte[gauche.end():droite.start()].strip()
+
+    def nomme(contact: Contact) -> bool:
+        prenom = normaliser(contact.first_name or '').split()
+        for rang in range(len(mots) - len(prenom) + 1):
+            siens = mots[rang:rang + len(prenom)]
+            if not prenom or [normaliser(m.group()) for m in siens] != prenom:
+                continue
+            dicte = siens[0].group().islower()  # « paul morel », dicté : sans majuscule, le mot suivant peut être un nom.
+            avant, apres = mots[rang - 1:rang] if rang else [], mots[rang + len(prenom):][:1]
+            autres = [m.group() for m in avant if colle(m, siens[0]) and m.group()[0].isupper()]
+            autres += [m.group() for m in apres if colle(siens[-1], m) and (dicte or m.group()[0].isupper())]
+            return not any(_mots(mot) and not est_civilite(mot) for mot in autres)
+        return False
+
+    trouves = [contact for contact in contacts if nomme(contact)]
+    return trouves[0] if len(trouves) == 1 else None
 
 
 def _lire_moment(texte: Any) -> tuple[date, time | None] | None:
@@ -887,10 +915,16 @@ async def _preparer_contact(arguments: dict[str, Any], geste: str, session: Asyn
         select(Contact), perimetre.scope, perimetre.scope_id, perimetre.conversation_id))).scalars().all()
     elements = [_Element(c.id, c.display_name, '', None, c, f'{c.company or ""} {c.email or ""}') for c in contacts]
     noms = ('Aucun contact', 'Plusieurs contacts')
-    choisi, a_savoir = _un_seul(elements, arguments, noms, 'contact')
+    cible = arguments.get('cible')
+    seul = None if any(_bien_nomme(cible, c) for c in contacts) else _seul_de_ce_prenom(cible, contacts)
+    if seul is not None:
+        choisi = _departager(elements, [e for e in elements if e.objet is seul], noms, 'contact')
+        a_savoir = [f'Tu as dit « {_court(str(cible))} » : vérifie que c’est bien {choisi.en_clair()}.']
+    else:
+        choisi, a_savoir = _un_seul(elements, arguments, noms, 'contact')
+        if not _bien_nomme(cible, choisi.objet):
+            _departager(elements, [], noms, 'contact')
     contact: Contact = choisi.objet
-    if not _bien_nomme(arguments.get('cible'), contact):
-        _departager(elements, [], noms, 'contact')
     restes = _ce_qui_reste(perimetre, {champ: (libelle, getattr(contact, champ)) for champ, libelle in CHAMPS_DU_CONTACT.items()
                                              if champ not in ('first_name', 'last_name')}, 'sa fiche dans Clients')
     carte = _Carte(f'Fiche de {_court(contact.display_name)}', {

@@ -57,3 +57,26 @@ async def test_les_pluriels_ne_disent_rien(client):
                                                                              le=(date.today() + timedelta(days=1)).isoformat(), derniere_echeance=""))
     assert not (await preparer(quoi="tache", geste="terminer", cible="la gaine")).get("a_savoir")
     assert not (await preparer(quoi="rappel", geste="annuler", cible="les comptables")).get("a_savoir")
+
+
+@pytest.mark.parametrize("cible", ["Paul le plombier", "Paul de Volx", "Paul (plombier)", "mon beau-frère Paul", "Paul, le plombier", "paul le plombier"])
+async def test_le_seul_paul_du_carnet_a_sa_carte(client, cible):
+    """« Aucun contact ne correspond » : un métier ou une ville cachait la seule fiche possible. La carte la montre et demande de vérifier."""
+    await fiche("Paul", "Giraud")
+    await ranger(Contact(id="a", first_name="Anne", last_name="Delorme"))
+    carte = await preparer(quoi="contact", geste="modifier", cible=cible, phone=NUMERO)
+    assert "Paul Giraud" in carte["element"] and f"Tu as dit « {cible} » : vérifie que c’est bien" in carte["a_savoir"]
+
+
+@pytest.mark.parametrize(("cible", "prenom"), [("Jean-Pierre le plombier", "Jean"), ("paul morel", "Paul"), ("MOREL Paul", "Paul"), ("Paule la fleuriste", "Paul")])
+async def test_un_autre_nom_reste_un_autre(client, cible, prenom):
+    await fiche(prenom, "Duval")
+    with pytest.raises(changements.Refus, match="Aucun contact ne correspond"):
+        await preparer(quoi="contact", geste="modifier", cible=cible, phone=NUMERO)
+
+
+async def test_deux_paul_ne_se_devinent_pas(client):
+    await fiche("Paul", "Giraud")
+    await ranger(Contact(id="g", first_name="Paul", last_name="Roy"))
+    with pytest.raises(changements.Refus, match="correspond"):
+        await preparer(quoi="contact", geste="modifier", cible="Paul le plombier", phone=NUMERO)
