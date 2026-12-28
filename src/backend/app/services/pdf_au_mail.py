@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
+from html import unescape
 from pathlib import Path
 from typing import Any
 
@@ -205,6 +206,25 @@ def _demande_de_piece(demande: str, mail: dict[str, Any]) -> bool:
     return bool(re.search(r"\b(?:ci[- ]joint\w*|en piece jointe|en pj)\b", corps))
 
 
+def _montants_du_premier_envoi(mail: dict[str, Any], piece: Invoice) -> None:
+    """Lire les montants du mail au regard du brouillon qui vient d’être créé."""
+    corps = mail["body"]
+    if mail.get("is_html"):
+        corps = unescape(re.sub(r"<[^>]*>", "", corps))
+    texte = " ".join(normaliser(f"{mail['subject']} {corps}").split())
+    for montant in reglements.MONTANTS.finditer(texte):
+        brut, devise = montant.groups()
+        suite = texte[montant.end():]
+        attendu = piece.total_ttc
+        if re.match(r"\s*h\.?\s*t\b", suite):
+            attendu = piece.subtotal_ht
+        elif re.match(r"\s*de tva\b", suite):
+            attendu = piece.total_tax
+        valeur = Decimal(brut.replace(" ", "").replace(",", "."))
+        if valeur != Decimal(str(attendu)) or reglements.devise_de(devise) != piece.currency:
+            raise Refus("Le montant du mail diffère de la nouvelle pièce. Vérifie le total et la devise.")
+
+
 async def preparer(
     mail: dict[str, Any], session: AsyncSession, fil: str | None, demande: str, *, brouillon_id: str | None = None,
 ) -> None:
@@ -257,6 +277,8 @@ async def preparer(
     if (any(not format_adresse.fullmatch(copie) for copie in copies) or copies - adresses
             or cible.casefold() not in (adresses - copies or {adresse.casefold()})):
         raise Refus("Vérifie à qui envoyer le PDF et les adresses en copie.")
+    if brouillon_id is not None:
+        _montants_du_premier_envoi(mail, piece)
     texte = f"{mail['subject']} {mail['body']}"
     attendu = reglements.reste_du(piece) if piece.status == "partial" and relances_factures.est_une_relance(demande, mail) else piece.total_ttc
     for montant, devise in re.findall(r"\b(\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)\s*(€|EUR|CHF|USD|GBP)\s*TTC\b", texte, re.I):

@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.services import origines_documentaires, pdf_au_mail, relances_factures
+from app.services import origines_documentaires, pdf_au_mail
 from app.services.changements import Refus
 from app.services.tool_confirmations import (
     _arguments_de_la_carte,
@@ -126,8 +126,9 @@ async def apres_creation(
         if envoi.tour != tour_du_fil(fil):
             raise Refus("La conversation a continué. Redemande le mail pour ce brouillon.")
         mail = envoi.mail
+        # Le reçu désigne une pièce neuve. Son premier envoi ne peut pas réclamer
+        # une dette antérieure du même client, même si le mail explique comment régler.
         await pdf_au_mail.preparer(mail, session, fil, envoi.demande, brouillon_id=recu["invoice_id"])
-        await relances_factures.preparer(mail, session, fil, envoi.demande)
         if envoi.tour != tour_du_fil(fil):
             raise Refus("La conversation a continué. Redemande le mail pour ce brouillon.")
         origines_documentaires.poser_les_champs("send_email", mail, carte.get(origines_documentaires.DOCUMENTS, []))

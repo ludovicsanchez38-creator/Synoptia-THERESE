@@ -281,3 +281,48 @@ async def test_le_premier_accord_ne_suffit_jamais_a_envoyer(client, monkeypatch,
         pieces = (await session.execute(select(Invoice))).scalars().all()
         assert [p.status for p in pieces] == ([] if incident == "creation_refusee" else ["draft"])
     boite.send_message.assert_not_called()
+
+
+@pytest.mark.parametrize("texte", ["Par virement.", "À régler par virement.", "Merci de régler par virement."])
+async def test_un_premier_envoi_ne_reclame_pas_la_facture_precedente(client, monkeypatch, boite, texte):  # noqa: F811
+    _, fil, carte = await preparer(client, monkeypatch, "ensemble", ancienne=True,
+                                  mail={**MAIL, "body": MAIL["body"] + " " + texte})
+    reponse = (await accord(client, fil, carte)).json()
+    assert reponse.get("confirmations"), reponse["result"]
+    mail, = reponse["confirmations"]
+    assert mail["arguments"]["to"] == ADRESSE and mail["arguments"]["_piece_ecran"]["emission"] is True
+    assert "1 032,00" in " ".join(mail["arguments"]["_piece_ecran"]["montant"].split())
+    boite.send_message.assert_not_called()
+    assert "envoyé" in (await accord(client, fil, mail)).json()["result"]
+    boite.send_message.assert_awaited_once()
+
+
+@pytest.mark.parametrize("texte", [
+    "À régler par virement, 954,80 €.",
+    "Prévoyez 860 euros pour cette facture.",
+    "Montant de la facture 1 032 CHF.",
+    "Merci de régler <b>954,80</b>&nbsp;€.",
+    "Votre facture de 1 032 € HT.",
+])
+async def test_un_montant_faux_meme_sans_indication_ttc_empeche_le_mail(client, monkeypatch, boite, texte):  # noqa: F811
+    _, fil, carte = await preparer(client, monkeypatch, "ensemble",
+                                  mail={**MAIL, "body": texte, "is_html": "<b>" in texte})
+    reponse = (await accord(client, fil, carte)).json()
+    assert not reponse.get("confirmations") and "montant" in reponse["result"].lower()
+    boite.send_message.assert_not_called()
+
+
+@pytest.mark.parametrize("texte", [
+    "Votre facture de 1 032 € vous parvient avec ce message, le compte figure sur la pièce.",
+    "Pour la bergère, 860 € HT et 172 € de TVA. Merci de régler 1 032 euros par virement.",
+    "Vous pouvez verser les 1 032 EUR sur notre compte.",
+    "À payer à réception, 1 032,00 € TTC.",
+    "Montant à verser, 1 032 € TVA incluse.",
+    "La bergère revient à 860 € H.T., soit 1 032 € toutes taxes comprises.",
+])
+async def test_le_mail_de_la_nouvelle_piece_garde_les_montants_justes(client, monkeypatch, boite, texte):  # noqa: F811
+    _, fil, carte = await preparer(client, monkeypatch, "successifs", ancienne=True, mail={**MAIL, "body": texte})
+    mail, = (await accord(client, fil, carte)).json()["confirmations"]
+    assert mail["arguments"]["body"] == texte
+    assert "1 032,00" in " ".join(mail["arguments"]["_piece_ecran"]["montant"].split())
+    boite.send_message.assert_not_called()
