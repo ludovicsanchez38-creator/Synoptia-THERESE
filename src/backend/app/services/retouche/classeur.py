@@ -716,6 +716,23 @@ class _Copie:
             if id(porteuse) not in self.porteuses:
                 feuille.merge_cells(start_row=place, end_row=place, start_column=fusion[0], end_column=fusion[2])
 
+    @staticmethod
+    def _prolonger_la_famille(zone: _Zone, rang: int, place: int) -> None:
+        """Une désignation commune dans la première colonne se prolonge sur la ligne qui la suit."""
+        cases = zone.propose.grille[rang]
+        if not zone.colonnes_de or _TOTAL_RE.search(_nom_de_la_ligne(cases)):
+            return
+        indice, colonne = min(zone.colonnes_de.items(), key=lambda paire: paire[1])
+        if cases[indice].strip() or not any(cases[b].strip() for b in zone.colonnes_de if b != indice):
+            return
+        feuille = zone.feuille
+        famille = next((m for m in feuille.merged_cells.ranges if m.min_col == m.max_col == colonne
+                        and zone.entete < m.min_row < m.max_row == place - 1), None)
+        if famille is None or not feuille.cell(famille.min_row, colonne).value:
+            return
+        feuille.unmerge_cells(str(famille))
+        feuille.merge_cells(start_row=famille.min_row, end_row=place, start_column=colonne, end_column=colonne)
+
     def _voulu(self, ancien: str, nouveau: str, *, valeur: bool) -> bool:
         """Un intitulé ne change que si la demande en parle ; la valeur à côté, dès qu'elle est vraiment autre."""
         neufs = _mots(nouveau) - _mots(ancien)
@@ -795,6 +812,7 @@ class _Copie:
             for colonne in range(1, zone.feuille.max_column + 1):
                 _copier_l_aspect(zone.feuille.cell(modele, colonne), zone.feuille.cell(place, colonne))
             self._memes_fusions(zone.feuille, modele, place)
+            self._prolonger_la_famille(zone, rang, place)
             if (hauteur := zone.feuille.row_dimensions[modele].height) and modele != zone.entete:
                 zone.feuille.row_dimensions[place].height = hauteur
                 self.hauteurs[id(zone.feuille.cell(place, 1))] = (zone.feuille.cell(place, 1), hauteur)
@@ -1300,6 +1318,11 @@ class _Copie:
                 continue
             if propose.startswith("="):
                 autre = self._calculee(cellule.parent, sienne) if sienne else None
+                # La formule proposée peut fabriquer un texte arrondi (« 67 % »).
+                # Si le taux de la feuille affiche la même chose, il reste calculable.
+                if (not ratee and isinstance(autre, str) and "%" in autre and "%" in cellule.number_format
+                        and _meme_valeur(valeur, autre, lire_un_nombre(autre), cellule.number_format)):
+                    continue
                 if autre is not None and (ratee or autre != valeur) and not (
                         isinstance(autre, int | float) and isinstance(valeur, int | float) and abs(autre - valeur) < 0.006):
                     cellule.value = sienne
