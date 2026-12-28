@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
+from html import unescape
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +33,7 @@ PRIVE = "_pdf_confirme"
 ECRAN = "_piece_ecran"
 _A_REFAIRE = "La pièce, le client ou le numéro prévu a changé. Vérifie une nouvelle carte."
 _MANQUE = ("Aucun mail préparé. Pour joindre le PDF d’un devis ou d’une facture locale, rappelle send_email "
-           "avec piece_facturation, référence exacte de search_invoices ou ce_brouillon pour le dernier créé dans ce fil. "
+           "avec piece_facturation, référence exacte de search_invoices ou ce_brouillon pour le dernier créé ou corrigé dans ce fil. "
            "Utilise to=client pour sa propre adresse. Ne propose jamais un mail sans la pièce demandée.")
 _REFERENCE = re.compile(r"\b(?:FACT|DEV|PROV)-[\w-]+", re.I)
 
@@ -205,7 +206,28 @@ def _demande_de_piece(demande: str, mail: dict[str, Any]) -> bool:
     return bool(re.search(r"\b(?:ci[- ]joint\w*|en piece jointe|en pj)\b", corps))
 
 
-async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None, demande: str) -> None:
+def _montants_du_premier_envoi(mail: dict[str, Any], piece: Invoice) -> None:
+    """Lire les montants du mail au regard du brouillon qui vient d’être créé."""
+    corps = mail["body"]
+    if mail.get("is_html"):
+        corps = unescape(re.sub(r"<[^>]*>", "", corps))
+    texte = " ".join(normaliser(f"{mail['subject']} {corps}").split())
+    for montant in reglements.MONTANTS.finditer(texte):
+        brut, devise = montant.groups()
+        suite = texte[montant.end():]
+        attendu = piece.total_ttc
+        if re.match(r"\s*h\.?\s*t\b", suite):
+            attendu = piece.subtotal_ht
+        elif re.match(r"\s*de tva\b", suite):
+            attendu = piece.total_tax
+        valeur = Decimal(brut.replace(" ", "").replace(",", "."))
+        if valeur != Decimal(str(attendu)) or reglements.devise_de(devise) != piece.currency:
+            raise Refus("Le montant du mail diffère de la nouvelle pièce. Vérifie le total et la devise.")
+
+
+async def preparer(
+    mail: dict[str, Any], session: AsyncSession, fil: str | None, demande: str, *, brouillon_id: str | None = None,
+) -> None:
     """Remplace la référence du modèle par les seules données relues sur le poste."""
     from app.routers import invoices
 
@@ -233,7 +255,12 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
     if conversation is None or (conversation.memory_scope == "project" and not conversation.project_id):
         raise Refus("La conversation ou son dossier est introuvable.")
     projet = conversation.project_id
-    piece = await _piece(session, fil, projet, reference.strip())
+    if brouillon_id is not None:
+        piece = await _piece(session, fil, projet, brouillon_id, par_id=True)
+        if reference != "ce_brouillon" or piece.status != "draft":
+            raise Refus(_A_REFAIRE)
+    else:
+        piece = await _piece(session, fil, projet, reference.strip())
     genres = set(re.findall(r"\b(?:devis|facture)\b", normaliser(demande)))
     references = {ref.casefold() for ref in _REFERENCE.findall(demande)}
     if (len(genres) == 1 and piece.document_type not in genres) or (references and references != {piece.invoice_number.casefold()}):
@@ -250,6 +277,8 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
     if (any(not format_adresse.fullmatch(copie) for copie in copies) or copies - adresses
             or cible.casefold() not in (adresses - copies or {adresse.casefold()})):
         raise Refus("Vérifie à qui envoyer le PDF et les adresses en copie.")
+    if brouillon_id is not None:
+        _montants_du_premier_envoi(mail, piece)
     texte = f"{mail['subject']} {mail['body']}"
     attendu = reglements.reste_du(piece) if piece.status == "partial" and relances_factures.est_une_relance(demande, mail) else piece.total_ttc
     for montant, devise in re.findall(r"\b(\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)\s*(€|EUR|CHF|USD|GBP)\s*TTC\b", texte, re.I):
