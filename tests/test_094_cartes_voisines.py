@@ -149,11 +149,6 @@ async def test_la_meme_piece_pour_deux_personnes(client, monkeypatch, boite, gen
     piece = await piece_de(await client_de(), genre)
     fil, cartes, _, _ = await demander(client, monkeypatch, f"Envoie le {genre} à Zoé, et aussi à ma comptable, {comptable}, dans un autre mail", outils(
         mail_de(piece, "Zoé"), mail_de(piece, "Claire", to=comptable, subject="Pour la comptabilité")))
-    # Une adresse dictée ne remplace pas celle du client : la première carte reste à écrire avec la sienne.
-    if len(cartes) == 1:
-        fil, autres, _, _ = await demander(client, monkeypatch, f"Envoie le {genre} à {ZOE} et à {comptable}, dans deux mails", outils(
-            mail_de(piece, "Zoé", to=ZOE), mail_de(piece, "Claire", to=comptable, subject="Pour la comptabilité")))
-        cartes = autres
     assert len(cartes) == 2
     premier = (await accord(client, fil, cartes[0])).json()["result"]
     assert (await client.get(url(fil, cartes[1]))).status_code == 200

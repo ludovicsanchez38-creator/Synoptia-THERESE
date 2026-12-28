@@ -7249,7 +7249,9 @@ async def _executer_outils_et_continuer(
                         continue
                     mail_demande = mail_apres_brouillon.Envoi(dict(pending_arguments), demande_mail, tour_du_fil(conversation_id))
                     if not pdf_au_mail.noms_en_attente(pending_arguments):
-                        await pdf_au_mail.preparer(pending_arguments, session, conversation_id, demande_mail)
+                        await pdf_au_mail.preparer(
+                            pending_arguments, session, conversation_id, demande_mail, ailleurs=frozenset(
+                                str(a.arguments.get("to")).strip().casefold() for a in allowed_calls if a.name == "send_email" and a is not tc))
                     await relances_factures.preparer(pending_arguments, session, conversation_id, demande_mail)
                 except Exception as erreur:
                     refus_pdf = pdf_au_mail.explication(erreur)
