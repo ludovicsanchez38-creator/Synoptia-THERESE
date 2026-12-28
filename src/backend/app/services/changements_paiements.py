@@ -46,7 +46,7 @@ _APRES_UNE_SOMME = re.compile(
     r"\s*(?:$|[^\w\s]|(?:sur|de|des|du|d|et|ou|a|au|aux|en|par|pour|hier|avant|aujourd|ce|cet|cette|ces|il|elle|on|ils|elles|qui|que|"
     r"le|la|les|l|mais|puis|donc|est|sont|reste|restent|recus?|recues?|net|ttc|ht|avec|dont|via|soit|sans|apres|deja|enfin|aussi|chez|car|comme)\b)")
 _AVANT_UN_REPERE = re.compile(
-    r"(?:\b(?:factures?|devis|avoirs?|numero|no|ref|reference|commande|bon|dossier|lot|rue|en)\s*:?\s*|n°\s*|(?<=\d)-)$")
+    r"(?:\b(?:factures?|devis|avoirs?|numero|no\.?|ref\.?|reference|commande|bon|dossier|lot|rue|en)\s*:?\s*|n°\s*|(?<=\d)-)$")
 
 
 def _mois_lu(mot: str) -> int:
@@ -98,6 +98,8 @@ def _montants_du_message(texte: str, retenu: int | None = None) -> tuple[list[tu
 
     # Les dates et les références ne sont pas des sommes, même en l’absence du symbole €.
     texte = _JOUR.sub(" ", _REFERENCE.sub(" ", texte))
+    # « 1.200 € » : personne n'écrit trois décimales, ce point sépare les milliers.
+    texte = re.sub(r"(?<![\w.,])[1-9]\d{0,2}(?:\.\d{3})+(?!\d)", lambda m: m[0].replace(".", ""), texte)
     try:
         texte = chiffres_dans_les_sommes(texte)
     except (ValueError, KeyError) as erreur:
@@ -158,12 +160,12 @@ def _propositions(message: str) -> list[str]:
     return resultat
 
 
-def _sommes_datees(message: str, annee: int) -> list[tuple[int, str, str]]:
+def _sommes_datees(message: str) -> list[tuple[int, str, str]]:
     """Chaque date reste dans sa proposition. L'ordre est celui de la personne."""
     resultat = []
     for extrait in _propositions(message):
         texte = " ".join(normaliser(extrait).split())
-        jours = {_jour_lu(d, annee) for d in _JOUR.findall(texte)}
+        jours = {_jour_le_plus_proche(d) for d in _JOUR.findall(texte)}
         if len(jours) != 1:
             continue
         jour = jours.pop()
@@ -208,7 +210,7 @@ def _source_du_versement(message: str, extrait: Any, montant: int, jour: date, *
                     # avec une autre somme ne peut pas être empruntée par la citation.
                     for autre in morceaux:
                         partie = comparer(autre)
-                        if not _JOUR.search(partie):
+                        if jour not in {_jour_lu(d, jour.year) for d in _JOUR.findall(partie)}:
                             continue
                         sommes, _ = _montants_du_message(partie)
                         if any(reglements.centimes(n.replace(" ", "")) != montant for n, _ in sommes):
@@ -280,19 +282,20 @@ def verifier_demande(arguments: dict[str, Any], message: str, dates_de_la_factur
         if montants:
             montant = reglements.centimes(arguments.get("montant"))
             sommes = [reglements.centimes(brut.replace(" ", "")) for brut, _ in montants]
-            if montant not in sommes:
+            if montant in sommes:
+                sommes.remove(montant)
+            elif not (re.search(r"\bmoitie\b", texte) and montant in {(n + 1) // 2 for n in sommes}):
                 raise Refus("Le montant ne correspond pas à la demande. Vérifie le versement, sans solder la facture.")
             devises = {reglements.devise_de(d) for _, d in montants if d}
             if len(devises) > 1:
                 raise Refus("Plusieurs devises sont indiquées. Vérifie la devise de ce versement.")
             if devises:
                 arguments["_devise_dite"] = devises.pop()
-            sommes.remove(montant)
             if sommes:
                 arguments["_autres_sommes"] = sommes
                 arguments["_message"] = message
                 if jours and "_reste_dit" not in arguments:
-                    arguments["_sommes_datees"] = _sommes_datees(message, jour.year)
+                    arguments["_sommes_datees"] = _sommes_datees(message)
             if "extrait_versement" in arguments or len(jours) > 1:
                 arguments["_source_verifiee"] = _source_du_versement(
                     message, arguments.get("extrait_versement"), montant, jour, plusieurs_jours=len(jours) > 1,
@@ -464,8 +467,9 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
         # Si les deux montants sont intervertis, leur somme reste exacte.
         if "_reste_dit" in arguments and arguments["_reste_dit"] != avant - montant:
             raise Refus("Le reste indiqué diffère de celui de la carte. Vérifie le montant effectivement reçu.")
-        # Accepter les autres chiffres seulement si la facture explique ces montants.
-        autres = arguments.get("_autres_sommes", [])
+        # Accepter les autres chiffres seulement si la facture explique ces montants. Plus grand que le reste dû,
+        # un nombre n'est pas un paiement de cette facture : un numéro de ticket, la somme d'un autre client.
+        autres = [n for n in arguments.get("_autres_sommes", []) if n <= avant]
         reperes = {reglements.centimes(piece.total_ttc), avant, avant - montant}
         if len(autres) == len(set(autres)) and montant == avant and (possibles := [n for n in autres if n not in reperes and n < avant]):
             # « 1 008 € de Zoé et 250 € de Paul » : la première somme est exactement ce qui reste dû, l'autre pourrait

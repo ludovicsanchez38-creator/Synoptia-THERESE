@@ -24,7 +24,7 @@ def _groupe(texte: str) -> int:
     if not cent:
         return _DIZAINES[texte]
     centaines = _DIZAINES[avant.strip()] if avant else 1
-    if not 1 <= centaines <= 9:
+    if not 1 <= centaines <= 19:  # « Douze cents euros » se dit autant que « mille deux cents ».
         raise ValueError
     return centaines * 100 + (_DIZAINES[apres.strip()] if apres else 0)
 

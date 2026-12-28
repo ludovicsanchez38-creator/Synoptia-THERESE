@@ -7,6 +7,7 @@ from datetime import date, timedelta
 import pytest
 from app.routers import chat
 from app.services import changements_paiements
+from app.services.sommes_dictees import chiffres_dans_les_sommes
 
 from tests.argent_094 import horloge
 from tests.argent_094.gestes import (
@@ -74,6 +75,16 @@ async def proposer(facture, phrase, montant=None, jour="2026-12-28", **champs):
     ("Zoé a payé 1 008 €, elle devait payer avant le 31 décembre", 1008, "2026-12-28"),
     ("Zoé m’a payé 400 €, le reste le 15 janvier", 400, "2026-12-28"),
     ("Zoé a payé la moitié de sa facture", 504, "2026-12-28"),
+    # Relecture croisée, X13 : dix phrases ordinaires sur cinquante restaient sans carte.
+    ("Zoé m’a viré 1.008 €", 1008, "2026-12-28"),
+    ("Zoé m’a viré 1.008,00 euros", 1008, "2026-12-28"),
+    ("Zoé a payé en CB, 1 008 €, ticket 4587", 1008, "2026-12-28"),
+    ("Zoé m’a payé 400 € par virement, réf. 88213", 400, "2026-12-28"),
+    ("Zoé m’a payé 400 € par virement, réf. 213", 400, "2026-12-28"),
+    ("Zoé m’a payé 400 € par virement, référence VIR 88213", 400, "2026-12-28"),
+    ("Zoé m’a payé 400 € et Paul 4 500 €", 400, "2026-12-28"),
+    ("Zoé m’a payé la moitié de sa facture de 1 008 €", 504, "2026-12-28"),
+    ("Zoé m’a payé 400 € le 24 décembre, elle réglera 608 € le 15 janvier", 400, "2026-12-24"),
 ])
 async def test_la_carte_montre_la_somme_et_le_jour_dits(client, facture, phrase, montant, jour):
     la_carte = await proposer(facture, phrase, montant, jour)
@@ -97,10 +108,29 @@ async def test_une_date_que_la_phrase_ne_chiffre_pas_se_verifie_sur_la_carte(cli
     ("Zoé a payé une partie de sa facture", 504, "2026-12-28"),
     ("Zoé a payé la moitié de sa facture", 500, "2026-12-28"),
     ("Reçu 400 € de Zoé et 250 € de Paul", 400, "2026-12-28"),
+    ("Zoé m’a payé 400 € et 50 € de pourboire", 400, "2026-12-28"),
+    ("Zoé a payé la moitié de sa facture de 1 008 €", 500, "2026-12-28"),
+    ("Zoé m’a payé 400 €, elle réglera 608 € le 15 janvier", 608, "2026-12-28"),
 ])
 async def test_ce_qui_contredit_la_phrase_ou_la_facture_reste_refuse(client, facture, phrase, montant, jour):
     with pytest.raises(changements.Refus):
         await proposer(facture, phrase, montant, jour)
+
+
+@pytest.mark.parametrize("promesse", ["elle réglera 608 € le 15 janvier", "elle paiera les 608 € restants en janvier"])
+async def test_une_somme_promise_se_distingue_en_citant_le_paiement(client, facture, promesse):
+    """Le moteur demande la proposition du paiement ; la donner ne suffisait pas quand la promesse portait une date."""
+    phrase, recu = f"Zoé m’a payé 400 €, {promesse}", "Zoé m’a payé 400 €"
+    with pytest.raises(changements.Refus, match="extrait_versement"):
+        await proposer(facture, phrase, 400)
+    assert "Reçu le 28/12/2026 : 400,00" in (await proposer(facture, phrase, 400, extrait_versement=recu))["apres"]
+    with pytest.raises(changements.Refus):
+        await proposer(facture, phrase, 608, extrait_versement=promesse if "15" in promesse else recu)
+
+
+@pytest.mark.parametrize("dit,lu", [("douze cents euros", 1200), ("onze cent cinquante euros", 1150), ("mille deux cents euros", 1200)])
+def test_les_centaines_au_dela_de_neuf_se_disent(dit, lu):
+    assert chiffres_dans_les_sommes(dit).strip() == f"{lu},00 euros"
 
 
 @pytest.mark.parametrize("phrase,autre", [("J’ai reçu 1 008 € de Zoé et 250 € de Paul", 250), ("Zoé a payé 400 sur les 1 008 €", 400)])
