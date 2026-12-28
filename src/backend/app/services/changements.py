@@ -25,7 +25,7 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 from app.models.entities import Contact, Programmation, Task
-from app.services import civil_time
+from app.services import carte_executable, civil_time
 from app.services.civil_time import (
     PARIS,
     heure_en_clair,
@@ -455,6 +455,7 @@ async def preparer(
     if quoi in _MODIFIABLES:
         # Les brouillons et les paiements nomment eux-mêmes leurs champs vides.
         arguments = _sans_les_vides(arguments)
+        carte_executable.separer_date_et_heure(arguments)
     if geste != 'modifier' and (dits := _mots(str(arguments.get('titre') or ''))) and dits <= _mots(str(arguments.get('cible') or '')):
         # Le titre répété en terminant ou en annulant nomme l'élément, il n'en change pas.
         arguments.pop('titre')

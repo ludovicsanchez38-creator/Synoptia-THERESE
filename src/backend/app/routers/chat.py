@@ -7188,8 +7188,10 @@ async def _executer_outils_et_continuer(
                     )
                     if lien:
                         pending_arguments["contact_id"] = lien
+            # Une tâche sans contact, écrite contact_id="", n'a pas un contact introuvable : elle n'en a pas.
             if (outil_base in ("create_invoice", "create_task") and session is not None
-                    and isinstance(pending_arguments.get("contact_id"), str)):
+                    and isinstance(pending_arguments.get("contact_id"), str)
+                    and (tc.name != "create_task" or pending_arguments["contact_id"].strip())):
                 # 0.91 (lot phrases, Hélène) : la carte montrait l'identifiant
                 # du client. Le nom, lu dans le carnet local, ne sert qu'à l'écran.
                 identifiant_contact = pending_arguments["contact_id"]

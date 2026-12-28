@@ -105,6 +105,53 @@ async def test_la_tache_s_enregistre_a_l_heure_de_la_carte(agenda, monkeypatch, 
     assert tache.due_date == datetime.fromisoformat(ecrite).replace(tzinfo=None) == datetime.fromisoformat(carte["arguments"]["due_date"])
 
 
+@pytest.mark.parametrize("quoi", ["rendez_vous", "rappel", "tache"])
+@pytest.mark.parametrize(("champs", "heure"), [
+    ({"date": "2027-03-09T14:30:00"}, "14:30"), ({"date": "2027-03-09T14:30"}, "14:30"), ({"date": "2027-03-09 14:30", "heure": ""}, "14:30"),
+    ({"date": "2027-03-09T14:30:00+01:00"}, "14:30"), ({"date": "2027-03-09T14:30:00", "heure": "16:00"}, "16:00"),
+    ({"date": "2027-03-09T00:00:00"}, "09:00"), ({"date": "2027-03-09"}, "09:00"),
+])
+async def test_l_heure_ecrite_dans_la_date_n_est_pas_perdue(agenda, quoi, champs, heure):
+    """« Décale Zoé à mardi 14 h 30 », écrit dans le seul champ date : la carte gardait l'ancienne heure, sans un mot."""
+    from tests.test_093_changer_depuis_la_conversation import confirmer, preparer
+
+    neuf_heures = datetime(2027, 3, 1, 9)
+    await ranger(CalendarEvent(id="z", calendar_id="local", summary="Zoé Vidal", start_datetime=neuf_heures, end_datetime=neuf_heures + timedelta(hours=1)),
+                 Programmation(id="z", genre="rappel", texte="Appeler Zoé Vidal", heure="09:00", le="2027-03-01", derniere_echeance=""),
+                 Task(id="z", title="Livrer Zoé Vidal", due_date=neuf_heures))
+    assert (await confirmer(await preparer(quoi=quoi, geste="modifier", cible="Zoé Vidal", **champs)))["success"]
+    if quoi == "rappel":
+        pose, = await en_base(Programmation)
+        assert (pose.le, pose.heure) == ("2027-03-09", heure)
+    else:
+        pose, = await en_base(CalendarEvent if quoi == "rendez_vous" else Task)
+        assert (pose.start_datetime if quoi == "rendez_vous" else pose.due_date) == datetime.fromisoformat(f"2027-03-09T{heure}")
+
+
+@pytest.mark.parametrize("champs", [
+    {"date": f"{DEMAIN}T14:30:00"}, {"date": f"{DEMAIN}T14:30", "heure": None}, {"date": str(DEMAIN), "heure": "14:30:00"}, {"date": str(DEMAIN), "heure": "14:30", "jours": "", "destinataire": None},
+])
+async def test_un_rappel_ecrit_presque_juste(agenda, monkeypatch, champs):
+    fil, (carte,), _, _ = await demander(agenda, monkeypatch, "Rappelle-moi ça demain", outils(("programmer", {"type": "rappel", "texte": "Appeler Karim", **champs})))
+    assert (await accord(agenda, fil, carte)).json()["status"] == "executed"
+    pose, = await en_base(Programmation)
+    assert (pose.le, pose.heure) == (DEMAIN.isoformat(), "14:30")
+
+
+async def test_une_tache_aux_champs_vides_garde_sa_carte(agenda, monkeypatch):
+    fil, (carte,), _, _ = await demander(agenda, monkeypatch, "Note d'appeler Karim", outils(("create_task", {
+        "title": "Appeler Karim", "due_date": "", "priority": "", "description": None, "contact_id": ""})))
+    assert "Tâche créée" in (await accord(agenda, fil, carte)).json()["result"]
+
+
+@pytest.mark.parametrize(("champs", "dits"), [
+    ({"summary": "", "title": "Zoé"}, ("le titre (summary)", "title")), ({"start": "14:00", "end": "15:00", "date": "2027-01-05"}, ("AAAA-MM-JJTHH:MM:SS", "date")),
+])
+async def test_tout_ce_qui_manque_se_dit_d_un_coup(agenda, monkeypatch, champs, dits):
+    _, cartes, _, appels = await demander(agenda, monkeypatch, "Mets Zoé", outils(rdv(**champs)))
+    assert not cartes and all(mot in appels[1]["messages"][-1]["content"] for mot in dits)
+
+
 async def test_un_appel_par_reponse_donne_une_carte_par_rendez_vous(agenda, monkeypatch):
     """« Zoé demain à 10 h et Paul à 14 h » : le second n'avait ni carte ni phrase. Le même appel redit n'en a toujours qu'une."""
     zoe, paul = rdv(), rdv(debut="14:00", fin="15:00")

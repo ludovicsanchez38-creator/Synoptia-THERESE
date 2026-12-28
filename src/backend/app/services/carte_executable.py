@@ -27,14 +27,31 @@ _CHAMPS_DU_RENDEZ_VOUS = frozenset({"summary", "start", "end", "description", "l
 _FORMES = {"le": "date (AAAA-MM-JJ)", "heure": "heure (HH:MM)", "priority": "priority (low, medium, high ou urgent)"}
 
 
+def separer_date_et_heure(arguments: dict[str, Any]) -> None:
+    """« 2027-01-05T14:00:00 » dans date : le jour seul était lu, et le rendez-vous déplacé gardait son ancienne heure sans un mot."""
+    ecrite = re.fullmatch(r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)(?::\d\d.*|Z|[+-]\d\d:\d\d)?", str(arguments.get("date") or "").strip())
+    if ecrite is None:
+        return
+    arguments["date"] = ecrite[1]
+    if not arguments.get("heure") and ecrite[2] != "00:00":
+        arguments["heure"] = ecrite[2]
+
+
 def mettre_en_forme(nom: str, arguments: dict[str, Any]) -> str:
     """Ce que le modèle écrit presque juste : « 9:00 » pour 09:00, des participants en liste, un rendez-vous sans fin.
 
     Rend ce que le modèle doit savoir de la carte, ou une chaîne vide."""
     if nom in ("create_task", "programmer"):
         arguments.pop("a_savoir", None)  # Cette ligne de la carte appartient au moteur.
-    if nom == "programmer" and isinstance(heure := arguments.get("heure"), str) and re.fullmatch(r"\d:[0-5]\d", heure.strip()):
-        arguments["heure"] = "0" + heure.strip()
+    if nom == "programmer":
+        separer_date_et_heure(arguments)
+        if isinstance(heure := arguments.get("heure"), str) and (lue := re.fullmatch(r"(\d{1,2}:[0-5]\d)(?::00)?", heure.strip())):
+            arguments["heure"] = lue[1].rjust(5, "0")
+    if nom == "create_task":
+        # Une priorité vide faisait refuser la tâche : un champ facultatif laissé vide n'est pas un champ reçu.
+        for champ in ("priority", "due_date", "description", "contact_id"):
+            if arguments.get(champ) in ("", None):
+                arguments.pop(champ, None)
     if nom == "create_task" and isinstance(echeance := arguments.get("due_date"), str):
         # « 14:00:00Z » s'enregistrait à 14 h et se lisait 15 h sur la carte. Une tâche garde l'heure écrite, la carte montre la même.
         with contextlib.suppress(ValueError):
@@ -123,7 +140,9 @@ def moment(nom: str, arguments: dict[str, Any]) -> tuple[str, ...] | None:
 
         return nom, str(normaliser_arguments_agenda(arguments).get("start"))
     if nom == "programmer":
-        return nom, str(arguments.get("heure") or "").rjust(5, "0"), *(str(arguments.get(champ) or "") for champ in ("type", "date", "jours", "destinataire"))
+        lu = dict(arguments)
+        mettre_en_forme(nom, lu)
+        return nom, *(str(lu.get(champ) or "") for champ in ("type", "date", "heure", "jours", "destinataire"))
     return None
 
 
@@ -181,17 +200,19 @@ def _rendez_vous(arguments: dict[str, Any]) -> str | None:
         annee_oubliee,
     )
 
-    if en_trop := sorted(cle for cle, v in arguments.items() if not cle.startswith("_") and cle not in _CHAMPS_DU_RENDEZ_VOUS
-                         and v not in (None, "", [], {}, False)):
-        return (f"champ que THÉRÈSE ne sait pas poser : {', '.join(en_trop)}. Un rendez-vous a un début et une fin à l’heure du poste, il ne se répète "
-                "pas et ne se rappelle pas d’ici. Rappelle l’outil sans ce champ, pour la première date ou celles que la personne a données, et dis-lui ce qui n’est pas fait.")
-    if manque := [mot for cle, mot in (("summary", "le titre"), ("start", "le début"), ("end", "la fin")) if not arguments.get(cle)]:
-        return "il manque " + " et ".join(manque) + "."
+    en_trop = ", ".join(sorted(cle for cle, v in arguments.items() if not cle.startswith("_") and cle not in _CHAMPS_DU_RENDEZ_VOUS
+                               and v not in (None, "", [], {}, False)))
+    inconnus = f" Champ inconnu : {en_trop}." if en_trop else ""
+    if manque := [mot for cle, mot in (("summary", "le titre (summary)"), ("start", "le début (start)"), ("end", "la fin (end)")) if not arguments.get(cle)]:
+        return "il manque " + " et ".join(manque) + "." + inconnus
     maintenant = datetime.now().astimezone()
     try:
         debut, fin = (_instant_dit(str(arguments[cle]), maintenant) for cle in ("start", "end"))
     except ValueError:
-        return "le début et la fin s’écrivent AAAA-MM-JJTHH:MM:SS."
+        return "le début et la fin s’écrivent AAAA-MM-JJTHH:MM:SS." + inconnus
+    if en_trop:
+        return (f"champ que THÉRÈSE ne sait pas poser : {en_trop}. Un rendez-vous a un début et une fin à l’heure du poste, il ne se répète "
+                "pas et ne se rappelle pas d’ici. Rappelle l’outil sans ce champ, pour la première date ou celles que la personne a données, et dis-lui ce qui n’est pas fait.")
     if fin <= debut and _journees_entieres(*(a_l_heure_du_poste(h).replace(tzinfo=None) for h in (debut, fin))) is None:
         return "la fin du rendez-vous doit venir après son début."
     return _deja_loin(a_l_heure_du_poste(debut)) if annee_oubliee(fin) else None
