@@ -8,6 +8,7 @@ changement, avec la pièce à jour."""
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -18,6 +19,7 @@ from app.services import (
     changements_factures,
     origines_documentaires,
     pdf_au_mail,
+    reglements,
     relances_factures,
 )
 from app.services.changements import OUTIL, Refus
@@ -32,6 +34,8 @@ from app.services.user_profile import ProfilIllisible, get_cached_profile, get_u
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlmodel import col, select
+
+logger = logging.getLogger(__name__)
 
 CLE = "_mail_apres_brouillon"
 SUITE = ("Le mail avec le PDF sera proposé après confirmation du brouillon. "
@@ -162,12 +166,21 @@ class BrouillonsDuTour:
         """Chaque carte gardée, une seule fois : son outil, ses arguments, ses documents d'origine."""
         for carte, _ in self.cartes:
             dire_la_suite(carte)
-        seuls = []
+        seuls, changees = [], corrections.par_piece()
         for mail, envoi in self.envois:
-            pdf = mail.get(pdf_au_mail.PRIVE)
-            envoi.piece = pdf.identifiant if isinstance(pdf, pdf_au_mail.PdfConfirme) else mail[relances_factures.GARDE].facture
-            client = pdf.client if isinstance(pdf, pdf_au_mail.PdfConfirme) else None
-            if not _attendre_un_changement(envoi, client, corrections):
+            pdf, client = mail.get(pdf_au_mail.PRIVE), None
+            try:
+                if isinstance(pdf, pdf_au_mail.PdfConfirme):
+                    siennes, client = [pdf.identifiant], pdf.client
+                else:
+                    siennes = relances_factures.pieces(mail)
+                envoi.piece = next((piece for piece in siennes if piece in changees), siennes[0])
+                attend = _attendre_un_changement(envoi, client, corrections) is not None
+            except Exception:
+                # Sa carte se montre telle qu'elle est prête : le oui relit la pièce. Les autres ne se perdent pas avec elle.
+                logger.exception("Mail gardé dont la pièce ne se lit pas")
+                attend = False
+            if not attend:
                 seuls.append(mail)
         if len({*filter(None, map(_prend_un_numero, seuls))}) > 1:
             for mail in filter(_prend_un_numero, seuls):
@@ -250,7 +263,10 @@ async def rattacher_au_changement(
         siennes = [p for p in pieces if reference.casefold() in (p.id, p.invoice_number.casefold())]
     elif relances_factures.est_une_relance(demande, mail):
         vers = str(mail.get("to") or "").strip().casefold()
-        siennes = [p for p in pieces if p.id in changements and vers and vers == pdf_au_mail._adresse_du_client(p).casefold()]
+        # « Zoé a réglé la pose, note-le et relance-la pour la dépose » : ce mail parle de l'autre facture, il n'attend rien.
+        citees = relances_factures.citees(mail)
+        siennes = [p for p in pieces if p.id in changements and vers and vers == pdf_au_mail._adresse_du_client(p).casefold()
+                   and (not citees or p.invoice_number.casefold() in citees)]
     else:
         siennes = []
     if len(siennes) != 1:
@@ -262,7 +278,8 @@ async def rattacher_au_changement(
     if pdf_au_mail.CHAMP not in mail:
         await pdf_au_mail.preparer(dict(mail), session, fil, demande, ailleurs=ailleurs)  # Une pièce promise sans référence revient au modèle.
     if change is not None:
-        _verifier_les_sommes(mail, demande, piece, change.get("_valeurs") or {})
+        autres = await _autres_factures_a_regler(session, piece, mail) if pdf_au_mail.CHAMP not in mail else []
+        _verifier_les_sommes(mail, demande, piece, change.get("_valeurs") or {}, autres)
     _attendre_un_changement(
         Envoi(dict(mail), demande, tour_du_fil(fil), piece=piece.id, ailleurs=ailleurs), piece.contact_id, corrections)
     return SUITE_DU_CHANGEMENT if change is not None else SUITE_DE_L_ADRESSE
@@ -276,9 +293,22 @@ async def _brouillon_du_fil(session: AsyncSession, fil: str) -> str | None:
     return identifiant
 
 
-def _verifier_les_sommes(mail: dict[str, Any], demande: str, piece: Invoice, valeurs: dict[str, Any]) -> None:
+async def _autres_factures_a_regler(session: AsyncSession, piece: Invoice, mail: dict[str, Any]) -> list[Invoice]:
+    """« Relance-la pour ses deux factures » : celles que le mail cite à côté de la facture changée. Sans numéro, il doit choisir."""
+    ouvertes = (await session.execute(select(Invoice).where(
+        Invoice.document_type == "facture", Invoice.contact_id == piece.contact_id, Invoice.id != piece.id,
+        col(Invoice.status).in_(reglements.OUVERTES)))).scalars().all()
+    restantes = [p for p in ouvertes if not reglements.soldee_par_avoir(p)]
+    citees = relances_factures.citees(mail)
+    if restantes and not citees:
+        raise Refus(f"Ce client doit aussi {', '.join(p.invoice_number for p in restantes)}. Écris dans le mail le numéro de chaque facture à régler.")
+    return [p for p in restantes if p.invoice_number.casefold() in citees]
+
+
+def _verifier_les_sommes(
+    mail: dict[str, Any], demande: str, piece: Invoice, valeurs: dict[str, Any], autres: list[Invoice],
+) -> None:
     from app.routers import invoices
-    from app.services import reglements
 
     if "centimes" in valeurs:
         # Sans « avant », c'est un paiement qu'on retire : le reste se relira en base après le oui.
@@ -286,11 +316,14 @@ def _verifier_les_sommes(mail: dict[str, Any], demande: str, piece: Invoice, val
             return
         reste = valeurs["avant"] - valeurs["centimes"]
         if not reste:
-            raise Refus("Ce versement solde la facture. Il n’y a plus rien à réclamer.")
-        for brut, devise in reglements.MONTANTS.findall(relances_factures._texte(mail)):
-            if reglements.centimes(brut.replace(" ", "")) != reste or reglements.devise_de(devise) != piece.currency:
-                dit = changements_factures._montant(reste / 100, piece)
-                raise Refus(f"Après ce versement, il restera {dit} à régler. Réclame seulement cette somme, sans autre montant.")
+            raise Refus(f"Ce versement solde la facture {piece.invoice_number}. Il n’y a plus rien à réclamer dessus.")
+        restes = [reste, *(reglements.centimes(reglements.reste_du(p)) for p in autres)]
+        if not relances_factures.sommes_justes(mail, restes, {p.currency for p in (piece, *autres)}):
+            dits = [changements_factures._montant(somme / 100, p) for somme, p in zip(restes, (piece, *autres), strict=True)]
+            if not autres:
+                raise Refus(f"Après ce versement, il restera {dits[0]} à régler. Réclame seulement cette somme, sans autre montant.")
+            detail = " et ".join(f"{dit} sur {p.invoice_number}" for dit, p in zip(dits, (piece, *autres), strict=True))
+            raise Refus(f"Après ce versement, il restera {detail}. Réclame le reste de chacune ou leur total, sans autre montant.")
     elif valeurs.get("lines"):
         corrigee = Invoice(**piece.model_dump())
         corrigee.lines = invoices._lignes_calculees(piece, [InvoiceLineRequest.model_validate(ligne) for ligne in valeurs["lines"]])

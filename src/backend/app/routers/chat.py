@@ -6380,7 +6380,17 @@ def _resultat_exploitable(nom: str, resultat: str, erreur: bool) -> bool:
     )
 
 
-def _evenement_de_carte(
+def _evenement_de_carte(nom: str, arguments: dict[str, Any], conversation_id: str | None, **options: Any) -> str:
+    """La carte pour l'écran. Celle qui ne se construit pas se dit, sans emporter les autres cartes de la réponse."""
+    try:
+        return _carte_du_flux(nom, arguments, conversation_id, **options)
+    except Exception:
+        logger.exception("Carte %s non montrée", nom)
+        phrase = "\n\nUne carte n’a pas pu s’afficher. Redemande-moi ce qui manque, les autres restent là.\n\n"
+        return f"data: {json.dumps(StreamChunk(type='text', content=phrase, conversation_id=conversation_id).model_dump())}\n\n"
+
+
+def _carte_du_flux(
     nom: str, arguments: dict[str, Any], conversation_id: str | None, *, documents: list[str] | None = None,
     arguments_publics: dict[str, Any] | None = None, tache: dict[str, Any] | None = None,
 ) -> str:

@@ -56,6 +56,25 @@ def est_une_relance(demande: str, mail: dict[str, Any]) -> bool:
                 and (reglements.MONTANTS.search(texte) or re.search(r"\b(?:factures?\b|fact-)", texte)))
 
 
+def citees(mail: dict[str, Any]) -> set[str]:
+    """Les numéros de facture écrits dans le mail, en minuscules."""
+    return set(_REFERENCE.findall(_texte(mail)))
+
+
+def pieces(mail: dict[str, Any]) -> list[str]:
+    """Les factures que ce mail relance : une, ou chacune de celles qu'il cite."""
+    garde = mail[GARDE]
+    return [une.facture for une in (garde if isinstance(garde, list) else [garde])]
+
+
+def sommes_justes(mail: dict[str, Any], restes: list[int], devises: set[str]) -> bool:
+    """Le mail réclame le reste de chaque facture, leur total, ou aucun montant."""
+    lus = reglements.MONTANTS.findall(_texte(mail))
+    dits = {reglements.centimes(brut.replace(" ", "")) for brut, _ in lus}
+    return (len(devises | {reglements.devise_de(devise) for _, devise in lus}) == 1
+            and (dits <= {sum(restes)} or {*restes} <= dits <= {*restes, sum(restes)}))
+
+
 async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None, demande: str) -> None:
     """Pour une facture désignée ou la seule en attente à cette adresse, figer le solde de la carte."""
     from app.services import pdf_au_mail
@@ -127,11 +146,7 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
             return
         # « Relance Zoé pour ses deux factures » : chacune est citée, le mail réclame le reste de chacune, leur somme, ou aucun montant.
         restes = {p.id: reglements.centimes(reglements.reste_du(p)) for p in ouvertes}
-        somme = sum(restes.values())
-        lus = reglements.MONTANTS.findall(texte)
-        dits = {reglements.centimes(brut.replace(" ", "")) for brut, _ in lus}
-        if (len({p.currency for p in ouvertes} | {reglements.devise_de(devise) for _, devise in lus}) != 1
-                or not (dits <= {somme} or {*restes.values()} <= dits <= {*restes.values(), somme})):
+        if not sommes_justes(mail, [*restes.values()], {p.currency for p in ouvertes}):
             raise Refus("Relis ces factures avec search_invoices et réclame seulement le reste dû de chacune, ou leur total.")
         mail[GARDE] = [Relance(fil, projet, p.id, p.contact_id, p.currency, restes[p.id], adresse) for p in ouvertes]
         return
