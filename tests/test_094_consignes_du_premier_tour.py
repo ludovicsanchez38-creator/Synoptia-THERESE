@@ -88,10 +88,17 @@ async def test_piece_jointe_meme_sans_demande_et_suite_du_fil(demander, monkeypa
 
 
 @pytest.mark.parametrize("modele", ["gemini-2.5-flash", "gemini-3.7-flash"])
-async def test_saluer_ne_declenche_pas_la_recherche_du_fournisseur(client, monkeypatch, modele):
+async def test_saluer_ne_declenche_pas_la_recherche_du_fournisseur(client, monkeypatch, modele, tmp_path):
+    from app.config import settings
     from app.services import web_search
+    from app.services.consignes import SANS_REPLI
     from app.services.providers.gemini import GeminiProvider
 
+    # Une restauration précédente peut avoir laissé des consignes dans le
+    # profil partagé. Ici on vérifie le salut sans consigne personnelle.
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    (tmp_path / SANS_REPLI).touch()
+    assert not llm.load_therese_md()
     enregistrer_accord("llm", "gemini", True, "3", ["memory_cards_r2_v1"])
     monkeypatch.setattr(web_search, "recherche_web_autorisee", lambda: True)
     appels = []
