@@ -22,7 +22,7 @@ GROUPE = "tous_mes_clients"
 PRIVE = "_cci_confirmee"
 ECRAN = "_cci_ecran"
 _REPRENDRE = (
-    "Pour une annonce à tous les clients, appelle une seule fois send_email avec to=tous_mes_clients, "
+    "Pour une annonce à tous les clients, appelle une seule fois send_email avec to=tous_mes_clients et portee_clients=tous, "
     "sans copier les adresses. Prépare un texte commun et laisse la carte compter les destinataires en copie cachée."
 )
 _CLIENTS = r"(?:(?:mes?|nos|les) clien(?:ts?)?|(?:ma|notre|la) clientele)"
@@ -40,11 +40,16 @@ _NEGATION = re.compile(r"\b(?:pas|jamais|ne|aucun|sans)\b")
 
 
 def demande_collective(demande: str) -> bool:
-    """Le dernier message doit bien désigner toute la clientèle comme destinataire."""
+    """Indice de priorité pour les petites fenêtres locales, jamais une autorisation d’envoi."""
+    from .oreille import note_de_lecture
+
     texte = " ".join(normaliser(demande).split())
     cible = _CIBLE.search(texte)
-    if not cible or _SELECTION.search(texte):
+    if _SELECTION.search(texte):
         return False
+    if not cible:
+        # Une dictée ou un singulier peut encore demander les trois outils.
+        return bool(_ECRIRE.search(texte) and ("client" in texte or note_de_lecture([demande])))
     avant = re.split(r"[.!?;:]", texte[:cible.start()])[-1].strip()
     if _RELIRE.search(avant):
         return False
@@ -59,10 +64,15 @@ def demande_collective(demande: str) -> bool:
                 return True
     # « Les messages de tous mes clients » est une lecture. « Clients de Volx »,
     # « clients fidèles » et « clients qui ont réservé » désignent une sélection.
-    if _NEGATION.search(avant) or not _ECRIRE.search(avant):
+    if _NEGATION.search(avant):
         return False
+    if _ECRIRE.search(suite):
+        return True
+    if not _ECRIRE.search(avant):
+        return False
+    # Le verbe ou le nom du message peut être éloigné de sa cible.
     if not re.search(r"\b(?:a|preven\w*|previen\w*|inform\w*|averti\w*)$", avant):
-        return False
+        return bool(re.search(r"\b(?:mail|courriel|message|mot)\b", avant))
     return bool(re.match(r"^(?:$|[.,:;!?]|(?:qu[e'’]|ke|kon|pour|par|en copie|a propos|au sujet|un|une|de la fermeture)\b)", suite))
 
 
@@ -111,8 +121,6 @@ async def _liste(session: AsyncSession, fil: str) -> CopieCachee:
             cle = adresse.casefold()
             adresses[cle] = min(adresse, adresses.get(cle, adresse), key=lambda a: (a != cle, a))
             joignables.add(c.id)
-    if not adresses:
-        raise Refus("Aucun mail préparé. Aucune adresse valide parmi les clients de ce carnet. Complète leurs fiches dans Clients.")
     # Une fiche sans adresse peut être le double d'une autre, joignable.
     absents = {c.id: carnet.nom(c) for c in clients if c.id not in joignables}
     for lot in carnet.doublons(clients):
@@ -122,18 +130,45 @@ async def _liste(session: AsyncSession, fil: str) -> CopieCachee:
     return CopieCachee(fil, (scope, dossier), tuple(adresses[k] for k in sorted(adresses)), tuple(sorted(absents.values())))
 
 
+def _adresses_visibles(mail: dict[str, Any], autres: list[dict[str, Any]]) -> set[str]:
+    """Envoi commun recopié dans À, Cc ou plusieurs appels identiques du même tour."""
+    adresses = set()
+    for envoi in [mail, *autres]:
+        if envoi.get("subject") != mail.get("subject") or envoi.get("body") != mail.get("body"):
+            continue
+        for champ in ("to", "cc"):
+            valeur = envoi.get(champ)
+            for ligne in valeur if isinstance(valeur, list) else [valeur]:
+                if isinstance(ligne, str):
+                    adresses.update(a.strip().casefold() for a in re.split("[,;]", ligne) if "@" in a)
+    return adresses
+
+
 async def preparer(
-    mail: dict[str, Any], session: AsyncSession, fil: str | None, demande: str, *, carnet_offert: bool,
+    mail: dict[str, Any], session: AsyncSession, fil: str | None, demande: str = "", *, carnet_offert: bool,
+    autres: list[dict[str, Any]] | None = None,
 ) -> CopieCachee | None:
     if PRIVE in mail or ECRAN in mail:
         raise Refus("Les destinataires en copie cachée sont choisis dans le carnet par l’application.")
-    collective = demande_collective(demande)
+    # Le modèle désigne le public. Le carnet et la carte établissent la liste.
+    # Le paramètre de l’ancien appel reste accepté, sans relire la phrase.
+    portee = mail.pop("portee_clients", "")
+    if portee not in ("", "tous", "selection"):
+        raise Refus("Aucun mail préparé. Vérifie à qui la personne souhaite écrire.")
     if mail.get("to") != GROUPE:
-        if collective:
+        if portee == "tous":
             raise Refus(_REPRENDRE)
+        if fil and carnet_offert and len(visibles := _adresses_visibles(mail, autres or [])) > 1:
+            groupe = await _liste(session, fil)
+            if len(groupe.adresses) > 1 and all(a.casefold() in visibles for a in groupe.adresses):
+                raise Refus(_REPRENDRE)
         return None
-    if not collective or not fil or not carnet_offert:
-        raise Refus("Aucun mail préparé. La demande doit désigner explicitement toute la clientèle du carnet.")
+    if portee == "selection":
+        raise Refus("Une sélection ne peut pas viser tout le carnet. Indique uniquement les destinataires choisis.")
+    if portee != "tous":
+        raise Refus("Précise la portée dans l’outil sans redemander d’accord. " + _REPRENDRE)
+    if not fil or not carnet_offert:
+        raise Refus("Aucun mail préparé. Le carnet n’est pas disponible dans cette conversation.")
     if mail.get("cc") or any(k in mail for k in (
             "bcc", "cci", "reply_to", "attachments", "attachment", "piece_jointe", "piece_facturation", "prevenir_sans_reponse_le")):
         raise Refus("Prépare un message commun, sans copie supplémentaire, pièce individuelle ni suivi de réponse.")
@@ -149,6 +184,8 @@ async def preparer(
         raise
     except Exception as erreur:
         raise Refus("Le carnet n’a pas pu être vérifié. Aucun mail préparé.") from erreur
+    if not liste.adresses:
+        raise Refus("Aucun mail préparé. Aucune adresse valide parmi les clients de ce carnet. Complète leurs fiches dans Clients.")
     visible = f"{objet} {texte}".casefold()
     if mail.get("is_html"):
         visible += " " + unescape(texte).casefold() + " " + unescape(re.sub(r"<[^>]*>", "", texte)).casefold()

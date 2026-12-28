@@ -146,7 +146,7 @@ SEND_EMAIL_TOOL = {
                     "type": "string",
                     "description": (
                         "Adresse du destinataire. Plusieurs : separees par des virgules, et chacun voit les autres. "
-                        "Pour toute la clientèle, donne uniquement tous_mes_clients. Un seul mail en copie cachée, "
+                        "Pour toute la clientèle, donne tous_mes_clients et portee_clients=tous. Un seul mail en copie cachée, "
                         "aucune adresse à recopier. Ne l’utilise jamais pour une sélection."
                     ),
                 },
@@ -176,6 +176,15 @@ SEND_EMAIL_TOOL = {
                 "prevenir_sans_reponse_le": {
                     "type": "string",
                     "description": "AAAA-MM-JJ, seulement si l'utilisateur veut etre prevenu sans reponse a cette date",
+                },
+                "portee_clients": {
+                    "type": "string",
+                    "enum": ["tous", "selection", "aucun"],
+                    "description": (
+                        "Avec tous_mes_clients, obligatoire. tous pour une annonce à toute la clientèle sans exception. "
+                        "Si la demande limite ou exclut des clients, selection avec leurs seules adresses. "
+                        "Pour une lecture ou un refus d’écrire, aucun et ne prépare pas de mail."
+                    ),
                 },
             },
             "required": ["to", "subject", "body"],

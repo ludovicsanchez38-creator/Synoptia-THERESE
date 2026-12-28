@@ -7003,7 +7003,8 @@ async def _executer_outils_et_continuer(
                 demande_mail = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 try:
                     cci = await mail_aux_clients.preparer(
-                        pending_arguments, session, conversation_id, demande_mail, carnet_offert="read_contact" in noms_offerts,
+                        pending_arguments, session, conversation_id, carnet_offert="read_contact" in noms_offerts,
+                        autres=[a.arguments for a in allowed_calls if a.name == "send_email" and a is not tc],
                     )
                     if cci:
                         if any(mail_aux_clients.PRIVE in autre for _, outil, autre in
