@@ -6380,7 +6380,17 @@ def _resultat_exploitable(nom: str, resultat: str, erreur: bool) -> bool:
     )
 
 
-def _evenement_de_carte(
+def _evenement_de_carte(nom: str, arguments: dict[str, Any], conversation_id: str | None, **options: Any) -> str:
+    """La carte pour l'écran. Celle qui ne se construit pas se dit, sans emporter les autres cartes de la réponse."""
+    try:
+        return _carte_du_flux(nom, arguments, conversation_id, **options)
+    except Exception:
+        logger.exception("Carte %s non montrée", nom)
+        phrase = "\n\nUne carte n’a pas pu s’afficher. Redemande-moi ce qui manque, les autres restent là.\n\n"
+        return f"data: {json.dumps(StreamChunk(type='text', content=phrase, conversation_id=conversation_id).model_dump())}\n\n"
+
+
+def _carte_du_flux(
     nom: str, arguments: dict[str, Any], conversation_id: str | None, *, documents: list[str] | None = None,
     arguments_publics: dict[str, Any] | None = None, tache: dict[str, Any] | None = None,
 ) -> str:
@@ -6671,7 +6681,12 @@ async def _executer_outils_et_continuer(
     def annulation_observee() -> bool:
         return contexte.annulation_observee() if contexte is not None else _is_cancelled(conversation_id)
 
-    async def prevoir_l_envoi(brouillon: dict[str, Any]) -> None:
+    def dictees_ailleurs(appel: ToolCall) -> frozenset[str]:
+        """L'adresse dictée pour un autre mail ou pour une fiche n'interdit pas celle du client."""
+        return frozenset(str(adresse).strip().casefold() for autre in allowed_calls if autre is not appel
+                         for adresse in (autre.arguments.get("to"), autre.arguments.get("email")) if adresse)
+
+    async def prevoir_l_envoi(brouillon: dict[str, Any], ailleurs: frozenset[str] = frozenset()) -> None:
         """Le mail au client demandé avec la pièce : il viendra après elle, à son propre accord."""
         from app.services.marquage_ia import provenance_ia
 
@@ -6680,7 +6695,7 @@ async def _executer_outils_et_continuer(
         effective = context.config_effective or llm_service.config
         await mail_apres_brouillon.prevoir(
             brouillon, session, conversation_id, next(iter(_messages_de_la_personne(context, 1)), ""),
-            provenance_ia(effective.provider.value, effective.model), origine_contexte(context),
+            provenance_ia(effective.provider.value, effective.model), origine_contexte(context), ailleurs,
         )
 
     async def brouillon_sans_fiche(arguments: dict[str, Any]) -> dict[str, Any] | None:
@@ -7213,7 +7228,7 @@ async def _executer_outils_et_continuer(
                     if mentions := await mail_apres_brouillon.mentions_du_pdf(session, pending_arguments):
                         consigne_suite += " " + mentions
                     if ecrits.get("preparer_envoi") is True and genre in ("facture", "devis") and "send_email" in noms_offerts:
-                        await prevoir_l_envoi(pending_arguments)
+                        await prevoir_l_envoi(pending_arguments, dictees_ailleurs(tc))
                         consigne_suite += " " + mail_apres_brouillon.SUITE
             if tc.name == "create_task" and (brouillons.cartes or any(
                 carte["tool_name"] == "create_invoice" for carte in en_attente_du_fil(conversation_id)
@@ -7291,19 +7306,20 @@ async def _executer_outils_et_continuer(
                                cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
                             raise changements.Refus("Le mail à tous attend déjà ton accord sur une seule carte.")
                         consigne_suite += f" Une seule carte pour {cci.destinataires()}. La liste est vérifiable sur la carte."
-                    if brouillons.rattacher(pending_arguments, conversation_id, demande_mail, devis_lie):
+                    ailleurs = dictees_ailleurs(tc)
+                    if brouillons.rattacher(pending_arguments, conversation_id, demande_mail, devis_lie, ailleurs):
                         tool_results.append(ToolResult(tool_call_id=tc.id, result=mail_apres_brouillon.SUITE))
                         exec_records.append((tc.name, mail_apres_brouillon.SUITE, False))
                         continue
-                    if suite := await mail_apres_brouillon.rattacher_au_changement(pending_arguments, corrections, session, conversation_id, demande_mail):
+                    if suite := await mail_apres_brouillon.rattacher_au_changement(
+                            pending_arguments, corrections, session, conversation_id, demande_mail, ailleurs):
                         tool_results.append(ToolResult(tool_call_id=tc.id, result=suite))
                         exec_records.append((tc.name, suite, False))
                         continue
-                    mail_demande = mail_apres_brouillon.Envoi(dict(pending_arguments), demande_mail, tour_du_fil(conversation_id))
+                    mail_demande = mail_apres_brouillon.Envoi(
+                        dict(pending_arguments), demande_mail, tour_du_fil(conversation_id), ailleurs=ailleurs)
                     if not pdf_au_mail.noms_en_attente(pending_arguments):
-                        await pdf_au_mail.preparer(
-                            pending_arguments, session, conversation_id, demande_mail, ailleurs=frozenset(
-                                str(a.arguments.get("to")).strip().casefold() for a in allowed_calls if a.name == "send_email" and a is not tc))
+                        await pdf_au_mail.preparer(pending_arguments, session, conversation_id, demande_mail, ailleurs=ailleurs)
                     await relances_factures.preparer(pending_arguments, session, conversation_id, demande_mail)
                 except Exception as erreur:
                     refus_pdf = pdf_au_mail.explication(erreur)
@@ -7311,7 +7327,8 @@ async def _executer_outils_et_continuer(
                     exec_records.append((tc.name, refus_pdf, True))
                     continue
                 if pdf_au_mail.PRIVE in pending_arguments:
-                    consigne_suite += " Le PDF sera joint. Une seule carte, le brouillon éventuel sera émis avant l’envoi."
+                    consigne_suite += (f" Le PDF sera joint, {pending_arguments[pdf_au_mail.ECRAN]['montant']}. "
+                                       "Une seule carte, le brouillon éventuel sera émis avant l’envoi.")
                 if courrier is None:
                     courrier = await lire_le_courrier(pending_arguments, session)
                     objets_connus += _objets_du_courrier(courrier)
@@ -10037,10 +10054,10 @@ async def _executer_action_confirmee(
     if accord is not None:
         payload["tache"] = accord.compte.pour_l_ecran() | {"arretee": accord.arretee()}
     if tool_name == "create_invoice" and conversation_id and mail_apres_brouillon.CLE in arguments:
-        carte_mail, message_mail = await mail_apres_brouillon.apres_creation(arguments, result, conversation_id, session)
+        cartes_mail, message_mail = await mail_apres_brouillon.apres_creation(arguments, result, conversation_id, session)
         payload["result"] += message_mail
-        if carte_mail:
-            payload.setdefault("confirmations", []).append(carte_mail)
+        if cartes_mail:
+            payload.setdefault("confirmations", []).extend(cartes_mail)
     if tool_name == changements.OUTIL and conversation_id and mail_apres_brouillon.MAILS in arguments:
         issue = _issue(resultat_brut)
         cartes_mail, message_mail = await mail_apres_brouillon.apres_le_changement(

@@ -262,7 +262,7 @@ async def executer_outil_metier(
         suite = '' if motif_ecrit else await _mention_de_tva_a_declarer(facture.tva_applicable, session)
         if isinstance(devis_id, str):
             suite = f" Le devis {arguments['devis_origine']} est marqué « Converti »." + suite
-        if facture.document_type != 'devis' and not isinstance(arguments.get(mail_apres_brouillon.CLE), mail_apres_brouillon.Envoi):
+        if facture.document_type != 'devis' and not mail_apres_brouillon.attendus(arguments):
             # Le PDF d'un brouillon n'a pas de numéro : la personne le remettait avant de l'émettre.
             suite += (" Elle prend son numéro quand tu la passes à « Envoyée »" if facture.document_type == 'facture'
                       else " Il prend son numéro quand tu le passes à « Envoyé »") + " ; télécharge le PDF ensuite."

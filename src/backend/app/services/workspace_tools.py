@@ -2497,7 +2497,7 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
         constat = await _constater_l_envoi(
             session, provider, "" if cci else to_addr, subject, recu, depuis, args.get("prevenir_sans_reponse_le"),
         )
-        joint = f" avec {pdf.nom}, {args[pdf_au_mail.ECRAN]['montant']}" if pdf is not None else ""
+        joint = f" avec {pdf.nom}, {pdf.dit}" if pdf is not None else ""
         copies = f", copie à {', '.join(cc)}" if cc else ""
         if refusees:
             # Le serveur a pris le mail pour les uns et refusé les autres : « envoyé à karim et paul » serait faux.

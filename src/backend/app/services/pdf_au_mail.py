@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from html import unescape
 from pathlib import Path
@@ -15,6 +15,7 @@ from app.models.entities import Conversation, Invoice, InvoiceLine
 from app.models.schemas import UpdateInvoiceRequest
 from app.services import changements_factures, reglements, relances_factures
 from app.services.changements import Refus
+from app.services.dates_du_mail import dates_ecrites
 from app.services.iban import IBAN_DU_PROFIL, compte_dans_le_texte
 from app.services.invoice_pdf import InvoicePDFGenerator, chemin_pdf_a_ouvrir
 from app.services.memory_cards import normaliser
@@ -35,7 +36,9 @@ _AUTRE_ADRESSE = "L’adresse de la fiche client a changé depuis cette carte. V
 _MANQUE = ("Aucun mail préparé. Pour joindre le PDF d’un devis ou d’une facture locale, rappelle send_email "
            "avec piece_facturation, référence exacte de search_invoices ou ce_brouillon pour le dernier créé ou corrigé dans ce fil. "
            "Utilise to=client pour sa propre adresse. Ne propose jamais un mail sans la pièce demandée.")
+_A_QUI = "Vérifie à qui envoyer le PDF et les adresses en copie."
 _REFERENCE = re.compile(r"\b(?:FACT|DEV|PROV)-[\w-]+", re.I)
+_ADRESSE = re.compile(r"[^@,;<>\s]+@[^@,;<>\s]+\.[^@,;<>\s]+")
 
 
 @dataclass(frozen=True)
@@ -54,6 +57,8 @@ class PdfConfirme:
     contenu: bytes = field(repr=False)
     donnees: dict[str, Any] = field(repr=False)
     client: str | None = None
+    #: Le total et l'échéance imprimés, pour la carte et pour le reçu.
+    dit: str = ""
 
 
 @dataclass
@@ -63,12 +68,11 @@ class _Rendu:
     contenu: bytes | None = None
 
     def empreinte(self, piece: Invoice) -> str:
+        """Ce qui s'imprime, jamais l'état du fichier : l'ouvrir ou l'envoyer à quelqu'un d'autre l'archive sans le changer."""
         from app.routers import invoices
 
-        donnees = invoices._empreinte_donnees_pdf(piece, self.donnees)
-        origine = self.original["sha256"] if self.original else ""
-        fichier = hashlib.sha256(self.contenu).hexdigest() if self.contenu else ""
-        return f"{donnees}:{origine}:{fichier}"
+        empreinte: str = invoices._empreinte_donnees_pdf(piece, self.donnees)
+        return empreinte
 
     def composer(self, piece: Invoice, dossier: str) -> bytes:
         from app.routers import invoices
@@ -183,8 +187,11 @@ def _piece_demandee(
 ) -> bool:
     """Une référence désigne sa pièce. Le lien en base seul ne permet pas de lui en substituer une autre."""
     numero = piece.invoice_number.casefold()
-    if references - {numero, origine}:
+    autres = references - {numero, origine}
+    if autres and numero not in references:
         return False
+    # « Envoie FACT-…-001 et FACT-…-002 à Zoé » : l'autre numéro désigne une autre pièce, il ne refuse pas celle-ci.
+    references = references - autres
     texte = " ".join(normaliser(demande).split())
     devis = numero if piece.document_type == "devis" else origine
     if devis and devis in references:
@@ -217,8 +224,8 @@ def _piece_demandee(
 
 
 def _version(piece: Invoice, devis: str | None) -> tuple[Any, ...]:
-    return (piece.acompte_sur_id, devis, piece.updated_at, piece.contact_id, piece.client_email,
-            piece.invoice_number, piece.status, piece.sent_at, piece.payment_date, piece.envoi_non_confirme)
+    """Ce que le papier ne dit pas et dont la carte dépend : à qui est la pièce, et le devis que le mail peut citer."""
+    return piece.contact_id, piece.acompte_sur_id, devis
 
 
 def _adresse_du_client(piece: Invoice) -> str:
@@ -336,6 +343,15 @@ def _montants_du_premier_envoi(mail: dict[str, Any], piece: Invoice) -> None:
             raise Refus("Le montant du mail diffère de la nouvelle pièce. Vérifie le total et la devise.")
 
 
+def adresses_sans_les_copies(mail: dict[str, Any], demande: str) -> set[str]:
+    """Les adresses dictées pour le destinataire. Une copie vient toujours des mots de la personne."""
+    dictees = set(re.findall(r"[\w.+-]+@[\w.-]+\w", demande.casefold()))
+    copies = {copie.strip().casefold() for copie in str(mail.get("cc") or "").split(",") if copie.strip()}
+    if copies - dictees or not all(map(_ADRESSE.fullmatch, copies)):
+        raise Refus(_A_QUI)
+    return dictees - copies
+
+
 async def preparer(
     mail: dict[str, Any], session: AsyncSession, fil: str | None, demande: str, *, brouillon_id: str | None = None,
     signer: bool = False, piece_id: str | None = None, ailleurs: frozenset[str] = frozenset(),
@@ -343,7 +359,7 @@ async def preparer(
     """Remplace la référence du modèle par les seules données relues sur le poste.
 
     `piece_id` : la pièce que la personne vient de changer, dont le mail attendait ce oui.
-    `ailleurs` : les adresses que servent déjà les autres mails du même tour."""
+    `ailleurs` : les adresses dictées pour une autre carte du même tour, un second mail ou une fiche."""
     from app.routers import invoices
 
     if any(cle in mail for cle in (PRIVE, ECRAN, "attachments", "attachment", "piece_jointe")):
@@ -385,15 +401,12 @@ async def preparer(
     if "to" not in mail or mail["to"] == "client":
         mail["to"] = adresse
     cible = mail["to"]
-    format_adresse = re.compile(r"[^@,;<>\s]+@[^@,;<>\s]+\.[^@,;<>\s]+")
-    if not isinstance(cible, str) or not format_adresse.fullmatch(cible):
+    if not isinstance(cible, str) or not _ADRESSE.fullmatch(cible):
         raise Refus("Indique l’adresse e-mail du destinataire ou complète sa fiche avant l’envoi.")
-    adresses = set(re.findall(r"[\w.+-]+@[\w.-]+\w", demande.casefold()))
-    copies = {copie.strip().casefold() for copie in mail.get("cc", "").split(",") if copie.strip()}
-    if (any(not format_adresse.fullmatch(copie) for copie in copies) or copies - adresses
-            # « À Zoé et à ma comptable, cabinet@… » : l'adresse dictée sert à l'autre mail, celui-ci va au client.
-            or cible.casefold() not in (adresses - copies - ailleurs or {adresse.casefold()})):
-        raise Refus("Vérifie à qui envoyer le PDF et les adresses en copie.")
+    dictees = adresses_sans_les_copies(mail, demande)
+    # « À Zoé et à ma comptable, cabinet@… » : l'adresse dictée sert à l'autre mail, celui-ci va au client.
+    if cible.casefold() not in dictees | (set() if dictees - ailleurs else {adresse.casefold()}):
+        raise Refus(_A_QUI)
     emission = piece.status == "draft"
     prevue = await _projection(session, piece)
     numero = prevue.invoice_number
@@ -423,31 +436,84 @@ async def preparer(
         raise Refus("Le numéro dans le mail ne correspond pas à la pièce. Rappelle send_email sans numéro dans le texte.")
     contenu = rendu.composer(prevue, dossier)
     pdf = PdfConfirme(fil, projet, piece.id, _version(piece, devis), adresse, rendu.empreinte(prevue),
-                      dossier, numero + ".pdf", emission, contenu, rendu.donnees, piece.contact_id)
+                      dossier, numero + ".pdf", emission, contenu, rendu.donnees, piece.contact_id, _dit(prevue, rendu.donnees))
     mail[PRIVE] = pdf
     mail[ECRAN] = {"nom": pdf.nom, "genre": piece.document_type, "client": nom_du_client(piece, piece.contact),
-                   "montant": changements_factures._montant(piece.total_ttc, piece) + " TTC", "emission": emission}
+                   "montant": pdf.dit, "emission": emission}
+    if emission and piece.echeance_choisie and piece.due_date.date() < prevue.due_date.date():
+        mail["a_savoir"] = " ".join(filter(None, (mail.get("a_savoir"), (
+            f"L’échéance demandée, le {piece.due_date:%d/%m/%Y}, est passée : la facture sera à régler le jour de l’envoi."))))
+
+
+def _dit(piece: Invoice, donnees: dict[str, Any]) -> str:
+    """Ce que le papier dira, sans avoir à l'ouvrir : le total, et le jour où la facture est à régler."""
+    total: str = changements_factures._montant(piece.total_ttc, piece) + " TTC"
+    if piece.document_type != "facture" or donnees["statut"] == "paid":
+        return total
+    return f"{total}, échéance le {_jours_imprimes(donnees)[1]:%d/%m/%Y}"
+
+
+def _jours_imprimes(donnees: dict[str, Any]) -> tuple[date, date]:
+    """L'émission et l'échéance écrites sur la pièce."""
+    lues = donnees["invoice_data"]
+    return date.fromisoformat(lues["issue_date"][:10]), date.fromisoformat(lues["due_date"][:10])
+
+
+#: Le moteur les pose seul : le numéro au clic, l'accusé après l'envoi.
+_DU_MOTEUR = ("invoice_number", "envoi_non_confirme")
 
 
 def _imprime(donnees: dict[str, Any], sauf: tuple[str, ...]) -> dict[str, Any]:
-    lues = {cle: donnees[cle] for cle in ("statut", "contact_data", "user_profile", "currency")}
-    return {**lues, "invoice_data": {cle: v for cle, v in donnees["invoice_data"].items() if cle not in sauf}}
+    """Ce qui se lit sur la pièce, au jour près. « En retard » vient du seul calendrier : la nuit de l'échéance n'y change rien."""
+    statut = "sent" if donnees["statut"] == "overdue" else donnees["statut"]
+    lues = {cle: None if valeur == "" else valeur for cle, valeur in donnees["invoice_data"].items() if cle not in sauf}
+    lues |= {cle: str(lues[cle])[:10] for cle in ("issue_date", "service_date", "due_date") if lues.get(cle)}
+    return {**{cle: donnees[cle] for cle in ("contact_data", "user_profile", "currency")}, "invoice_data": {**lues, "status": statut}}
+
+
+def _emise_ce_jour(donnees: dict[str, Any], piece: Invoice) -> dict[str, Any]:
+    """La facture de la carte, datée comme l'envoi l'a datée : un délai suit le jour du clic, une date demandée reste."""
+    from app.routers import invoices
+
+    lues = donnees["invoice_data"]
+    datee = Invoice(issue_date=datetime.fromisoformat(lues["issue_date"]), due_date=datetime.fromisoformat(lues["due_date"]),
+                    echeance_choisie=piece.echeance_choisie,
+                    **{cle: lues[cle] for cle in ("document_type", "legal_mentions", "payment_terms", "payment_method", "notes")})
+    invoices._poser_dates_demission(datee, piece.issue_date)
+    return {**donnees, "invoice_data": {**lues, "issue_date": datee.issue_date.isoformat(), "due_date": datee.due_date.isoformat(),
+                                        "legal_mentions": datee.legal_mentions, "reglement": invoices._reglement_convenu(datee)}}
 
 
 def _telle_qu_elle_part(pdf: PdfConfirme, piece: Invoice, rendu: _Rendu, dossier: str, *, deja_emise: bool) -> PdfConfirme | None:
-    """Le PDF à joindre si rien d'autre n'a bougé que ce que l'émission pose elle-même. Sinon None.
+    """Le PDF à joindre si la pièce dit toujours ce que la personne a vu sur sa carte. Sinon None.
 
-    - Une autre facture a pris le numéro prévu, ou le jour a changé : la même pièce part sous le numéro et la date du clic.
-    - La carte d'à côté vient de l'émettre (« à Zoé et à ma comptable ») : la pièce émise part telle quelle.
+    Ce que le moteur pose seul ne la périme pas : le numéro et la date d'une facture se prennent au clic, la carte d'à côté
+    vient de l'émettre (« à Zoé et à ma comptable »), son PDF vient d'être ouvert et donc archivé. L'archive part telle quelle.
     D'une année à l'autre, la personne choisit son premier numéro : la carte de la veille ne le prend pas pour elle."""
     nom = piece.invoice_number + ".pdf"
-    if rendu.empreinte(piece) == pdf.empreinte and nom == pdf.nom and not deja_emise:
-        return pdf
-    sauf = ("invoice_number", "envoi_non_confirme") if deja_emise else ("invoice_number", "issue_date", "due_date")
-    if (not pdf.emission or (piece.document_type != "facture" and not deja_emise) or nom.split("-")[:2] != pdf.nom.split("-")[:2]
-            or _imprime(rendu.donnees, sauf) != _imprime(pdf.donnees, sauf)):
+    numerotee = pdf.emission and piece.document_type == "facture"
+    vue = _emise_ce_jour(pdf.donnees, piece) if numerotee else pdf.donnees
+    if (nom != pdf.nom and not (numerotee and nom.split("-")[:2] == pdf.nom.split("-")[:2])
+            or _imprime(rendu.donnees, _DU_MOTEUR) != _imprime(vue, _DU_MOTEUR)):
         return None
-    return replace(pdf, nom=nom, contenu=rendu.composer(piece, dossier), empreinte=rendu.empreinte(piece), emission=not deja_emise)
+    if rendu.contenu is None and rendu.empreinte(piece) == pdf.empreinte and not deja_emise:
+        return pdf
+    return replace(pdf, nom=nom, contenu=rendu.composer(piece, dossier), empreinte=rendu.empreinte(piece), donnees=rendu.donnees,
+                   dit=_dit(piece, rendu.donnees), emission=pdf.emission and not deja_emise)
+
+
+def _devenu_faux(mail: dict[str, Any], pdf: PdfConfirme, part: PdfConfirme) -> str | None:
+    """Le mail cite le numéro prévu ou une date de la carte, et la facture qui part n'a plus les mêmes."""
+    texte = relances_factures._texte(mail)
+    if part.nom != pdf.nom and (prevu := re.fullmatch(r"(\w+)-(\d{4})-0*(\d+)\.pdf", pdf.nom.casefold())):
+        serie, annee, rang = prevu.groups()
+        if re.search(rf"(?<!\w)(?:(?:{serie}[-\s]?)?{annee}\s?[-/]\s?|(?:n\s?[°o.]|numero|{serie}|factures?)\s*:?\s*)0*{rang}(?!\w|[/.,-]\d)", texte):
+            return "Le mail cite un numéro qu’une autre facture vient de prendre. Vérifie une nouvelle carte."
+    emise, echeance = _jours_imprimes(part.donnees)
+    if perimees := (dates_ecrites(texte, {*_jours_imprimes(pdf.donnees)}) & {*_jours_imprimes(pdf.donnees)}) - {emise, echeance}:
+        return (f"Le mail parle du {min(perimees):%d/%m/%Y}, mais la facture part avec la date du jour : "
+                f"émise le {emise:%d/%m/%Y}, échéance le {echeance:%d/%m/%Y}. Redemande ce mail.")
+    return None
 
 
 async def a_jour(session: AsyncSession, pdf: PdfConfirme) -> PdfConfirme | None:
@@ -456,13 +522,12 @@ async def a_jour(session: AsyncSession, pdf: PdfConfirme) -> PdfConfirme | None:
     Il reste borné au client du dossier, même après déplacement du fil."""
     try:
         piece = await _piece(session, pdf.fil, pdf.projet, pdf.identifiant, par_id=True)
-        deja_emise = pdf.emission and piece.status != "draft"
-        if not deja_emise and _version(piece, await _devis_de_l_acompte(session, piece)) != pdf.version:
+        if _version(piece, await _devis_de_l_acompte(session, piece)) != pdf.version:
             return None
-        if not pdf.emission:
-            return pdf
+        deja_emise = pdf.emission and piece.status != "draft"
         prevue = await _projection(session, piece)
-        return _telle_qu_elle_part(pdf, prevue, await _rendu(session, prevue, pdf.dossier, not deja_emise), pdf.dossier, deja_emise=deja_emise)
+        rendu = await _rendu(session, prevue, pdf.dossier, pdf.emission and not deja_emise)
+        return _telle_qu_elle_part(pdf, prevue, rendu, pdf.dossier, deja_emise=deja_emise)
     except (Refus, HTTPException):
         return None
 
@@ -483,10 +548,9 @@ async def valider(session: AsyncSession, mail: dict[str, Any], pdf: PdfConfirme)
         if vers == pdf.adresse.casefold() != _adresse_du_client(piece).casefold():
             raise Refus(_AUTRE_ADRESSE)
         dossier = await invoices._get_invoice_output_dir(session)
-        deja_emise = pdf.emission and piece.status != "draft"
-        if dossier != pdf.dossier or (
-                not deja_emise and _version(piece, await _devis_de_l_acompte(session, piece)) != pdf.version):
+        if dossier != pdf.dossier or _version(piece, await _devis_de_l_acompte(session, piece)) != pdf.version:
             raise Refus(_A_REFAIRE)
+        deja_emise = pdf.emission and piece.status != "draft"
         if pdf.emission and not deja_emise:
             piece.envoi_non_confirme = True
             piece = await invoices._appliquer_modification(piece, UpdateInvoiceRequest(status="sent"), session)
@@ -494,8 +558,8 @@ async def valider(session: AsyncSession, mail: dict[str, Any], pdf: PdfConfirme)
         part = _telle_qu_elle_part(pdf, piece, rendu, dossier, deja_emise=deja_emise)
         if part is None:
             raise Refus(_A_REFAIRE)
-        if part.nom != pdf.nom and pdf.nom.removesuffix(".pdf").casefold() in f"{mail['subject']} {mail['body']}".casefold():
-            raise Refus("Le mail cite un numéro qu’une autre facture vient de prendre. Vérifie une nouvelle carte.")
+        if faux := _devenu_faux(mail, pdf, part):
+            raise Refus(faux)
         await session.flush()
         rendu.archiver(piece, part)
         await session.commit()

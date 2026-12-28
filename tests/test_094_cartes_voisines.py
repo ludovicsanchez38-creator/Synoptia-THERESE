@@ -34,7 +34,7 @@ async def client_de(prenom="Zoé", nom="Vidal", mail=ZOE):
 async def piece_de(contact, genre="facture", **options):
     async with get_session_context() as session:
         return await invoices.create_invoice(CreateInvoiceRequest(
-            document_type=genre, contact_id=contact, lines=[POSE], **options), session)
+            document_type=genre, contact_id=contact, **{"lines": [POSE], **options}), session)
 
 
 async def demander(client, monkeypatch, phrase, *flux):
