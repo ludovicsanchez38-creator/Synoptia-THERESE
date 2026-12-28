@@ -1,6 +1,7 @@
 """Champs non remplis dans un texte destiné à un tiers."""
 
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from .html_sanitizer import texte_du_mail
@@ -18,18 +19,51 @@ _CHAMP = re.compile(
 )
 
 
-def blanc(texte: str) -> bool:
+#: Les crochets repris d'un mail reçu ou de la demande, gardés avec la carte pour être relus de même au clic.
+REPRIS = "_crochets_repris"
+
+
+def _dits(occurrence: re.Match[str]) -> str:
+    return " ".join(normaliser(occurrence[1]).split())
+
+
+def _pas_un_champ(occurrence: re.Match[str], valeur: str) -> bool:
+    """« [ ] oui », « le carrelage […] est fendu » et « [Prix : 45 €] » n'attendent rien de la personne."""
+    avant = occurrence.string[:occurrence.start()]
+    if valeur:
+        return bool(re.search(r"\d|:\s*\S", valeur)) and not _INSTRUCTION.search(valeur)
+    if "." in _dits(occurrence):
+        return avant.count("«") > avant.count("»")
+    return re.search(r"(?:^|\n)[\s*•-]*$", avant) is not None
+
+
+def blanc(texte: str, sources: Iterable[str] = ()) -> bool:
+    """Un champ que personne n'a rempli. Un crochet déjà écrit dans une source n'en est pas un."""
+    connus = {_dits(o) for source in sources for o in _CROCHETS.finditer(source)}
     # Un objet [Urgent], un numéro [42] ou un renvoi [1] ne sont pas des champs.
     for occurrence in _CROCHETS.finditer(texte):
-        valeur = " ".join(normaliser(occurrence[1]).split()).strip(" .…_*-")
+        valeur = _dits(occurrence).strip(" .…_*-:")
+        if _dits(occurrence) in connus or _pas_un_champ(occurrence, valeur):
+            continue
         if not valeur or _INSTRUCTION.search(valeur) or _CHAMP.fullmatch(valeur):
             return True
     return False
 
 
-def mail_incomplet(mail: dict[str, Any]) -> bool:
+def _visible(mail: dict[str, Any]) -> tuple[str, str]:
     corps = str(mail.get("body") or "")
-    return blanc(str(mail.get("subject") or "")) or blanc(texte_du_mail(corps) if mail.get("is_html") else corps)
+    return str(mail.get("subject") or ""), texte_du_mail(corps) if mail.get("is_html") else corps
+
+
+def mail_incomplet(mail: dict[str, Any], sources: Iterable[str] = ()) -> bool:
+    sources = [*sources, *(mail.get(REPRIS) or ())]
+    return any(blanc(texte, sources) for texte in _visible(mail))
+
+
+def crochets_repris(mail: dict[str, Any], sources: Iterable[str]) -> list[str]:
+    """Ceux du mail qui viennent d'une source."""
+    connus = {_dits(o) for source in sources for o in _CROCHETS.finditer(source)}
+    return sorted({f"[{_dits(o)}]" for texte in _visible(mail) for o in _CROCHETS.finditer(texte) if _dits(o) in connus})
 
 
 REPRENDRE = (
@@ -37,6 +71,11 @@ REPRENDRE = (
     "d’information. Omets la mention facultative en entier ou demande la précision dans ta réponse."
 )
 REFUS = "Il reste un blanc entre crochets dans le mail. Vérifie les informations manquantes. Aucun mail envoyé."
+
+
+def reponse_apres_refus(texte: str) -> str:
+    """Le modèle demande ce qui manque, comme sa consigne le dit : sa question se lit. Une annonce, elle, serait fausse."""
+    return f"{texte.rstrip()}\n\nAucun mail n’est préparé pour l’instant." if "?" in texte else REFUS
 
 
 DOCUMENT = (

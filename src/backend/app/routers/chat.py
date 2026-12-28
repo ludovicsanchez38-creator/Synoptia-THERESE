@@ -6419,6 +6419,10 @@ def _messages_de_la_personne(context: ContextWindow, nombre: int = 4) -> list[st
     return [m.content for m in reversed(context.messages) if m.role == "user" and isinstance(m.content, str)][:nombre]
 
 
+def _objets_du_courrier(courrier: Any) -> list[str]:
+    return [m.subject for m in (*courrier.recus, *courrier.envoyes) if m.subject] if courrier is not None else []
+
+
 def _filtre_de_reponse(context: ContextWindow, tableur_demande: bool) -> FiltreTexteDuClasseur | FiltreTarifs:
     if tableur_demande:
         return FiltreTexteDuClasseur()
@@ -7175,6 +7179,11 @@ async def _executer_outils_et_continuer(
                 if not pending_arguments.get("is_html") and isinstance(pending_arguments.get("body"), str):
                     pending_arguments["body"] = texte_de_courriel(pending_arguments["body"])
                 demande_mail = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                pending_arguments.pop(blancs.REPRIS, None)
+                # Un crochet déjà dans la demande, un mail lu ou l’objet auquel on répond n’est pas un blanc.
+                sources_du_mail = [*_messages_de_la_personne(context, 6), *(
+                    r.result for tour in prior_turns or [] for r in tour.tool_results if isinstance(r.result, str))]
+                courrier = None
                 raccourcir = pending_arguments.pop("raccourcir", None) is True
                 pending_arguments.pop("a_savoir", None)
                 ancien_mail = mail_revu.precedent(conversation_id) if len(tool_calls) == 1 else None
@@ -7190,8 +7199,11 @@ async def _executer_outils_et_continuer(
                     if bref and ancien_mail is mail_revu.precedent(conversation_id):
                         pending_arguments["body"] = bref
                 try:
-                    if blancs.mail_incomplet(pending_arguments):
-                        raise changements.Refus(blancs.REPRENDRE)
+                    if blancs.mail_incomplet(pending_arguments, sources_du_mail):
+                        courrier = await lire_le_courrier(pending_arguments, session)
+                        sources_du_mail += _objets_du_courrier(courrier)
+                        if blancs.mail_incomplet(pending_arguments, sources_du_mail):
+                            raise changements.Refus(blancs.REPRENDRE)
                     cci = await mail_aux_clients.preparer(
                         pending_arguments, session, conversation_id, carnet_offert="read_contact" in noms_offerts,
                         autres=[a.arguments for a in allowed_calls if a.name == "send_email" and a is not tc],
@@ -7220,9 +7232,13 @@ async def _executer_outils_et_continuer(
                     continue
                 if pdf_au_mail.PRIVE in pending_arguments:
                     consigne_suite += " Le PDF sera joint. Une seule carte, le brouillon éventuel sera émis avant l’envoi."
-                courrier = await lire_le_courrier(pending_arguments, session)
+                if courrier is None:
+                    courrier = await lire_le_courrier(pending_arguments, session)
+                    sources_du_mail += _objets_du_courrier(courrier)
                 if courrier is not None:
                     pending_arguments.update(await reprendre_l_objet(pending_arguments, demande_mail, session, courrier))
+                if repris := blancs.crochets_repris(pending_arguments, sources_du_mail):
+                    pending_arguments[blancs.REPRIS] = repris
                 if blancs.mail_incomplet(pending_arguments):
                     # La reprise de l’objet peut elle-même avoir réintroduit un champ.
                     tool_results.append(ToolResult(tool_call_id=tc.id, result=blancs.REPRENDRE, is_error=True))
@@ -8164,10 +8180,8 @@ async def _executer_outils_et_continuer(
                         a_montrer = "Vérifie les dates et les destinataires sur la carte avant l’envoi."
                     else:
                         a_montrer = "" if new_tool_calls else "Je ne peux pas confirmer ces dates avec ton agenda."
-            if any(a.name == "send_email" and blancs.mail_incomplet(a.arguments) for a in new_tool_calls):
-                a_montrer = ""
             if blanc_refuse:
-                a_montrer = "" if new_tool_calls else blancs.REFUS
+                a_montrer = "" if new_tool_calls else blancs.reponse_apres_refus(a_montrer)
             if a_montrer:
                 data = StreamChunk(type="text", content=a_montrer, conversation_id=conversation_id)
                 yield f"data: {json.dumps(data.model_dump())}\n\n"
