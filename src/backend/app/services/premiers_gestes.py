@@ -29,11 +29,15 @@ _AUTRE_ORDRE = re.compile(
 )
 #: « … d'appeler Karim et jeudi à 9 h d'appeler Paul » : une seconde heure, un second rappel que le premier avalait.
 _AUTRE_HEURE = re.compile(r"(?<!\w)[àa]\s+\d{1,2}\s*(?:h|:)", re.IGNORECASE)
+_HEURE_DU_RDV = re.compile(r"\bque\s+j['’]ai\s+(?:un\s+)?(?:rendez[- ]vous|rdv)\s+[àa]\s+\d{1,2}\s*(?:h|:)", re.IGNORECASE)
 
 
 def demande_de_rappel_horaire(message: str) -> bool:
     """La phrase entière est un rappel. Avec un second ordre, elle part au modèle, qui a l'outil du rappel et ceux du reste."""
-    if _RAPPEL_HORAIRE.fullmatch(message.strip()) is None or (note := note_du_rappel(message)) is None or _AUTRE_HEURE.search(note):
+    if _RAPPEL_HORAIRE.fullmatch(message.strip()) is None or (note := note_du_rappel(message)) is None:
+        return False
+    # « À 9 h que j'ai rendez-vous à 10 h » ne demande qu'un rappel, celui de 9 h.
+    if _AUTRE_HEURE.search(_HEURE_DU_RDV.sub("", note, count=1)):
         return False
     # « Rappelle-moi à 9 h : appelle Yvan, envoie le devis » : la note elle-même est à l'impératif.
     return re.match(r"\s*,?\s*(?:de\s|d[’']|que\s)", note) is None or _AUTRE_ORDRE.search(note) is None
