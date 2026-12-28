@@ -186,3 +186,35 @@ async def test_recontrole_du_detail_affiche_au_clic(client, monkeypatch, champ):
     reponse = await choisir(client, fil, carte, choix)
     assert "a changé" in reponse.json()["result"]
     assert not (await lire(facture.id)).versements
+
+
+@pytest.mark.parametrize("demande,champ", [
+    ("400 € hier sur le relevé. Aujourd’hui rien pour les 608 €.", "choix_versement"),
+    ("Les 400 € ont été pointés hier. Les 608 € manquent aujourd’hui.", "_choix_versement"),
+    ("Hier le compte a pris 400 €. Ce jour, aujourd’hui, on attend 608 €.", "choix_versement"),
+])
+async def test_refuser_la_preselection_sans_priver_la_personne_du_choix(client, monkeypatch, demande, champ):
+    facture = await _location()
+    fil, carte = await proposer(client, monkeypatch, facture, demande, **{champ: "intrus"})
+    vue = carte["arguments"]
+    assert "choix du versement" in vue["a_savoir"] and "refusé" in vue["a_savoir"]
+    assert "intrus" not in str(vue)
+    premier, autre = vue["_choix_versement"]
+    assert premier["id"] != autre["id"]
+    assert (await accord(client, fil, carte)).status_code == 422
+    assert (await choisir(client, fil, carte, "intrus")).status_code == 422
+    assert not (await lire(facture.id)).versements
+    assert (await choisir(client, fil, carte, premier["id"])).status_code == 200
+    assert (await lire(facture.id)).reste_du == 608
+
+
+@pytest.mark.parametrize("champ", ["choix_versement", "_choix_versement", "notes"])
+async def test_le_champ_indu_est_nomme_sur_un_versement_simple(client, champ):
+    from app.services import changements
+
+    from tests.test_093_changer_depuis_la_conversation import preparer
+
+    facture = await _location()
+    with pytest.raises(changements.Refus, match=champ):
+        await preparer(**paiement(facture, montant=400, date=HIER.isoformat(), **{champ: "intrus"}))
+    assert not (await lire(facture.id)).versements

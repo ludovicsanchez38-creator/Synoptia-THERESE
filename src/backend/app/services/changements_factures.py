@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -33,7 +34,17 @@ _OPERATION: dict[str, Any] = {
     "unit_price_ttc": {"type": "number", "description": "Au lieu du prix HT quand le prix est donné TTC."},
     "tva_rate": {"type": "number", "description": "Taux en pourcentage. Indispensable sur une ligne ajoutée avec TVA."},
 }
+_MENTIONS = {
+    "due_date": "Échéance", "service_date": "Date de prestation ou de livraison",
+    "purchase_order": "Bon de commande", "notes": "Notes",
+}
 PROPRIETES: dict[str, Any] = {
+    "due_date": {"type": "string", "description": (
+        "Brouillon uniquement. Nouvelle fin de validité du devis ou échéance de la facture, AAAA-MM-JJ. "
+        "Ce champ seul suffit, sans réécrire les lignes.")},
+    "service_date": {"type": "string", "description": "Date de prestation ou de livraison du brouillon, AAAA-MM-JJ."},
+    "purchase_order": {"type": "string", "description": "Nouveau numéro du bon de commande du client."},
+    "notes": {"type": "string", "description": "Texte complet des notes imprimées sur le brouillon après correction."},
     "premier_numero": {"type": "integer", "description": (
         "Avec quoi=facture et cible=numerotation, premier rang demandé en chiffres pour cette année, avant sa première émission.")},
     "remise_pourcent": _OPERATION["remise_pourcent"],
@@ -284,7 +295,7 @@ def _remiser(piece: Invoice, lignes: list[InvoiceLineRequest], rangs: list[int],
 
     texte = str(brut).strip().removesuffix("%").strip().replace(",", ".")
     if not re.fullmatch(r"\d{1,3}(?:\.\d{1,6})?", texte) or not 0 < (taux := Decimal(texte)) <= 100:
-        raise Refus("La remise doit être un pourcentage positif de 100 % au maximum.")
+        raise Refus("La remise (remise_pourcent) doit être un pourcentage positif de 100 % au maximum.")
     montants = {i: _montants_de_ligne(lignes[i], piece.tva_applicable) for i in rangs}
     visees = [i for i in rangs if montants[i][1] > 0]
     # Les prix convertis d'un TTC gardent plus de quatre décimales (même règle que le formulaire).
@@ -307,17 +318,98 @@ def _remiser(piece: Invoice, lignes: list[InvoiceLineRequest], rangs: list[int],
         ligne.description += f" ({_montant(avant, piece)}{nature}, remise {_nombre(taux)} % : -{_montant(part, piece)})"
 
 
+def verifier_champs(inconnus: set[str], ou: str) -> None:
+    from app.services.changements import Refus
+
+    if inconnus:
+        champs = ", ".join(sorted(inconnus))
+        raise Refus(f"Champs non traités {ou} : {champs}. Aucune modification. Reprends la demande avec les champs prévus.")
+
+
+def _mentions(arguments: dict[str, Any]) -> dict[str, str]:
+    """Les champs de la pièce restent séparés de ses opérations de lignes."""
+    from app.services.changements import Refus
+    from app.services.iban import IBAN_DU_PROFIL, compte_dans_le_texte
+
+    resultat: dict[str, str] = {}
+    for cle in ("date", *_MENTIONS):
+        if cle not in arguments:
+            continue
+        valeur = arguments[cle]
+        if not isinstance(valeur, str) or not (valeur := valeur.strip()):
+            raise Refus(f"Le champ {cle} est vide ou illisible. Précise la valeur à inscrire sur le brouillon.")
+        if cle in ("date", "due_date", "service_date"):
+            try:
+                if date.fromisoformat(valeur).isoformat() != valeur:
+                    raise ValueError
+            except ValueError:
+                raise Refus(f"Date invalide pour {cle}. Indique une date au format AAAA-MM-JJ.") from None
+        elif compte_dans_le_texte(valeur):
+            raise Refus(f"Champ {cle}. {IBAN_DU_PROFIL}")
+        champ = "due_date" if cle == "date" else cle
+        if champ in resultat and resultat[champ] != valeur:
+            raise Refus("Les champs date et due_date se contredisent. Indique une seule date.")
+        resultat[champ] = valeur
+    return resultat
+
+
+def _apercus(piece: Invoice, demande: UpdateInvoiceRequest) -> tuple[str, str]:
+    """Même lecture en préparation et sous verrou au clic, sans toucher à la pièce."""
+    from app.routers import invoices
+    from app.services.changements import Refus
+
+    devis = piece.document_type == "devis"
+    if demande.due_date is not None:
+        echeance = invoices._date_du_client(demande.due_date, "Date d’échéance")
+        try:
+            if devis:
+                invoices._validite_du_devis(piece.issue_date, echeance, None)
+            else:
+                invoices._verifier_l_echeance(piece.issue_date, echeance)
+        except HTTPException as erreur:
+            raise Refus(f"Champ due_date. {erreur.detail}") from erreur
+
+    avant, apres = [], []
+    for champ, libelle in _MENTIONS.items():
+        voulu = getattr(demande, champ)
+        if voulu is None:
+            continue
+        actuel = getattr(piece, champ)
+        if champ == "due_date" and devis:
+            libelle = "Fin de validité"
+        if champ in ("due_date", "service_date"):
+            actuel = actuel.strftime("%d/%m/%Y") if actuel else None
+            voulu = date.fromisoformat(voulu).strftime("%d/%m/%Y")
+        else:
+            actuel = f"« {actuel} »" if actuel else None
+            voulu = f"« {voulu} »"
+        avant.append(f"{libelle} : {actuel or 'non renseigné'}")
+        apres.append(f"{libelle} : {voulu}")
+    if demande.lines:
+        avant.append(_resume(piece, piece.lines))
+        apres.append(_resume(piece, invoices._lignes_calculees(piece, demande.lines)))
+    return "\n".join(avant), "\n".join(apres)
+
+
 def operations(arguments: dict[str, Any]) -> list[dict[str, Any]]:
     """Accepte aussi les anciens appels qui ne désignaient qu'une ligne."""
     from app.services.changements import Refus
 
+    verifier_champs(arguments.keys() - {"geste", "quoi", "cible", "date", "operations", *_MENTIONS, *_OPERATION},
+                    "sur le brouillon")
     simple = {k: v for k, v in arguments.items() if k in _OPERATION}
+    if not simple and "operations" not in arguments and arguments.keys() & {"date", *_MENTIONS}:
+        return []
     lot = arguments.get("operations", [simple])
-    if ("operations" in arguments and simple) or not isinstance(lot, list) or not lot or any(
-        not isinstance(op, dict) or not op or op.keys() - _OPERATION.keys()
-        or any(v is None or isinstance(v, bool) for k, v in op.items() if k != "remise_pourcent") for op in lot
-    ):
+    if "operations" in arguments and simple:
+        verifier_champs(set(simple), "en dehors de la liste operations")
+    if not isinstance(lot, list) or not lot or any(not isinstance(op, dict) or not op for op in lot):
         raise Refus("Regroupe tous les changements du brouillon dans operations, avec une entrée par ligne.")
+    for op in lot:
+        verifier_champs(op.keys() - _OPERATION.keys(), "dans operations")
+        for cle, valeur in op.items():
+            if cle != "remise_pourcent" and (valeur is None or isinstance(valeur, bool)):
+                raise Refus(f"Valeur invalide pour {cle} dans operations. Vérifie la ligne avant de reprendre.")
     return lot
 
 
@@ -343,7 +435,7 @@ def _nouvelle_ligne(piece: Invoice, ligne: dict[str, Any], valeurs: dict[str, An
     return InvoiceLineRequest.model_validate({**lues[0], "unit_price_ht": _prix_marque(lues[0])})
 
 
-def _corriger(piece: Invoice, arguments: dict[str, Any]) -> list[InvoiceLineRequest]:
+def _corriger(piece: Invoice, lot: list[dict[str, Any]]) -> list[InvoiceLineRequest]:
     """Les rangs sont toujours ceux de la pièce initiale. La remise vient en dernier."""
     from app.services.changements import Refus
 
@@ -352,7 +444,7 @@ def _corriger(piece: Invoice, arguments: dict[str, Any]) -> list[InvoiceLineRequ
     modifications: dict[int, dict[str, Any]] = {}
     remises: dict[int | None, Any] = {}
     conflit = "Deux changements se contredisent sur la même ligne. Vérifie le brouillon et regroupe les corrections."
-    for op in operations(arguments):
+    for op in lot:
         action = op.get("operation_ligne", "modifier")
         valeurs = {cle: op[cle] for cle in _CHAMPS if op.get(cle) is not None}
         if "remise_pourcent" in op:
@@ -411,6 +503,11 @@ def texte_venu_d_ailleurs(arguments: dict[str, Any], message: str) -> bool:
 
     if changements.texte_venu_d_ailleurs(arguments, message):
         return True
+    if est_correction(arguments) and any(
+        changements.texte_venu_d_ailleurs({"geste": "modifier", "description": arguments.get(champ)}, message)
+        for champ in ("notes", "purchase_order")
+    ):
+        return True
     lot = arguments.get("operations")
     return est_correction(arguments) and isinstance(lot, list) and any(
         changements.texte_venu_d_ailleurs({"geste": "modifier", "description": op.get("description")}, message)
@@ -444,9 +541,18 @@ class CorrectionsDuTour:
             identifiant = precedent["_cible"]["id"]
             ancien = self._lots[identifiant]
             lot = [*ancien, *(op for op in lot if op not in ancien)]
-            arguments = {"geste": arguments.get("geste"), "quoi": arguments["quoi"], "cible": identifiant, "operations": lot}
+            mentions = _mentions(precedent["_valeurs"])
+            for champ, valeur in _mentions(arguments).items():
+                if champ in mentions and mentions[champ] != valeur:
+                    raise changements.Refus(f"Deux valeurs différentes pour {champ}. Vérifie le brouillon avant de reprendre.")
+                mentions[champ] = valeur
+            arguments = {"geste": arguments.get("geste"), "quoi": arguments["quoi"], "cible": identifiant, **mentions}
+            if lot:
+                arguments["operations"] = lot
+            if _apercus(piece, UpdateInvoiceRequest.model_validate(precedent["_valeurs"]))[0] != precedent["avant"]:
+                raise changements.Refus("Le brouillon a changé entre les deux corrections. Vérifie ses lignes avant de reprendre.")
         carte: dict[str, Any] = await changements.preparer(arguments, session, fil, scope, projet)
-        if precedent and (precedent["_cible"] != carte["_cible"] or precedent["avant"] != carte["avant"]):
+        if precedent and precedent["_cible"] != carte["_cible"]:
             raise changements.Refus("Le brouillon a changé entre les deux corrections. Vérifie ses lignes avant de reprendre.")
         self._lots[carte["_cible"]["id"]] = lot
         return carte
@@ -461,8 +567,8 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
     if "premier_numero" in arguments:
         if perimetre.scope == "project":
             raise Refus("Le numéro de départ concerne tous les clients. Ouvre Devis et factures hors de ce dossier.")
-        if (arguments.get("quoi") != "facture" or arguments.get("cible") != "numerotation"
-                or set(arguments) - {"quoi", "geste", "cible", "premier_numero"}):
+        verifier_champs(arguments.keys() - {"quoi", "geste", "cible", "premier_numero"}, "pour le premier numéro")
+        if arguments.get("quoi") != "facture" or arguments.get("cible") != "numerotation":
             raise Refus("Choisis seulement le premier numéro de facture, sans modifier de brouillon.")
         serie = await invoices.numerotation(session)
         try:
@@ -488,16 +594,20 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
     numero = "" if invoices._numero_provisoire(piece.invoice_number) else f" {piece.invoice_number}"
     nom = f"Brouillon de {piece.document_type}{numero} pour {nom_du_client(piece, piece.contact)}"
     cible = {"id": piece.id, "version": piece.updated_at.isoformat(), "projet": projet, "fil": fil}
+    lot = operations(arguments)
+    valeurs: dict[str, Any] = _mentions(arguments)
     try:
-        lignes = _corriger(piece, arguments)
+        lignes = _corriger(piece, lot) if lot else []
     except (ValidationError, ArithmeticError, ValueError) as erreur:
         raise Refus("Vérifie la quantité, le prix et le taux de TVA. Aucun montant négatif n’est accepté.") from erreur
     if piece.tva_applicable:
         for ligne in lignes:
             verifier_taux_repris(ligne.tva_rate, ligne.description)
-    apres = invoices._lignes_calculees(piece, lignes)
-    return _Carte(nom, cible, avant=_resume(piece, piece.lines), apres=_resume(piece, apres),
-                  valeurs={"lines": [ligne.model_dump() for ligne in lignes]})
+    # Une ligne simplement redite ne doit pas recréer les lignes de la pièce.
+    if lignes and (not valeurs or lignes != [InvoiceLineRequest.model_validate(ligne, from_attributes=True) for ligne in piece.lines]):
+        valeurs["lines"] = [ligne.model_dump() for ligne in lignes]
+    avant, apres = _apercus(piece, UpdateInvoiceRequest.model_validate(valeurs))
+    return _Carte(nom, cible, avant=avant, apres=apres, valeurs=valeurs)
 
 
 async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], carte: dict[str, Any], session: AsyncSession) -> str:
@@ -520,10 +630,18 @@ async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], cart
         if not piece or (client and client != piece.contact_id) or piece.document_type != cible["quoi"]:
             raise Refus("Ce brouillon n’est plus accessible. Rien n’a été fait.")
         _verifier_brouillon(piece)
-        if piece.updated_at.isoformat() != cible["version"] or _resume(piece, piece.lines) != carte["avant"]:
+        verifier_champs(valeurs.keys() - {"lines", *_MENTIONS}, "sur la carte")
+        if _mentions(valeurs) != {cle: valeur for cle, valeur in valeurs.items() if cle != "lines"}:
+            raise Refus("Les mentions du brouillon ont changé. Vérifie une nouvelle carte.")
+        demande = UpdateInvoiceRequest.model_validate(valeurs)
+        avant, apres = _apercus(piece, demande)
+        if piece.updated_at.isoformat() != cible["version"] or avant != carte["avant"]:
             raise Refus(f"{carte['element']} {_A_CHANGE}")
-        demande = UpdateInvoiceRequest(lines=valeurs["lines"])
-        if not demande.lines or _resume(piece, invoices._lignes_calculees(piece, demande.lines)) != carte["apres"]:
+        if not apres or apres != carte["apres"] or demande.lines == []:
             raise Refus("Le calcul du brouillon a changé. Vérifie une nouvelle carte.")
         resultat = await invoices._modifier_piece_verrouillee(piece, demande, session)
-        return f"{carte['element']} modifié. Total : {_montant(resultat.total_ttc, piece)}. Il reste en brouillon."
+        date_modifiee = ""
+        if demande.due_date:
+            libelle = "Fin de validité" if piece.document_type == "devis" else "Échéance"
+            date_modifiee = f" {libelle} : {piece.due_date:%d/%m/%Y}."
+        return f"{carte['element']} modifié.{date_modifiee} Total : {_montant(resultat.total_ttc, piece)}. Il reste en brouillon."

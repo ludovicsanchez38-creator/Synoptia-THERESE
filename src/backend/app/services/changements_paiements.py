@@ -310,6 +310,14 @@ def verifier_choix(carte: dict[str, Any], choix: str | None) -> None:
 async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
     from app.services.changements import Refus, _Carte
 
+    # Ces deux champs appartiennent à la carte et à la réponse de la personne.
+    # Un appel du modèle ne peut ni choisir une option, ni en fournir la liste.
+    preselection = arguments.keys() & {"choix_versement", "_choix_versement"}
+    changements_factures.verifier_champs(
+        arguments.keys() - {"geste", "quoi", "cible", "date", *PROPRIETES, *preselection,
+                            "_devise_dite", "_sans_montant", "_autres_sommes", "_reste_dit", "_source_verifiee", "_sommes_datees"},
+        "pour un paiement",
+    )
     projet = perimetre.scope_id if perimetre.scope == "project" else None
     if perimetre.scope == "project" and not projet:
         raise Refus("Dossier introuvable. Aucun paiement possible.")
@@ -361,8 +369,10 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
     cible = {"id": piece.id, "fil": fil, "projet": projet, "version": piece.updated_at.isoformat(), "client": piece.contact_id}
     if options:
         # Aucune valeur par défaut, même en cas d’appel direct du moteur.
-        return _Carte(element, cible, avant=maintenant, a_savoir=[_CHOISIR],
+        avis = ["Le choix du versement proposé automatiquement a été refusé."] if preselection else []
+        return _Carte(element, cible, avant=maintenant, a_savoir=[*avis, _CHOISIR],
                       valeurs={"avant": avant, "choix": options})
+    changements_factures.verifier_champs(preselection, "pour un versement sans choix")
     avis = ["Vérifie que la somme indiquée a bien été reçue. Le reste n’est pas enregistré."] if montant < avant else []
     if source := arguments.get("_source_verifiee"):
         avis.insert(0, f"Versement relevé dans « {source} ».")

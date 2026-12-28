@@ -437,6 +437,44 @@ function lignesDuBrouillon(args: Record<string, unknown>): Record<string, unknow
     ? args.lines.filter((l): l is Record<string, unknown> => !!l && typeof l === 'object') : [];
 }
 
+/** Les cases portent sur les lignes. Le montant accepté est celui de la pièce entière. */
+function detailDuBrouillon(args: Record<string, unknown>, avecCases: boolean) {
+  const sansTva = args.tva_applicable === false;
+  const lues = lignesDuBrouillon(args);
+  // Le solde reprend les centimes établis sur les pièces, même pour les déductions.
+  const montants = lues.map((ligne) => args.solde_devis && typeof ligne.total_ht === 'number' && typeof ligne.total_ttc === 'number'
+    ? { ht: ligne.total_ht, ttc: ligne.total_ttc }
+    : montantsDeLigne(Number(ligne.quantity ?? 1), Number(ligne.unit_price_ht), Number(ligne.tva_rate ?? 20), !sansTva));
+  const ht = auCentime(montants.reduce((somme, m) => somme + m.ht, 0));
+  const ttc = auCentime(montants.reduce((somme, m) => somme + m.ttc, 0));
+  const somme = (horsTaxe: number, toutesTaxes: number) => (
+    sansTva || toutesTaxes === horsTaxe
+      ? <>{montant(toutesTaxes, args.currency)}{sansTva ? '' : ' (TVA 0 %)'}</>
+      : <>{montant(toutesTaxes, args.currency)} TTC ({montant(horsTaxe, args.currency)} HT + {montant(auCentime(toutesTaxes - horsTaxe), args.currency)} de TVA)</>
+  );
+  const total = Number.isFinite(ht) && Number.isFinite(ttc) && (
+    <div key="total" className="mt-1 font-semibold" data-testid="carte-total">
+      Total : {somme(ht, ttc)}
+    </div>
+  );
+  const Ligne = avecCases ? 'span' : 'div';
+  const lignes = lues.map((ligne, i) => {
+    const prix = montants[i];
+    return (
+      <Ligne key={i}>
+        {String(ligne.description ?? '')} : {args.solde_devis
+          ? <>{montant(prix.ttc, args.currency)} TTC ({montant(prix.ht, args.currency)} HT)</>
+          : <>{String(ligne.quantity ?? 1).replace('.', ',')} × {montant(ligne.unit_price_ht ?? 0, args.currency)} HT</>}
+        {sansTva ? '' : ` ; TVA ${tauxDeLigne(ligne)} %`}
+        {avecCases && lues.length > 1 && Number.isFinite(prix.ht) && Number.isFinite(prix.ttc) && (
+          <span className="block">Sous-total : {somme(prix.ht, prix.ttc)}</span>
+        )}
+      </Ligne>
+    );
+  });
+  return { lignes, total };
+}
+
 /** Une ligne de carte : [libellé, valeur], ou null quand rien d'utile n'est à lire. */
 function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>): [string, ReactNode] | null {
   const libelle = LIBELLES_DES_ARGUMENTS[key] ?? key;
@@ -456,30 +494,8 @@ function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>):
     return ['TVA', taux.length === 1 ? `${taux[0]} %` : taux.length > 1 ? 'selon les lignes' : 'applicable'];
   }
   if (key === 'lines' && Array.isArray(raw)) {
-    const sansTva = args.tva_applicable === false;
-    const lues = lignesDuBrouillon(args);
-    // Le solde reprend les centimes établis sur les pièces, même pour les déductions.
-    const montants = lues.map((ligne) => args.solde_devis && typeof ligne.total_ht === 'number' && typeof ligne.total_ttc === 'number'
-      ? { ht: ligne.total_ht, ttc: ligne.total_ttc }
-      : montantsDeLigne(Number(ligne.quantity ?? 1), Number(ligne.unit_price_ht), Number(ligne.tva_rate ?? 20), !sansTva));
-    const ht = auCentime(montants.reduce((somme, m) => somme + m.ht, 0));
-    const ttc = auCentime(montants.reduce((somme, m) => somme + m.ttc, 0));
-    // Le montant qu'on accepte se lit sur la carte : la réponse au-dessus est celle du modèle.
-    const total = Number.isFinite(ht) && Number.isFinite(ttc) && (
-      <div key="total" className="mt-1 font-semibold" data-testid="carte-total">
-        {sansTva || ttc === ht
-          ? <>Total : {montant(ttc, args.currency)}{sansTva ? '' : ' (TVA 0 %)'}</>
-          : <>Total : {montant(ttc, args.currency)} TTC ({montant(ht, args.currency)} HT + {montant(auCentime(ttc - ht), args.currency)} de TVA)</>}
-      </div>
-    );
-    return [libelle, [...lues.map((ligne, i) => (
-      <div key={i}>
-        {String(ligne.description ?? '')} : {args.solde_devis
-          ? <>{montant(montants[i].ttc, args.currency)} TTC ({montant(montants[i].ht, args.currency)} HT)</>
-          : <>{String(ligne.quantity ?? 1).replace('.', ',')} × {montant(ligne.unit_price_ht ?? 0, args.currency)} HT</>}
-        {sansTva ? '' : ` ; TVA ${tauxDeLigne(ligne)} %`}
-      </div>
-    )), total]];
+    const { lignes, total } = detailDuBrouillon(args, false);
+    return [libelle, [...lignes, total]];
   }
   if (typeof raw === 'boolean') return [libelle, raw ? 'oui' : 'non'];
   if (typeof raw === 'string') {
@@ -562,11 +578,10 @@ function champsDemandes(confirmation: PendingConfirmation): string[] | null {
 }
 
 /** Aucun champ demandé ne disparaît : à défaut de libellé, sa clé et sa valeur brutes se lisent. */
-function champLisible(champ: string, args: Record<string, unknown>): [string, ReactNode] {
+function champLisible(champ: string, args: Record<string, unknown>, lignes?: ReactNode[]): [string, ReactNode] {
   const rang = champ.startsWith('lines.') ? Number(champ.slice(6)) : null;
   if (rang !== null) {
-    const ligne = ligneDeCarte('lines', [lignesDuBrouillon(args)[rang]], { ...args, lines: [lignesDuBrouillon(args)[rang]] });
-    return [`Ligne ${rang + 1}`, ligne?.[1] ?? ''];
+    return [`Ligne ${rang + 1}`, lignes?.[rang] ?? ''];
   }
   const nom = champ === 'contact_id' && typeof args.contact_name === 'string' && args.contact_name;
   if (nom) return ['Contact', nom];
@@ -581,6 +596,8 @@ function ChampsAValider({ confirmation, champs, coches, cocher, liste }: {
   confirmation: PendingConfirmation; champs: string[]; coches: string[]; cocher: (champ: string) => void;
   liste: RefObject<HTMLDivElement | null>;
 }) {
+  const detail = champs.some(champ => champ.startsWith('lines.'))
+    ? detailDuBrouillon(confirmation.arguments, true) : null;
   const reste = champs.filter((champ) => !coches.includes(champ)).length;
   const destination = confirmation.arguments._confirmation_destination as { will_create_calendar?: boolean } | undefined;
   return (
@@ -590,7 +607,7 @@ function ChampsAValider({ confirmation, champs, coches, cocher, liste }: {
       </legend>
       <div ref={liste} className="space-y-1.5">
         {champs.map((champ) => {
-          const [libelle, contenu] = champLisible(champ, confirmation.arguments);
+          const [libelle, contenu] = champLisible(champ, confirmation.arguments, detail?.lignes);
           return (
             <label key={champ} data-ligne={champ} className="flex cursor-pointer items-start gap-2">
               <input type="checkbox" checked={coches.includes(champ)} onChange={() => cocher(champ)}
@@ -603,6 +620,7 @@ function ChampsAValider({ confirmation, champs, coches, cocher, liste }: {
           );
         })}
       </div>
+      {detail?.total}
       {confirmation.tool_name === 'create_calendar_event' && destination && (
         <dl className="mt-2 space-y-1 [overflow-wrap:anywhere]">
           <DestinationAgenda destination={destination} />

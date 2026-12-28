@@ -28,6 +28,7 @@ class Envoi:
     mail: dict[str, Any]
     demande: str
     tour: int
+    automatique: bool = False
 
 
 def etat_du_profil() -> str:
@@ -74,19 +75,19 @@ async def prevoir(
     genre = "facture" if carte["document_type"] == "facture" else "devis"
     titre = "Votre " + genre
     mail = {
-        "subject": titre, "body": f"Bonjour,\n\nVous trouverez votre {genre} en pièce jointe.\n\nBien cordialement,",
+        "subject": titre, "body": f"Bonjour,\n\nVous trouverez votre {genre} en pièce jointe.",
         "to": "client", pdf_au_mail.CHAMP: "ce_brouillon", "_confirmation_destination": destination,
         "_compte_ecran": destination.get("account_id"), "_provenance_documents": carte["_provenance_documents"],
         "_ai_provenance": provenance,
     }
-    carte[CLE] = Envoi(mail, demande, tour_du_fil(fil))
+    carte[CLE] = Envoi(mail, demande, tour_du_fil(fil), automatique=True)
 
 
 @dataclass
 class BrouillonsDuTour:
     """Finir les appels du même tour avant de rendre le brouillon cliquable."""
 
-    cartes: list[dict[str, Any]] = field(default_factory=list)
+    cartes: list[tuple[dict[str, Any], list[str]]] = field(default_factory=list)
     creation_demandee: bool = False
 
     def rattacher(self, mail: dict[str, Any], fil: str, demande: str) -> bool:
@@ -94,9 +95,9 @@ class BrouillonsDuTour:
             return False
         if not self.cartes:
             raise Refus("La pièce demandée n’est pas encore prête. Aucun mail préparé.")
-        if len(self.cartes) != 1 or self.cartes[0].get("document_type") not in ("devis", "facture"):
+        carte, _ = self.cartes[0]
+        if len(self.cartes) != 1 or carte.get("document_type") not in ("devis", "facture"):
             raise Refus("Plusieurs pièces ou un avoir. Précise la pièce à envoyer après sa création.")
-        carte = self.cartes[0]
         carte.pop(CLE, None)
         acceptes = {"to", "subject", "body", "is_html", "cc", pdf_au_mail.CHAMP, pdf_au_mail.GENRE,
                     pdf_au_mail.ECRAN, pdf_au_mail.PRIVE,
@@ -106,8 +107,8 @@ class BrouillonsDuTour:
         carte[CLE] = Envoi(dict(mail), demande, tour_du_fil(fil))
         return True
 
-    def propositions(self) -> list[dict[str, Any]]:
-        for carte in self.cartes:
+    def propositions(self) -> list[tuple[dict[str, Any], list[str]]]:
+        for carte, _ in self.cartes:
             if isinstance(carte.get(CLE), Envoi):
                 carte["a_savoir"] = (carte.get("a_savoir", "") + " " + SUITE).strip()
         return self.cartes
@@ -129,7 +130,9 @@ async def apres_creation(
         mail = envoi.mail
         # Le reçu désigne une pièce neuve. Son premier envoi ne peut pas réclamer
         # une dette antérieure du même client, même si le mail explique comment régler.
-        await pdf_au_mail.preparer(mail, session, fil, envoi.demande, brouillon_id=recu["invoice_id"])
+        await pdf_au_mail.preparer(
+            mail, session, fil, envoi.demande, brouillon_id=recu["invoice_id"], signer=envoi.automatique,
+        )
         if envoi.tour != tour_du_fil(fil):
             raise Refus("La conversation a continué. Redemande le mail pour ce brouillon.")
         origines_documentaires.poser_les_champs("send_email", mail, carte.get(origines_documentaires.DOCUMENTS, []))
