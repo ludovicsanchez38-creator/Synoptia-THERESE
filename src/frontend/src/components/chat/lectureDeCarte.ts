@@ -30,7 +30,8 @@ export function useLectureDeCarte(contenu: string, rang: number): LectureDeCarte
   const [lue, setLue] = useState<string | null>(null);
 
   useEffect(() => {
-    const pile = carte.current?.closest<HTMLElement>('[data-testid="pile-de-cartes"]') ?? null;
+    const element = carte.current;
+    const pile = element?.closest<HTMLElement>('[data-testid="pile-de-cartes"]') ?? null;
     let minuterie: ReturnType<typeof setTimeout> | undefined;
     let enPlace = false;
     let cachee = false;
@@ -45,6 +46,13 @@ export function useLectureDeCarte(contenu: string, rang: number): LectureDeCarte
       enPlace = true;
       setPosee(true);
       mesurer();
+    };
+    const detailDeplie = (event: Event) => {
+      // La liste des destinataires peut repousser le bas sous le bouton.
+      if (event.target instanceof HTMLDetailsElement && event.target.open) {
+        setLue(null);
+        mesurer();
+      }
     };
     const attendreLaPose = () => {
       enPlace = false;
@@ -68,12 +76,14 @@ export function useLectureDeCarte(contenu: string, rang: number): LectureDeCarte
     else if (typeof ResizeObserver === 'undefined' || !pile) poser();
     else cachee = true;
     pile?.addEventListener('scroll', mesurer, { passive: true });
+    element?.addEventListener('toggle', detailDeplie, true);
     const observateur = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(auRedimensionnement);
     if (pile) observateur?.observe(pile);
     if (carte.current) observateur?.observe(carte.current);
     return () => {
       clearTimeout(minuterie);
       pile?.removeEventListener('scroll', mesurer);
+      element?.removeEventListener('toggle', detailDeplie, true);
       observateur?.disconnect();
     };
   }, [contenu, rang]);

@@ -77,6 +77,21 @@ describe('une carte plus longue que sa place', () => {
     expect(confirmTool).toHaveBeenCalledTimes(1);
   });
 
+  it('déplier les destinataires cachés remet la suite à lire', () => {
+    poser(['send_email', { ...MAIL, _cci_ecran: { nombre: 1, adresses: ['paul@client.test'], sans_adresse: [] } }]);
+    monter();
+    attendre(POSE_DE_LA_CARTE_MS);
+    expect(bouton(0, 'Envoyer').disabled).toBe(false);
+    fin = 480;
+    const liste = screen.getByText('Vérifier les adresses').closest('details')!;
+    liste.open = true;
+    fireEvent(liste, new Event('toggle'));
+    expect(bouton(0, 'Envoyer').disabled).toBe(true);
+    fin = 200;
+    fireEvent.scroll(screen.getByTestId('pile-de-cartes'));
+    expect(bouton(0, 'Envoyer').disabled).toBe(false);
+  });
+
   it('un contenu qui change remet tout à lire', () => {
     poser(['send_email', MAIL]);
     monter();
