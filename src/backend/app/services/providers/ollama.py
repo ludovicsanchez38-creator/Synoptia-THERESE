@@ -295,19 +295,11 @@ class OllamaProvider(BaseProvider):
                                 name = func.get("name")
                                 if not name:
                                     continue
-                                arguments = func.get("arguments")
-                                if isinstance(arguments, str):
-                                    try:
-                                        arguments = json.loads(arguments)
-                                    except json.JSONDecodeError:
-                                        arguments = {}
                                 has_tool_calls = True
                                 yield StreamEvent(
                                     type="tool_call",
-                                    tool_call=ToolCall(
-                                        id=f"ollama-call-{tool_call_index}",
-                                        name=name,
-                                        arguments=arguments or {},
+                                    tool_call=ToolCall.depuis_arguments_json(
+                                        f"ollama-call-{tool_call_index}", name, func.get("arguments", {}),
                                     ),
                                 )
                                 tool_call_index += 1

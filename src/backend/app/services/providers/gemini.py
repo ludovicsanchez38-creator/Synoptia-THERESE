@@ -359,18 +359,12 @@ class GeminiProvider(BaseProvider):
                                         name = name_map.get(raw_name, raw_name)
                                         call_id = fc.get("id") or f"{_SYNTHETIC_ID_PREFIX}{tool_call_index}"
                                         has_tool_calls = True
+                                        appel = ToolCall.depuis_arguments_json(call_id, name, fc.get("args", {}))
+                                        # La signature appartient au bloc, à côté de functionCall.
+                                        appel.signature_raisonnement = part.get("thoughtSignature")
                                         yield StreamEvent(
                                             type="tool_call",
-                                            tool_call=ToolCall(
-                                                id=call_id,
-                                                name=name,
-                                                arguments=fc.get("args") or {},
-                                                # Champ du PART, à côté de
-                                                # functionCall (pas dedans).
-                                                signature_raisonnement=part.get(
-                                                    "thoughtSignature"
-                                                ),
-                                            ),
+                                            tool_call=appel,
                                         )
                                         tool_call_index += 1
                                 # Log grounding metadata if present

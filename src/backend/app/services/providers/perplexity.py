@@ -146,18 +146,9 @@ class PerplexityProvider(BaseProvider):
                                 # Check if done
                                 if finish_reason == "tool_calls":
                                     for tc in tool_calls.values():
-                                        try:
-                                            arguments = json.loads(tc["arguments"]) if tc["arguments"] else {}
-                                        except json.JSONDecodeError:
-                                            arguments = {}
-
                                         yield StreamEvent(
                                             type="tool_call",
-                                            tool_call=ToolCall(
-                                                id=tc["id"],
-                                                name=tc["name"],
-                                                arguments=arguments,
-                                            ),
+                                            tool_call=ToolCall.depuis_arguments_json(tc["id"], tc["name"], tc["arguments"]),
                                         )
                                     pending_stop_reason = "tool_calls"
 
