@@ -1259,6 +1259,7 @@ async def _generate_document(
     """
     from app.services.skills import get_skills_registry
     from app.services.skills.base import SkillExecuteRequest
+    from app.services.skills.essai_avant_carte import contexte_du_document
     from app.services.skills.voie_code import produire
 
     fmt = (args.get("format") or "docx").lower()
@@ -1294,18 +1295,7 @@ async def _generate_document(
         # par le gabarit (`voie_code.produire`).
         geste = asyncio.create_task(produire(
             registry, skill_id,
-            SkillExecuteRequest(prompt=title or content[:120], title=title, context={
-                "_ai_provenance": args.get("_ai_provenance"),
-                "_filtres_colonnes": args.get("_filtres_colonnes") is True,
-                "_echeance_30_jours": args.get("_echeance_30_jours") is True,
-                "_dates_facturation": args.get("_dates_facturation"),
-                "_montants_ht_facturation": args.get("_montants_ht_facturation"),
-                "_taux_tva_facturation": args.get("_taux_tva_facturation"),
-                "_formules_facturation": args.get("_formules_facturation") is True,
-                "_reglement_inconnu": args.get("_reglement_inconnu") is True,
-                "_graphiques_demandes": args.get("_graphiques_demandes") is True,
-                **{cle: args[cle] for cle in ("_demande_lue", "_style_demande", "_nb_diapositives", "_une_page", "_affiche") if cle in args},
-            }),
+            SkillExecuteRequest(prompt=title or content[:120], title=title, context=contexte_du_document(args)),
             content, args,
         ))
         _generations_en_cours.add(geste)

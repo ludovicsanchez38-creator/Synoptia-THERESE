@@ -323,7 +323,8 @@ def remplir_la_page(document: Any) -> None:
     # Le plus grand premier jet qui laisse encore un quart à gagner à « plus gros ». À défaut, il s'arrête aux trois quarts de la feuille et
     # `_repartir_affiche` aère les blocs : la version suivante reprend ces intervalles.
     plein, sur = (0.93, 0.73) if _metriques_connues(document) else (0.82, 0.82)
-    for centieme in range(300, 95, -5):
+    # « FERMÉ », seul sur sa feuille, s'arrêtait à la moitié de la largeur (0.94).
+    for centieme in (*range(600, 300, -20), *range(300, 95, -5)):
         for noeud, attribut, valeur in mesures:
             noeud.set(attribut, str(round(valeur * centieme / 100)))
         baisses = _garder_les_mots_entiers(document, largeur)

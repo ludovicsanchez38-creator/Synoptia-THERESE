@@ -1003,9 +1003,11 @@ async def test_facturation_exclut_le_total_des_trois_sommes(tmp_path):
     (DEMANDE, FACTURATION_SOMMES_SUR_TOTAL.replace("=B4*1,20", "=B4*1,10")),
     (DEMANDE, FACTURATION_SOMMES_SUR_TOTAL.replace("=SUM(E3:E4)", "=SUM(E2:E3)")),
 ])
-def test_facturation_conserve_les_trois_sommes_sans_decalage_certain(demande, contenu):
+def test_facturation_sans_les_faits_de_la_demande_les_sommes_visent_leurs_lignes(demande, contenu):
+    """0.94 : ce modèle compte l'en-tête en ligne 2. Sans ce décalage-là, la somme prenait une mission et elle-même
+    (`=SUM(C5:C6)` en C6), et le classeur était refusé après l'accord. La demande n'a pas à le prouver."""
     lignes = _carte_de_facturation(contenu, demande)["_apercu_classeur"]["feuilles"][0]["lignes"]
-    assert lignes[4][2] == "=SUM(C5:C6)"
+    assert lignes[4][2] == "=SUM(C4:C5)"
 
 
 FACTURATION_TABULEE = (

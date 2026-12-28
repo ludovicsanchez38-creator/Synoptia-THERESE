@@ -25,7 +25,7 @@ from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.util import Inches, Pt
 
-from .pptx_composition import Composition, nombre_lu, sans_marques
+from .pptx_composition import Composition, insecables, largeur_du_tableau, nombre_lu, sans_marques
 
 GAUCHE, LARGEUR = 0.75, 11.833
 BAS_UTILE = 6.8  # sous cette ligne, seul le numéro de page
@@ -34,8 +34,10 @@ _ANCRES = {"h": MSO_ANCHOR.TOP, "m": MSO_ANCHOR.MIDDLE, "b": MSO_ANCHOR.BOTTOM}
 
 _MISE_EN_FORME_RE = re.compile(
     r"\*\*(?P<gras>[^*\n]+)\*\*|__(?P<gras_s>[^_\n]+)__"
-    r"|(?<!\*)\*(?P<italique>\S(?:[^*\n]*?\S)?)\*(?!\*)"
+    # Ni précédée ni suivie d'un signe : « 3*4 m, soit 2*6 m² » s'écrivait « 34 m, soit 26 m² » (0.94).
+    r"|(?<![\w*])\*(?P<italique>[^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])"
     r"|(?<!\w)_(?P<italique_s>\S(?:[^_\n]*?\S)?)_(?!\w)"
+    r"|~~(?P<barre>\S(?:[^~\n]*?\S)?)~~"
     r"|`(?P<code>[^`\n]+)`|\[(?P<lien>[^\]\n]+)\]\((?P<url>https?://[^\s)]+)\)"
     # Cinquième vague (Karim, Mistral ; Camille, Kimi, 08/12) : une adresse
     # écrite en clair restait du texte (0 lien dans le fichier). Elle devient
@@ -67,8 +69,10 @@ def ecrire_texte_formate(paragraphe: Any, texte: str, adresses_nues: bool = Fals
         run = paragraphe.add_run()
         groupes = occurrence.groupdict()
         run.text = next(groupes[cle] for cle in (
-            "gras", "gras_s", "italique", "italique_s", "code", "lien", "url_nue"
+            "gras", "gras_s", "italique", "italique_s", "barre", "code", "lien", "url_nue"
         ) if groupes[cle] is not None)
+        if groupes["barre"] is not None:
+            run._r.get_or_add_rPr().set("strike", "sngStrike")  # « ~~45 €~~ 35 € » : l'ancien prix, barré
         if groupes["gras"] is not None or groupes["gras_s"] is not None:
             run.font.bold = True
         if groupes["italique"] is not None or groupes["italique_s"] is not None:
@@ -323,8 +327,16 @@ def _tableau(toile: Toile, c: Composition, haut: float) -> None:
     place = BAS_UTILE - haut - (0.3 + 0.42 * len(c.notes) if c.notes else 0)
     taille = 18 if lignes <= 7 else 16 if lignes <= 9 else 14 if lignes <= 12 else 12
     poids = [max(4, min(34, max(len(ligne[j]) for ligne in c.tableau))) for j in range(colonnes)]
-    largeur_totale = min(LARGEUR, max(7.0, sum(poids) * taille * 0.62 / 72 + 0.35 * colonnes))
+    # 0.94 : « Dimanc/he », « Bernadett/e » : un tableau large se resserre avant de couper un mot.
+    marge = 0.12 if largeur_du_tableau(c.tableau, 12, 0.12) <= LARGEUR else 0.05
+    while taille > 9 and largeur_du_tableau(c.tableau, taille, marge) > LARGEUR:
+        taille -= 1
+    largeur_totale = min(LARGEUR, max(7.0, largeur_du_tableau(c.tableau, taille, marge), sum(poids) * taille * 0.62 / 72 + 0.35 * colonnes))
     largeurs = [largeur_totale * x / sum(poids) for x in poids]
+    minimums = [n * taille * 0.62 / 72 + 2 * marge for n in insecables(c.tableau)]
+    if any(large < mini for large, mini in zip(largeurs, minimums, strict=True)):
+        reste = max(0.0, largeur_totale - sum(minimums))
+        largeurs = [largeur_totale / (sum(minimums) + reste) * (mini + reste * x / sum(poids)) for mini, x in zip(minimums, poids, strict=True)]
     while taille > 11:
         haut_ligne = taille * 2.05 / 72
         rangs = sum(max(_lignes_de_mots(v, taille, 0.55, (largeurs[j] - 0.25) * 72) for j, v in enumerate(ligne))
@@ -356,7 +368,7 @@ def _tableau(toile: Toile, c: Composition, haut: float) -> None:
         for j, valeur in enumerate(ligne):
             cellule = table.cell(i, j)
             cellule.vertical_anchor = MSO_ANCHOR.MIDDLE
-            cellule.margin_left = cellule.margin_right = Inches(0.12)
+            cellule.margin_left = cellule.margin_right = Inches(marge)
             cellule.margin_top = cellule.margin_bottom = Inches(0.03)
             cellule.fill.solid()
             cellule.fill.fore_color.rgb = couleur(

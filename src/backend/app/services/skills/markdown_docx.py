@@ -27,7 +27,7 @@ from docx.table import _Cell
 from docx.text.paragraph import Paragraph
 
 from .logo_office import logo_word
-from .markdown_table import cellules_markdown
+from .markdown_table import cellules_markdown, rang_complet
 from .marques_document import (
     SEPARATEUR,
     est_un_saut_de_page,
@@ -38,7 +38,8 @@ from .marques_document import (
 
 # Segments inline **gras**, *italique*, `code` - tout le reste (y compris les
 # * ou ` non appariés) est ajouté tel quel, jamais jeté.
-_INLINE_PATTERN = re.compile(r"(\*\*.+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`)")
+# « 3*4 m, soit 2*6 m² » s'écrivait « 34 m, soit 26 m² » (0.94) : l'étoile d'une multiplication n'ouvre pas un italique.
+_INLINE_PATTERN = re.compile(r"(\*\*.+?\*\*|(?<![\w*])\*(?=[^\s*])[^*\n]*?(?<=[^\s*])\*(?![\w*])|~~(?=\S)[^~\n]+?(?<=\S)~~|`[^`\n]+?`)")
 # B-195 : caracteres refuses par XML 1.0 (donc par lxml, sous python-docx).
 # Tabulation, saut de ligne et retour chariot restent licites et sont
 # volontairement absents de la classe - les neutraliser serait une perte
@@ -46,7 +47,8 @@ _INLINE_PATTERN = re.compile(r"(\*\*.+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`)")
 _CONTROLES_HORS_XML = re.compile(
     "[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
 )
-_TABLE_SEPARATOR = re.compile(r"^\|?[\s\-:|]+\|?\s*$")
+#: « |---|---| ». Au moins un tiret : « | | | » est une ligne à remplir à la main, pas une séparation (0.94).
+_TABLE_SEPARATOR = re.compile(r"^\|?[\s:|]*-[\s\-:|]*\|?\s*$")
 _HR_PATTERN = re.compile(rf"^{SEPARATEUR}\s*$")
 _LISTE_NUMEROTEE = re.compile(r"^(\d{1,9})\.\s+(.+)$")
 _DEBUT_BLOC = re.compile(r"^(?:#{1,6}\s|[>+*-]\s|\d{1,9}[.)]\s|```)")
@@ -156,6 +158,16 @@ def texte_de_titre(texte: str) -> str:
     return re.sub(r"\*\*(.+?)\*\*", r"\1", texte)
 
 
+def _poser_le_titre(doc: DocumentObject, texte: str, niveau: int) -> Paragraph:
+    """« Couleur : ~~45 €~~ 35 € », « *Carte* des vins » : un titre garde son prix barré et son italique, jamais leurs marques."""
+    texte = montants_insecables(texte_de_titre(texte))
+    if not re.search(r"~~\S|(?<!\w)\*\S|`\S", texte):
+        return doc.add_heading(texte, level=niveau)
+    titre = doc.add_heading("", level=niveau)
+    _add_formatted_text(titre, texte)
+    return titre
+
+
 def _render_blocks(
     doc: DocumentObject,
     markdown: str,
@@ -219,18 +231,18 @@ def _render_blocks(
         elif line.startswith("|"):
             table_buffer.append(line)
         elif line.startswith("#### "):
-            doc.add_heading(montants_insecables(texte_de_titre(line[5:])), level=4)
+            _poser_le_titre(doc, line[5:], 4)
         elif line.startswith("### "):
-            doc.add_heading(montants_insecables(texte_de_titre(line[4:])), level=3)
+            _poser_le_titre(doc, line[4:], 3)
         elif line.startswith("## "):
-            doc.add_heading(montants_insecables(texte_de_titre(line[3:])), level=2)
+            _poser_le_titre(doc, line[3:], 2)
         elif line.startswith("# "):
             if first_h1_done:
-                doc.add_heading(montants_insecables(texte_de_titre(line[2:])), level=1)
+                _poser_le_titre(doc, line[2:], 1)
             else:
                 # Premier # = titre principal du document (style hero), les
                 # suivants redeviennent des Heading 1 ordinaires.
-                para = doc.add_heading(montants_insecables(texte_de_titre(line[2:])), level=0)
+                para = _poser_le_titre(doc, line[2:], 0)
                 _style_title(para, profile)
                 first_h1_done = True
         elif _HR_PATTERN.match(line):
@@ -243,7 +255,7 @@ def _render_blocks(
             if palette is not None:
                 _encadre(para, palette)
         elif line.startswith("- ") or line.startswith("* "):
-            para = doc.add_paragraph(style="List Bullet")
+            para = doc.add_paragraph(style=_style_de_puce(doc, raw, lignes[:position]))
             _add_formatted_text(para, line[2:])
         elif element_numerote is not None:
             para = doc.add_paragraph(style="List Number")
@@ -264,6 +276,14 @@ def _render_blocks(
                     para.paragraph_format.space_after = Pt(1)
 
     _flush_table(doc, table_buffer, palette)
+
+
+def _style_de_puce(doc: DocumentObject, brute: str, avant: list[str]) -> str:
+    """« Pose d'appareillage », puis « prises » en retrait : une sous-puce, pas une puce de plus."""
+    retrait = len(brute.expandtabs(4)) - len(brute.expandtabs(4).lstrip())
+    dessus = next((x.expandtabs(4) for x in reversed(avant) if re.match(r"\s*(?:[-*]|\d{1,9}\.)\s", x)
+                   and len(x.expandtabs(4)) - len(x.expandtabs(4).lstrip()) < retrait), None) if retrait >= 2 else None
+    return "List Bullet 2" if dessus is not None and "List Bullet 2" in doc.styles else "List Bullet"
 
 
 def _ligne_courte(ligne: str) -> bool:
@@ -336,42 +356,54 @@ _LIGNE_A_SIGNER = re.compile(r"^\W*(?:date et )?(?:signatures?|cachet|paraphe|bo
 _LIGNE_DE_TOTAL = re.compile(r"^\s*(?:\*\*)?(?:(?:montant|prix)\s+)?(?:total|net à payer|reste à payer|solde à payer|à payer)\b", re.IGNORECASE)
 
 
-def _bords_de_cellule(cellule: _Cell, teinte: str) -> None:
+def _bords_de_cellule(cellule: _Cell, teinte: str, *, cases: bool = False) -> None:
+    """Des filets entre les lignes ; des cases entières (`cases`) quand on y écrit à la main, comme une feuille de présence."""
     bords = OxmlElement("w:tcBorders")
     for cote in ("top", "left", "bottom", "right"):
         bord = OxmlElement(f"w:{cote}")
-        bord.set(qn("w:val"), "single" if cote in ("top", "bottom") else "nil")
-        if cote in ("top", "bottom"):
+        trace = cases or cote in ("top", "bottom")
+        bord.set(qn("w:val"), "single" if trace else "nil")
+        if trace:
             bord.set(qn("w:sz"), "4")
             bord.set(qn("w:color"), teinte)
         bords.append(bord)
     cellule._tc.get_or_add_tcPr().append(bords)
 
 
-def _largeurs_de_colonnes(lignes: list[list[str]], utile: int, taille: float) -> list[int]:
+def _signes_insecables(lignes: list[list[str]]) -> list[int]:
+    """Par colonne, le plus long de ce qui ne se coupe pas : un mot, ou un montant entier."""
+    return [min(max([3, *(len(c) if _VALEUR_CHIFFREE.match(c) else max((len(m) for m in c.split()), default=0) for c in colonne)]), 26)
+            for colonne in zip(*lignes, strict=True)]
+
+
+def _largeurs_de_colonnes(lignes: list[list[str]], utile: int, taille: float, nombres: list[bool] | None = None, blanc: int = Cm(0.5)) -> list[int]:
     """Chaque colonne loge d'abord ce qui ne se coupe pas (un mot, un montant
     entier), puis le reste se partage selon la longueur des textes."""
     signe = taille * 0.56 * 12700
-    minimums, envies = [], []
-    for j in range(len(lignes[0])):
-        insecables = [len(c) if _VALEUR_CHIFFREE.match(c) else max((len(m) for m in c.split()), default=0)
-                      for c in (ligne[j] for ligne in lignes)]
-        minimums.append(int(min(max([*insecables, 3]), 26) * signe + Cm(0.5)))
-        envies.append(int(min(max([len(ligne[j]) for ligne in lignes] + [3]), 60) * signe + Cm(0.5)))
+    minimums = [int(n * signe + blanc) for n in _signes_insecables(lignes)]
+    envies = [int(min(max([len(ligne[j]) for ligne in lignes] + [3]), 60) * signe + blanc) for j in range(len(lignes[0]))]
     if sum(minimums) >= utile:
         return [utile * m // sum(minimums) for m in minimums]
     manques = [max(0, e - m) for e, m in zip(envies, minimums, strict=True)]
     reste = utile - sum(minimums)
     if sum(manques) <= reste:
-        # Tout tient sur une ligne : le surplus va à la colonne la plus longue.
-        largeurs = list(envies)
-        largeurs[envies.index(max(envies))] += utile - sum(envies)
+        n = len(envies)
+        remplies = [any(ligne[j].strip() for ligne in lignes[1:]) for j in range(n)]
+        if n > 2 and remplies[0] and not all(remplies) and max(envies) <= utile // n:
+            return [utile // n] * n  # Un planning, une feuille de présence : des colonnes égales, y compris celles qui attendent.
+        # Tout tient sur une ligne : un peu d'air partout (une autre police est plus large), puis le surplus au texte le plus long.
+        # Donné à « Prix unitaire HT », il laissait « Déménageur/s » coupé (0.94).
+        air = min((utile - sum(envies)) // 2, sum(envies) // 8)
+        largeurs = [e + air * e // sum(envies) for e in envies]
+        textes = [j for j in range(n) if not (nombres and nombres[j])] or range(n)
+        largeurs[max(textes, key=lambda j: envies[j])] += utile - sum(largeurs)
         return largeurs
     return [m + reste * manque // sum(manques) for m, manque in zip(minimums, manques, strict=True)]
 
 
 #: « | Pour l'atelier | Pour la boutique | », sans rien dessous : la place de deux signatures, pas l'en-tête d'un tableau vide.
-_SIGNATAIRE = re.compile(r"^\W*(?:pour\s|signatures?\b|cachet\b|l[ea]\s+\w+$|l['’]\w+$)", re.IGNORECASE)
+_SIGNATAIRE = re.compile(
+    r"^\W*(?:pour\s|(?:date et )?signatures?\b|cachet\b|bon pour accord\b|lu et approuvé\b|(?:l[ea]\s+|l['’])[\w-]+(?:\s*[(:,].*)?$)", re.IGNORECASE)
 
 
 def _place_des_signatures(lignes: list[list[str]]) -> bool:
@@ -383,22 +415,33 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
     texte, chiffres à droite, en-tête à la couleur du document et répété à
     chaque page, totaux relevés, aucune ligne coupée entre deux pages."""
     ncols = max(len(c) for c in lignes)
-    lignes = [c + [""] * (ncols - len(c)) for c in lignes]
+    lignes = [rang_complet(c, ncols) for c in lignes]
     signatures = avec_entete and _place_des_signatures(lignes)
     if signatures:
         lignes, avec_entete = lignes[:1], False
+    elif avec_entete and ncols > 1 and not any(c.strip() for c in lignes[0][1:]):
+        # « | Client | | », « | | | » : une fiche à compléter, sans titres de colonnes. En bandeau plein, on n'y écrivait plus.
+        lignes, avec_entete = lignes if lignes[0][0].strip() else lignes[1:] or lignes, False
     corps = lignes[1:] if avec_entete else lignes
     section = doc.sections[-1]
     utile = int(section.page_width or 0) - int(section.left_margin or 0) - int(section.right_margin or 0)
     propres = [[re.sub(r"\*\*|__|`", "", c) for c in ligne] for ligne in lignes]
-    largeurs = _largeurs_de_colonnes(propres, utile, float(doc.styles["Normal"].font.size.pt if doc.styles["Normal"].font.size else 11))
-    if signatures:
-        largeurs = [utile // ncols] * ncols  # Chacun signe dans une case aussi large que l'autre.
     droite = [
         any(ligne[j].strip() for ligne in corps)
         and all(_VALEUR_CHIFFREE.match(ligne[j]) for ligne in corps if ligne[j].strip() not in ("", "-", "–", "—"))
         for j in range(ncols)
     ]
+    taille, blanc, serree = float(doc.styles["Normal"].font.size.pt if doc.styles["Normal"].font.size else 11), Cm(0.5), False
+    besoin = sum(_signes_insecables(propres)) * 0.64 * 12700
+    if ncols > 6 and besoin * taille + ncols * blanc > utile:
+        # Douze mois et leur total : « Septembre » ni « 17 700 € » ne se coupent, le tableau se resserre, sans passer sous six points (0.94).
+        blanc, serree = Cm(0.2), True
+        taille = max(6.0, min(taille, int((utile - ncols * blanc) / besoin * 2) / 2))
+    largeurs = _largeurs_de_colonnes(propres, utile, taille * 64 / 56 if serree else taille, droite, blanc)
+    if signatures:
+        largeurs = [utile // ncols] * ncols  # Chacun signe dans une case aussi large que l'autre.
+    libres = [c for ligne in corps for c in ligne[1:] if ncols > 2 or not ligne[0].strip()]
+    cases = not signatures and len(libres) > 1 and sum(not c.strip() for c in libres) * 2 >= len(libres)
     entete_clair = contraste("FFFFFF", palette.accent) >= 4.5
     fond_entete = palette.accent if entete_clair or contraste("111111", palette.accent) >= 7 else palette.accent_texte
     encre_entete = "FFFFFF" if contraste("FFFFFF", fond_entete) >= 4.5 else "111111"
@@ -408,6 +451,16 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
     table.autofit = False
     for j, largeur in enumerate(largeurs):
         table.columns[j].width = Emu(largeur)
+    if serree:
+        marges = OxmlElement("w:tblCellMar")
+        for cote in ("left", "right"):
+            marge = OxmlElement(f"w:{cote}")
+            marge.set(qn("w:w"), "45")
+            marge.set(qn("w:type"), "dxa")
+            marges.append(marge)
+        # L'ordre du schéma Word : les marges des cases juste avant « tblLook ».
+        apparence = table._tbl.tblPr.find(qn("w:tblLook"))
+        table._tbl.tblPr.append(marges) if apparence is None else apparence.addprevious(marges)
     for i, cellules in enumerate(lignes):
         rangee = table.add_row()
         proprietes = rangee._tr.get_or_add_trPr()
@@ -418,13 +471,17 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
         if a_signer:
             # 0.93 (Plateau, passe 4) : on signe à la main, dans une ligne haute.
             rangee.height, rangee.height_rule = Cm(2), WD_ROW_HEIGHT_RULE.AT_LEAST
+        elif not entete and not any(c.strip() for c in cellules[1:] or cellules):
+            # Une ligne vide se remplit au stylo ; seule dans son tableau, c'est un cadre pour écrire.
+            seule = len(corps) == 1 and not cellules[0].strip()
+            rangee.height, rangee.height_rule = Cm(2) if seule else Cm(0.85), WD_ROW_HEIGHT_RULE.AT_LEAST
         if entete:
             proprietes.append(OxmlElement("w:tblHeader"))
         for j, texte in enumerate(cellules):
             cellule = rangee.cells[j]
             cellule.width = Emu(largeurs[j])
             # L'ordre du schéma Word : bordures, fond, alignement vertical.
-            _bords_de_cellule(cellule, palette.filet)
+            _bords_de_cellule(cellule, palette.filet, cases=cases)
             if entete or total:
                 _ombrage(cellule._tc.get_or_add_tcPr(), fond_entete if entete else melange(palette.surface, palette.accent, 0.06))
             cellule.vertical_alignment = WD_ALIGN_VERTICAL.TOP if a_signer else WD_ALIGN_VERTICAL.CENTER
@@ -437,6 +494,8 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
             if droite[j]:
                 paragraphe.alignment = WD_ALIGN_PARAGRAPH.RIGHT
             for run in paragraphe.runs:
+                if serree:
+                    run.font.size = Pt(taille)
                 if entete or total:
                     run.bold = True
                 if entete:
@@ -463,7 +522,7 @@ def _flush_table(doc: DocumentObject, buffer: list[str], palette: Palette | None
     buffer.clear()
 
     avec_entete = len(rows) >= 2 and bool(_TABLE_SEPARATOR.match(rows[1]))
-    lignes = [cellules_markdown(r) for r in rows if not _TABLE_SEPARATOR.match(r)]
+    lignes = [cellules_markdown(r) for i, r in enumerate(rows) if not (i == 1 and avec_entete) and not re.fullmatch(r"\|?(?:\s*:?-{3,}:?\s*\|?)+", r)]
     if not lignes:
         return
     if not avec_entete and (len(lignes) < 2 or any(len(c) < 2 for c in lignes)):
@@ -516,6 +575,9 @@ def _add_formatted_text(para: Paragraph, text: str) -> None:
         elif part.startswith("*"):
             run = para.add_run(part[1:-1])
             run.italic = True
+        elif part.startswith("~~"):
+            run = para.add_run(part[2:-2])
+            run.font.strike = True  # « ~~45 €~~ 35 € » : l'ancien prix, barré
         else:
             run = para.add_run(part[1:-1])
             run.font.name = "Consolas"

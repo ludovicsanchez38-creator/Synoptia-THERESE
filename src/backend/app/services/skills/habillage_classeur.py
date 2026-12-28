@@ -176,8 +176,28 @@ def _montrer_les_alertes(ws: Any, donnees: list[int]) -> None:
                 else CellIsRule(operator="equal", formula=[f'"{mot}"'], **aspect))
 
 
+def _lignes_a_remplir(wb: Any, poses: list[Any]) -> list[Any]:
+    """0.94 : « une vingtaine de lignes » vides, entre l'en-tête et le total : des cases où écrire. Le quadrillage est masqué, il
+    ne restait qu'un grand blanc. Une seule ligne vide reste une respiration."""
+    blanches: dict[tuple[str, int], int] = defaultdict(int)
+    for p in poses:
+        if p.genre == "vide" and not wb[p.feuille].cell(row=p.ligne, column=1).value:
+            blanches[p.feuille, p.table] += 1
+    return [SimpleNamespace(feuille=p.feuille, ligne=p.ligne, genre="donnee", table=p.table, markdown=p.markdown)
+            if p.genre == "vide" and blanches[p.feuille, p.table] >= 2 and not wb[p.feuille].cell(row=p.ligne, column=1).value else p
+            for p in poses]
+
+
+def _format_a_la_saisie(entete: str) -> str | None:
+    """Le format d'une case encore vide : « 45 » tapé sous « Prix (€) » se lit « 45,00 € »."""
+    if re.search(r"€|\bEUR\b", entete):
+        return '#,##0.00" €"'
+    return "DD/MM/YYYY" if re.match(r"\s*(?:date|échéance)\b", entete, re.IGNORECASE) else None
+
+
 def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
     """Couleurs du document, totaux, formats, largeurs."""
+    poses = _lignes_a_remplir(wb, poses)
     try:
         calcules = valeurs_des_formules(wb)
     except Exception:  # noqa: BLE001 - sans calcul, les formats se devinent moins bien
@@ -188,7 +208,7 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
     fond_entete, fond_total = PatternFill("solid", fgColor=accent), PatternFill("solid", fgColor=melange("FFFFFF", accent, 0.1))
     fond_saisie, sans_fond = PatternFill("solid", fgColor=_FOND_DE_SAISIE), PatternFill(fill_type=None)
     filet = Side(style="thin", color=melange(palette.filet, "FFFFFF", 0.15))
-    trait = Side(style="medium", color=accent)
+    trait = Side(style="medium", color=palette.seconde or accent)
     corps, titres = palette.police_corps, palette.police_titre
 
     for ws in wb.worksheets:
@@ -232,6 +252,9 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
             total = any(isinstance(c.value, str) and _TOTAL_RE.match(c.value) for c in cellules)
             for cellule in cellules:
                 valeur = calcules.get((ws.title, ligne, cellule.column), cellule.value) if _est_formule(cellule.value) else cellule.value
+                if cellule.value in (None, "") and not total and cellule.number_format == "General" and (
+                        saisi := _format_a_la_saisie(entete_de[ligne].get(cellule.column, ""))):
+                    cellule.number_format = saisi
                 if herite := _pourcentage_herite(wb, ws, cellule):
                     cellule.number_format = herite
                 if nouveau := _format_lisible(cellule, valeur, entete_de[ligne].get(cellule.column, ""),
@@ -426,6 +449,13 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
     trouve = False
     tous = (demande or {}).get("mots") or []
     criteres = [m for m in tous if "critere" in m]
+    calcules: dict[tuple[str, int, int], Any] = {}
+    if criteres:
+        # 0.94 : « les restes de 180 et 190 en rouge » : ces restes sont des formules. Annoncés en couleur, ils restaient noirs.
+        try:
+            calcules = {cle: v for cle, v in valeurs_des_formules(wb).items() if v is not None}
+        except Exception:  # noqa: BLE001 - sans calcul, les cases saisies se lisent encore
+            logger.debug("Valeurs calculées illisibles pour le coloriage", exc_info=True)
     demande = {**(demande or {}), "mots": [m for m in tous if "critere" not in m]}
     entetes = {(p.feuille, p.ligne) for p in poses if p.genre == "entete"}
     donnees = {(p.feuille, p.ligne) for p in poses if p.genre == "donnee"}
@@ -472,9 +502,10 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
                     if all(v in (None, "") for v in valeurs) or any(isinstance(v, str) and _TOTAL_RE.match(v) for v in valeurs):
                         continue
                     case = ws.cell(ligne, col)
-                    dit = _dit(case)
+                    lue = calcules.get((ws.title, ligne, col), case.value)
+                    dit = _dit(SimpleNamespace(value=lue))
                     if vues is not None:
-                        vues.add(str(case.value if dit else "vide"))
+                        vues.add(str(lue if dit else "vide"))
                     if dit == voulu:
                         for c in plage:
                             a_colorer.setdefault((ligne, c), mot)
@@ -561,6 +592,11 @@ def preparer_l_impression(wb: Any, poses: list[Any]) -> None:
         largeur = sum(d.width or 0 for d in ws.column_dimensions.values())
         ws.page_setup.paperSize = 9
         ws.page_setup.orientation = "landscape" if largeur > 88 or ws._charts else "portrait"
+        if ws.max_row <= 45 and not ws._charts:
+            # Vingt lignes hautes à remplir tiennent mieux debout : couchée, la feuille sortait à la moitié de sa taille.
+            large, haut = largeur * 5.4, sum(ws.row_dimensions[r].height or 15 for r in range(1, ws.max_row + 1))
+            if large and haut and min(523 / large, 755 / haut) > min(770 / large, 508 / haut):
+                ws.page_setup.orientation = "portrait"
         ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
         ws.page_setup.fitToWidth = 1
         # Une feuille qui tient presque sur une page y tient tout à fait.

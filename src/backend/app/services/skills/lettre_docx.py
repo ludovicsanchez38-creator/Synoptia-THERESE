@@ -10,6 +10,7 @@ il prend la disposition française : expéditeur à gauche, destinataire et date
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from app.services.skills.marques_document import SEPARATEUR
@@ -56,10 +57,21 @@ def _sans_marques_de_titre(ligne: str) -> str:
     return re.sub(r"\s{2,}$", "", re.sub(r"^#{1,6}\s+", "", ligne)).strip()
 
 
-def rendre_la_lettre(doc: Any, contenu: str, *, accent: str | None = None) -> None:
-    """Écrit la lettre dans le document. Tout le texte y est, sauf le titre du
-    document placé en tête par le modèle : l'objet le dit déjà. Une lettre n'a
-    pas de titre : la couleur demandée va au nom de l'expéditeur et à l'objet."""
+@dataclass
+class Lettre:
+    """Les blocs d'une lettre, pour le Word comme pour le PDF."""
+
+    expediteur: list[str]
+    destinataire: list[str]
+    dates: list[str]
+    objets: list[str]
+    corps: list[str]
+    #: Rang, dans le corps, de la formule de politesse : la signature vient après.
+    politesse: int
+
+
+def lire_la_lettre(contenu: str) -> Lettre:
+    """Tout le texte y est, sauf le titre du document placé en tête par le modèle : l'objet le dit déjà."""
     brutes = [ligne.strip() for ligne in nettoyer_controles_xml(contenu).split("\n")]
     while brutes and (not brutes[0] or brutes[0].startswith("# ")):
         brutes.pop(0)
@@ -95,6 +107,16 @@ def rendre_la_lettre(doc: Any, contenu: str, *, accent: str | None = None) -> No
             destinataire.append(ligne)
         else:
             expediteur.append(ligne)
+    corps = [_sans_marques_de_titre(ligne) for ligne in lignes[appel:] if ligne]
+    politesse = max((i for i, ligne in enumerate(corps) if _POLITESSE_RE.search(ligne)), default=len(corps) - 1)
+    return Lettre(expediteur, destinataire, dates, objets, corps, politesse)
+
+
+def rendre_la_lettre(doc: Any, contenu: str, *, accent: str | None = None) -> None:
+    """Écrit la lettre dans le document. Une lettre n'a pas de titre : la couleur
+    demandée va au nom de l'expéditeur et à l'objet."""
+    lettre = lire_la_lettre(contenu)
+    expediteur, objets, corps, politesse = lettre.expediteur, lettre.objets, lettre.corps, lettre.politesse
 
     def bloc_serre(textes: list[str], *, droite: bool = False, avant: float = 0, apres: float = 0) -> None:
         for rang, texte in enumerate(textes):
@@ -116,8 +138,8 @@ def rendre_la_lettre(doc: Any, contenu: str, *, accent: str | None = None) -> No
     if accent and expediteur:
         for run in doc.paragraphs[-len(expediteur)].runs:
             colorer(run)
-    bloc_serre(destinataire, droite=True, avant=14)
-    bloc_serre(dates, droite=True, avant=14)
+    bloc_serre(lettre.destinataire, droite=True, avant=14)
+    bloc_serre(lettre.dates, droite=True, avant=14)
     for rang, objet in enumerate(objets):
         para = doc.add_paragraph()
         _add_formatted_text(para, objet if "**" in objet else re.sub(r"^([^:]+:)", r"**\1**", objet))
@@ -126,8 +148,6 @@ def rendre_la_lettre(doc: Any, contenu: str, *, accent: str | None = None) -> No
         para.paragraph_format.space_before = Pt(18 if rang == 0 else 0)
         para.paragraph_format.space_after = Pt(14 if rang == len(objets) - 1 else 2)
 
-    corps = [_sans_marques_de_titre(ligne) for ligne in lignes[appel:] if ligne]
-    politesse = max((i for i, ligne in enumerate(corps) if _POLITESSE_RE.search(ligne)), default=len(corps) - 1)
     for i, texte in enumerate(corps):
         signature = i > politesse
         puce = re.match(r"^[-*]\s+(.*)$", texte)

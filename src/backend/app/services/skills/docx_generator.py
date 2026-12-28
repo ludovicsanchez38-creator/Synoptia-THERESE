@@ -18,13 +18,20 @@ from app.services.skills.base import FileFormat, SkillParams, SkillResult
 from app.services.skills.code_executor import (
     MIN_CONTENT_ELEMENTS,
     CodeGenSkill,
+    contenu_ressemble_a_du_python,
     retirer_code_python,
 )
 from app.services.skills.guides_de_format import GUIDE_WORD
 from app.services.skills.lettre_docx import est_une_lettre, rendre_la_lettre
 from app.services.skills.logo_office import logo_word
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
-from app.services.skills.marques_document import SEPARATEUR, meme_titre, montants_insecables
+from app.services.skills.markdown_table import page_a_coucher
+from app.services.skills.marques_document import (
+    SEPARATEUR,
+    meme_titre,
+    montants_insecables,
+    rendre_les_lignes_a_remplir,
+)
 from app.services.skills.prompts_de_code import PROMPTS
 from app.services.skills.une_page import (
     agrandir_affiche,
@@ -36,6 +43,8 @@ from app.services.style_document import (
     Palette,
     charte_enregistree,
     colorer_les_passages,
+    fond_de_page,
+    lisible_sur,
     palette_des_pages,
 )
 from docx import Document
@@ -62,6 +71,9 @@ SYNOPTIA_COLORS = {
 }
 
 
+#: « Voici le document : », « Je te prépare le contrat », « Quel est le montant ? », seuls : le modèle parle, le document manque.
+_PHRASE_D_ANNONCE = re.compile(
+    r"\A\W*(?:voici|voil[àa]|je\b|j['’]ai\b|bien s[ûu]r|d['’]accord|parfait|merci|d[ée]sol[ée])|[:?]\W*\Z", re.IGNORECASE)
 _GRAS_LITTERAL_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
 _SEPARATEUR_LITTERAL_RE = re.compile(rf"^\s*{SEPARATEUR}\s*$")
 
@@ -197,13 +209,15 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         doc = Document()
         self._setup_styles(doc, palette, corps=_corps_a_lire_de_loin(params.content) if (style or {}).get("grand") else None)
 
-        if (style or {}).get("paysage"):
+        if (style or {}).get("paysage") or (not affiche and page_a_coucher(params.content)):
             mettre_en_paysage(doc)
+        if fond := fond_de_page(style):
+            self._poser_le_fond(doc, fond)
 
         # 0.91 : un Markdown qui commence par « # Titre » porte son propre
         # titre. Le poser en plus du titre demandé l'affichait deux fois
         # (Title puis Heading 1, proposition de Karim du 06/12).
-        contenu = retirer_code_python(params.content)
+        contenu = rendre_les_lignes_a_remplir(retirer_code_python(params.content))
         if affiche:
             contenu = re.sub(r"(?<=\d) (?=[hH]\b)", "\u00a0", contenu)  # « à 10 », puis « h » seul sur sa ligne, en très grand.
             contenu = re.sub(r"(?<=\d\u00a0[hH]) (?=\d{2}\b)", "\u00a0", contenu)
@@ -268,6 +282,17 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             colorer_les_passages(paragraphe, style, palette.fond, poser)
 
     @staticmethod
+    def _poser_le_fond(doc: Any, couleur: str) -> None:
+        """« Fond crème » : la couleur de page de Word, celle que la retouche pose déjà dans un fichier joint."""
+        page = OxmlElement("w:background")
+        page.set(qn("w:color"), couleur)
+        doc.element.insert(0, page)
+        reglages, montrer = doc.settings.element, OxmlElement("w:displayBackgroundShape")
+        # L'ordre du schéma : après l'affichage et le zoom.
+        rang = max((i + 1 for i, e in enumerate(reglages) if e.tag in (qn("w:writeProtection"), qn("w:view"), qn("w:zoom"))), default=0)
+        reglages.insert(rang, montrer)
+
+    @staticmethod
     def _au_milieu_de_la_page(doc: Any) -> None:
         for section in doc.sections:
             proprietes = section._sectPr
@@ -317,8 +342,10 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         normal.font.color.rgb = RGBColor.from_string(palette.texte)
         normal.paragraph_format.space_after = Pt(7)
         normal.paragraph_format.line_spacing = 1.12
-        for nom in ("List Bullet", "List Number"):
-            if nom in styles:
+        for nom in ("List Bullet", "List Number", "List Bullet 2"):
+            if nom in styles and nom == "List Bullet 2":
+                styles[nom].paragraph_format.space_after = Pt(3)
+            elif nom in styles:
                 liste = styles[nom].paragraph_format
                 liste.space_after = Pt(3)
                 if corps:
@@ -338,7 +365,8 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
 
         for nom, taille, teinte, avant, apres in (
             ("Title", 26, palette.titre, 0, 10), ("Heading 1", 18, palette.titre, 18, 6),
-            ("Heading 2", 15, palette.accent_texte, 14, 5), ("Heading 3", 12.5, palette.titre, 10, 3),
+            # « Rose poudré et doré » : la seconde couleur se voit aussi, aux sous-titres et sous le titre.
+            ("Heading 2", 15, lisible_sur(palette.seconde, palette.fond) if palette.seconde else palette.accent_texte, 14, 5), ("Heading 3", 12.5, palette.titre, 10, 3),
             ("Heading 4", 11, palette.accent_texte, 8, 2),
         ):
             if nom not in styles:
@@ -360,7 +388,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             if nom == "Title":
                 # Le filet bleu du modèle, à la couleur du document.
                 for bord in style.element.iter(qn("w:bottom")):
-                    bord.set(qn("w:color"), palette.accent)
+                    bord.set(qn("w:color"), palette.seconde or palette.accent)
                     for attribut in ("themeColor", "themeTint", "themeShade"):
                         bord.attrib.pop(qn(f"w:{attribut}"), None)
 
@@ -431,6 +459,14 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         if modifie:
             doc.save(str(chemin))
         return []
+
+    def _texte_court_voulu(self, contenu: str, metadata: dict[str, Any]) -> bool:
+        """0.94 : « FERMÉ » sur une affiche, « Le four est à rendre propre. » sur une feuille : refusés après l'accord. Une phrase
+        qui présente le document ou pose une question n'en est pas le contenu."""
+        texte = contenu.strip()
+        if not re.search(r"\w", texte) or contenu_ressemble_a_du_python(texte):
+            return False
+        return metadata.get("_affiche") is True or not _PHRASE_D_ANNONCE.search(texte)
 
     def _minimum_du_repli(self, contenu: str) -> int | None:
         """0.91 : quand le Markdown porte son titre, il n'est plus posé deux

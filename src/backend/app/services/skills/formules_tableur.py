@@ -238,6 +238,9 @@ def correction_de_formule(formule: str) -> str | None:
     # références externes garderait alors tout le calcul sous forme de texte.
     if "[" in formule and re.search(r"[,;]\s*\[\s*\]\s*\)", _code(formule)):
         return "n’utilise pas de crochets vides. Si le dernier argument est facultatif et sans valeur, omets-le"
+    # « =[@Quantité]*[@Prix] » s'affichait tel quel dans la case, en guise de montant (0.94).
+    if "[" in formule and re.search(r"\[\s*[@#]|\w\[[^\]]+\]", _code(formule)) and not re.search(r"\.xls[xm]?\]|\[\d+\]", formule):
+        return "remplace les noms de colonnes entre crochets par l'adresse des cases de la ligne (=B2*C2)"
     # Sans guillemets, 14/12/2026 signifie deux divisions. Le tableur
     # accepte cette valeur et affiche une date de janvier 1900.
     if "/" in formule and _DATE_DIVISEE_DANS_WORKDAY.search(_code(formule)):
@@ -472,6 +475,11 @@ _POURCENT = re.compile(rf"^([+-]?\d+(?:[.,]\d+)?){_ESPACES}?%$")
 _MONNAIE = re.compile(rf"^(?:€{_ESPACES}?)?(.+?)(?:{_ESPACES}?(?:€|EUR|euros?))?$", re.IGNORECASE)
 _NOMBRE_GROUPE = re.compile(rf"^[+-]?\d{{1,3}}(?:{_ESPACES}\d{{3}})+(?:[.,]\d+)?$")
 _NOMBRE_SIMPLE = re.compile(r"^[+-]?\d+(?:[.,]\d+)?$")
+#: « - 50 € », « −50 € » (signe typographique) : une remise, pas un texte.
+_SIGNE = re.compile(rf"^(€?{_ESPACES}?)([+\-\u2212\u2013]){_ESPACES}?(?=\d)")
+#: « 1.250,00 » et « 1,250.00 » : deux signes différents, aucun doute. « 1.250 » seul reste 1,25.
+_MILLIERS_A_POINT = re.compile(r"^[+-]?\d{1,3}(?:\.\d{3})+,\d{1,2}$|^[+-]?\d{1,3}(?:\.\d{3}){2,}$")
+_MILLIERS_A_VIRGULE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+\.\d{1,2}$|^[+-]?\d{1,3}(?:,\d{3}){2,}$")
 
 
 # L'espace est entre les guillemets : hors d'eux, LibreOffice en français l'enregistre comme un
@@ -496,7 +504,7 @@ def lire_nombre(texte: str) -> Nombre | None:
     """« 1 500 € » -> 1500 au format monétaire, « 50 % » -> 0,5 au format
     pourcentage, « 0,2 » -> 0.2. « 04100 » reste un texte (code postal,
     B-797). None si ce n'est pas un nombre."""
-    brut = texte.strip()
+    brut = _SIGNE.sub(lambda m: m[1] + ("+" if m[2] == "+" else "-"), texte.strip())
     if not brut:
         return None
     pourcent = _POURCENT.match(brut)
@@ -508,7 +516,9 @@ def lire_nombre(texte: str) -> Nombre | None:
     monnaie = _MONNAIE.match(brut)
     corps = monnaie.group(1).strip() if monnaie else brut
     est_monnaie = corps != brut
-    groupe = bool(_NOMBRE_GROUPE.match(corps))
+    if a_milliers := _MILLIERS_A_POINT.match(corps) or _MILLIERS_A_VIRGULE.match(corps):
+        corps = corps.replace("." if _MILLIERS_A_POINT.match(corps) else ",", "")
+    groupe = bool(a_milliers or _NOMBRE_GROUPE.match(corps))
     if not (groupe or _NOMBRE_SIMPLE.match(corps)):
         return None
     chiffres = re.sub(_ESPACES, "", corps).replace(",", ".")
@@ -1228,6 +1238,58 @@ def formule_refusee(formule: str) -> str:
     return ""
 
 
+def remettre_l_ecriture(formule: str) -> str:
+    """« ==B2+B3 », « =B2×C2 », « =SUM(B2:B5 » : une seule lecture possible, celle-là s'écrit."""
+    segments = _segments("=" + formule.lstrip("= "))
+    code = "".join(re.sub(r"(?<=[\d)])\s+[xX]\s+(?=[A-Za-z$(\d])", "*", t.translate(_SIGNES_DE_CALCUL)) if est_code else t for t, est_code in segments)
+    ouvertes = _code(code).count("(")
+    manque = ouvertes - _code(code).count(")")
+    if manque == ouvertes == 1 and not re.search(r"[-+*/^&=<>(,;:]\s*$", code):
+        return code + ")"  # « =IF(SUM(B2:B5>10,1,2) » : la parenthèse oubliée peut être ailleurs, le modèle la remet.
+    while manque < 0 and code.endswith(")"):
+        code, manque = code[:-1], manque + 1
+    return code
+
+
+_SIGNES_DE_CALCUL = str.maketrans({"×": "*", "÷": "/", "\u2212": "-", "\u2013": "-", "\u00a0": " ", "\u202f": " ", "“": '"', "”": '"'})
+
+
+def mal_ecrite(formule: str) -> bool:
+    """Une parenthèse, un guillemet ou un opérateur de trop : Excel n'ouvre pas un classeur qui porte cette formule, il propose de
+    le réparer et retire le calcul. Le fichier était annoncé créé (0.94)."""
+    try:
+        jetons = Tokenizer(formule).items
+    except Exception:  # noqa: BLE001 - un texte jamais fermé
+        return True
+    jetons = [j for j in jetons if j.type != Token.WSPACE]
+    ouverts: list[str] = []
+    attend_une_valeur = True
+    for rang, jeton in enumerate(jetons):
+        ouvre = jeton.subtype == Token.OPEN and jeton.type in (Token.FUNC, Token.PAREN, Token.ARRAY, "ARRAYROW")
+        if ouvre or jeton.type == Token.OPERAND:
+            if not attend_une_valeur and not jeton.value.startswith(":"):
+                return True  # « B2 B3 », « SUM(…)B2 » ; « INDEX(…):B5 » est une plage
+            if ouvre:
+                ouverts.append(jeton.type)
+            attend_une_valeur = ouvre
+        elif jeton.subtype == Token.CLOSE:
+            vide = rang > 0 and (jetons[rang - 1].subtype == Token.OPEN or jetons[rang - 1].type == Token.SEP)
+            if not ouverts or ouverts.pop() != jeton.type or (attend_une_valeur and not (vide and jeton.type == Token.FUNC)):
+                return True
+            attend_une_valeur = False
+        elif jeton.type == Token.OP_IN:
+            if attend_une_valeur:
+                return True
+            attend_une_valeur = True
+        elif jeton.type == Token.SEP:
+            if not ouverts:
+                return True
+            attend_une_valeur = True
+        elif jeton.type == Token.OP_POST and attend_une_valeur:
+            return True
+    return bool(ouverts) or attend_une_valeur
+
+
 def _erreurs_statiques(formule: str, noms_definis: set[str] | None = None) -> list[str]:
     erreurs: list[str] = []
     danger = formule_dangereuse(formule)
@@ -1256,6 +1318,8 @@ def _erreurs_statiques(formule: str, noms_definis: set[str] | None = None) -> li
             erreurs.append(f"« {nom} » est le nom français de {anglais}, inconnu du fichier (#NOM?)")
         else:
             erreurs.append(f"fonction « {nom} » inconnue d'Excel (#NOM?)")
+    if not erreurs and mal_ecrite(formule):
+        erreurs.append("une parenthèse, un guillemet ou un opérateur manque ou est en trop")
     return erreurs
 
 
@@ -1515,13 +1579,15 @@ def plage_tronquee(classeur: Any, feuille: Any, formule: str) -> str | None:
     return None
 
 
-def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
-    """Erreurs du classeur, en français, une par formule fautive.
+def verifier_classeur(chemin: Path | str | Any, *, limite: int = 2000) -> list[str]:
+    """Erreurs du classeur, en français, une par formule fautive. Un chemin, ou un classeur déjà ouvert.
 
     Liste vide : rien de faux n'a été trouvé (une formule que l'évaluateur
     ne sait pas calculer n'est jamais déclarée fausse).
     """
-    classeur = load_workbook(str(chemin))
+    from app.services.skills.quantites_ecrites import ce_qui_ne_se_calcule_pas
+
+    classeur = load_workbook(str(chemin)) if isinstance(chemin, (str, Path)) else chemin
     erreurs: list[str] = []
     evaluateur = _Evaluateur(classeur)
     try:
@@ -1568,6 +1634,9 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
                     continue
                 if tronquee := plage_tronquee(classeur, feuille, valeur):
                     erreurs.append(f"{adresse} {valeur} {tronquee}")
+                    continue
+                if en_texte := ce_qui_ne_se_calcule_pas(classeur, feuille, valeur):
+                    erreurs.append(f"{adresse} {valeur} {en_texte}")
                     continue
                 try:
                     evaluateur.cellule(feuille, cellule.row, cellule.column)
@@ -1799,6 +1868,15 @@ def _nombre_ou_formule(valeur: Any) -> bool:
     return isinstance(valeur, str) and valeur.startswith("=") and len(valeur) > 1
 
 
+def _titres_en_annees(feuille: Any, ligne: int) -> bool:
+    """« Mois | 2025 | 2026 » : des titres de colonnes. Le total de deux années était refusé, « oublie la ligne Mois » (0.94)."""
+    valeurs = [c.value for c in feuille[ligne] if c.value not in (None, "")]
+    annees = [v for v in valeurs if isinstance(v, int) and not isinstance(v, bool) and 1990 <= v <= 2100]
+    return bool(annees) and len(annees) < len(valeurs) and all(
+        v in annees or (isinstance(v, str) and not v.startswith("=")) for v in valeurs) and (
+        len(annees) > 1 or not isinstance(feuille.cell(row=max(1, ligne - 1), column=1).value, str))
+
+
 def bloc_au_dessus(feuille: Any, ligne_total: int, colonne_index: int) -> tuple[int, int] | None:
     """Lignes (première, dernière) du bloc chiffré collé au-dessus d'un total.
 
@@ -1810,7 +1888,7 @@ def bloc_au_dessus(feuille: Any, ligne_total: int, colonne_index: int) -> tuple[
     debut = fin + 1
     ligne = fin
     while ligne >= 1:
-        if _ligne_de_total(feuille, ligne):
+        if _ligne_de_total(feuille, ligne) or _titres_en_annees(feuille, ligne):
             break
         if not _nombre_ou_formule(feuille.cell(row=ligne, column=colonne_index).value):
             break
@@ -1860,6 +1938,15 @@ def _totaux_de_bloc_decales(
             if l2 < debut or l1 > fin or (l1 <= debut and l2 >= fin):
                 continue  # autre plage (total général), ou le bloc entier
             oubliees = [lig for lig in range(debut, fin + 1) if not l1 <= lig <= l2]
+            lues = [
+                (haut, bas)
+                for lig in range(max(l1, debut), min(l2, fin) + 1)
+                if isinstance(formule := feuille.cell(row=lig, column=cellule.column).value, str) and formule.startswith("=")
+                for nom, g, haut, dr, bas in references_de(formule, feuille.title)
+                if nom == feuille.title and g <= cellule.column <= dr
+            ]
+            if all(any(haut <= lig <= bas for haut, bas in lues) for lig in oubliees):
+                continue  # 0.94 : « Net HT + TVA » après une remise : le net l'a déjà comptée, rien n'est oublié.
             prend_le_texte = l1 == debut - 1 and not _nombre_ou_formule(
                 feuille.cell(row=l1, column=cellule.column).value
             )
