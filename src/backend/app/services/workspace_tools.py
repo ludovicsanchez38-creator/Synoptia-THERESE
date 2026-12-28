@@ -3164,7 +3164,7 @@ async def _rendez_vous_sans_accuse(provider: Any, calendrier: str, titre: str, d
     from app.services.tool_result import ResultatOutil
 
     nom = f"« {titre} »"
-    if getattr(provider, "provider_name", "local") == "local":
+    if getattr(provider, "provider_name", None) == "local":
         cause = ecriture_impossible(erreur)
         suite = f"{cause}, puis redemande-le-moi." if cause else "redemande-le-moi ; si cela recommence, ferme et rouvre THÉRÈSE."
         return ResultatOutil(f"Le rendez-vous {nom} n’est pas enregistré : {suite}", {"success": False})
