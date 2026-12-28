@@ -39,8 +39,15 @@ from .marques_document import (
 )
 
 
-def _texte(texte: str) -> str:
+def _texte(texte: str, *, corps: bool = True) -> str:
     """Emphases équilibrées ; tout passage ambigu reste du texte échappé."""
+    # Seules des paires simples, sans attribut ni autre balise. Les exemples
+    # de code et le HTML mêlé restent littéraux. Tout passe encore par l'échappement.
+    if corps and "<" in texte and not re.search(r"[`*]", texte):
+        simple = re.sub(r"<(b|strong|i|em)>([^<>\n]+)</\1>",
+                        lambda m: f"**{m[2]}**" if m[1] in ("b", "strong") else f"*{m[2]}*", texte)
+        if "<" not in simple and ">" not in simple:
+            texte = simple
     texte = _texte_pdf(unicodedata.normalize("NFC", texte))
     # Le code déjà échappé reste littéral, même dans une emphase. Les entités
     # protègent ses astérisques de la pile et ses espaces du repli de Paragraph.
@@ -260,7 +267,7 @@ class PdfSkill(BaseSkill):
         # Le premier titre du contenu est souvent celui du document, à un nom près : il s'imprimait deux fois, l'un sous l'autre (passe 10).
         sien = re.match(r"^\s*#\s+(.+?)\s*$", lignes[0]) if lignes else None
         repete = sien is not None and meme_titre(sien[1], params.title)
-        elements: list[Flowable] = [Paragraph(_texte(sien[1] if sien and repete else params.title), titre_du_document)]
+        elements: list[Flowable] = [Paragraph(_texte(sien[1] if sien and repete else params.title, corps=False), titre_du_document)]
         sauts = positions_des_sauts(lignes)
         paragraphe: list[str] = []
         sous_liste = ParagraphStyle("DocumentSousListe", parent=liste, leftIndent=28, bulletIndent=14)
