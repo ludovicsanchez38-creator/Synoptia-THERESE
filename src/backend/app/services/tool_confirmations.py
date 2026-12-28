@@ -352,6 +352,8 @@ def _arguments_de_la_carte(nom: str, arguments: dict[str, Any]) -> dict[str, Any
     # montre déjà ; sans lui, la carte reprise disait « un contact de ton carnet ».
     carte = {cle: deepcopy(valeur) for cle, valeur in source.items()
              if not cle.startswith("_") or cle in ("_confirmation_destination", "_contact_ecran", "_champs_a_valider", "_documents_d_origine")}
+    if isinstance(publics, dict) and (declares := champs_du_connecteur(publics)):
+        carte["_champs_connecteur"] = declares
     if nom == "modifier_ou_annuler" and (source.get("_cible") or {}).get("quoi") == "paiement":
         if choix := source["_valeurs"].get("choix"):
             carte["_choix_versement"] = [{"id": cle, **option["vue"]} for cle, option in choix.items()]
@@ -689,6 +691,11 @@ def canoniser_arguments(
                 canonises["body"] = valeur
                 break
     return canonises
+
+
+def champs_du_connecteur(publics: dict[str, Any]) -> dict[str, Any]:
+    """Les champs déclarés du connecteur qui ressemblent à des champs internes de la carte."""
+    return {cle: deepcopy(valeur) for cle, valeur in publics.items() if cle.startswith("_")}
 
 
 def canoniser_pour_connecteur(

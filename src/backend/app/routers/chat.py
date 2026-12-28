@@ -203,6 +203,7 @@ from app.services.tool_confirmations import (
     arguments_en_attente,
     canoniser_arguments,
     canoniser_pour_connecteur,
+    champs_du_connecteur,
     carte_retiree,
     cartes_du_fil,
     cartes_soeurs,
@@ -6496,6 +6497,8 @@ def _carte_du_flux(
     # Comme à la réouverture du fil, les données de réécriture restent côté moteur.
     pour_l_ecran = (_arguments_de_la_carte(nom, arguments) if nom in (changements.OUTIL, "send_email", "programmer")
                     else arguments_de_page_pour_l_ecran(arguments) or arguments)
+    if arguments_publics is not None and (declares := champs_du_connecteur(arguments_publics)):
+        pour_l_ecran = {**pour_l_ecran, "_champs_connecteur": declares}
     # Le flux d’un point conserve sa provenance. La reprise du fil garde
     # sa vue publique et le suivi de mail ne livre aucune clé privée.
     if nom == "programmer" and arguments.get("type") == "point" and "_provenance_documents" in arguments:

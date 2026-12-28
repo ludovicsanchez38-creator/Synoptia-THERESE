@@ -571,6 +571,10 @@ function GenericDetails({ confirmation }: { confirmation: PendingConfirmation })
   );
   const connecteur = estOutilDeConnecteur(confirmation.tool_name);
   if (connecteur) {
+    const declares = confirmation.arguments._champs_connecteur;
+    if (declares && typeof declares === 'object' && !Array.isArray(declares)) {
+      entries.push(...Object.entries(declares));
+    }
     // Avec l’accord mémoire, la pile de Jeanne ne fait plus que 88 px.
     // Laisser le chemin à côté du connecteur tant que la largeur le permet.
     const disposition = confirmation.tool_name.endsWith('__create_directory')
@@ -581,7 +585,7 @@ function GenericDetails({ confirmation }: { confirmation: PendingConfirmation })
         <Detail label="Outil du connecteur">{confirmation.tool_name}</Detail>
         {entries.map(([key, raw]) => (
           <Detail key={key} label={key}>
-            {raw == null ? '' : typeof raw === 'string' ? raw : JSON.stringify(raw)}
+            {raw == null ? 'Valeur vide' : typeof raw === 'string' ? raw || 'Texte vide' : JSON.stringify(raw)}
           </Detail>
         ))}
       </dl>
@@ -849,6 +853,8 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
     <dl className="space-y-1 text-xs text-text-muted">
       {/* N1 (Karim, 08/12) : la ligne Format ne disparaît jamais ; le moteur refuse déjà un appel sans format. */}
       <Detail label="Format">{FORMATS_DE_DOCUMENT[format] ?? (format ? format.toUpperCase() : 'non précisé')}</Detail>
+      <Detail label="Titre">{value(confirmation.arguments, 'title')}</Detail>
+      {!grille && contenu.length > 280 && <p>Début du document uniquement. La suite ne figure pas dans cet aperçu.</p>}
       {/* 0.94 : un total qui ne retombe pas sur ses lignes se lit avant l'accord. */}
       {typeof confirmation.arguments.a_savoir === 'string' && confirmation.arguments.a_savoir && (
         <Detail label="À savoir">{confirmation.arguments.a_savoir}</Detail>

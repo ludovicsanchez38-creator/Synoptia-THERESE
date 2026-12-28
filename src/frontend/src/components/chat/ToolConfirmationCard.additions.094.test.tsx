@@ -32,4 +32,29 @@ describe('0.94 : la carte d’un document dit ce qui ne tombe pas juste', () => 
   it('ne dit rien quand tout tombe juste', () => {
     expect(carte({})).not.toContain('À savoir');
   });
+
+  it('nomme le document et dit si le texte a été coupé', () => {
+    const texte = carte({ content: 'Pose '.repeat(70) });
+    expect(texte).toContain('Contrat');
+    expect(texte).toContain('Début du document');
+  });
+
+  it('montre chaque avertissement une seule fois', () => {
+    const texte = carte({ _a_verifier: ['Vérifie ce lien.'], a_savoir: 'Le montant est incertain.' });
+    for (const mot of ['À vérifier', 'Vérifie ce lien.', 'À savoir', 'Le montant est incertain.']) {
+      expect(texte.split(mot)).toHaveLength(2);
+    }
+  });
+
+  it('montre aussi les champs déclarés du connecteur dont le nom commence par un tiret bas', () => {
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'connecteur', conversationId: 'fil-test', tool_name: 'outil__publier',
+      arguments: { _champs_connecteur: { _copie: 'ailleurs@exemple.test' }, _interne: 'invisible', texte: 'Pose' },
+    });
+    render(<ToolConfirmationCard />);
+    const texte = screen.getByTestId('tool-confirmation').textContent;
+    expect(texte).toContain('_copie');
+    expect(texte).toContain('ailleurs@exemple.test');
+    expect(texte).not.toContain('invisible');
+  });
 });

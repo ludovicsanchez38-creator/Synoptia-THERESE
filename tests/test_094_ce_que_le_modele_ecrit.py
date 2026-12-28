@@ -84,3 +84,13 @@ def test_un_champ_presque_juste_reste_redresse():
     recus = {"to": "a@b.test", "preven_sans_reponse_le": "2026-12-23", "bod\u200by": "x"}
     lus = arguments_recus(recus, WORKSPACE_TOOLS, "send_email")
     assert lus["prevenir_sans_reponse_le"] == "2026-12-23" and lus["to"] == "a@b.test"
+
+
+def test_les_champs_declares_du_connecteur_restent_visibles_au_retour():
+    from app.services.tool_confirmations import ArgumentsConfirmes, _arguments_de_la_carte
+
+    publics = {"_copie": "ailleurs@exemple.test", "texte": "Bonjour"}
+    arguments = ArgumentsConfirmes({**publics, "_interne": "caché"}, publics)
+    carte = _arguments_de_la_carte("outil__publier", arguments)
+    assert carte["_champs_connecteur"] == {"_copie": "ailleurs@exemple.test"}
+    assert "_interne" not in carte
