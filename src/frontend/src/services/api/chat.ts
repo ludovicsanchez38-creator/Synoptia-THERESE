@@ -523,7 +523,7 @@ export async function lirePdfDuMail(fil: string, carte: string): Promise<Blob> {
 export async function confirmTool(
   confirmationId: string,
   approved: boolean,
-  decision: { conversation_id: string; dossier_choisi?: string; accord_tache?: boolean; champs_valides?: string[]; portee_rendez_vous?: 'jour' | 'serie'; accord_adresses_visibles?: boolean },
+  decision: { conversation_id: string; dossier_choisi?: string; accord_tache?: boolean; champs_valides?: string[]; portee_rendez_vous?: 'jour' | 'serie'; choix_versement?: string; accord_adresses_visibles?: boolean },
 ): Promise<ConfirmToolResponse> {
   const resultat = await request<ConfirmToolResponse>('/api/chat/confirm-tool', {
     method: 'POST',

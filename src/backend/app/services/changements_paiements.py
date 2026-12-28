@@ -6,6 +6,7 @@ import re
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from app.models.entities import Invoice
 from app.services import changements_factures, reglements
@@ -93,6 +94,57 @@ def _montants_du_message(texte: str) -> tuple[list[tuple[str, str]], set[int]]:
     return montants, restes
 
 
+def _propositions(message: str) -> list[str]:
+    """Ne pas couper « Hier, 400 € » ni une virgule décimale.
+
+    Dans une même phrase, la ponctuation ou la coordination peut séparer
+    deux couples somme et date. Aucun verbe ne décide lequel a été reçu.
+    """
+    resultat = []
+    for phrase in re.split(r"[;!?\n]|\.(?!\d)", message):
+        texte = " ".join(normaliser(phrase).split())
+        dates = _JOUR.findall(texte)
+        if dates:
+            montants, _ = _montants_du_message(texte)
+            if len(montants) == len(dates) == 1:
+                resultat.append(phrase.strip())
+                continue
+            if len(montants) == len(dates) == 2:
+                # Chaque citation exploitable tient dans les 320 signes de l’outil.
+                for limite in re.finditer(r",(?!\d)|\s+et\s+", phrase, re.IGNORECASE):
+                    if limite.start() > 320 or len(phrase) - limite.end() > 320:
+                        continue
+                    parties = [phrase[:limite.start()].strip(), phrase[limite.end():].strip()]
+                    extraits = [" ".join(normaliser(p).split()) for p in parties]
+                    if all(len(_JOUR.findall(t)) == len(_montants_du_message(t)[0]) == 1 for t in extraits):
+                        resultat.extend(parties)
+                        break
+                else:
+                    # Deux dates et deux sommes sans séparation sûre ne justifient aucun choix.
+                    resultat.append(phrase.strip())
+                continue
+        resultat.extend(p.strip() for p in re.split(r",(?!\d)", phrase) if p.strip())
+    return resultat
+
+
+def _sommes_datees(message: str, annee: int) -> list[tuple[int, str, str]]:
+    """Chaque date reste dans sa proposition. L'ordre est celui de la personne."""
+    resultat = []
+    for extrait in _propositions(message):
+        texte = " ".join(normaliser(extrait).split())
+        jours = {_jour_lu(d, annee) for d in _JOUR.findall(texte)}
+        if len(jours) != 1:
+            continue
+        jour = jours.pop()
+        if jour > date.today():
+            continue
+        montants, restes = _montants_du_message(texte)
+        if len(montants) == 1 and not restes:
+            montant = reglements.centimes(montants[0][0].replace(" ", ""))
+            resultat.append((montant, jour.isoformat(), extrait))
+    return resultat
+
+
 def _source_du_versement(message: str, extrait: Any, montant: int, jour: date, *, plusieurs_jours: bool) -> str:
     """L'extrait doit être une proposition entière, pas un nombre isolé ou réécrit par le modèle."""
     from app.services.changements import Refus
@@ -103,8 +155,7 @@ def _source_du_versement(message: str, extrait: Any, montant: int, jour: date, *
     # À défaut de citation, retrouver la proposition datée sans mélanger deux jours.
     chercher = extrait is None and plusieurs_jours
     if chercher or (isinstance(extrait, str) and 0 < len(extrait) <= 320):
-        # Conserver la virgule décimale, les apostrophes et les mots autour du montant.
-        morceaux = re.split(r"[;!?\n]|[.,](?!\d)", message)
+        morceaux = _propositions(message)
         for morceau in morceaux:
             texte = comparer(morceau)
             if not texte or len(morceau.strip()) > 320 or (not chercher and texte != comparer(extrait)):
@@ -151,6 +202,7 @@ def verifier_demande(arguments: dict[str, Any], message: str) -> None:
     arguments.pop("_autres_sommes", None)
     arguments.pop("_reste_dit", None)
     arguments.pop("_source_verifiee", None)
+    arguments.pop("_sommes_datees", None)
     try:
         jour = reglements.jour_du_paiement(arguments.get("date"))
         jours = {_jour_lu(d, jour.year) for d in _JOUR.findall(texte)}
@@ -178,6 +230,8 @@ def verifier_demande(arguments: dict[str, Any], message: str) -> None:
             sommes.remove(montant)
             if sommes:
                 arguments["_autres_sommes"] = sommes
+                if jours and "_reste_dit" not in arguments:
+                    arguments["_sommes_datees"] = _sommes_datees(message, jour.year)
             if "extrait_versement" in arguments or len(jours) > 1:
                 arguments["_source_verifiee"] = _source_du_versement(
                     message, arguments.get("extrait_versement"), montant, jour, plusieurs_jours=len(jours) > 1,
@@ -214,6 +268,45 @@ def _texte(piece: Invoice, jour: date, montant: int, avant: int) -> tuple[str, s
     )
 
 
+def _vue_du_choix(piece: Invoice, avant: int, montant: int, jour: date, extrait: str) -> dict[str, str]:
+    from app.services.brouillon_facture import _euros
+
+    return {
+        "montant": _euros(Decimal(montant) / 100, piece.currency),
+        "date": jour.strftime("%d/%m/%Y"), "extrait": extrait,
+        "reste": _euros(Decimal(avant - montant) / 100, piece.currency),
+    }
+
+
+def _choix_possibles(piece: Invoice, avant: int, montant: int, jour: date, arguments: dict[str, Any]) -> dict[str, Any]:
+    # Le TTC et le solde avant versement ne sont pas des alternatives. Seules
+    # les deux parts interchangeables, chacune datée, justifient un geste de plus.
+    parties = {montant, avant - montant}
+    sources = [(n, d, extrait) for n, d, extrait in arguments.get("_sommes_datees", []) if n in parties]
+    paires = {(n, d) for n, d, _ in sources}
+    if len(paires) < 2 or (montant, jour.isoformat()) not in paires:
+        return {}
+    return {
+        uuid4().hex: {"centimes": n, "jour": d, "vue": _vue_du_choix(piece, avant, n, date.fromisoformat(d), extrait)}
+        for n, d, extrait in sources
+    }
+
+
+_CHOISIR = "Choisis sur la carte le montant que tu as reçu, puis confirme le paiement."
+
+
+def verifier_choix(carte: dict[str, Any], choix: str | None) -> None:
+    """Avant de consommer la carte, refuser aussi un ancien écran sans choix."""
+    cible = carte.get("_cible")
+    if isinstance(cible, dict) and cible.get("quoi") == "paiement":
+        valeurs = carte.get("_valeurs")
+        if not isinstance(valeurs, dict):
+            raise HTTPException(422, _CHOISIR)
+        options = valeurs.get("choix")
+        if (options is not None or choix is not None) and choix not in (options or {}):
+            raise HTTPException(422, _CHOISIR)
+
+
 async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
     from app.services.changements import Refus, _Carte
 
@@ -241,6 +334,7 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
         jour = reglements.jour_du_paiement(arguments.get("date"))
         if (arguments.get("_sans_montant") or arguments.get("reglement_integral") is True) and montant != avant:
             raise Refus("Aucun montant n’est précisé. Propose le solde de la facture ou demande le montant reçu.")
+        options = {}
         # Si les deux montants sont intervertis, leur somme reste exacte.
         if "_reste_dit" in arguments and arguments["_reste_dit"] != avant - montant:
             raise Refus("Le reste indiqué diffère de celui de la carte. Vérifie le montant effectivement reçu.")
@@ -252,7 +346,9 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
                 raise Refus("Vérifie le montant reçu sur cette facture, un paiement à la fois.")
             # Deux nombres différents qui se complètent sont interchangeables par le seul calcul.
             # Il faut soit le reste chiffré, soit la source du versement, dans les deux ordres.
-            if (avant - montant in autres and montant != avant - montant
+            if avant - montant in autres:
+                options = _choix_possibles(piece, avant, montant, jour, arguments)
+            if (not options and avant - montant in autres and montant != avant - montant
                     and "_reste_dit" not in arguments and "_source_verifiee" not in arguments):
                 raise Refus(
                     "Le reçu et le reste pourraient être intervertis. Rappelle modifier_ou_annuler avec extrait_versement, "
@@ -263,6 +359,10 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
         raise Refus(str(erreur.detail)) from erreur
     element, maintenant, ensuite = _texte(piece, jour, montant, avant)
     cible = {"id": piece.id, "fil": fil, "projet": projet, "version": piece.updated_at.isoformat(), "client": piece.contact_id}
+    if options:
+        # Aucune valeur par défaut, même en cas d’appel direct du moteur.
+        return _Carte(element, cible, avant=maintenant, a_savoir=[_CHOISIR],
+                      valeurs={"avant": avant, "choix": options})
     avis = ["Vérifie que la somme indiquée a bien été reçue. Le reste n’est pas enregistré."] if montant < avant else []
     if source := arguments.get("_source_verifiee"):
         avis.insert(0, f"Versement relevé dans « {source} ».")
@@ -280,11 +380,25 @@ async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], cart
         piece = await invoices._get_invoice_with_lines(session, cible["id"])
         if not piece or (client and client != piece.contact_id) or piece.contact_id != cible["client"]:
             raise Refus("La facture n’est plus accessible dans ce dossier. Rien n’a été enregistré.")
-        jour = reglements.jour_du_paiement(valeurs["jour"])
-        montant, avant = valeurs["centimes"], valeurs["avant"]
-        if (piece.updated_at.isoformat() != cible["version"]
-                or _texte(piece, jour, montant, avant) != (carte["element"], carte["avant"], carte["apres"])
-                or await reglements.avoirs_ouverts(session, [piece.id])):
+        avant = valeurs["avant"]
+        if (piece.updated_at.isoformat() != cible["version"] or await reglements.avoirs_ouverts(session, [piece.id])):
+            raise Refus(f"{carte['element']} {_A_CHANGE}")
+        option = None
+        if "choix" in valeurs:
+            option = valeurs["choix"].get(carte.get("_versement_choisi"))
+            if not option:
+                raise Refus(_CHOISIR)
+        retenu = option or valeurs
+        jour = reglements.jour_du_paiement(retenu["jour"])
+        montant = retenu["centimes"]
+        element, maintenant, ensuite = _texte(piece, jour, montant, avant)
+        if (element, maintenant) != (carte["element"], carte["avant"]):
+            raise Refus(f"{carte['element']} {_A_CHANGE}")
+        if option:
+            vue = option["vue"]
+            if _vue_du_choix(piece, avant, montant, jour, vue["extrait"]) != vue:
+                raise Refus(f"{carte['element']} {_A_CHANGE}")
+        elif ensuite != carte["apres"]:
             raise Refus(f"{carte['element']} {_A_CHANGE}")
         await reglements.enregistrer(session, piece, jour, montant, avant)
-        return f"{carte['element']} enregistré. {carte['apres']}"
+        return f"{element} enregistré. {ensuite}"

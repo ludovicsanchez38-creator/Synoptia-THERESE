@@ -352,6 +352,9 @@ def _arguments_de_la_carte(nom: str, arguments: dict[str, Any]) -> dict[str, Any
     # montre déjà ; sans lui, la carte reprise disait « un contact de ton carnet ».
     carte = {cle: deepcopy(valeur) for cle, valeur in source.items()
              if not cle.startswith("_") or cle in ("_confirmation_destination", "_contact_ecran", "_champs_a_valider", "_documents_d_origine")}
+    if nom == "modifier_ou_annuler" and (source.get("_cible") or {}).get("quoi") == "paiement":
+        if choix := source["_valeurs"].get("choix"):
+            carte["_choix_versement"] = [{"id": cle, **option["vue"]} for cle, option in choix.items()]
     if nom == "modifier_ou_annuler" and "_choix_serie" in source:
         carte["_choix_serie"] = deepcopy(source["_choix_serie"])
     if nom == "create_calendar_event" and "_provenance_documents" in source:

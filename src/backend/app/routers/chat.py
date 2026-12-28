@@ -8851,6 +8851,7 @@ class ConfirmToolRequest(BaseModel):
     #: 0.93 : les champs cochés un à un, sur la carte d'une écriture née d'un document.
     champs_valides: list[str] | None = None
     portee_rendez_vous: str | None = None
+    choix_versement: str | None = None
     accord_adresses_visibles: StrictBool = False
 
 
@@ -8938,6 +8939,8 @@ async def confirm_tool(
         request.confirmation_id, fil=request.conversation_id,
     ):
         raise HTTPException(422, "Vérifie sur la carte que chaque destinataire peut voir les autres adresses.")
+    if request.approved:
+        changements_paiements.verifier_choix(en_attente, request.choix_versement)
     choix_serie = en_attente.get("_choix_serie")
     if request.approved and choix_serie:
         if request.portee_rendez_vous != "jour" and not (request.portee_rendez_vous == "serie" and choix_serie.get("ensemble")):
@@ -8958,6 +8961,8 @@ async def confirm_tool(
 
     generation = generation_des_donnees()
     tool_name, arguments, conversation_id = action
+    if tool_name == changements.OUTIL and request.approved and request.choix_versement:
+        arguments["_versement_choisi"] = request.choix_versement
     if tool_name == changements.OUTIL and choix_serie and request.approved:
         arguments["_portee_rendez_vous"] = request.portee_rendez_vous
 

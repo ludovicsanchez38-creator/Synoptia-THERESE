@@ -32,7 +32,7 @@ import { Etiquette } from '../ui/Etiquette';
 import { Segments } from '../ui/Segments';
 import { Squelette } from '../ui/Squelette';
 import { libelleStatutPiece } from './statutsFacture';
-import { cellulesStatut, compteurPieces, libelleAccessiblePiece, numeroAffiche, sousLignePiece } from './presentationFacture';
+import { cellulesStatut, compteurPieces, libelleAccessiblePiece, numeroAffiche, pieceEstEmise, sousLignePiece } from './presentationFacture';
 
 /** Lot F : le GET factures plafonne à 100. Atteint = liste incomplète. */
 const PLAFOND_FACTURES = 100;
@@ -79,6 +79,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
+  const [factureACorriger, setFactureACorriger] = useState<Invoice | null>(null);
   const [deletingInvoice, setDeletingInvoice] = useState<Invoice | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const deleteDialogRef = useRef<HTMLDivElement>(null);
@@ -211,7 +212,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   }
 
   function handleDeleteInvoice(invoice: Invoice) {
-    setDeletingInvoice(invoice);
+    if (!pieceEstEmise(invoice) && !invoice.anomalie) setDeletingInvoice(invoice);
   }
 
   async function confirmDeleteInvoice() {
@@ -245,7 +246,8 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
     }
   }
 
-  function handleCreateNew() {
+  function handleCreateNew(origine: Invoice | null = null) {
+    setFactureACorriger(origine);
     setEditingInvoice(null);
     setShowForm(true);
   }
@@ -257,6 +259,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
 
   function handleCloseForm() {
     setShowForm(false);
+    setFactureACorriger(null);
     setEditingInvoice(null);
   }
 
@@ -279,7 +282,9 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
     } else {
       // B-569 : un document créé sous un filtre de statut qui l'exclut
       // disparaissait aussitôt de la liste. On lève le filtre pour le montrer.
-      if (filters.status && filters.status !== 'all' && filters.status !== invoice.status) {
+      if (factureACorriger && filters.document_type === 'facture') {
+        setFilters({ ...filters, document_type: 'avoir', status: 'all' });
+      } else if (filters.status && filters.status !== 'all' && filters.status !== invoice.status) {
         setFilters({ ...filters, status: 'all' });
       }
       loadInvoices(); // Recharger pour avoir toutes les données
@@ -370,7 +375,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
       </div>
 
       <div className="ml-auto flex flex-wrap gap-2 max-[840px]:basis-full max-[840px]:ml-0">
-        <BoutonNouveau ref={creationRef} onClick={handleCreateNew}>
+        <BoutonNouveau ref={creationRef} onClick={() => handleCreateNew()}>
           {/* P-015 : la surface s'appelle « Devis et factures », ses actions nomment les deux objets. */}
           {/* Audit 0.74 : sous le filtre Avoirs, le formulaire s'ouvre sur une facture (un avoir en découle) : le bouton le dit. */}
           {filters.document_type === 'devis' ? 'Nouveau devis' : filters.document_type ? 'Nouvelle facture' : 'Nouveau devis ou facture'}
@@ -502,7 +507,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
           data-testid="invoices-empty"
           titre="Aucun devis ni facture"
           action={
-            <Button variant="primary" size="md" type="button" onClick={handleCreateNew}>
+            <Button variant="primary" size="md" type="button" onClick={() => handleCreateNew()}>
               Créer un devis ou une facture
             </Button>
           }
@@ -544,6 +549,10 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                 : '',
               invoice.client_address?.trim() ? '' : 'Renseigne l’adresse du destinataire dans le brouillon.',
             ].filter(Boolean).join(' ') : '';
+            const emise = pieceEstEmise(invoice);
+            const conservationId = `${indicePdfId}-conservation-${invoice.id}`;
+            const rectifiable = invoice.document_type === 'facture' && !invoice.anomalie
+              && !invoice.invoice_number.startsWith('PROV-');
             const descriptionPdfId = `${indicePdfId}-${invoice.id}`;
             return (
               <tr
@@ -627,23 +636,44 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                     >
                       PDF
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="md"
-                      type="button"
-                      className="text-error"
-                      disabled={Boolean(invoice.anomalie)}
-                      title={invoice.anomalie || "Supprimer"}
-                      aria-label={`Supprimer : ${libelleAccessiblePiece(invoice)}`}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleDeleteInvoice(invoice);
-                      }}
-                    >
-                      Supprimer
-                    </Button>
+                    {emise ? rectifiable && (
+                      <Button
+                        variant="ghost"
+                        size="md"
+                        type="button"
+                        aria-label={`Préparer un avoir pour ${libelleAccessiblePiece(invoice)}`}
+                        aria-describedby={conservationId}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCreateNew(invoice);
+                        }}
+                      >
+                        Préparer un avoir
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="md"
+                        type="button"
+                        className="text-error"
+                        disabled={Boolean(invoice.anomalie)}
+                        title={invoice.anomalie || "Supprimer"}
+                        aria-label={`Supprimer : ${libelleAccessiblePiece(invoice)}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleDeleteInvoice(invoice);
+                        }}
+                      >
+                        Supprimer
+                      </Button>
+                    )}
                   </div>
+                  {emise && (
+                    <p id={conservationId} className="ml-auto max-w-64 whitespace-normal text-right text-xs text-text-muted">
+                      Une pièce émise ne se supprime pas. Son numéro doit être conservé.
+                    </p>
+                  )}
                   {prerequisPdf && <p id={descriptionPdfId} className="ml-auto mt-1 max-w-64 text-right text-xs text-text-muted">
                     {prerequisPdf}
                   </p>}
@@ -740,6 +770,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   const formModal = showForm ? (
     <InvoiceForm
       invoice={editingInvoice}
+      factureACorriger={factureACorriger}
       defaultDocumentType={filters.document_type === 'devis' ? 'devis' : 'facture'}
       onClose={handleCloseForm}
       onSave={handleInvoiceCreatedOrUpdated}

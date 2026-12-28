@@ -41,9 +41,24 @@ async def test_date_et_somme_dans_la_meme_proposition(
         return
     assert set(cartes) == {OUTIL}
     carte = cartes[OUTIL]["confirmation"]
-    assert recu in carte["arguments"]["a_savoir"]
-    assert f"Reçu le {jour:%d/%m/%Y} : 400,00" in carte["arguments"]["apres"]
-    assert (await accord(client, cartes[OUTIL]["conversation_id"], carte)).status_code == 200
+    fil = cartes[OUTIL]["conversation_id"]
+    if dates["suite"] in autre or dates["iso"] in autre:
+        assert recu in carte["arguments"]["a_savoir"]
+        assert f"Reçu le {jour:%d/%m/%Y} : 400,00" in carte["arguments"]["apres"]
+        assert (await accord(client, fil, carte)).status_code == 200
+    else:
+        # Décision de Syn du 28/12. Seule la personne distingue deux parts datées recevables.
+        assert (await accord(client, fil, carte)).status_code == 422
+        options = carte["arguments"]["_choix_versement"]
+        assert {o["extrait"] for o in options} == {recu, autre}
+        choix, = [o for o in options if o["extrait"] == recu]
+        assert choix["date"] == f"{jour:%d/%m/%Y}" and choix["montant"] == "400,00\u00a0€"
+        reponse = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": carte["confirmation_id"], "conversation_id": fil, "approved": True,
+            "choix_versement": choix["id"],
+        })
+        assert reponse.status_code == 200
+        assert f"Reçu le {jour:%d/%m/%Y} : 400,00" in reponse.json()["result"]
     piece = await lire(facture.id)
     assert (piece.montant_regle, piece.reste_du) == (400, 608)
     assert [v.date for v in piece.versements] == [jour.isoformat()]

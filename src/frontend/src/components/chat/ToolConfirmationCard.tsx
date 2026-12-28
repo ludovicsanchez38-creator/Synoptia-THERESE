@@ -20,6 +20,7 @@ import { useVoletFichiersStore } from '../../stores/voletFichiersStore';
 import { nommerLesDocuments } from '../../lib/nommerLesDocuments';
 import { Button } from '../ui/Button';
 import { useLignesVues } from './lignesVues';
+import { BilanVersement, ChoixVersement, type VersementPropose } from './ChoixVersement';
 import { PiedDeCarte } from './PiedDeCarte';
 import { CompactMarkdown } from '../ui/CompactMarkdown';
 import { Spinner } from '../ui/Spinner';
@@ -881,7 +882,13 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
     ? confirmation.arguments._choix_serie as { ensemble?: string; limite?: string } | undefined
     : undefined;
   const [portee, choisirPortee] = useState<'jour' | 'serie'>();
-  const porteeManquante = !!serie && !portee;
+  const versements = toolName === 'modifier_ou_annuler'
+    ? confirmation.arguments._choix_versement as VersementPropose[] | undefined
+    : undefined;
+  const [choixVersement, choisirVersement] = useState<string>();
+  const versement = versements?.find(option => option.id === choixVersement);
+  const idBilan = versements ? `bilan-versement-${confirmation.confirmation_id}` : undefined;
+  const choixManquant = (!!serie && !portee) || (!!versements && !versement);
   const isEmail = toolName === 'send_email';
   const sansPiece = pieceEnAttente(confirmation);
   const visibles = isEmail && !sansPiece ? adressesVisibles(confirmation.arguments) : [];
@@ -967,7 +974,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           ? 'Confirmer la création du document'
           : requetesDuLotDeRecherches && requetesDuLotDeRecherches.length > 1
             ? `Confirmer ${requetesDuLotDeRecherches.length} recherches sur le web`
-            : titreSolde
+            : (versements ? 'Enregistrer un paiement' : titreSolde)
               ?? resumeDeCarte(confirmation)
               ?? titreConnecteur
               ?? (estOutilDeConnecteur(confirmation.tool_name)
@@ -983,7 +990,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
 
   async function handle(approved: boolean, bouton: HTMLButtonElement, toutLaTache = false, valides = coches) {
     const magasin = useToolConfirmationStore.getState();
-    if (approved && (sansPiece || porteeManquante || accordManquant)) return;
+    if (approved && (sansPiece || choixManquant || accordManquant)) return;
     if (confirmation.retiree || busy !== null || magasin.enCours[confirmation.confirmation_id]) return;
     let composeur = bouton === document.activeElement ? document.getElementById('chat-input') : null;
     setBusy(approved ? 'approve' : 'cancel');
@@ -1014,6 +1021,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         ...(approved && toutLaTache && tachePossible ? { accord_tache: true } : {}),
         ...(approved && champs ? { champs_valides: valides } : {}),
         ...(approved && listeVisible ? { accord_adresses_visibles: true } : {}),
+        ...(approved && versement ? { choix_versement: versement.id } : {}),
         ...(approved && serie && portee ? { portee_rendez_vous: portee } : {}),
       });
       if (!approved && gesteLocal) {
@@ -1125,7 +1133,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           variant="secondary"
           size="sm"
           onClick={(event) => void handle(true, event.currentTarget, true)}
-          disabled={busy !== null}
+          disabled={busy !== null || choixManquant}
           aria-describedby={idPortee}
         >
           <Check className="mr-1 h-4 w-4" />
@@ -1141,7 +1149,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
             cocherLesChamps(champs);
             void handle(true, event.currentTarget, false, champs);
           }}
-          disabled={busy !== null || lignesPasVues > 0 || porteeManquante || accordManquant}
+          disabled={busy !== null || lignesPasVues > 0 || choixManquant || accordManquant}
           aria-describedby={lignesPasVues > 0 ? idLignesARelire : undefined}
         >
           {dUnSeulGeste ? <Spinner taille="bouton" className="mr-1" /> : <Check className="mr-1 h-4 w-4" />}
@@ -1153,13 +1161,14 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         variant={champs && (champsIncomplets || dUnSeulGeste) ? 'secondary' : 'primary'}
         size="sm"
         onClick={(event) => void handle(true, event.currentTarget)}
-        disabled={(busy !== null && !choixEnCours) || champsIncomplets || porteeManquante || accordManquant}
+        disabled={(busy !== null && !choixEnCours) || champsIncomplets || choixManquant || accordManquant}
         aria-disabled={choixEnCours || undefined}
-        aria-describedby={idEcriture ?? idListe}
+        aria-describedby={idBilan ?? idEcriture ?? idListe}
         className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
       >
         {busy === 'approve' && !dUnSeulGeste ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : champsIncomplets ? null /* à 800 px, tout le pied tient sur une ligne */ : <Check className="mr-1 h-4 w-4" />}
-        {choisirDossier ? 'Choisir le dossier' : ouvrirDossier ? 'Ouvrir ce dossier' : isCalendar || creerDossier ? 'Créer' : piece?.emission ? 'Émettre et envoyer' : isEmail ? 'Envoyer' : 'Confirmer'}
+        {choisirDossier ? 'Choisir le dossier' : ouvrirDossier ? 'Ouvrir ce dossier' : isCalendar || creerDossier ? 'Créer' : piece?.emission ? 'Émettre et envoyer' : isEmail ? 'Envoyer'
+          : versement ? `Enregistrer ${versement.montant}` : versements ? 'Enregistrer le paiement' : 'Confirmer'}
       </Button>}
       <Button variant="ghost" size="sm" onClick={(event) => void handle(false, event.currentTarget)} disabled={busy !== null}>
         <X className="mr-1 h-4 w-4" />
@@ -1211,6 +1220,10 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         <ChampsAValider confirmation={confirmation} champs={champs} coches={coches} liste={listeDesChamps} cocher={(champ) => {
           cocherLesChamps(coches.includes(champ) ? coches.filter((c) => c !== champ) : [...coches, champ]);
         }} />
+      ) : versements ? (
+        <ChoixVersement groupe={confirmation.confirmation_id} options={versements}
+          facture={value(confirmation.arguments, 'element')} avant={value(confirmation.arguments, 'avant')}
+          selection={versement} choisir={choisirVersement} occupe={busy !== null} />
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
       {listeVisible && (
         <label className="mb-3 flex cursor-pointer items-start gap-2 rounded-md border border-border p-2 text-sm text-text">
@@ -1235,7 +1248,12 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         </fieldset>
       )}
       {tachePossible && <p id={idPortee} className="mb-2 text-xs text-text-muted">{PORTEE_DE_L_ACCORD_DE_TACHE}</p>}
-      {!choixEnEntete && <PiedDeCarte>{choix}</PiedDeCarte>}
+      {!choixEnEntete && (
+        <PiedDeCarte>
+          {idBilan && <BilanVersement id={idBilan} selection={versement} />}
+          {choix}
+        </PiedDeCarte>
+      )}
       {/* Le compte et l'arrêt ne s'affichent que si le moteur dit qu'une tâche tourne
           (accord donné ici, ou tâche reprise après un oui en cours de route). */}
       {busy === 'approve' && <ProgresDeLaTache conversationId={confirmation.conversationId} />}
