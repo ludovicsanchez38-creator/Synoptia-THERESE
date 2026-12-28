@@ -2414,7 +2414,7 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
                 return echec("Le solde de la facture a changé ou n’a pas pu être vérifié. Aucun mail envoyé. Redemande la relance.")
         if pdf is not None:
             try:
-                await pdf_au_mail.valider(session, args, pdf)
+                pdf = await pdf_au_mail.valider(session, args, pdf)
             except Exception as erreur:
                 return echec(f"{pdf_au_mail.explication(erreur)} Aucun mail envoyé.")
             request.attachments = [(pdf.nom, pdf.contenu, "application/pdf")]
@@ -2447,7 +2447,7 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
         constat = await _constater_l_envoi(
             session, provider, "" if cci else to_addr, subject, recu, depuis, args.get("prevenir_sans_reponse_le"),
         )
-        joint = f" avec {pdf.nom}" if pdf is not None else ""
+        joint = f" avec {pdf.nom}, {args[pdf_au_mail.ECRAN]['montant']}" if pdf is not None else ""
         return ResultatOutil(f"E-mail envoyé à {to_addr}{joint} (objet : {subject}){constat}{avertissement}",
                              {"success": True, "message_id": recu})
     except asyncio.TimeoutError:

@@ -102,6 +102,10 @@ class Refus(Exception):
     """Pas de carte : la phrase part au modèle, qui corrige ou demande."""
 
 
+class Contradiction(Refus):
+    """Deux valeurs pour la même chose : le moteur n'en choisit aucune."""
+
+
 @dataclass
 class _Element:
     """Un élément qui existe, tel que la personne le reconnaîtrait."""

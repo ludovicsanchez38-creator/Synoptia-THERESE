@@ -59,6 +59,8 @@ PROPRIETES: dict[str, Any] = {
 }
 _CHAMPS = {"description", "quantity", "unit_price_ht", "unit_price_ttc", "tva_rate"}
 _CENTIME = Decimal("0.01")
+#: Sur la carte d'un changement : les mails à préparer après elle (`mail_apres_brouillon`).
+MAILS = "_mails_apres_changement"
 
 
 _REPRISE = re.compile(
@@ -437,7 +439,7 @@ def _nouvelle_ligne(piece: Invoice, ligne: dict[str, Any], valeurs: dict[str, An
 
 def _corriger(piece: Invoice, lot: list[dict[str, Any]]) -> list[InvoiceLineRequest]:
     """Les rangs sont toujours ceux de la pièce initiale. La remise vient en dernier."""
-    from app.services.changements import Refus
+    from app.services.changements import Contradiction, Refus
 
     lignes = [InvoiceLineRequest.model_validate(ligne, from_attributes=True) for ligne in piece.lines]
     retraits: set[int] = set()
@@ -466,12 +468,12 @@ def _corriger(piece: Invoice, lot: list[dict[str, Any]]) -> list[InvoiceLineRequ
         rang = rangs[0]
         if action == "retirer":
             if valeurs or rang in modifications:
-                raise Refus(conflit)
+                raise Contradiction(conflit)
             retraits.add(rang)
         elif action == "modifier" and valeurs:
             changements = modifications.setdefault(rang, {})
             if rang in retraits or any(cle in changements and changements[cle] != v for cle, v in valeurs.items()):
-                raise Refus(conflit)
+                raise Contradiction(conflit)
             changements.update(valeurs)
         else:
             raise Refus("Indique la ligne à ajouter, à modifier ou à retirer et ce qui change.")
@@ -479,7 +481,7 @@ def _corriger(piece: Invoice, lot: list[dict[str, Any]]) -> list[InvoiceLineRequ
     if len(retraits) == len(lignes):
         raise Refus("Il doit rester au moins une ligne.")
     if retraits.intersection(remises):
-        raise Refus(conflit)
+        raise Contradiction(conflit)
     for i, ligne in enumerate(lignes):
         if i not in retraits and (i in modifications or i in remises or None in remises):
             if re.search(r"\b(?:remise|rabais|ristourne|reduction)\b.*: *-", normaliser(ligne.description)):
@@ -516,37 +518,128 @@ def texte_venu_d_ailleurs(arguments: dict[str, Any], message: str) -> bool:
 
 
 class CorrectionsDuTour:
-    """Une seule carte par pièce, publiée une fois la réponse finie, jamais entre deux appels."""
+    """Une seule carte par élément changé, publiée une fois la réponse finie, jamais entre deux appels.
+
+    Un second appel la complète, et un mail de la même réponse peut en dépendre."""
+
+    RESTE = "La correction déjà préparée pour ce brouillon reste sur sa carte. Reprends seulement celle-ci."
+    RETIREE = "Plus aucune correction n’est préparée pour ce brouillon. Redonne-les toutes, avec une seule valeur chacune."
+    INCOMPLETE = "Une autre correction demandée n’a pas pu être préparée. Elle n’est pas sur cette carte."
+    DEJA = "Ce changement attend DÉJÀ la validation de l'utilisateur sur sa carte. Ne le redemande pas."
+    APRES = "Un autre changement de cette facture attend sa carte. Celui-ci n’est pas préparé : dis-le, et propose-le après cet accord."
 
     def __init__(self) -> None:
         self.cartes: dict[str, dict[str, Any]] = {}
+        self.paiements: dict[str, dict[str, Any]] = {}
+        #: Fiche, tâche, rappel, rendez-vous, projet, premier numéro : par genre, élément et geste.
+        self.autres: dict[tuple[str, str, str], dict[str, Any]] = {}
         self._lots: dict[str, list[dict[str, Any]]] = {}
+        self._demandes: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def par_piece(self) -> dict[str, dict[str, Any]]:
+        """Les cartes de cette réponse qui changent une pièce, une par pièce : un brouillon se corrige, une facture émise se règle."""
+        return {**self.cartes, **self.paiements}
+
+    def adresses(self) -> dict[str, dict[str, Any]]:
+        """Les cartes de cette réponse qui changent l'adresse mail d'un client, par contact."""
+        return {identifiant: carte for (quoi, identifiant, _), carte in self.autres.items()
+                if quoi == "contact" and "email" in (carte.get("_valeurs") or {})}
+
+    def garder(self, carte: dict[str, Any]) -> None:
+        """La carte réunie remplace la première, avec les mails qui attendaient déjà derrière elle."""
+        cible = carte["_cible"]
+        if cible["quoi"] == "paiement":
+            avant, self.paiements[cible["id"]] = self.paiements.get(cible["id"]), carte
+        elif cible["quoi"] in ("devis", "facture") and cible["id"] != "numerotation":
+            avant, self.cartes[cible["id"]] = self.cartes.get(cible["id"]), carte
+        else:
+            cle = cible["quoi"], cible["id"], carte["geste"]
+            avant, self.autres[cle] = self.autres.get(cle), carte
+        if avant is not None and avant.get(MAILS):
+            carte[MAILS] = avant[MAILS]
+
+    def a_montrer(self) -> list[dict[str, Any]]:
+        """Dans l'ordre où elles s'acceptent : la fiche du client, ses pièces, puis le reste."""
+        fiches = [carte for (quoi, _, _), carte in self.autres.items() if quoi == "contact"]
+        reste = [carte for (quoi, _, _), carte in self.autres.items() if quoi != "contact"]
+        toutes = [*fiches, *self.cartes.values(), *self.paiements.values(), *reste]
+        self.cartes, self.paiements, self.autres = {}, {}, {}
+        return toutes
+
+    async def changer(
+        self, arguments: dict[str, Any], session: AsyncSession, fil: str, scope: str | None, projet: str | None,
+    ) -> dict[str, Any]:
+        """Tout changement hors brouillon. « Son téléphone et son mail ont changé », en deux appels : une carte porte les deux."""
+        from app.services import changements
+
+        carte: dict[str, Any] = await changements.preparer(arguments, session, fil, scope, projet)
+        cible = carte["_cible"]
+        cle = cible["quoi"], cible["id"], carte["geste"]
+        deja = self.paiements.get(cible["id"]) if cible["quoi"] == "paiement" else self.autres.get(cle)
+        if deja is None:
+            self._demandes[cle] = dict(arguments)
+            return carte
+        if deja["geste"] != carte["geste"]:
+            raise changements.Refus(self.APRES)  # Retirer un paiement puis en noter un autre : l'un change ce que l'autre lit.
+        # Un versement ne s'additionne pas à un autre, et chaque séance d'une série a son propre changement.
+        if carte["geste"] != "modifier" or cible["quoi"] == "paiement" or deja["_cible"].get("debut") != cible.get("debut"):
+            raise changements.Refus(self.DEJA)
+        premiers = self._demandes[cle]
+        neufs = {champ: v for champ, v in arguments.items()
+                 if v not in (None, "") and champ not in ("quoi", "geste", "cible", "moment_actuel") and premiers.get(champ) != v}
+        if not neufs:
+            raise changements.Refus(self.DEJA)
+        if double := next((champ for champ in neufs if premiers.get(champ) not in (None, "")), None):
+            deja["a_savoir"] = " ".join(filter(None, (deja.get("a_savoir"), self.INCOMPLETE)))
+            raise changements.Refus(f"Deux valeurs différentes pour {double}. La carte garde la première. Demande laquelle est la bonne.")
+        fusion = {**premiers, **neufs}
+        carte = await changements.preparer(fusion, session, fil, scope, projet)
+        self._demandes[cle] = fusion
+        return carte
 
     async def preparer(
         self, arguments: dict[str, Any], session: AsyncSession, fil: str, scope: str | None, projet: str | None,
     ) -> dict[str, Any]:
         from app.services import changements
 
-        precedent = None
-        if self.cartes:
-            if scope == "project" and not projet:
-                raise changements.Refus("Dossier introuvable. Aucune pièce accessible.")
-            # La référence, le nom du client et ce_brouillon peuvent désigner la même pièce.
-            client = await _client(session, projet if scope == "project" else None, fil)
-            piece = await _retrouver(arguments, session, client, fil)
-            # Une seconde correction impossible ne doit pas laisser valider la première seule.
-            precedent = self.cartes.pop(piece.id, None)
+        if not self.cartes:
+            return await self._composer(arguments, None, session, fil, scope, projet)
+        if scope == "project" and not projet:
+            raise changements.Refus("Dossier introuvable. Aucune pièce accessible.")
+        # La référence, le nom du client et ce_brouillon peuvent désigner la même pièce.
+        client = await _client(session, projet if scope == "project" else None, fil)
+        piece = await _retrouver(arguments, session, client, fil)
+        precedent = self.cartes.get(piece.id)
+        try:
+            return await self._composer(arguments, piece if precedent else None, session, fil, scope, projet)
+        except changements.Refus as refus:
+            if precedent is None:
+                raise
+            if isinstance(refus, changements.Contradiction):
+                del self.cartes[piece.id]
+                raise changements.Refus(f"{refus} {self.RETIREE}") from refus
+            # La première correction a déjà été dite préparée : elle reste, et sa carte dit ce qui manque.
+            if self.INCOMPLETE not in precedent.get("a_savoir", ""):
+                precedent["a_savoir"] = " ".join(filter(None, (precedent.get("a_savoir"), self.INCOMPLETE)))
+            raise changements.Refus(f"{refus} {self.RESTE}") from refus
+
+    async def _composer(
+        self, arguments: dict[str, Any], piece: Invoice | None, session: AsyncSession, fil: str, scope: str | None, projet: str | None,
+    ) -> dict[str, Any]:
+        """La carte de toutes les corrections de cette pièce, celle-ci comprise."""
+        from app.services import changements
+
         lot = operations(arguments)
-        if precedent:
-            identifiant = precedent["_cible"]["id"]
-            ancien = self._lots[identifiant]
+        precedent = self.cartes[piece.id] if piece else None
+        if piece and precedent:
+            ancien = self._lots[piece.id]
             lot = [*ancien, *(op for op in lot if op not in ancien)]
             mentions = _mentions(precedent["_valeurs"])
             for champ, valeur in _mentions(arguments).items():
                 if champ in mentions and mentions[champ] != valeur:
-                    raise changements.Refus(f"Deux valeurs différentes pour {champ}. Vérifie le brouillon avant de reprendre.")
+                    raise changements.Contradiction(f"Deux valeurs différentes pour {champ}. Vérifie le brouillon avant de reprendre.")
                 mentions[champ] = valeur
-            arguments = {"geste": arguments.get("geste"), "quoi": arguments["quoi"], "cible": identifiant, **mentions}
+            arguments = {"geste": arguments.get("geste"), "quoi": arguments["quoi"], "cible": piece.id, **mentions}
             if lot:
                 arguments["operations"] = lot
             if _apercus(piece, UpdateInvoiceRequest.model_validate(precedent["_valeurs"]))[0] != precedent["avant"]:

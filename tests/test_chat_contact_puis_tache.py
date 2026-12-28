@@ -5,6 +5,7 @@ import json
 import httpx
 import pytest
 from app.routers import chat
+from app.services import carte_executable
 from app.services.llm import LLMService
 from app.services.providers.anthropic import AnthropicProvider
 from app.services.providers.base import LLMConfig, LLMProvider
@@ -40,6 +41,10 @@ def flux_outils(fournisseur, appels):
 async def test_contact_puis_tache(client, monkeypatch, fournisseur, adaptateur, modele, decision, meme_tour):
     appels = []
     contact_demande = CONTACT | ({"email": "invalide"} if decision == "contact_invalide" else {})
+    if decision == "contact_invalide":
+        # 0.94 : cette adresse revient au modèle avant la carte (test_094_carte_executable). Ici, c'est
+        # l'enregistrement qui refuse : la tâche ne doit pas suivre.
+        monkeypatch.setattr(carte_executable, "motif", lambda nom, arguments: None)
 
     def simuler(requete):
         corps = json.loads(requete.content)

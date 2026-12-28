@@ -8,7 +8,7 @@ from app.models.database import get_session_context
 from app.models.entities import Contact, EmailAccount, Invoice
 from app.models.schemas import CreateInvoiceRequest, MarkPaidRequest
 from app.routers import invoices
-from app.services import tool_confirmations, user_profile, workspace_tools
+from app.services import user_profile, workspace_tools
 from fastapi import HTTPException
 from pypdf import PdfReader
 from sqlmodel import select
@@ -261,13 +261,11 @@ async def test_une_creation_refusee_ne_reprend_pas_une_autre_facture_du_fil(clie
     boite.send_message.assert_not_called()
 
 
-@pytest.mark.parametrize("incident", ["autre_tour", "compte_illisible", "creation_refusee", "pdf_indisponible"])
+@pytest.mark.parametrize("incident", ["compte_illisible", "creation_refusee", "pdf_indisponible"])
 async def test_le_premier_accord_ne_suffit_jamais_a_envoyer(client, monkeypatch, boite, incident):  # noqa: F811
     if incident == "compte_illisible":
         monkeypatch.setattr(workspace_tools, "get_email_confirmation_destination", AsyncMock(side_effect=RuntimeError))
     _, fil, carte = await preparer(client, monkeypatch, "champ")
-    if incident == "autre_tour":
-        tool_confirmations.nouveau_tour(fil)
     if incident == "creation_refusee":
         monkeypatch.setattr(invoices, "create_invoice", AsyncMock(side_effect=HTTPException(409, "Client modifié.")))
     if incident == "pdf_indisponible":

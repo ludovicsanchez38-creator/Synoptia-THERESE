@@ -108,14 +108,36 @@ async def test_une_erreur_ne_propose_jamais_une_partie_des_changements(client, s
     assert (await lire(piece.id)).total_ttc == 460
 
 
-async def test_pas_de_carte_partielle_si_le_deuxieme_appel_est_invalide(client, monkeypatch):
+async def test_la_premiere_correction_reste_si_la_seconde_est_invalide(client, monkeypatch):
+    """Elle avait été dite préparée : la retirer sans un mot perdait « 8 au lieu de 6 ». La carte dit ce qui manque."""
     piece = await brouillon(lignes=[VELOS, PORT])
-    _, cartes, _ = await _jouer(client, monkeypatch, DEMANDE, [
+    appels, cartes, _ = await _jouer(client, monkeypatch, DEMANDE, [
         outils((OUTIL, cible(piece) | HUIT)),
         outils((OUTIL, cible(piece) | {"ligne": "Introuvable", "operation_ligne": "retirer"})),
         flux_texte("Précise la ligne.")])
-    assert cartes == {}
+    apercu = cartes[OUTIL]["confirmation"]["arguments"]
+    assert "8 × 310,00" in apercu["apres"] and "Livraison à Étretat" in apercu["apres"]
+    assert "autre correction" in apercu["a_savoir"]
+    assert "reste sur sa carte" in appels[-1]["messages"][-1]["content"]
     assert (await lire(piece.id)).total_ttc == 2304
+
+
+@pytest.mark.parametrize("rate", [
+    {"ligne": "Introuvable", "operation_ligne": "retirer"}, {"ligne": "livraison", "operation_ligne": "retirer", "motif": "trop cher"},
+    {"due_date": "31/01/2027"},
+])
+@pytest.mark.parametrize("ensemble", [True, False], ids=["même tour", "deux tours"])
+async def test_la_reprise_du_modele_porte_toutes_les_corrections(client, monkeypatch, rate, ensemble):
+    piece = await brouillon(lignes=[VELOS, PORT])
+    un, deux = (OUTIL, cible(piece) | HUIT), (OUTIL, cible(piece) | rate)
+    debut = [outils(un, deux)] if ensemble else [outils(un), outils(deux)]
+    _, cartes, _ = await _jouer(client, monkeypatch, DEMANDE, [
+        *debut, outils((OUTIL, cible(piece) | SANS_PORT)), flux_texte("Les deux changements attendent ton accord.")])
+    carte = cartes[OUTIL]["confirmation"]
+    assert "a_savoir" not in carte["arguments"]
+    assert "8 × 310,00" in carte["arguments"]["apres"] and "livraison" not in carte["arguments"]["apres"].lower()
+    assert (await accord(client, cartes[OUTIL]["conversation_id"], carte)).json()["status"] == "executed"
+    assert (await lire(piece.id)).total_ttc == 2976
 
 
 @pytest.mark.parametrize("phrase", [

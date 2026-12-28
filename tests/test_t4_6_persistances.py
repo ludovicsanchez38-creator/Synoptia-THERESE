@@ -92,7 +92,12 @@ async def test_ecriture_ancienne_sans_provenance_ne_blanchit_pas_document(
     context = ContextWindow(
         messages=[LLMMessage(role="user", content="Fictif")], contient_documents=documentaire
     )
-    appel = ToolCall(id="appel-fictif", name=outil, arguments={"title": "Maison Ambre"})
+    # 0.94 : une carte que l'enregistrement refuserait ne se pose plus. Ici, seule la provenance est en cause.
+    arguments = {
+        "create_contact": {"last_name": "Ambre"},
+        "create_calendar_event": {"summary": "Maison Ambre", "start": "2027-01-05T10:00:00", "end": "2027-01-05T11:00:00"},
+    }.get(outil, {"title": "Maison Ambre"})
+    appel = ToolCall(id="appel-fictif", name=outil, arguments=arguments)
     chunks = _parse_chunks(
         [
             e
