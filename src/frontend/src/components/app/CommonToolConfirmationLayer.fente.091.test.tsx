@@ -98,6 +98,33 @@ describe('0.91 ecran6 : une grande carte en attente laisse au fil une hauteur li
     expect(reserve - pile).toBe(8);
   });
 
+  it('à l’arrivée d’un avis, ajuste la pile après la mesure du contenu sans le redimensionner en pleine mesure', () => {
+    const rappels = new Map<Element, () => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private rappel: () => void) {}
+      observe(cible: Element) { rappels.set(cible, this.rappel); }
+      unobserve(cible: Element) { rappels.delete(cible); }
+      disconnect() {}
+    });
+    try {
+      composeur = poserLaScene(510);
+      render(<><MessageList /><CommonToolConfirmationLayer /></>);
+      ajouterLaGrandeCarte();
+      const pile = screen.getByTestId('pile-de-cartes');
+      const avant = pile.style.maxHeight;
+      const contenu = pile.firstElementChild!;
+      const images: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => images.push(f));
+      Object.defineProperty(pile, 'scrollHeight', { configurable: true, value: 250 });
+      act(() => { rappels.get(contenu)!(); });
+      expect(pile.style.maxHeight).toBe(avant);
+      act(() => { images.splice(0).forEach(f => f(0)); });
+      expect(pile.style.maxHeight).toBe('251px');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('garde la réserve du fil masqué par Fichiers et reprend les mesures à sa réouverture', () => {
     const rappels = new Map<Element, () => void>();
     vi.stubGlobal('ResizeObserver', class {

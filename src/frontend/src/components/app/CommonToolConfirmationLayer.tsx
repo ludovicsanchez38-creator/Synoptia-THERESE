@@ -91,6 +91,8 @@ export function CommonToolConfirmationLayer() {
     if (pageOuverte || pending.length === 0) return;
     let composeur: HTMLElement | null = null;
     let observateur: ResizeObserver | null = null;
+    let observateurContenu: ResizeObserver | null = null;
+    let image: number | undefined;
     let guetteur: MutationObserver | null = null;
     const placer = () => {
       if (!composeur?.isConnected) {
@@ -119,6 +121,7 @@ export function CommonToolConfirmationLayer() {
     };
     function brancher() {
       observateur?.disconnect();
+      observateurContenu?.disconnect();
       observateur = null;
       composeur = document.querySelector<HTMLElement>('[data-zone-composeur]');
       if (!composeur) {
@@ -138,14 +141,27 @@ export function CommonToolConfirmationLayer() {
       guetteur = null;
       observateur = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(placer);
       observateur?.observe(composeur);
-      // Un PDF ouvert sur la carte, une ligne de plus : la place se recalcule.
-      if (carteRef.current?.firstElementChild) observateur?.observe(carteRef.current.firstElementChild);
+      // Agrandir la pile en pleine mesure de son contenu change la largeur
+      // du texte et interrompt les notifications de taille sous WebKit.
+      const contenu = carteRef.current?.firstElementChild;
+      if (contenu && typeof ResizeObserver !== 'undefined') {
+        observateurContenu = new ResizeObserver(() => {
+          if (image !== undefined) return;
+          image = requestAnimationFrame(() => {
+            image = undefined;
+            placer();
+          });
+        });
+        observateurContenu.observe(contenu);
+      }
       placer();
     }
     brancher();
     window.addEventListener('resize', placer);
     return () => {
       window.removeEventListener('resize', placer);
+      if (image !== undefined) cancelAnimationFrame(image);
+      observateurContenu?.disconnect();
       observateur?.disconnect();
       guetteur?.disconnect();
     };
