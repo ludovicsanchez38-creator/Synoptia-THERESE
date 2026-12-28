@@ -2121,10 +2121,15 @@ async def execute_read_file(
             ensure_ascii=False,
         )
 
+    page_voulue = _entier_positif(arguments.get("page"))
     try:
+        from app.services.file_parser import MAX_PDF_PAGES, extract_text
         from app.services.indexation import extract_text_async
 
         texte = await extract_text_async(chemin)
+        if page_voulue and page_voulue > MAX_PDF_PAGES and chemin.suffix.lower() == ".pdf":
+            # 0.94 : « Pour la suite, demande-moi les pages qui t'intéressent », puis « ce document a 100 pages ».
+            texte = await asyncio.to_thread(extract_text, chemin, page_voulue) or texte
     except Exception:
         logger.warning("Lecture impossible pour %s", fichier.name, exc_info=True)
         texte = None
@@ -2152,7 +2157,7 @@ async def execute_read_file(
         extrait = couper_document(
             texte, taille_partie_lecture(llm_config),
             debut=_entier_positif(arguments.get("debut")) or 0,
-            page=_entier_positif(arguments.get("page")),
+            page=page_voulue,
         )
     except PageHorsDocument as hors:
         return json.dumps(
@@ -2170,8 +2175,10 @@ async def execute_read_file(
     lecture: dict[str, Any] = {}
     if extrait.pages_lues():
         lecture["pages"] = extrait.pages_lues()
-    if extrait.reste:
-        lecture["suite"] = extrait.suite()
+    if suite := extrait.suite():
+        lecture["suite"] = suite
+    if extrait.pages_en_image:
+        lecture["pages_en_image_non_lues"] = list(extrait.pages_en_image)
     # Finding 1 (30/08) : le JSON partait nu, et `avertissement` priait le
     # modèle de ne rien suivre. On enveloppe le JSON entier (comme
     # search_invoices) ; le garde-fou devient mécanique. Les refus

@@ -21,7 +21,7 @@
 const DOCUMENTS = [
   '.txt', '.md', '.markdown', '.rst', '.log',
   '.pdf', '.docx', '.xlsx', '.xlsm', '.pptx',
-  '.csv', '.tsv',
+  '.csv', '.tsv', '.eml',
 ] as const;
 
 /** Fichiers de configuration et de balisage, lisibles comme du texte. */

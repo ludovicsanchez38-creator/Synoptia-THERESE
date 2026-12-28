@@ -268,6 +268,8 @@ INDEXABLE_EXTENSIONS = {
     # `.markdown` était lisible par le parseur mais refusé à l'entrée : la
     # divergence inverse, trouvée par le test qui confronte les deux listes.
     ".txt", ".md", ".markdown", ".rst", ".csv", ".tsv", ".log",
+    # Un mail enregistré, avec le texte de ses pièces jointes (0.94).
+    ".eml",
     # Code source
     ".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".css", ".scss",
     ".java", ".c", ".cpp", ".h", ".hpp", ".rs", ".go", ".rb", ".php",

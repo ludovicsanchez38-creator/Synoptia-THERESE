@@ -50,7 +50,8 @@ PLAFOND_DOCUMENTS = 150_000
 PLAFOND_LECTURE = 100_000
 
 _REPERE_PAGE = re.compile(r"^--- Page (\d+) ---$", re.MULTILINE)
-_PDF_BORNE = re.compile(r"\[\.\.\. tronqué à (\d+) pages\]\s*$")
+_PDF_BORNE = re.compile(r"(?:\[(\d+) pages au total\]\s*)?\[\.\.\. tronqué à (\d+) pages\]\s*$")
+_TABLEUR_BORNE = re.compile(r"\[Tableur tronqué : (\d+) lignes transmises sur (\d+)\.")
 
 
 def _est_local(config: Any) -> bool:
@@ -114,6 +115,9 @@ class Extrait:
     pages_au_dela: bool = False
     #: Page qui commence exactement à `fin`, quand la coupe tombe entre deux pages.
     page_suivante: int | None = None
+    #: 0.94 : pages reçues qui ne sont que des images, et lignes d'un tableur trop long : lues par personne, elles se disent.
+    pages_en_image: tuple[int, ...] = ()
+    lignes: tuple[int, int] | None = None
 
     @property
     def reste(self) -> bool:
@@ -121,12 +125,12 @@ class Extrait:
 
     @property
     def complet(self) -> bool:
-        return self.debut == 0 and not self.reste and not self.pages_au_dela
+        return self.debut == 0 and not self.reste and not self.pages_au_dela and not self.pages_en_image and self.lignes is None
 
     def suite(self) -> dict[str, int] | None:
         """Ce qu'il faut repasser à `read_file` pour lire la suite."""
         if not self.reste:
-            return None
+            return {"page": self.derniere_page + 1} if self.pages_au_dela and self.derniere_page else None
         if self.page_suivante is not None:
             return {"page": self.page_suivante}
         return {"debut": self.fin}
@@ -135,7 +139,7 @@ class Extrait:
         """« 21 à 33 sur 33 » ; None pour un document sans pages."""
         if self.premiere_page is None or self.derniere_page is None:
             return None
-        total = f"plus de {self.total_pages}" if self.pages_au_dela else str(self.total_pages)
+        total = f"plus de {self.derniere_page}" if self.pages_au_dela and self.total_pages == self.derniere_page else str(self.total_pages)
         if self.premiere_page == self.derniere_page:
             return f"{self.premiere_page} sur {total}"
         return f"{self.premiere_page} à {self.derniere_page} sur {total}"
@@ -163,8 +167,9 @@ def couper_document(
     """
     total = len(texte)
     reperes = [(int(m.group(1)), m.start()) for m in _REPERE_PAGE.finditer(texte)]
-    borne = _PDF_BORNE.search(texte[-80:]) if reperes else None
-    total_pages = reperes[-1][0] if reperes else None
+    borne = _PDF_BORNE.search(texte[-120:]) if reperes else None
+    total_pages = (int(borne[1]) if borne and borne[1] else reperes[-1][0]) if reperes else None
+    tableur = _TABLEUR_BORNE.search(texte[-200:]) if not reperes else None
 
     if page is not None:
         if not reperes:
@@ -197,13 +202,45 @@ def couper_document(
         total_pages=total_pages,
         pages_au_dela=borne is not None,
         page_suivante=page_suivante,
+        pages_en_image=_pages_en_image(texte, reperes, debut, fin),
+        lignes=(int(tableur[1]), int(tableur[2])) if tableur else None,
     )
+
+
+def _pages_en_image(texte: str, reperes: list[tuple[int, int]], debut: int, fin: int) -> tuple[int, ...]:
+    from app.services.file_parser import PAGE_EN_IMAGE
+
+    if not reperes:  # Un mail enregistré : la page est celle d'une de ses pièces.
+        return (0,) if PAGE_EN_IMAGE in texte[debut:fin] else ()
+    bornes = [*reperes, (0, len(texte))]
+    return tuple(numero for (numero, ici), (_, apres) in zip(bornes, bornes[1:], strict=False)
+                 if debut <= ici < fin and PAGE_EN_IMAGE in texte[ici:apres])
 
 
 def avis_de_lecture(extrait: Extrait, nom: str) -> str | None:
     """La phrase que lit l'utilisateur quand une partie n'a pas été lue."""
     if extrait.complet:
         return None
+    images, manque = "", ""
+    if extrait.pages_en_image:
+        numeros = [str(p) for p in extrait.pages_en_image]
+        if extrait.pages_en_image == (0,):
+            images = (f"Une pièce jointe de « {nom} » contient des pages en image : je n'ai pas lu leur texte. "
+                      "Si elles comptent, joins-les en photos (JPEG ou PNG).")
+        elif len(numeros) == 1:
+            images = (f"La page {numeros[0]} de « {nom} » est une image : je n'ai pas lu son texte. "
+                      "Si elle compte, joins-la en photo (JPEG ou PNG).")
+        else:
+            liste = ", ".join(numeros[:-1][:12]) + (" et d'autres" if len(numeros) > 13 else f" et {numeros[-1]}")
+            images = (f"Les pages {liste} de « {nom} » sont des images : je n'ai pas lu leur texte. "
+                      "Si elles comptent, joins-les en photos (JPEG ou PNG).")
+    if extrait.lignes:
+        lues, total = (f"{n:,}".replace(",", "\u202f") for n in extrait.lignes)
+        manque = (f"« {nom} » a {total} lignes : j'en ai lu {lues}. Un compte ou un total se fait quand même sur le fichier entier : "
+                  "dis-moi la colonne.")
+    if not extrait.reste and not extrait.pages_au_dela and extrait.debut == 0:
+        return " ".join(filter(None, (images, manque)))
+    suite = " ".join(filter(None, ("", images, manque)))
     pages = extrait.pages_lues()
     if pages is not None:
         mot = "la page" if extrait.premiere_page == extrait.derniere_page else "les pages"
@@ -211,6 +248,7 @@ def avis_de_lecture(extrait: Extrait, nom: str) -> str | None:
             f"J'ai lu {mot} {pages} de « {nom} » : le document dépasse ce que "
             "le modèle peut recevoir d'un coup. Pour la suite, demande-moi les "
             "pages qui t'intéressent."
+            + suite
         )
     part = round(100 * (extrait.fin - extrait.debut) / max(1, extrait.total_caracteres))
     part = min(99, max(1, part))
@@ -218,6 +256,7 @@ def avis_de_lecture(extrait: Extrait, nom: str) -> str | None:
         f"J'ai lu le début de « {nom} » (environ {part} % du texte) : le document "
         "dépasse ce que le modèle peut recevoir d'un coup. Pour la suite, "
         "demande-moi la partie qui t'intéresse."
+        + suite
     )
 
 
@@ -227,6 +266,13 @@ def marque_pour_le_modele(extrait: Extrait, file_id: str | None) -> str:
     Elle ne reprend pas le nom du fichier, donnée non fiable, seulement son
     identifiant d'index.
     """
+    if not extrait.reste and not extrait.pages_au_dela and extrait.debut == 0:
+        # Tout est là, sauf ce que le lecteur n'a pas su lire.
+        ou = f"les pages {', '.join(map(str, extrait.pages_en_image))}" if any(extrait.pages_en_image) else "les pages marquées en image"
+        manque = (f"{ou} ne sont que des images, leur texte t'est inconnu" if extrait.pages_en_image
+                  else f"{extrait.lignes[0]} lignes sur {extrait.lignes[1]} : pour un compte ou un total, l'outil de comptage lit le fichier entier"
+                  if extrait.lignes else "une partie n'a pas été lue")
+        return f"[Document ci-dessus incomplet : {manque}. Dis-le avant de répondre sur ce qui manque, sans rien en deviner.]"
     pages = extrait.pages_lues()
     recu = f"les pages {pages}" if pages else (
         f"les {extrait.fin - extrait.debut} premiers caractères sur {extrait.total_caracteres}"

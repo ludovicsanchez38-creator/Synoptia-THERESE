@@ -146,6 +146,7 @@ from app.services.oreille import (
 from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
+from app.services.pieces_rejouees import PiecesRejouees, remontrer_les_images
 from app.services.premiers_gestes import (
     REPONSE_CONSIGNES_PROJET,
     REPONSE_RAPPEL,
@@ -470,6 +471,12 @@ async def _identifiant_indexe(session: AsyncSession, path: Path) -> str | None:
         logger.info("Identifiant d'index introuvable pour %s", path.name)
         return None
     return identifiant
+
+
+def taire_l_avis_deja_dit(bloc: str) -> None:
+    """0.94 : « la page 2 est une image » se dit quand la pièce est jointe, pas à chaque message qui la relit. Une lecture coupée se redit."""
+    if isinstance(bloc, ContexteFichier) and not (bloc.avis_lecture or "").startswith("J'ai lu"):
+        bloc.avis_lecture = None
 
 
 def avis_des_documents(retenus: list[str], tous: list[str]) -> list[str]:
@@ -846,9 +853,9 @@ async def _pieces_jointes_recentes(
         return [], []
 
     connus = set(deja_fournis)
-    rejoues: list[str] = []
+    rejoues = PiecesRejouees()
     manquants: list[str] = []
-    for message in messages:
+    for rang, message in enumerate(messages):
         if not message.extra_data:
             continue
         try:
@@ -871,9 +878,11 @@ async def _pieces_jointes_recentes(
                 if len(manquants) < PLAFOND_PIECES_JOINTES_REJOUEES and not est_une_image(chemin):
                     manquants.append(Path(chemin).name)
                 continue
-            rejoues.append(chemin)
-            if len(rejoues) >= PLAFOND_PIECES_JOINTES_REJOUEES:
-                return rejoues, manquants
+            # 0.94 : une photo ne prend plus la place d'un document, et un document laissé de côté se dit.
+            if est_une_image(chemin):
+                rejoues.ajouter_image(chemin, message, rang)
+            else:
+                rejoues.ajouter(chemin)
     return rejoues, manquants
 
 
@@ -892,7 +901,7 @@ async def _pieces_jointes_autorisees(
         "Pour que je puisse le relire, ajoute-le de nouveau."
         for nom in dict.fromkeys(manquants)
     ]
-    return pieces, erreurs, ""
+    return pieces, [*erreurs, *(pieces.avis() if isinstance(pieces, PiecesRejouees) else [])], ""
 
 
 def borner_bloc_fichiers(
@@ -3030,9 +3039,12 @@ async def send_message(
             plafond=budget_documents(config_tour),
         )
         if file_ctx:
+            taire_l_avis_deja_dit(file_ctx)
             file_contexts.append(file_ctx)
         elif error:
             logger.info("Pièce jointe d'un tour précédent non rejouée : %s", error)
+    if note_images := await remontrer_les_images(messages, anciennes_pieces, session, _attribution(llm_service)[1]):
+        memory_context = "\n\n".join(filter(None, (memory_context, note_images)))
 
     # Combine memory and file contexts
     if (file_contexts or any(m.images for m in messages)) and not documents_autorises(config_tour, None):
@@ -4156,9 +4168,12 @@ async def _do_stream_response(
             contexte=contexte,
         )
         if file_ctx:
+            taire_l_avis_deja_dit(file_ctx)
             file_contexts.append(file_ctx)
         elif error:
             logger.info("Pièce jointe d'un tour précédent non rejouée : %s", error)
+    if note_images := await remontrer_les_images(messages, anciennes_pieces, session, _attribution(llm_service)[1]):
+        memory_context = "\n\n".join(filter(None, (memory_context, note_images)))
 
     # Send file processing status if we had file commands or attached files
     if file_commands or file_paths:
