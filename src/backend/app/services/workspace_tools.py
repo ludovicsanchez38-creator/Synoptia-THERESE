@@ -28,7 +28,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from . import adresses_du_mail
+from . import adresses_du_mail, issue_envoi
 from .calendar import agenda_par_defaut
 from .email import pieces_recues
 
@@ -2365,28 +2365,6 @@ async def _message_auquel_repondre(provider: Any, destinataire: str, objet: str)
         return None
 
 
-def _refus_du_serveur_d_envoi(erreur: BaseException) -> str | None:
-    """Le serveur a répondu non : le mail n'est pas parti, et on dit pourquoi."""
-    import aiosmtplib
-
-    cause: BaseException | None = erreur
-    while cause is not None and not isinstance(cause, aiosmtplib.SMTPException):
-        cause = cause.__cause__
-    if isinstance(cause, aiosmtplib.SMTPRecipientsRefused):
-        adresses = ", ".join(str(r.recipient) for r in cause.recipients)
-        return (f"Le mail n'est pas parti : le serveur d'envoi refuse l'adresse {adresses}. "
-                "Vérifie-la avec la personne. Rien n'a été envoyé.")
-    if isinstance(cause, (aiosmtplib.SMTPConnectError, aiosmtplib.SMTPConnectTimeoutError)):
-        return ("Le mail n'est pas parti : ton serveur d'envoi ne répond pas. Vérifie ta connexion internet, "
-                "puis réessaie. Rien n'a été envoyé.")
-    if not isinstance(cause, aiosmtplib.SMTPResponseException):
-        return None
-    motif = " ".join(str(cause.message).split())[:160]
-    suite = ("Le serveur demande de réessayer plus tard." if 400 <= cause.code < 500
-             else "Son contenu ou ton compte d'envoi est refusé : réessaie, ou vois avec ton fournisseur de messagerie.")
-    return f"Le mail n'est pas parti : le serveur d'envoi l'a refusé ({cause.code} {motif}). {suite} Rien n'a été envoyé."
-
-
 async def _send_email(args: dict, session: AsyncSession, conversation_id: str | None = None) -> str:
     """Send an email.
 
@@ -2442,10 +2420,16 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
     cible = _id_compte_demande(args=args)
     if cible:
         _compte_ecran.set(cible)
-    provider, error = await _get_email_provider(session)
+    try:
+        provider, error = await _get_email_provider(session)
+    except Exception as erreur:
+        # Avant tout envoi : « Issue indéterminée » faisait chercher un mail qui n'existait pas.
+        logger.warning("Compte de messagerie illisible avant l'envoi (%s)", type(erreur).__name__)
+        return echec(issue_envoi.compte_ferme(erreur))
     if error:
         return echec(error)
 
+    remis = False  # vrai dès que le message est confié au fournisseur : avant, rien n'a pu partir
     try:
         request = SendEmailRequest(
             to=destinataires,
@@ -2476,10 +2460,11 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
         if cci and not await mail_aux_clients.toujours_valide(session, args, conversation_id):
             return echec("Aucun mail envoyé. Vérifie la liste de clients et l’expéditeur sur une nouvelle carte.")
         depuis = datetime.now(UTC)
+        remis = True
         # BUG-085 : un délai pour l'envoi (evite les spinners infinis), au-delà de ceux du fournisseur.
         recu = await asyncio.wait_for(provider.send_message(request), timeout=DELAI_D_ENVOI_S)
         if not recu:
-            return echec("Envoi demandé ; accusé non reçu. Vérifie avant de réessayer.", indetermine=True)
+            return echec(issue_envoi.doute(to_addr, getattr(provider, "provider_name", "")), indetermine=True)
         refusees = recu.refusees if isinstance(recu, EnvoiPartiel) else ()
         avertissement = ""
         if pdf is not None and not set(destinataires) & set(refusees):
@@ -2512,31 +2497,14 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
                 f"et ne renvoie pas le mail aux autres{constat}.{avertissement}", indetermine=True)
         return ResultatOutil(f"E-mail envoyé à {to_addr}{copies}{joint} (objet : {subject}){constat}{avertissement}",
                              {"success": True, "message_id": recu})
-    except asyncio.TimeoutError:
-        logger.error("Timeout envoi email a %s", to_addr)
-        return echec(
-            f"Le serveur n’a pas confirmé l’envoi à {to_addr} à temps. Le mail est peut-être parti : "
-            "vérifie dans tes messages envoyés avant de le renvoyer.", indetermine=True
-        )
     except Exception as e:
         logger.exception("Erreur envoi email")
-        error_msg = str(e)
-        # Messages d'erreur plus clairs pour les cas courants
-        if "authentication" in error_msg.lower() or "login" in error_msg.lower():
-            return echec(
-                f"Erreur d'authentification lors de l'envoi a {to_addr}. "
-                "Vérifie tes identifiants email dans les parametres."
-            )
-        if "connection" in error_msg.lower() or "connect" in error_msg.lower():
-            return echec(
-                f"Impossible de se connecter au serveur d'envoi pour {to_addr}. "
-                "Vérifie ta connexion internet et la configuration SMTP."
-            )
-        if (refus := _refus_du_serveur_d_envoi(e)) is not None:
+        if not remis:
+            return echec(issue_envoi.AVANT_L_ENVOI)
+        fournisseur = getattr(provider, "provider_name", "")
+        if (refus := issue_envoi.refus_certain(e, fournisseur)) is not None:
             return echec(refus)
-        return echec(
-            "L'envoi a échoué sans réponse claire du serveur. Regarde dans tes messages envoyés avant de réessayer : "
-            "le mail est peut-être parti.", indetermine=True)
+        return echec(issue_envoi.doute(to_addr, fournisseur), indetermine=True)
 
 
 ATTENTES_DE_LA_COPIE_S = (2, 4)

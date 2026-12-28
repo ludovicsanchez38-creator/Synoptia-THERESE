@@ -9,6 +9,9 @@ from app.services.http_client import get_http_client
 from app.services.microsoft_auth import GRAPH_BASE
 from fastapi import HTTPException
 
+#: Seule phrase qui laisse le doute : le message était remis quand la réponse s'est perdue (lue par issue_envoi.py).
+ENVOI_INCONNU = "Statut de l’envoi Microsoft inconnu. Vérifie les éléments envoyés avant de réessayer."
+
 
 def segment_graph(identifiant: str) -> str:
     if identifiant in ("", ".", ".."):
@@ -99,10 +102,10 @@ class MicrosoftGraph:
             )
         except httpx.HTTPError:
             if envoi:
-                raise HTTPException(502, "Statut de l’envoi Microsoft inconnu. Vérifie les éléments envoyés avant de réessayer.") from None
+                raise HTTPException(502, ENVOI_INCONNU) from None
             raise HTTPException(502, "Microsoft Graph ne répond pas pour le moment. Réessaie dans un instant.") from None
         if envoi and (resultat.status_code >= 500 or resultat.status_code == 408):
-            raise HTTPException(502, "Statut de l’envoi Microsoft inconnu. Vérifie les éléments envoyés avant de réessayer.")
+            raise HTTPException(502, ENVOI_INCONNU)
         self.verifier_reponse(resultat)
         return resultat
 
