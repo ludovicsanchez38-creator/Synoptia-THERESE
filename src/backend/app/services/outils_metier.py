@@ -54,7 +54,7 @@ OUTILS_METIER = [
             'Dans ce cas, omets contact_id : la carte de la tâche suivra l’accord sur le contact.'
         )},
     }, ['title']),
-    _outil('create_invoice', 'Préparer un BROUILLON de facture, de devis ou d’avoir dans Devis et factures, jamais un document Word/Excel. Demander le client ou les montants manquants. Écriture seulement après Confirmer ; aucune émission ni envoi.', {
+    _outil('create_invoice', 'Préparer un BROUILLON de facture, de devis ou d’avoir dans Devis et factures, jamais un document Word/Excel. Le client et le prix convenu suffisent pour un devis au forfait, même sans dates. Écriture seulement après Confirmer ; aucune émission ni envoi.', {
         'contact_id': {'type': 'string', 'description': 'Identifiant obtenu avec read_contact.'},
         'lier_au_contact_en_attente': {'type': 'boolean', 'description': (
             'Vrai si le client n’a pas de fiche et que create_contact est demandé dans ce tour : omets alors contact_id.'
@@ -96,7 +96,7 @@ OUTILS_METIER = [
                 'description': {'type': 'string'}, 'quantity': {'type': 'number'},
                 'unit_price_ht': {'type': 'number'}, 'tva_rate': {'type': 'number'},
                 'unit_price_ttc': {'type': 'number', 'description': (
-                    'À la place de unit_price_ht quand la personne donne un prix TTC, sans le convertir.'
+                    'À la place de unit_price_ht pour un prix TTC ou « tout compris », sans le convertir. Pour un forfait global, quantité 1.'
                 )},
             }, 'required': ['description', 'quantity', 'tva_rate'],
         }, 'description': (

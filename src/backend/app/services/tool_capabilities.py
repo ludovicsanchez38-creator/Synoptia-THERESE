@@ -179,6 +179,8 @@ def capacites_outils(
     if "create_invoice" in tool_names:
         capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et le premier numéro se choisit une seule fois dans Devis et factures. Jamais en mémoire ni dans les notes. Le PDF est toujours en français, même pour un client étranger : dis-le.\n"
         capabilities += (
+            "  Devis au forfait : un prix « tout compris » est un TTC. Prépare le devis avec unit_price_ttc sans demander les dates "
+            "si elles ne changent pas le prix. Garde la durée annoncée dans le libellé et laisse la date de prestation vide si elle manque.\n"
             "  Facture d’acompte sur devis : acompte_sur et pourcentage_acompte ou une ligne par taux de TVA. Pour facturer le solde, "
             "donne seulement document_type=facture et solde_devis avec la référence du devis, sans lines ni calcul.\n"
             "  Le logo du profil est imprimé automatiquement sur les devis et factures. Ne cherche pas de fichier. "
@@ -197,7 +199,7 @@ def capacites_outils(
         if "read_emails" in tool_names and not dossier:
             # 0.93 (Plateau, passe 6) : « Un devis pour les vœux de la mairie, 2,80 € par personne » demandait
             # combien de personnes ; son mail de l'avant-veille l'écrivait.
-            capabilities += "  Il manque une quantité, une date ou une adresse ? Lis d'abord le dernier mail de ce client, puis demande ce qui n'y est pas.\n"
+            capabilities += "  Une donnée indispensable au chiffrage manque ? Lis d'abord le dernier mail de ce client, puis demande seulement ce qui reste indispensable.\n"
     if "search_invoices" in tool_names:
         capabilities += "- **search_invoices** : Retrouver une facture, un devis ou un avoir LOCAL par sa reference (ex: FACT-2026-001) ou par client. Prochain numéro de facture : numerotation=true seul. Chiffre d'affaires, TVA, encaissements ou export d'une periode : sans query, avec du et au ; il donne HT, TVA par taux et totaux exacts. Utilise-le des qu'une facture ou un devis est mentionne, AU LIEU de dire que tu ne peux pas les chercher, et ne propose JAMAIS de recreer un document existant. Il ne couvre QUE la facturation : ne l'utilise pas pour des fichiers ou des documents indexes. Sans send_email, envoi impossible : propose de télécharger le PDF. Pour une relance, réclame seulement le reste dû après paiements. Une fiche mémoire ne règle jamais une facture." + ("" if dossier else " « Ce qu'il me doit » dans un document : les factures non payées seulement, et le reste dû en total.") + "\n"
     if "invoice_totals" in tool_names:
