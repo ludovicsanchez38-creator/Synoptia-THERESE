@@ -40,6 +40,7 @@ from app.models.schemas import (
 from app.services import (
     accord_de_tache,
     brouillon_facture,
+    cartes_au_retour,
     changements,
     changements_factures,
     changements_paiements,
@@ -2159,6 +2160,8 @@ async def _reponse_premier_geste(
         role="assistant", content=contenu, model="action-deterministe",
         extra_data=json.dumps(attente) if attente else None,
     )
+    if carte:
+        cartes_au_retour.noter(assistant, [carte['confirmation_id']])
     session.add(assistant)
     await session.commit()
 
@@ -2598,6 +2601,8 @@ async def send_message(
             content=confirmation,
             model="commande-deterministe",
         )
+        if command_outcome.confirmation is not None:
+            cartes_au_retour.noter(assistant_message, [command_outcome.confirmation["confirmation_id"]])
         session.add(assistant_message)
         await session.commit()
 
@@ -2708,6 +2713,7 @@ async def send_message(
                 content=inline_block,
                 model="commande-deterministe",
             )
+            cartes_au_retour.noter(assistant_message, (c["confirmation_id"] for c in inline_pending_confirmations))
             session.add(assistant_message)
             await session.commit()
 
@@ -3173,6 +3179,7 @@ async def send_message(
         confirmations=inline_pending_confirmations or None,
         references_dossier=dossier.references if dossier else None,
     )
+    cartes_au_retour.noter(assistant_message, (c["confirmation_id"] for c in inline_pending_confirmations))
     await _ecrire_reponse(session, assistant_message)
     return response
 
@@ -3908,6 +3915,7 @@ async def _do_stream_response(
             return bool(contexte.annulation_observee())
         return _is_cancelled(conversation_id)
 
+    cartes_presentees = [c["confirmation_id"] for c in pending_confirmations or []]
     for pending_confirmation in pending_confirmations or []:
         confirm_chunk = StreamChunk(
             type="confirmation_required",
@@ -4749,6 +4757,10 @@ async def _do_stream_response(
                             # Parse the content to accumulate full response
                             try:
                                 event_data = json.loads(continued_event[6:].strip())
+                                if event_data.get("type") == "confirmation_required":
+                                    reference = (event_data.get("confirmation") or {}).get("confirmation_id")
+                                    if isinstance(reference, str):
+                                        cartes_presentees.append(reference)
                                 if event_data.get("type") in ("status", "tool_result"):
                                     reprise_apres_outil = True
                                 if event_data.get("type") == "text":
@@ -5230,6 +5242,7 @@ async def _do_stream_response(
         dossier.consigner_references(assistant_message)
 
     # B-1494 : conversation supprimée pendant la réponse, aucun effet de plus.
+    cartes_au_retour.noter(assistant_message, cartes_presentees)
     if not await _ecrire_reponse(session, assistant_message):
         return
     if tableur_a_confirmer and not _annulation_observee():
@@ -5261,6 +5274,7 @@ async def _do_stream_response(
             for cle_d_apercu in ("_apercu_ecran", "_apercu_classeur"):
                 arguments.pop(cle_d_apercu, None)
         confirmation_id = register_pending("generate_document", arguments, conversation_id)
+        cartes_au_retour.noter(assistant_message, [*cartes_presentees, confirmation_id])
         confirmation_tableur = StreamChunk(
             type="confirmation_required", conversation_id=conversation_id, tool_name="generate_document",
             confirmation={
@@ -10360,6 +10374,7 @@ async def get_conversation_messages(
             and_(col(Message.created_at) == cible.created_at, col(Message.id) <= cible.id)))
     result = await session.execute(requete.order_by(col(Message.created_at).desc(), col(Message.id).desc()).limit(limit))
     messages = list(reversed(result.scalars().all()))
+    cartes_perdues, metadonnees = await cartes_au_retour.relire(session, conversation_id, messages)
 
     return [
         MessageResponse(
@@ -10368,12 +10383,13 @@ async def get_conversation_messages(
             role=msg.role,
             # 0.91 (lot ecran6) : une note interne enregistrée avant le filtre
             # ne réapparaît pas au rechargement (le texte gardé n'est pas réécrit).
-            content=retirer_notes_du_logiciel(msg.content) if msg.role == "assistant" else msg.content,
+            content=(retirer_notes_du_logiciel(msg.content) if msg.role == "assistant" else msg.content)
+            + ("\n\n" + cartes_au_retour.AVIS if msg.id in cartes_perdues else ""),
             tokens_in=msg.tokens_in,
             tokens_out=msg.tokens_out,
             model=msg.model,
             provider=msg.provider,
-            extra_data=msg.extra_data,
+            extra_data=metadonnees.get(msg.id, msg.extra_data),
             created_at=msg.created_at,
         )
         for msg in messages
