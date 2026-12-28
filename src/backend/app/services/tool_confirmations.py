@@ -450,6 +450,12 @@ def pop_pending(
     return _pending.pop(confirmation_id, None)
 
 
+def remettre_en_attente(confirmation_id: str, action: tuple[str, dict[str, Any], str | None], tour: int | None) -> None:
+    """La carte consommée dont rien n'a commencé (accord impossible à noter) redevient confirmable, au même tour."""
+    _pending[confirmation_id] = action
+    _tour_des_cartes[confirmation_id] = tour or 0
+
+
 # ---------------------------------------------------------------------------
 # D1 : une même action ne doit produire qu'une carte de confirmation.
 #

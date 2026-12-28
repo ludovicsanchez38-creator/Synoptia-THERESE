@@ -190,11 +190,15 @@ class SkillsRegistry:
             )
 
         except Exception as e:
+            from app.services.error_handler import ecriture_impossible
+
             logger.exception(f"Error executing skill {skill_id}")
+            # « [Errno 28] No space left on device: '/Users/…' » s'affichait tel quel.
+            cause = ecriture_impossible(e)
             return SkillExecuteResponse(
                 success=False,
                 download_url="",
-                error=str(e),
+                error=f"{cause}, puis redemande-le" if cause else str(e),
             )
 
     def get_file(self, file_id: str) -> SkillResult | None:

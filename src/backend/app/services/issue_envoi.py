@@ -87,6 +87,19 @@ def refus_certain(erreur: BaseException, fournisseur: str = "") -> str | None:
     return None
 
 
+def rendez_vous_refuse(erreur: BaseException) -> str | None:
+    """Pourquoi un agenda distant n'a sûrement rien créé ; None quand il a pu créer sans le confirmer."""
+    suite = _chaine(erreur)
+    if any(isinstance(cause, _JAMAIS_ARRIVE) for cause in suite):
+        return "ton agenda ne répond pas. Vérifie ta connexion internet, puis redemande-le-moi."
+    code = next((c.status_code for c in suite if isinstance(c, HTTPException)), 500)
+    if code in (401, 403):
+        return "ton compte d’agenda demande d’être reconnecté. Fais-le dans Agenda, puis redemande-le-moi."
+    if 400 <= code < 500 and code != 408:
+        return "ton agenda a refusé ce rendez-vous. Vérifie la date et les invités, puis redemande-le-moi."
+    return None
+
+
 def compte_ferme(erreur: BaseException) -> str:
     """Le compte n'a pas pu s'ouvrir, avant tout envoi : pas d'internet, un service en panne, un mot de passe illisible."""
     suite = _chaine(erreur)

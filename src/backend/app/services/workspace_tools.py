@@ -3081,9 +3081,42 @@ async def _create_calendar_event(
             {"success": True},
         )
         return recu
-    except Exception:
+    except Exception as erreur:
         logger.exception("Erreur creation evenement")
-        return "Erreur lors de la création de l'événement. Le détail est au journal."
+        return await _rendez_vous_sans_accuse(provider, cal_id, summary, journees[0] if journees else start, erreur)
+
+
+async def _rendez_vous_sans_accuse(provider: Any, calendrier: str, titre: str, debut: Any, erreur: Exception) -> str:
+    """L'agenda n'a pas confirmé la création : dire ce qui est sûr, sinon le relire, sinon dire le doute.
+
+    « Erreur lors de la création » faisait redemander un rendez-vous déjà posé chez Google : deux créneaux, et deux invitations pour
+    l'invité (relecture des pannes, 28/12/2026)."""
+    from app.services.error_handler import ecriture_impossible
+    from app.services.tool_result import ResultatOutil
+
+    nom = f"« {titre} »"
+    if getattr(provider, "provider_name", "local") == "local":
+        cause = ecriture_impossible(erreur)
+        suite = f"{cause}, puis redemande-le-moi." if cause else "redemande-le-moi ; si cela recommence, ferme et rouvre THÉRÈSE."
+        return ResultatOutil(f"Le rendez-vous {nom} n’est pas enregistré : {suite}", {"success": False})
+    if refus := issue_envoi.rendez_vous_refuse(erreur):
+        return ResultatOutil(f"Le rendez-vous {nom} n’est pas créé : {refus}", {"success": False})
+
+    def moment(quand: Any) -> Any:
+        return heure_agenda_au_poste(quand).replace(tzinfo=None) if isinstance(quand, datetime) else quand
+
+    try:
+        jour = debut if isinstance(debut, datetime) else datetime.combine(debut, time.min)
+        async with asyncio.timeout(12):
+            prevus, _ = await provider.list_events(
+                calendrier, time_min=jour.replace(tzinfo=PARIS) - timedelta(days=1), time_max=jour.replace(tzinfo=PARIS) + timedelta(days=1), max_results=100)
+        if any((e.summary or "").strip() == titre.strip() and moment(e.start) == moment(debut) for e in prevus):
+            quand = f" le {moment(debut).strftime('%d/%m/%Y %H:%M')}" if isinstance(debut, datetime) else f" le {debut.strftime('%d/%m/%Y')}"
+            return ResultatOutil(f"Événement créé : **{titre}**{quand}. Ton agenda a tardé à le confirmer, je l’y ai retrouvé.", {"success": True})
+    except Exception as exc:  # noqa: BLE001 - la relecture est un plus, le doute reste dit
+        logger.info("Agenda non relu après une création sans accusé (%s)", type(exc).__name__)
+    return ResultatOutil(
+        f"Ton agenda n’a pas confirmé {nom} : je ne sais pas s’il est créé. Regarde dans Agenda avant de me le redemander.", {"success": None})
 
 
 async def _rendez_vous_du_meme_nom(provider: Any, calendrier: str, cree: Any) -> str:

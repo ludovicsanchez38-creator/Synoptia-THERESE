@@ -14,12 +14,12 @@ import subprocess
 import time
 import unicodedata
 import uuid
-from contextvars import copy_context
+from contextvars import ContextVar, copy_context
 from copy import copy
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any, AsyncGenerator, Callable, Protocol
+from typing import Any, AsyncGenerator, Callable, Protocol, Sequence
 
 import anyio
 from app.models.database import get_session, replier_texte_pour_recherche
@@ -210,6 +210,7 @@ from app.services.tool_confirmations import (
     rattacher_la_tache_au_contact,
     refus_de_document,
     register_pending,
+    remettre_en_attente,
     requires_confirmation,
     tache_deja_en_attente,
     tour_de_la_carte,
@@ -1733,6 +1734,13 @@ _MOTIFS_REPONSE_COUPEE = frozenset({
     "max_tokens",
     "model_context_window_exceeded",
 })
+#: Le service a lâché après le début du texte : dit dans le message, donc encore là au rechargement et lu par le modèle.
+REPONSE_COUPEE = "Réponse coupée : il en manque la fin. Demande-moi de la reprendre."
+
+
+def _annonce_de_coupure(conversation_id: str | None) -> str:
+    annonce = StreamChunk(type="text", content="\n\n" + REPONSE_COUPEE, conversation_id=conversation_id).model_dump()
+    return f"data: {json.dumps(annonce | {'annonce_arret': True}, ensure_ascii=False)}\n\n"
 
 
 def _phrase_arret(stop_reason: str | None) -> str | None:
@@ -3783,15 +3791,39 @@ async def _ecrire_reponse(
     return True
 
 
+_recu_perdu: ContextVar[bool] = ContextVar("recu_perdu", default=False)
+
+
+async def _garder_le_recu(session: AsyncSession, recu: Message, contient_documents: bool | None = None) -> bool:
+    """Le reçu d'une action déjà faite. S'il ne s'écrit pas (disque plein, base occupée), la personne lit quand même le vrai résultat."""
+    try:
+        return await _ecrire_reponse(session, recu, contient_documents)
+    except Exception:
+        logger.exception("Action faite, reçu non enregistré dans la conversation")
+        _recu_perdu.set(True)  # le prochain démarrage le dira dans le fil
+        with contextlib.suppress(Exception):
+            await session.rollback()
+        return False
+
+
+_CARTE_A_DECIDER = "Une action attend ta confirmation. Consulte la carte pour décider."
+
+
 async def _persister_message_partiel(
-    conversation_id: str, contenu: str, llm_service: Any, contient_documents: bool | None = None
+    conversation_id: str, contenu: str, llm_service: Any, contient_documents: bool | None = None,
+    cartes: Sequence[str] = (),
 ) -> None:
     """Sauve le texte partiel d'une génération arrêtée - une seule fois.
 
     Session NEUVE : celle de la requête peut être fermée quand on arrive ici
-    par la fermeture du générateur (client parti, wrapper aclose)."""
+    par la fermeture du générateur (client parti, wrapper aclose).
+
+    `cartes` : celles que la réponse avait déjà posées. Sans elles, une carte perdue à la réouverture
+    ne se signalait pas, et la demande restait sans réponse (relecture des pannes, 28/12/2026)."""
     if not contenu or not contenu.strip():
-        return
+        if not cartes:
+            return
+        contenu = _CARTE_A_DECIDER
     try:
         from app.models.database import get_session_context as _ctx
 
@@ -3806,13 +3838,15 @@ async def _persister_message_partiel(
             if deja.scalars().first() is not None:
                 return
             fournisseur, modele = _attribution(llm_service)
-            await _ecrire_reponse(session_partiel, Message(
+            partiel = Message(
                 conversation_id=conversation_id,
                 role="assistant",
                 content=contenu,
                 model=modele,
                 provider=fournisseur,
-            ), contient_documents)
+            )
+            cartes_au_retour.noter(partiel, cartes)
+            await _ecrire_reponse(session_partiel, partiel, contient_documents)
     except Exception:
         logger.warning("Message partiel non persisté", exc_info=True)
 
@@ -4885,6 +4919,10 @@ async def _do_stream_response(
                     refus["retry_after_seconds"] = delai_relance
                     yield f"data: {json.dumps(refus)}\n\n"
                     return
+                if full_content.strip():
+                    # Gardé seul, un début de liste se relisait comme une réponse entière, par la personne et par le modèle.
+                    full_content += "\n\n" + REPONSE_COUPEE
+                    yield _annonce_de_coupure(conversation_id)
                 error_data = StreamChunk(
                     type="error",
                     content=error_content,
@@ -4894,7 +4932,7 @@ async def _do_stream_response(
                 # Persister le message d'erreur en base (BUG-041) pour qu'il ne
                 # disparaisse pas au rechargement de la conversation
                 try:
-                    saved_content = full_content if full_content else f"⚠️ {error_content}"
+                    saved_content = full_content if full_content.strip() else f"⚠️ {error_content}"
                     err_msg = Message(
                         conversation_id=conversation_id,
                         role="assistant",
@@ -4929,7 +4967,7 @@ async def _do_stream_response(
                 appels=usage_totals["appels"],
             )
             stream_metrics.record_output_tokens(int(usage_totals["output_tokens"]))
-        await _persister_message_partiel(conversation_id, _texte_partiel(), llm_service, marque_reponse(context))
+        await _persister_message_partiel(conversation_id, _texte_partiel(), llm_service, marque_reponse(context), cartes_presentees)
         raise
     except AccordFichesRequis as refus:
         demande_envoyee = bool(usage_totals["appels"] or tool_calls_collected or full_content)
@@ -5262,7 +5300,7 @@ async def _do_stream_response(
             "Annulation demandée : réponse partielle conservée, aucun effet produit"
         )
         await _persister_message_partiel(
-            conversation_id, _texte_partiel(), llm_service, marque_reponse(context)
+            conversation_id, _texte_partiel(), llm_service, marque_reponse(context), cartes_presentees,
         )
         return
 
@@ -6048,7 +6086,7 @@ def _fallback_from_tool_outcomes(
     ]
     if en_attente:
         phrase = (
-            "Une action attend ta confirmation. Consulte la carte pour décider."
+            _CARTE_A_DECIDER
             if len(en_attente) == 1
             else "Des actions attendent ta confirmation. Consulte les cartes pour décider."
         )
@@ -8481,6 +8519,8 @@ async def _executer_outils_et_continuer(
             if verifier_annonce and not jusqu_a_la_fin and continued_content.strip():
                 # Le début retenu se lit avant l’erreur, comme au premier tour.
                 yield f"data: {json.dumps(StreamChunk(type='text', content=continued_content, conversation_id=conversation_id).model_dump())}\n\n"
+            if f"{assistant_content}{continued_content}".strip():
+                yield _annonce_de_coupure(conversation_id)
             # B-1181 : même traduction qu'au premier tour (B-1155).
             error_data = StreamChunk(
                 type="error",
@@ -9124,10 +9164,10 @@ async def confirm_tool(
         raise HTTPException(status_code=409, detail=CARTE_REMPLACEE)
     if action is None:
         raise HTTPException(
-            status_code=404, detail="Action introuvable ou déjà traitée"
+            status_code=404, detail=await cartes_au_retour.deja_repondue(session, request.confirmation_id)
         )
 
-    from app.services.action_journal import commencer, terminer
+    from app.services.action_journal import commencer, raconte, terminer
     from app.services.memory_tools import _proteger_le_geste, generation_des_donnees
 
     generation = generation_des_donnees()
@@ -9140,7 +9180,14 @@ async def confirm_tool(
     async def geste() -> str:
         if generation != generation_des_donnees():
             return json.dumps({"status": "cancelled", "tool_name": tool_name})
-        trace_id = await commencer(request.confirmation_id, arguments, conversation_id, request.approved, tool_name)
+        _recu_perdu.set(False)
+        try:
+            trace_id = await commencer(request.confirmation_id, arguments, conversation_id, request.approved, tool_name)
+        except Exception as panne:
+            # Disque plein, base occupée : rien n'a commencé. La carte consommée reste confirmable, au lieu de se perdre.
+            logger.exception("Accord non noté au journal")
+            remettre_en_attente(request.confirmation_id, action, tour_de_la_carte_confirmee)
+            raise HTTPException(503, cartes_au_retour.carte_gardee(panne)) from None
         # Réglages 1 et 3 : la tâche suspendue sur cette carte, s'il y en a une.
         # Un non la clôt : rien ne reprend.
         en_suspens = accord_de_tache.accord_en_suspens(request.confirmation_id, conversation_id)
@@ -9173,7 +9220,7 @@ async def confirm_tool(
                     content=payload["result"],
                     extra_data=json.dumps(metadonnees) if metadonnees else None,
                 )
-                if await _ecrire_reponse(session, recu, False):
+                if await _garder_le_recu(session, recu, False):
                     payload["message_id"] = recu.id
                 await terminer(trace_id, tool_name, json.dumps({"success": payload["status"] == "executed"}))
             else:
@@ -9223,12 +9270,23 @@ async def confirm_tool(
                         ])
         except HTTPException:
             await terminer(trace_id, tool_name, '{"success":false}')
+            await raconte(trace_id, request.confirmation_id)
             raise
-        except Exception:
-            # Une perte d'accusé ne prouve pas l'échec d'un envoi distant.
-            await terminer(trace_id, tool_name, '{}')
-            payload = {"status": "executed", "tool_name": tool_name,
-                       "result": "Issue indéterminée. Vérifie avant de réessayer."}
+        except Exception as panne:
+            # Une perte d'accusé ne prouve pas l'échec d'un envoi distant. Une suite qui casse ne défait pas ce qui est fait.
+            logger.exception("Action confirmée interrompue par une panne")
+            texte, faite = await cartes_au_retour.issue_perdue(tool_name, trace_id, panne)
+            if not faite:
+                await terminer(trace_id, tool_name, '{}')
+            payload = {"status": "executed", "tool_name": tool_name, "result": texte}
+            if conversation_id is not None:
+                recu = Message(conversation_id=conversation_id, role="assistant", content=texte, model=MODELE_RECU_CONFIRME,
+                               extra_data=None if faite else json.dumps({cartes_au_retour.ISSUE_INCONNUE: True}))
+                with contextlib.suppress(Exception):
+                    await session.rollback()  # ce que l'action n'a pas fini d'écrire ne s'enregistre pas avec le reçu
+                if await _garder_le_recu(session, recu, False):
+                    payload["message_id"] = recu.id
+        await raconte(trace_id, request.confirmation_id, dans_le_fil=not _recu_perdu.get())
         return json.dumps(payload)
 
     # 0.90.2 : les cartes nées de cet accord (tâche après le contact, reprise
@@ -9273,12 +9331,16 @@ def _dernier_recu_de_document(messages: list[Message]) -> Message | None:
     return None
 
 
-def _echec_apres_accord(message: Message) -> bool:
+def _marque_du_recu(message: Message, marque: str) -> bool:
     try:
         donnees = json.loads(message.extra_data or "{}")
     except (TypeError, ValueError):
         return False
-    return isinstance(donnees, dict) and donnees.get("echec_apres_accord") is True
+    return isinstance(donnees, dict) and donnees.get(marque) is True
+
+
+def _echec_apres_accord(message: Message) -> bool:
+    return _marque_du_recu(message, "echec_apres_accord")
 
 
 def _recu_porte_un_fichier(message: Message) -> bool:
@@ -9308,6 +9370,9 @@ def _contenu_rejoue(message: Message, *, relire_contenu: bool = True) -> str:
         # 0.92 (réglage 5 de Ludo) : l'échec après un oui n'est pas un refus.
         return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte ; "
                 f"l'action a été tentée et a échoué. {message.content}]")
+    if message.role == "assistant" and message.model == MODELE_RECU_CONFIRME and _marque_du_recu(message, cartes_au_retour.ISSUE_INCONNUE):
+        return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte ; l'action a été tentée, son résultat "
+                f"n'est pas certain ou pas complet : ne dis pas qu'elle est faite. {message.content}]")
     if message.role == "assistant" and message.model == MODELE_RECU_CONFIRME:
         # Lot reçu : le refus du contrôle d'un document est aussi un reçu.
         # 0.92 (défauts du 14/12, point 4) : un reçu qui porte un fichier dit
@@ -9653,16 +9718,19 @@ async def _executer_sous_accord(
         return "\n\n".join(resultat for _, resultat in faites), False
     if session is None:
         return "L'action n'a pas pu être faite : aucune session.", True
-    from app.services.action_journal import commencer
+    from app.services.action_journal import commencer, raconte
 
-    trace_id = await commencer(f"tache-{uuid.uuid4().hex}", arguments, conversation_id, True, nom)
+    execution_id = f"tache-{uuid.uuid4().hex}"
+    trace_id = await commencer(execution_id, arguments, conversation_id, True, nom)
     brut: list[str] = []
     try:
         payload = await _executer_action_confirmee(
             nom, arguments, conversation_id, session, trace_id, pour_le_modele=brut,
         )
     except HTTPException as exc:
+        await raconte(trace_id, execution_id)
         return f"L'action n'a pas abouti : {exc.detail}", True
+    await raconte(trace_id, execution_id)
     fichiers = list(payload.get("skill_files") or [])
     accord.fichiers.extend(fichiers)
     texte = str(payload.get("result") or "")
@@ -9798,6 +9866,8 @@ def _recu_a_garder(tool_name: str, arguments: dict[str, Any], resultat: Any) -> 
         cible = arguments.get("_cible") or {}
         if cible.get("quoi") in ("devis", "facture") and cible.get("id") not in (None, "numerotation"):
             return {"brouillon_id": cible["id"]}
+    if isinstance(issue, dict) and "success" in issue and issue["success"] is None:
+        return {cartes_au_retour.ISSUE_INCONNUE: True}  # un mail « peut-être parti » se relisait « l'action a été exécutée »
     return {"echec_apres_accord": True} if echec else {}
 
 
@@ -9945,21 +10015,21 @@ async def _executer_action_confirmee(
             mcp_result = await mcp_service.execute_tool_call(tool_name, reprise)
             erreur_odoo = mcp_odoo.erreur_du_resultat(mcp_result.result) if mcp_result.success else None
         if not mcp_result.success or erreur_odoo:
-            await terminer(trace_id, tool_name, '{"success":false}')
+            incertain = not mcp_result.success and _ecriture_sans_reponse(tool_name, mcp_result.error)
+            await terminer(trace_id, tool_name, '{}' if incertain else '{"success":false}')
             trace_echec = mcp_result.error or erreur_odoo
             # Lot odoo4 : pour Odoo, une phrase fixe choisie d'après la cause ;
             # la trace du serveur ne va qu'à l'écran (detail_technique).
-            refus = phrase_fichiers or (mcp_odoo.phrase_d_echec(trace_echec) if odoo else None) or (
-                phrase_d_echec_du_connecteur(trace_echec)
-            )
+            refus = phrase_fichiers or (ISSUE_DE_CONNECTEUR_INCONNUE if incertain else None) or (
+                mcp_odoo.phrase_d_echec(trace_echec) if odoo else None) or phrase_d_echec_du_connecteur(trace_echec)
             if conversation_id is not None:
                 # Ne rejouer que l'état établi par le moteur. Le texte brut du
                 # connecteur peut contenir des chemins, des données ou des consignes.
                 # 0.92 (réglage 5 de Ludo) : marqué comme l'échec d'une action
                 # confirmée, pour n'être jamais relu comme un refus.
-                await _ecrire_reponse(session, Message(
-                    conversation_id=conversation_id, role="assistant", content=refus,
-                    model=MODELE_RECU_CONFIRME, extra_data=json.dumps({"echec_apres_accord": True}),
+                await _garder_le_recu(session, Message(
+                    conversation_id=conversation_id, role="assistant", content=refus, model=MODELE_RECU_CONFIRME,
+                    extra_data=json.dumps({cartes_au_retour.ISSUE_INCONNUE if incertain else "echec_apres_accord": True}),
                 ), False)
             refuse: dict[str, Any] = {"status": "refused", "tool_name": tool_name, "result": refus}
             if odoo and (detail := mcp_odoo.detail_technique(trace_echec)):
@@ -10077,7 +10147,7 @@ async def _executer_action_confirmee(
         recu = Message(conversation_id=conversation_id, role="assistant", content=texte_recu,
                        model=MODELE_RECU_CONFIRME,
                        extra_data=changements_factures.repere_du_recu(result) if tool_name == "create_invoice" else None)
-        if await _ecrire_reponse(session, recu, origines_documentaires.en_ecriture()):
+        if await _garder_le_recu(session, recu, origines_documentaires.en_ecriture()):
             payload["message_id"] = recu.id
     elif conversation_id is not None and tool_name == "generate_document":
         # 0.91 (lot reçu, Karim, Camille, Bruno) : sans reçu écrit ici,
@@ -10091,13 +10161,13 @@ async def _executer_action_confirmee(
         from app.services.recu_du_document import extra_du_recu
         recu = Message(conversation_id=conversation_id, role="assistant", content=payload["result"],
                        model=MODELE_RECU_CONFIRME, extra_data=extra_du_recu(fichiers, arguments))
-        if await _ecrire_reponse(session, recu, {"sans_document": False, "documents": True}.get(origine)):
+        if await _garder_le_recu(session, recu, {"sans_document": False, "documents": True}.get(origine)):
             payload["message_id"] = recu.id
     elif conversation_id is not None and "_page_projet" in arguments:
         origine_page = str(arguments.get("_provenance_documents") or "")
         recu = Message(conversation_id=conversation_id, role="assistant", content=payload["result"],
                        model=MODELE_RECU_CONFIRME)
-        if await _ecrire_reponse(session, recu, {"sans_document": False, "documents": True}.get(origine_page)):
+        if await _garder_le_recu(session, recu, {"sans_document": False, "documents": True}.get(origine_page)):
             payload["message_id"] = recu.id
     elif conversation_id is not None and (extra := _recu_a_garder(tool_name, arguments, resultat_brut)) is not None:
         # 0.93 : sans reçu écrit ici, l'interface importait sa copie, d'origine
@@ -10106,7 +10176,7 @@ async def _executer_action_confirmee(
         # après un simple mail et sans aucun document.
         recu = Message(conversation_id=conversation_id, role="assistant", content=payload["result"],
                        model=MODELE_RECU_CONFIRME, extra_data=json.dumps(extra) if extra else None)
-        if await _ecrire_reponse(session, recu, arguments.get("_provenance_documents") == "documents"):
+        if await _garder_le_recu(session, recu, arguments.get("_provenance_documents") == "documents"):
             payload["message_id"] = recu.id
     if tool_name == "create_contact" and (tache := arguments.get("_tache_apres_contact")):
         suite = _confirmation_tache_apres_contact(
@@ -10162,6 +10232,17 @@ _ECHECS_DE_CONNECTEUR: tuple[tuple[re.Pattern[str], str], ...] = (
      "Le connecteur a refusé les informations envoyées : l’action n’a pas été faite."),
 )
 ECHEC_DE_CONNECTEUR = "Le connecteur a répondu par une erreur : l’action n’a pas été faite."
+#: La demande est partie et la réponse n'est jamais revenue : un message peut être envoyé, une facture créée dans Odoo. « L'action n'a
+#: pas été faite » la faisait refaire (relecture des pannes, 28/12/2026). Une lecture, elle, se redemande sans risque.
+ISSUE_DE_CONNECTEUR_INCONNUE = (
+    "Le connecteur n’a pas rendu sa réponse : je ne sais pas si l’action est faite. "
+    "Regarde là où elle devait se faire avant de me la redemander.")
+_SANS_REPONSE = re.compile(r"request timeout|time(?:d)? ?out|délai dépassé|s'est arrêté avant de répondre", re.IGNORECASE)
+_LECTURE_D_UN_CONNECTEUR = re.compile(r"__(?:read|list|search|get|find|fetch|query|describe|count|browse)", re.IGNORECASE)
+
+
+def _ecriture_sans_reponse(tool_name: str, erreur: Any) -> bool:
+    return isinstance(erreur, str) and _SANS_REPONSE.search(erreur) is not None and not _LECTURE_D_UN_CONNECTEUR.search(tool_name)
 
 
 def phrase_d_echec_du_connecteur(erreur: Any) -> str:

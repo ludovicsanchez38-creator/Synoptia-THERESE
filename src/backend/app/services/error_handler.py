@@ -9,6 +9,7 @@ US-ERR-03: Mode degrade si Qdrant indisponible
 """
 
 import asyncio
+import errno
 import logging
 from enum import Enum
 from functools import wraps
@@ -119,6 +120,26 @@ class DossierArchivesAbsent(ErreurPourEcran):
     """
 
 
+def ecriture_impossible(exc: BaseException) -> str | None:
+    """Ce qui empêche THÉRÈSE d'écrire sur l'ordinateur, dit à la personne ; None si la panne est ailleurs.
+
+    « Une erreur inattendue s'est produite, réessaie » n'a jamais libéré de place (relecture des pannes, 28/12/2026)."""
+    suite: BaseException | None = exc
+    for _ in range(10):
+        if suite is None:
+            break
+        texte = str(suite).casefold()
+        code = suite.errno if isinstance(suite, OSError) else None
+        if "disk is full" in texte or code in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+            return "Ton disque est plein. Libère de la place"
+        if "database is locked" in texte or "database table is locked" in texte:
+            return "THÉRÈSE finit un autre enregistrement. Attends un instant"
+        if "readonly database" in texte or code in (errno.EACCES, errno.EPERM, errno.EROFS):
+            return "THÉRÈSE n’a plus le droit d’écrire dans son dossier. Vérifie ses autorisations ou ton antivirus"
+        suite = suite.__cause__ or suite.__context__
+    return None
+
+
 def message_pour_ecran(exc: BaseException, ou: str | None = None) -> str:
     """La frontière d'erreurs utilisateur (lot C, 0.48).
 
@@ -134,6 +155,8 @@ def message_pour_ecran(exc: BaseException, ou: str | None = None) -> str:
         return exc.user_message
     if isinstance(exc, ErreurPourEcran):
         return str(exc)
+    if cause := ecriture_impossible(exc):
+        return f"{cause}, puis réessaie."
     generique = ERROR_MESSAGES[ErrorCode.UNKNOWN_ERROR]
     if ou:
         return f"Une erreur s'est produite {ou}. Réessaie ; si le problème persiste, redémarre l'application."
