@@ -37,6 +37,16 @@ describe('InvoiceForm : devises, TVA et saisie décimale', () => {
     expect(libelles.some((l) => l.includes('5,5') || l.includes('5.5'))).toBe(true);
   });
 
+  it('affiche aussi les taux particuliers sans arrondir la ligne du brouillon', async () => {
+    render(<InvoiceForm invoice={null} onClose={vi.fn()} onSave={vi.fn()} />);
+    const tva = await screen.findByLabelText<HTMLSelectElement>('TVA ligne 1');
+    for (const taux of ['0.9', '1.05', '1.75', '8.5', '13']) {
+      fireEvent.change(tva, { target: { value: taux } });
+      expect(tva.selectedOptions[0].textContent).toBe(taux.replace('.', ',') + ' %');
+      expect(tva.value).toBe(taux);
+    }
+  });
+
   it('accepte la virgule et le point comme séparateur décimal, sans clavier numérique strict', async () => {
     render(<InvoiceForm invoice={null} onClose={vi.fn()} onSave={vi.fn()} />);
     const quantite = await screen.findByLabelText<HTMLInputElement>('Quantité ligne 1');

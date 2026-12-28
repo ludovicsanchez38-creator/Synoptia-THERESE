@@ -22,9 +22,9 @@ _AIDE_DU_LOGICIEL = (
 
 _CHANGER_UN_BROUILLON = (
     "  Pour changer un brouillon déjà enregistré, appelle modifier_ou_annuler, quoi devis ou facture, geste modifier. "
-    "cible=ce_brouillon pour celui créé dans ce fil, sinon référence exacte lue avec search_invoices ou client. « Ajoute 10 % de remise » : "
-    "remise_pourcent=10, sans refaire les lignes. Pour changer le prix ou la quantité, désigne la ligne et donne "
-    "seulement ce qui change. Ne crée jamais de double. Ne fais jamais saisir une ligne à prix négatif.\n")
+    "cible=ce_brouillon pour le dernier créé ou corrigé dans ce fil, sinon référence exacte lue avec search_invoices ou client. « Ajoute 10 % de remise » : "
+    "remise_pourcent=10, sans refaire les lignes. Pour une ou plusieurs lignes, un seul appel avec operations, "
+    "une entrée par ligne du brouillon initial, seulement ce qui change. Annonce le total de la carte finale. Ne crée jamais de double. Ne fais jamais saisir une ligne à prix négatif.\n")
 
 #: L'analyse d'un dossier n'a pas de fichier joint, et son prompt est déjà ajusté à la fenêtre du modèle : elle s'en passe.
 _FICHIER_JOINT = (
@@ -104,7 +104,7 @@ def capacites_outils(
                              "Jamais pour un sous-groupe.\n")
         if "search_invoices" in tool_names:
             capabilities += ("  « Envoie-lui le devis » ou la facture : send_email avec to=client et piece_facturation=ce_brouillon "
-                             "pour la pièce créée dans ce fil, sinon sa référence exacte lue avec search_invoices. En cas de doute, demande laquelle. "
+                             "pour la dernière pièce créée ou corrigée dans ce fil, sinon sa référence exacte lue avec search_invoices. En cas de doute, demande laquelle. "
                              "Une seule carte pour émettre le brouillon puis envoyer son PDF. Ne recopie pas un numéro provisoire.\n")
         if "read_emails" in tool_names:
             # 0.93 (Plateau, passe 5) : « Écris à la mairie pour avoir le cahier des charges » demandait
@@ -181,9 +181,14 @@ def capacites_outils(
         capabilities += (
             "  Facture d’acompte sur devis : acompte_sur et pourcentage_acompte ou une ligne par taux de TVA. Pour facturer le solde, "
             "donne seulement document_type=facture et solde_devis avec la référence du devis, sans lines ni calcul.\n"
-            "  L’IBAN se saisit dans Paramètres, rubrique Profil. Il figure sur les prochaines factures, jamais sur un devis. "
+            "  Le logo du profil est imprimé automatiquement sur les devis et factures. Ne cherche pas de fichier. "
+            "Pour le logo et les coordonnées, reprends les mentions du PDF indiquées par l’outil. "
+            "L’IBAN se saisit dans Paramètres, rubrique Profil. Il figure sur les prochaines factures, jamais sur un devis. "
             "Ne le demande pas dans le fil et ne recopie aucun compte dans le brouillon ni dans le mail.\n"
         )
+        if "send_email" in tool_names:
+            capabilities += ("  Création et envoi au client demandés ensemble : donne preparer_envoi=true dans create_invoice. "
+                             "Après accord sur le brouillon, le mail et le PDF auront leur propre carte. Ne redemande pas l’envoi.\n")
         if "create_contact" in tool_names:
             capabilities += (
                 "  Client sans fiche : prépare create_contact et create_invoice dans le même tour, avec "
