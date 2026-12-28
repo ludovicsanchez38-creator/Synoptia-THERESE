@@ -34,6 +34,7 @@ _MESSAGES_RELUS, _MESSAGES_RECENTS = 60, 4
 #: « Résume mes mails » ne désigne pas un inconnu qui signe « Mails importants ».
 _PAS_UN_NOM = frozenset(["com", "net", "org", "gmail", "orange", "contact", "mail", "mails", "message", "messages", "courrier", "facture", "factures", "devis", "client", "clients", "service", "info"])
 
+_MOTS_DES_PIECES = frozenset(["paiement", "facture", "devis", "brouillon", "avoir", "acompte", "solde", "pour", "fact", "dev", "prov", "client", "sans"])
 _ADRESSE = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 _LIEN = re.compile(r"(?:https?://|\bwww\.)([^\s/<>\"')\]}?#]+)|(?<![@\w.-])((?:[a-z0-9-]+\.)+[a-z]{2,})/[^\s<]", re.IGNORECASE)
 _TELEPHONE = re.compile(r"\+?\d(?:[ .()\-\u00a0\u202f]{0,2}\d){8,14}")
@@ -265,8 +266,14 @@ async def doutes(nom: str, carte: dict[str, Any], session: AsyncSession, fil: st
     publics = carte.publics if isinstance(carte, ArgumentsConfirmes) else {c: v for c, v in carte.items() if not c.startswith("_")}
     texte = unquote("\n".join(_textes({c: v for c, v in publics.items() if c not in ("to", "cc", "attendees", "a_savoir")})))
     if nom == "modifier_ou_annuler":
+        quoi = (carte.get("_cible") or {}).get("quoi")
+        if quoi in ("paiement", "devis", "facture") and carte["_cible"].get("id") != "numerotation":
+            return _doutes_sur_l_argent(str(carte.get("element") or ""), str(carte.get("apres") or ""), await _connu(session, fil), quoi == "paiement")
         return await _doutes_sur_la_fiche(carte, session, fil)
     connu, destinataires, phrases = await _connu(session, fil), [], []
+    if nom == "create_invoice" and carte.get("document_type") == "avoir":
+        lignes = " ".join(str(v) for ligne in carte.get("lines") or [] if isinstance(ligne, dict) for v in ligne.values())
+        phrases += _doutes_sur_l_argent(f"{carte.get('_contact_ecran') or ''} {carte.get('facture_origine') or ''}", lignes, connu)
     dehors = nom in ("send_email", "web_search", "browser_navigate", "telecharger_donnees_web") or connecteur
     contacts = await _contacts(session, fil)
     ecrits = texte
@@ -295,6 +302,31 @@ async def doutes(nom: str, carte: dict[str, Any], session: AsyncSession, fil: st
         plusieurs = len(_ADRESSE.findall(texte)) + len(_numeros(texte)) > 4
         phrases += _doutes_sur_les_personnes(texte if plusieurs else ecrits, connu, contacts, destinataires)
     return phrases
+
+
+def _nombres(texte: str) -> set[float]:
+    """« 1 200,00 € », « 1.200 », « 8 volets » : les nombres d'un texte, sans les dates ni les taux de TVA."""
+    propre = re.sub(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\bTVA\s*\d+(?:[.,]\d+)?\s*%", " ", texte, flags=re.IGNORECASE)
+    lus = re.findall(r"\d+(?:[ .\u00a0\u202f]\d{3})*(?:[.,]\d{1,2})?(?!\d)", propre)
+    return {float(re.sub(r"[ \u00a0\u202f]|\.(?=\d{3}(?!\d))", "", n).replace(",", ".")) for n in lus} - {0.0}
+
+
+def _doutes_sur_l_argent(element: str, apres: str, connu: _Connu, paiement: bool = False) -> list[str]:
+    """« J'ai réglé », « faites-moi un avoir », « on avait dit 50 % » : écrit par le client, lu par le modèle, accepté d'un clic.
+
+    Le client, la pièce ou un nombre de la carte figure dans la conversation : la personne en a parlé, la carte se tait."""
+    from .oreille import cle_sonore
+    from .sommes_dictees import somme_dictee
+
+    dits = normaliser(connu.dits)
+    nombres, sons = _nombres(dits), {cle_sonore(m) for m in _mots(dits)}
+    noms = {m for m in _mots(element) - _MOTS_DES_PIECES if not m.isdigit()}
+    rangs = {float(n) for n in re.findall(r"\b[A-Z]{2,}-(?:\d{4}-)?(\d+)\b", element)}
+    if {cle_sonore(m) for m in noms} & sons or (rangs | _nombres(apres)) & nombres or somme_dictee(dits):
+        return []
+    return ["Tu n’as écrit ni le nom de ce client ni ce montant dans cette conversation. " + (
+        "Un message qui dit « j’ai réglé » ne suffit pas : regarde ton relevé bancaire avant d’accepter." if paiement
+        else "Vérifie que ce changement vient bien de toi.")]
 
 
 async def _doutes_sur_la_fiche(carte: dict[str, Any], session: AsyncSession, fil: str | None) -> list[str]:
