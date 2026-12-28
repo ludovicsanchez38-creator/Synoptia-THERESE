@@ -31,6 +31,7 @@ from app.services.retouche.cartes_composees import (
     garder_les_mots_entiers,
     glisser_les_numeros,
     grille,
+    ordre_des_cadres,
     ranger_carte_par_carte,
     repartir,
     retirer_une_carte,
@@ -456,6 +457,9 @@ class _Copie:
         """Un fond, un nom, un prix : les cadres d'une carte s'ajoutent et s'enlèvent ensemble."""
         numerotees, pastilles_neuves = self._pastilles_a_part(arbre, cartes, proposee), []
         self._badges_en_place(arbre, cartes, proposee)
+        if not cartes.par_rangee(arbre):
+            proposee.corps = ordre_des_cadres(proposee.corps, [
+                [x.texte for x in _lignes(arbre) if cartes.carte_de(x.element) == c] for c in range(cartes.nombre)])
         nouvelles = proposee.lignes()
         premiers = [next((cle(x.texte) for x in _lignes(arbre) if cartes.carte_de(x.element) == c and not _NUMERO_RE.match(x.texte)), "") for c in range(cartes.nombre)]
         if cartes.par_rangee(arbre) and ecrit_carte_par_carte(premiers, [cle(x.texte) for x in _lignes(arbre)], [cle(b.texte) for b in nouvelles]):
@@ -491,13 +495,11 @@ class _Copie:
                     pastilles_neuves += (siennes := [x.element for x in places if _NUMERO_RE.match(x.texte)])
                     self.immobiles += siennes
                     places = [x for x in places if not _NUMERO_RE.match(x.texte)]
-                for ligne, texte in zip(places, textes, strict=True):
+                for ligne, texte in reversed(list(zip(places, textes, strict=True))):
                     if texte:
                         self._changer(ligne, Bloc("texte", texte), dite=False)
                     else:
-                        for noeud, _ in _noeuds(ligne.element):
-                            if noeud is not None:
-                                noeud.text = ""
+                        self._oter(ligne, dite=False)
                 garder_les_mots_entiers(cartes)
                 self.bilan.ajoutes.append(f"« {' / '.join(x for x in textes if x)} »")
         for sortante in reversed(sortantes):
@@ -690,7 +692,7 @@ class _Copie:
         self.bilan.ajoutes.append(sans_marques(bloc.texte))
         return _Ligne(copie, bloc.texte, voisine.tableau)
 
-    def _oter(self, ligne: _Ligne) -> None:
+    def _oter(self, ligne: _Ligne, *, dite: bool = True) -> None:
         parent = ligne.element.getparent()
         if parent is None:
             return
@@ -702,7 +704,8 @@ class _Copie:
             for noeud, _ in _noeuds(ligne.element):
                 if noeud is not None:
                     noeud.text = ""
-        self.bilan.retires.append(ligne.texte)
+        if dite:
+            self.bilan.retires.append(ligne.texte)
 
     # -- diapositives nouvelles, retirées, déplacées
 
