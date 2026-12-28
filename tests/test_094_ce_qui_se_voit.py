@@ -18,6 +18,7 @@ SECRET = "Zoe 0612345678"
     "👩‍👩‍👧 ❤️ 1️⃣ #️⃣ 🏴󠁧󠁢󠁥󠁮󠁧󠁿 👍🏽 ✅ ☎️ ⚠️ ©️ ™️ ℹ️ ✉️ 🇫🇷",
     "می‌خواهم سلام", "क्‍ष नमस्ते", "שלום עולם", "日本語 葛󠄀城",
     "Une ligne\n\tet sa suite\r\n• puce ½ ² ³ œ ñ ß Ø × ≤", "e\u0301te\u0301",
+    "\uf0b7 Fourniture et pose", "un emoji à venir \U0001faff",
 ])
 def test_un_texte_ordinaire_ne_bouge_pas(texte):
     assert texte_visible(texte) == texte

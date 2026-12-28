@@ -30,6 +30,7 @@ from sqlalchemy.orm import selectinload
 
 from . import adresses_du_mail
 from .calendar import agenda_par_defaut
+from .ce_qui_se_voit import cite
 from .email import pieces_recues
 
 # B-1624 : le début du message « pas d'agenda », comparé par la carte de confirmation.
@@ -1875,7 +1876,7 @@ async def _textes_des_mails(provider: Any, messages: list[Any], au_plus: int = M
     La liste ne donne que les objets et un début de phrase. Quand la recherche désigne
     un, deux ou trois messages, leur texte entier suit : ce que la personne lirait en les ouvrant."""
     from app.services.email.imap_smtp_provider import ImapSmtpProvider
-    from app.services.gmail_service import _texte_depuis_html
+    from app.services.html_sanitizer import texte_lisible
 
     textes: dict[str, str] = {}
     if not 0 < len(messages) <= au_plus:
@@ -1888,7 +1889,7 @@ async def _textes_des_mails(provider: Any, messages: list[Any], au_plus: int = M
                 lu = lus.get(message.id, message)
                 if not (lu.body_plain or lu.body_html) and message.id not in lus:
                     lu = await provider.get_message(message.id)
-                texte = (lu.body_plain or (_texte_depuis_html(lu.body_html) if lu.body_html else "") or "").strip()
+                texte = texte_lisible(lu.body_plain, lu.body_html)
                 if texte:
                     textes[message.id] = texte if len(texte) <= CARACTERES_PAR_MAIL else (
                         texte[:CARACTERES_PAR_MAIL].rstrip() + "\n(la suite n'a pas été lue : le message est plus long)")
@@ -2053,6 +2054,8 @@ async def _summarize_emails(args: dict, session: AsyncSession) -> str:
             return "Aucun email a resumer."
 
         from app.services.email.imap_smtp_provider import ImapSmtpProvider
+        from app.services.html_sanitizer import texte_lisible
+
         if isinstance(provider, ImapSmtpProvider):
             # Le listage ne télécharge que les en-têtes. Charger les corps
             # uniquement pour ce résumé explicite et pour les UID sélectionnés,
@@ -2082,7 +2085,7 @@ async def _summarize_emails(args: dict, session: AsyncSession) -> str:
         for msg in messages:
             date_str = _heure_du_mail(msg.date) + (f", {faites[msg.id]}" if msg.id in faites else "")
             sender = _nom_et_adresse(msg)
-            body = (getattr(msg, "body_plain", None) or msg.snippet or "").strip()
+            body = texte_lisible(getattr(msg, "body_plain", None), getattr(msg, "body_html", None)) or (msg.snippet or "").strip()
             # Le contenu des emails est une donnee NON FIABLE : on l'encapsule
             # dans des delimiteurs ([Source: email]...[End email]) et on neutralise
             # les caracteres dangereux, pour empecher l'injection de prompt.
@@ -2208,7 +2211,8 @@ class MessageSansReponse:
         return _donnee_de_mail(f"{self.nom} a écrit {self.quand}, « {self.objet} », et n’a pas encore eu de réponse.")
 
     def pour_la_carte(self) -> str:
-        return f"{self.nom} t’a écrit {self.quand}, « {self.objet} », et n’a pas encore eu de réponse."
+        # Un nom et un objet écrits par un autre, sur une carte où THÉRÈSE parle.
+        return f"{cite(self.nom, 40)} t’a écrit {self.quand}, « {cite(self.objet, 120)} », et n’a pas encore eu de réponse."
 
     def pour_le_modele(self) -> str:
         return (

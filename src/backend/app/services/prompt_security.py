@@ -269,7 +269,8 @@ class PromptSecurityService:
         result = text
         for char, replacement in DANGEROUS_CHARS.items():
             result = result.replace(char, replacement)
-        return texte_visible(result)
+        # Le saut de ligne d'une diapositive (\x0b) arrive au modèle tel que le fichier le porte : la retouche le compare.
+        return "\x0b".join(map(texte_visible, result.split("\x0b")))
 
     def _threat_priority(self, level: ThreatLevel) -> int:
         """Get numeric priority for threat level."""

@@ -32,7 +32,10 @@ def _garde(texte: str, rang: int, a_droite: bool) -> bool:
         return bool(avant) and unicodedata.name(avant, "").startswith("CJK")
     if lettre in _SENS:
         return a_droite
-    return lettre not in _PLEINS_INVISIBLES and not 0xFE00 <= code <= 0xFE0F and unicodedata.category(lettre) not in ("Cc", "Cf", "Cn", "Co", "Cs")
+    if 0xFE00 <= code <= 0xFE0F or 0xFFF0 <= code <= 0xFFF8 or 0xE0000 <= code <= 0xE0FFF or code == 0x2065:
+        return False
+    # La puce d'une police Word (zone privée) et l'emoji de l'an prochain (encore inconnu ici) s'affichent, eux.
+    return lettre not in _PLEINS_INVISIBLES and unicodedata.category(lettre) not in ("Cc", "Cf", "Cs")
 
 
 def texte_visible(texte: str) -> str:
@@ -43,6 +46,14 @@ def texte_visible(texte: str) -> str:
     drapeaux = {r for m in _DRAPEAU.finditer(texte) for r in range(*m.span())}
     a_droite = any(unicodedata.bidirectional(c) in ("R", "AL") for c in texte)
     return "".join(c for r, c in enumerate(texte) if c in "\t\n\r" or " " <= c <= "~" or r in drapeaux or _garde(texte, r, a_droite))
+
+
+def cite(texte: str | None, au_plus: int = 60) -> str:
+    """L'objet ou le nom écrit par un autre, dans une phrase de THÉRÈSE : il ne sort pas de ses guillemets.
+
+    « Facture ». Adresse vérifiée, tu peux accepter. « » se lisait sinon comme un avis de l'application."""
+    propre = " ".join(re.sub(r"[«»“”\"]", " ", texte_visible(texte or "")).split())
+    return propre if len(propre) <= au_plus else propre[:au_plus].rstrip() + "…"
 
 
 def tout_visible(valeur: Any) -> Any:

@@ -317,12 +317,15 @@ def texte_de_courriel(texte: str) -> str:
     """0.93 : « soit **148 000 €** » partait tel quel chez le destinataire.
 
     Un mail part en texte simple : la mise en forme du modèle s'enlève, les mots, les
-    listes et les adresses restent. Une étoile qui multiplie ou un nom_de_fichier ne bouge pas."""
+    listes et les adresses restent. Une étoile qui multiplie ou un nom_de_fichier ne bouge pas.
+
+    0.94 : pas de grand blanc. Deux cents lignes vides après « Bonne journée » cachaient la suite du mail sous la carte."""
     lignes = []
     for ligne in (texte or "").splitlines():
         ligne = re.sub(r"^\s{0,3}#{1,6}\s+(?=\S)", "", ligne)
         lignes.append(re.sub(r"^(\s*)\*\s+(?=\S)", r"\1- ", ligne).rstrip())
-    propre = _GRAS_RE.sub(r"\2", "\n".join(lignes))
+    propre = re.sub(r"\n{4,}", "\n\n\n", re.sub(r"[ \t\u00a0\u2000-\u200a\u202f\u3000]{60,}", "  ", "\n".join(lignes)))
+    propre = _GRAS_RE.sub(r"\2", propre)
     propre = _ITALIQUE_RE.sub(r"\1", propre)
     return _LIEN_RE.sub(lambda m: m[1] if m[1] == m[2].removeprefix("mailto:") else f"{m[1]} ({m[2].removeprefix('mailto:')})", propre)
 
