@@ -134,7 +134,8 @@ class BrouillonsDuTour:
             carte.pop(CLE, None)
         acceptes = {"to", "subject", "body", "is_html", "cc", pdf_au_mail.CHAMP, pdf_au_mail.GENRE,
                     pdf_au_mail.ECRAN, pdf_au_mail.PRIVE,
-                    "_confirmation_destination", "_compte_ecran", "_ai_provenance", "_provenance_documents"}
+                    "_confirmation_destination", "_compte_ecran", "_ai_provenance", "_provenance_documents",
+                    "_crochets_repris"}  # Posé par le moteur : l'objet d'un mail reçu peut porter des crochets.
         if mail.keys() - acceptes or mail.get("cc") or mail.get("to") == "tous_mes_clients":
             raise Refus("Un seul destinataire pour ce PDF. Vérifie le mail après création du brouillon.")
         for carte in attendues:
