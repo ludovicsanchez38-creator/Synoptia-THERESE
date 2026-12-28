@@ -308,7 +308,7 @@ async def suivre_le_carnet(session: Any, contact: Contact, avant: dict[str, str 
         siens = personne_de(f, carnet)
         if siens is None or siens[0] is None or siens[0].id != contact.id:
             # Une note libre doit nommer cette seule personne sans ambiguïté.
-            if f.contact_id or siens is not None or not changes.keys() == {'email'}:
+            if f.contact_id or siens is not None or changes.keys() != {'email'}:
                 continue
             dit = '\n'.join((f.title, f.content, f.reason or ''))
             if set(personnes_nommees(dit, carnet, sans_doute=True)) != {contact.id}:
