@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 import pytest
 from app.models.entities import Calendar, CalendarEvent
 from app.services import dates_du_mail
+from app.services.civil_time import jour_en_clair
 from app.services.contexte_execution import DatesAgenda
 
 from tests import test_094_mail_a_tous as envoi_groupe
@@ -51,6 +52,25 @@ def test_une_date_que_rien_n_explique_se_dit(demande, mail, doute):
 def test_ce_qui_n_est_pas_une_date(texte):
     assert dates_du_mail.a_verifier(texte, None, "", aujourd_hui=LUNDI_28) == []
     assert dates_du_mail.dates_ecrites(texte, {LUNDI_28}) == set()
+
+
+async def test_la_carte_ne_dit_que_ce_qui_a_ete_lu(client, monkeypatch, carnet):  # noqa: F811
+    """« Je ne les trouve ni dans ton agenda » s'affichait sans l'avoir ouvert, alors que la fermeture y était."""
+    mail = outils(("send_email", {**MAIL, "body": "Fermé le vendredi 15 janvier."}))
+    appels, cartes, _ = await _jouer(client, monkeypatch, "Préviens tous mes clients", [mail, mail, flux_texte("Vérifie.")])
+    dit = cartes["send_email"]["confirmation"]["arguments"]["a_savoir"]
+    assert "je n’ai pas regardé ton agenda" in dit and "ni dans ton agenda" not in dit
+    assert "relis-le avec list_calendar_events" in str(appels[1]["messages"][-1])
+
+
+async def test_l_agenda_relu_retire_la_remarque(client, monkeypatch, carnet):  # noqa: F811
+    jour = date.today() + timedelta(days=18)
+    await ranger(Calendar(id="local", summary="Boutique", provider="local", timezone="Europe/Paris"),
+                 CalendarEvent(id="conge", calendar_id="local", summary="Fermeture", all_day=True, start_datetime=datetime.combine(jour, datetime.min.time()),
+                               end_datetime=datetime.combine(jour, datetime.min.time()), start_date=jour.isoformat(), end_date=(jour + timedelta(days=1)).isoformat()))
+    mail = outils(("send_email", {**MAIL, "body": f"Fermé le {jour_en_clair(jour)}."}))
+    _, cartes, _ = await _jouer(client, monkeypatch, "Préviens tous mes clients de ma fermeture", [mail, outils(("list_calendar_events", {"days": 40})), mail, flux_texte("Vérifie.")])
+    assert not cartes["send_email"]["confirmation"]["arguments"].get("a_savoir")
 
 
 def test_l_agenda_lu_compte_toujours():

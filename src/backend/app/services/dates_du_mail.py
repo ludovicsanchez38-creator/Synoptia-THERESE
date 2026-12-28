@@ -185,11 +185,15 @@ def sans_source(texte: str, jours: DatesAgenda | set[date] | None, demandes: str
 MARQUE = "DATE À VÉRIFIER"
 
 
-def pour_le_modele(doutes: list[str]) -> str:
-    return (f"{MARQUE} : {', '.join(doutes)}. Ni l’agenda lu ni la personne ne la donnent, aucune carte n’est encore posée. "
-            "Rappelle tout de suite send_email : sans cette date si personne ne l’a dite, telle quelle si tu l’as bien lue. "
+def pour_le_modele(doutes: list[str], *, agenda_lu: bool = True) -> str:
+    d_ou = ("Ni l’agenda lu ni la personne ne la donnent, aucune carte n’est encore posée. Rappelle tout de suite send_email" if agenda_lu else
+            "La personne ne la donne pas et l’agenda n’a pas été lu pour ce mail, aucune carte n’est encore posée. "
+            "Si elle vient de l’agenda, relis-le avec list_calendar_events. Puis rappelle send_email")
+    return (f"{MARQUE} : {', '.join(doutes)}. {d_ou} : sans cette date si personne ne l’a dite, telle quelle si tu l’as bien lue. "
             "Ne déduis aucune date de réouverture de la fin des congés, même dans ta réponse.")
 
 
-def pour_la_carte(doutes: list[str]) -> str:
-    return f"À vérifier avant d’envoyer : {', '.join(doutes)}. Je ne {'les' if len(doutes) > 1 else 'la'} trouve ni dans ton agenda ni dans ta demande."
+def pour_la_carte(doutes: list[str], *, agenda_lu: bool = True) -> str:
+    """La carte ne dit que ce qui a été fait : « ni dans ton agenda » seulement s'il vient d'être lu."""
+    ou = "ni dans ton agenda ni dans ta demande" if agenda_lu else "pas dans ta demande, et je n’ai pas regardé ton agenda"
+    return f"À vérifier avant d’envoyer : {', '.join(doutes)}. Je ne {'les' if len(doutes) > 1 else 'la'} trouve {ou}."

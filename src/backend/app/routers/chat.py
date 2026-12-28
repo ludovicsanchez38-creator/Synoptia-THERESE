@@ -7283,10 +7283,10 @@ async def _executer_outils_et_continuer(
                         if doutes and remaining_iterations > 1 and not any(
                                 isinstance(r.result, str) and r.result.startswith(dates_du_mail.MARQUE)
                                 for tour in prior_turns or [] for r in tour.tool_results):
-                            raise changements.Refus(dates_du_mail.pour_le_modele(list(dict.fromkeys(doutes))))
+                            raise changements.Refus(dates_du_mail.pour_le_modele(list(dict.fromkeys(doutes)), agenda_lu=jours_lus is not None))
                         if doutes:
                             # Rendue une fois au modèle, qui la garde : la personne tranche sur la carte.
-                            pending_arguments["a_savoir"] = dates_du_mail.pour_la_carte(list(dict.fromkeys(doutes)))
+                            pending_arguments["a_savoir"] = dates_du_mail.pour_la_carte(list(dict.fromkeys(doutes)), agenda_lu=jours_lus is not None)
                         if any(mail_aux_clients.PRIVE in autre for _, outil, autre in
                                cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
                             raise changements.Refus("Le mail à tous attend déjà ton accord sur une seule carte.")
