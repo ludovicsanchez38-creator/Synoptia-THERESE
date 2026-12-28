@@ -173,10 +173,11 @@ async def _devis_de_l_acompte(session: AsyncSession, piece: Invoice) -> str | No
     return numero.casefold() if numero else None
 
 
-def _piece_demandee(demande: str, piece: Invoice, origine: str | None) -> bool:
+def _piece_demandee(
+    demande: str, piece: Invoice, origine: str | None, genres: set[str], references: set[str],
+) -> bool:
     """Une référence désigne sa pièce. Le lien en base seul ne permet pas de lui en substituer une autre."""
     numero = piece.invoice_number.casefold()
-    references = {ref.casefold() for ref in _REFERENCE.findall(demande)}
     if references - {numero, origine}:
         return False
     texte = " ".join(normaliser(demande).split())
@@ -207,7 +208,6 @@ def _piece_demandee(demande: str, piece: Invoice, origine: str | None) -> bool:
             if piece.document_type != ("facture" if facture else "devis"):
                 return False
         return True
-    genres = set(re.findall(r"\b(?:devis|facture)\b", texte))
     return len(genres) != 1 or piece.document_type in genres
 
 
@@ -309,8 +309,10 @@ async def preparer(
             raise Refus(_A_REFAIRE)
     else:
         piece = await _piece(session, fil, projet, reference.strip())
+    genres = set(re.findall(r"\b(?:devis|facture)\b", normaliser(demande)))
+    references = {ref.casefold() for ref in _REFERENCE.findall(demande)}
     devis = await _devis_de_l_acompte(session, piece)
-    if not _piece_demandee(demande, piece, devis):
+    if not _piece_demandee(demande, piece, devis, genres, references):
         raise Refus("Cette pièce ne correspond pas à la demande. Vérifie le type et le numéro avec search_invoices.")
     adresse = ((piece.contact.email if piece.contact else None) or piece.client_email or "").strip()
     if "to" not in mail or mail["to"] == "client":
