@@ -1,4 +1,5 @@
 import { ouvrirPdfFacture } from '../../lib/pdfLocaux';
+import './tableauFactures.css';
 /**
  * THÉRÈSE v2 - Invoices Panel
  *
@@ -766,7 +767,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
           aria-label="Tableau des devis et factures"
           aria-describedby={mentionColonnes ? indiceColonnesId : undefined}
           tabIndex={tableauActif ? 0 : -1}
-          className="overflow-x-auto rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          className="tableau-factures overflow-x-auto rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         >
           {corpsListe}
         </div>

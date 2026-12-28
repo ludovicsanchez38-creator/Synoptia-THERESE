@@ -1,0 +1,48 @@
+.tableau-factures {
+  container-type: inline-size;
+}
+
+/* La place dépend aussi du volet ouvert. Garder les six cellules et l'ordre
+   de lecture, sans faire passer le client sous la colonne collée. */
+@container (width < 86rem) {
+  .tableau-factures :is(table, tbody) { display: block; }
+  .tableau-factures thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .tableau-factures tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas: "piece client montant" "envoi paiement echeance";
+    border-bottom: 1px solid var(--color-border);
+  }
+  .tableau-factures td {
+    padding: .5rem;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  .tableau-factures td:nth-child(1) { grid-area: piece; }
+  .tableau-factures td:nth-child(2) { grid-area: client; }
+  .tableau-factures td:nth-child(3) { grid-area: envoi; }
+  .tableau-factures td:nth-child(4) { grid-area: paiement; }
+  .tableau-factures td:nth-child(5) { grid-area: echeance; }
+  .tableau-factures td:last-child { grid-area: montant; position: static; }
+  .tableau-factures td:last-child > div { flex-wrap: wrap; }
+  .tableau-factures td :is(span, button, .whitespace-nowrap) {
+    white-space: normal;
+    max-width: 100%;
+  }
+  .tableau-factures td::before {
+    display: block;
+    font-size: .75rem;
+    font-weight: normal;
+    color: var(--color-text-muted);
+  }
+  .tableau-factures td:nth-child(3)::before { content: "Envoi"; }
+  .tableau-factures td:nth-child(4)::before { content: "Paiement"; }
+  .tableau-factures td:nth-child(5)::before { content: "Échéance"; }
+  .tableau-factures td:last-child::before { content: "Montant TTC"; text-align: right; }
+}
