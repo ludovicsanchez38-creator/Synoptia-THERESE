@@ -6944,7 +6944,9 @@ async def _executer_outils_et_continuer(
                 demande_du_contact = next(
                     (m.content for m in reversed(context.messages)
                      if m.role == "user" and isinstance(m.content, str)), "")
-                arguments_appel = noter_l_etape(ranger_civilite(tc.arguments, demande_du_contact), demande_du_contact)
+                arguments_appel = noter_l_etape(
+                    ranger_civilite(tc.arguments, demande_du_contact), demande_du_contact,
+                    [a.arguments for a in allowed_calls if a.name == tc.name and a is not tc])
             # 0.91 (lot cartes, persona Hélène) : pas de carte pour un contact
             # qui existe déjà (créé au tour précédent) ; le modèle le dit.
             if tc.name == "create_contact" and (
