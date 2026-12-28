@@ -176,6 +176,11 @@ def capacites_outils(
             "cible=numerotation, premier_numero=42 pour commencer à 042. Choix définitif après accord.\n"
             + _CHANGER_UN_BROUILLON
         )
+        if "send_email" in tool_names:
+            capabilities += (
+                "  Un changement et un mail au même client dans la demande (« mets 10 % et envoie-le-lui », « il m’a versé 120 €, relance-le "
+                "pour le reste ») : appelle les deux outils dans cette réponse. Le mail aura sa carte après l’accord sur le changement. "
+                "N’y écris que les sommes d’après, jamais l’ancien prix ni l’ancien reste.\n")
     if "create_invoice" in tool_names and "modifier_ou_annuler" not in tool_names:
         capabilities += ("  Un brouillon existant se modifie dans Devis et factures. Ne crée jamais de double. "
                          "Ne fais jamais saisir une ligne à prix négatif.\n")
