@@ -70,6 +70,7 @@ from app.services.adresse_web_fichiers import (
     adresse_web_donnee_a_un_outil_de_fichiers,
     consigne_pour_le_modele,
 )
+from app.services.appel_de_document import FiltreAppelDeDocument
 from app.services.calcul_exact import OUTIL_CALCULER, OUTIL_TOTAUX, outils_de_calcul
 from app.services.champs_presque_justes import champs_d_un_outil, redresser_les_champs
 from app.services.chat_actions import (
@@ -4626,7 +4627,7 @@ async def _do_stream_response(
     reponse_complete = False
     # 0.91 (lot ecran6, Bruno) : une note interne imitée par le modèle
     # (« [Trace du logiciel : …] ») ne s'affiche ni ne s'enregistre.
-    filtre_notes = _filtre_de_reponse(context, tableur_demande)
+    filtre_notes = FiltreAppelDeDocument(_filtre_de_reponse(context, tableur_demande), tool_calls_collected)
 
     # B-482 / B-486 : les plafonds s'appliquent AVANT l'appel au modèle.
     # La taille du message et le coût du prompt préparé sont deux mesures.
@@ -5630,6 +5631,13 @@ def _annonce_sans_outil(texte: str) -> bool:
     """Vrai si le texte annonce un appel d'outil ou une carte en attente."""
     texte = (texte or "").replace("’", "'")
     for annonce in _MOTIFS_ANNONCE_SANS_OUTIL.finditer(texte):
+        if annonce[0].startswith("```") and "```questions" in texte:
+            from app.services.questions_cliquables import questions_en_texte
+
+            # Une vraie demande de précision attend la personne. Un exemple
+            # de JSON à côté ne justifie pas de relancer une action.
+            if questions_en_texte(texte) != texte:
+                continue
         if annonce["attente"] and _PROPOSITION_AU_FUTUR.search(texte, max(0, annonce.start() - 260), annonce.start()):
             continue
         return True
@@ -7963,7 +7971,7 @@ async def _executer_outils_et_continuer(
     new_assistant_brut: list[Any] | None = None
     continued_content = ""
     texte_en_attente = ""
-    filtre_notes = _filtre_de_reponse(context, tableur_demande)
+    filtre_notes = FiltreAppelDeDocument(_filtre_de_reponse(context, tableur_demande), new_tool_calls)
     # 0.92 (défauts du 14/12, point 5) : le paragraphe d'avant l'outil, redit
     # mot pour mot en tête de la suite, ne s'affiche ni ne s'enregistre deux fois.
     filtre_redite = FiltreRediteDeJonction(assistant_content)
