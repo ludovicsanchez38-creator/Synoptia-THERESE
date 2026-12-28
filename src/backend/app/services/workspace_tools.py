@@ -2726,6 +2726,10 @@ async def _lire_piece_recue(args: dict[str, Any], session: AsyncSession, config:
         return pieces_recues.ECHEC
 
 
+#: Pages de cinquante lues d'affilée : plus de trois semaines chez une coiffeuse. Au-delà, la limite se dit.
+_PAGES_D_AGENDA = 4
+
+
 async def _list_calendar_events(
     args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: DatesAgenda | None = None,
 ) -> str:
@@ -2872,6 +2876,16 @@ async def _agenda_de_la_periode(
             max_results=50,
             **supplement,
         )
+        # Dix clientes par jour : la semaine s'arrêtait au vendredi, et samedi passait pour libre.
+        for _ in range(_PAGES_D_AGENDA - 1):
+            if not events or not page_suivante:
+                break
+            page, page_suivante = await provider.list_events(
+                calendar_id=cal_id, time_min=time_min, time_max=time_max, max_results=50, page_token=page_suivante, **supplement)
+            events = [*events, *page]
+        lus = len(events)
+        # Un rendez-vous annulé dans l'agenda d'origine n'occupe plus la journée.
+        events = [e for e in events if getattr(e, "status", None) != "cancelled"]
 
         etat_sync = ""
         if isinstance(calendrier, Calendar) and calendrier.provider != "local":
@@ -2882,7 +2896,7 @@ async def _agenda_de_la_periode(
 
         avertissements = provider.recurrence_warnings if isinstance(provider, LocalCalendarProvider) else []
         if not events and not avertissements:
-            if page_suivante:
+            if page_suivante and not lus:
                 return ResultatAgendaPourEcran(
                     "La lecture de ce calendrier est incomplète. Ouvre Agenda pour consulter la suite.\n"
                     "Le calendrier a renvoyé une page vide et signale une suite. "
@@ -2907,8 +2921,13 @@ async def _agenda_de_la_periode(
             nom_calendrier = " ".join(calendrier.summary.split())
             if nom_calendrier:
                 lines.append(f"Calendrier consulté « {nom_calendrier} ».")
+        incomplet = ""
+        if page_suivante and events and events[-1].start:
+            dernier_lu = _date_et_jour(heure_agenda_au_poste(events[-1].start, journee=events[-1].all_day))
+            incomplet = (f"LECTURE INCOMPLÈTE : il y a d'autres rendez-vous après ceux-ci, qui s'arrêtent au {dernier_lu}. Ne dis libre ni ce jour-là "
+                         "ni aucun jour qui suit. Pour la suite, rappelle list_calendar_events avec time_min à ce jour.\n")
         lines.extend([
-            f"**{len(events)} événement(s) dans {periode} :**\n", *avertissements,
+            f"**{len(events)} {'premiers ' if incomplet else ''}événement(s) dans {periode} :**\n", *avertissements,
         ])
         from app.services.dates_du_mail import dates_ecrites
 
@@ -2960,7 +2979,7 @@ async def _agenda_de_la_periode(
                 jours_lus.bornes.update(lecture_dates.bornes)
                 for jour, origine in lecture_dates.ecrites.items():
                     jours_lus.ecrites.setdefault(jour, set()).update(origine)
-            return lecture
+            return incomplet + lecture
         except Exception:
             logger.warning("Enveloppe de l'agenda impossible, fragment non injecte")
             return "Erreur lors de la lecture du calendrier."
