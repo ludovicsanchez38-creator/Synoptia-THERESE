@@ -524,6 +524,7 @@ class CorrectionsDuTour:
     RETIREE = "Plus aucune correction n’est préparée pour ce brouillon. Redonne-les toutes, avec une seule valeur chacune."
     INCOMPLETE = "Une autre correction demandée n’a pas pu être préparée. Elle n’est pas sur cette carte."
     DEJA = "Ce changement attend DÉJÀ la validation de l'utilisateur sur sa carte. Ne le redemande pas."
+    APRES = "Un autre changement de cette facture attend sa carte. Celui-ci n’est pas préparé : dis-le, et propose-le après cet accord."
 
     def __init__(self) -> None:
         self.cartes: dict[str, dict[str, Any]] = {}
@@ -572,6 +573,8 @@ class CorrectionsDuTour:
         if deja is None:
             self._demandes[cle] = dict(arguments)
             return carte
+        if deja["geste"] != carte["geste"]:
+            raise changements.Refus(self.APRES)  # Retirer un paiement puis en noter un autre : l'un change ce que l'autre lit.
         # Un versement ne s'additionne pas à un autre, et chaque séance d'une série a son propre changement.
         if carte["geste"] != "modifier" or cible["quoi"] == "paiement" or deja["_cible"].get("debut") != cible.get("debut"):
             raise changements.Refus(self.DEJA)

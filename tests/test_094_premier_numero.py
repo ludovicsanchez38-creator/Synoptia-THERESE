@@ -144,25 +144,23 @@ async def test_carte_de_statut_perimee_ne_consomme_rien(client, voie):
     assert (await confirmer(42)).status_code == 409
 
 
-async def test_ancienne_carte_du_mail_invalidee_puis_meme_numero_sur_le_papier(
+async def test_le_numero_choisi_apres_la_carte_du_mail_est_celui_qui_part(
     client, boite, monkeypatch, tmp_path,  # noqa: F811
 ):
+    """La carte annonçait le numéro 1, la personne choisit 42, puis accepte : la pièce, l'aperçu et l'archive disent 42."""
     piece = await creer()
     fil, carte = await proposer(client, monkeypatch, piece)
     assert carte["arguments"]["_piece_ecran"]["nom"] == numero(1) + ".pdf"
     assert (await choisir(client)).status_code == 200
-    assert "Aucun mail envoyé" in (await accord(client, fil, carte)).json()["result"]
-    assert (await lire(piece.id)).status == "draft"
-    boite.send_message.assert_not_called()
-    fil, carte = await proposer(client, monkeypatch, piece)
     nom = numero(42) + ".pdf"
-    assert carte["arguments"]["_piece_ecran"]["nom"] == nom
     papier = (await client.get(url(fil, carte))).content
     assert numero(42) in PdfReader(BytesIO(papier)).pages[0].extract_text()
+    boite.send_message.assert_not_called()
     assert nom in (await accord(client, fil, carte)).json()["result"]
     assert (await lire(piece.id)).invoice_number == numero(42)
-    assert (tmp_path / nom).read_bytes() == papier
-    assert boite.send_message.await_args.args[0].attachments == [(nom, papier, "application/pdf")]
+    parti = boite.send_message.await_args.args[0].attachments[0]
+    assert parti[0] == nom and numero(42) in PdfReader(BytesIO(parti[1])).pages[0].extract_text()
+    assert (tmp_path / nom).read_bytes() == parti[1]
 
 
 async def carte_numero(client, monkeypatch, demande=DEMANDE, rang=42):

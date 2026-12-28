@@ -255,7 +255,8 @@ def _verifier_les_sommes(mail: dict[str, Any], demande: str, piece: Invoice, val
     from app.services import reglements
 
     if "centimes" in valeurs:
-        if not relances_factures.est_une_relance(demande, mail):
+        # Sans « avant », c'est un paiement qu'on retire : le reste se relira en base après le oui.
+        if "avant" not in valeurs or not relances_factures.est_une_relance(demande, mail):
             return
         reste = valeurs["avant"] - valeurs["centimes"]
         if not reste:
