@@ -906,6 +906,8 @@ class Invoice(SQLModel, table=True):
     currency: str = Field(default="EUR")  # EUR, CHF, USD, GBP
     issue_date: datetime = Field(default_factory=lambda: datetime.now(UTC))
     due_date: datetime
+    # Vrai si la personne a demandé cette date : l'envoi ne la déplace pas. Vide sur une pièce d'avant la 0.94.
+    echeance_choisie: bool | None = None
     status: str = "draft"  # draft, sent, paid, overdue, cancelled
     subtotal_ht: float = 0.0  # Hors taxe
     total_tax: float = 0.0

@@ -659,6 +659,8 @@ async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], cart
             raise Refus(f"{carte['element']} {_A_CHANGE}")
         if not apres or apres != carte["apres"] or demande.lines == []:
             raise Refus("Le calcul du brouillon a changé. Vérifie une nouvelle carte.")
+        if demande.due_date:
+            demande.echeance_choisie = True  # La carte a montré cette date : l'envoi ne la déplace pas.
         resultat = await invoices._modifier_piece_verrouillee(piece, demande, session)
         date_modifiee = ""
         if demande.due_date:

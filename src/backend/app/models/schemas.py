@@ -1369,6 +1369,7 @@ class InvoiceResponse(BaseModel):
     purchase_order: str | None = None
     issue_date: str  # ISO datetime
     due_date: str  # ISO datetime
+    echeance_choisie: bool | None = None
     status: str  # draft, sent, paid, overdue, cancelled
     subtotal_ht: float
     total_tax: float
@@ -1455,6 +1456,8 @@ class CreateInvoiceRequest(BaseModel):
     purchase_order: str | None = None
     issue_date: str | None = None  # ISO datetime, default today
     due_date: str | None = None  # ISO datetime, default +30 days
+    #: Absent, il se déduit : une échéance autre que le délai par défaut a été choisie.
+    echeance_choisie: bool | None = None
     lines: list[InvoiceLineRequest]
     notes: str | None = None
     validite_jours: int | None = None  # Duree de validite en jours (devis, defaut 30)
@@ -1484,6 +1487,7 @@ class UpdateInvoiceRequest(BaseModel):
     purchase_order: str | None = None
     issue_date: str | None = None
     due_date: str | None = None
+    echeance_choisie: bool | None = None
     status: str | None = None
     lines: list[InvoiceLineRequest] | None = None
     notes: str | None = None

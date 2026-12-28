@@ -401,17 +401,27 @@ def _poser_echeance(invoice: Invoice, echeance: datetime) -> None:
     invoice.due_date = echeance
 
 
+#: Délai posé quand personne n'a parlé d'échéance.
+DELAI_PAR_DEFAUT = 30
+
+
+def _echeance_choisie(demande: bool | None, emission: datetime, echeance: datetime) -> bool:
+    """L'écran envoie toujours une date : celle du délai par défaut n'a pas été choisie."""
+    return demande if demande is not None else (echeance.date() - emission.date()).days != DELAI_PAR_DEFAUT
+
+
 def _poser_dates_demission(invoice: Invoice, emission: datetime) -> None:
     """La date imprimée est celle de la délivrance (BOFiP § 140).
 
-    L'échéance se décale du même nombre de jours, pour garder le délai
-    convenu. Appelé après la copie des champs : une date ancienne envoyée
+    Un délai se décale du même nombre de jours. Une date que la personne a demandée
+    reste la sienne ; si l'envoi l'a dépassée, la facture est due le jour de l'envoi.
+    Appelé après la copie des champs : une date ancienne envoyée
     avec le changement de statut ne reste pas sur la pièce émise.
     """
     jour = _date_demission(emission)
     jours = (jour.date() - invoice.issue_date.date()).days
     invoice.issue_date = jour
-    _poser_echeance(invoice, invoice.due_date + timedelta(days=jours))
+    _poser_echeance(invoice, max(invoice.due_date, jour) if invoice.echeance_choisie else invoice.due_date + timedelta(days=jours))
 
 
 def _date_demission(instant: datetime | None = None) -> datetime:
@@ -933,6 +943,7 @@ def _invoice_to_response(invoice: Invoice) -> InvoiceResponse:
         currency=invoice.currency,
         issue_date=invoice.issue_date.isoformat(),
         due_date=invoice.due_date.isoformat(),
+        echeance_choisie=invoice.echeance_choisie,
         status=statut_effectif_facture(
             invoice.status, invoice.document_type, invoice.due_date
         ) if anomalie else reglements.statut_vu(invoice),
@@ -1214,7 +1225,7 @@ async def _creer_piece(
     if document_type == "devis":
         due_date, validite_jours = _validite_du_devis(issue_date, echeance_saisie, validite_jours)
     else:
-        due_date = echeance_saisie if echeance_saisie is not None else issue_date + timedelta(days=30)
+        due_date = echeance_saisie if echeance_saisie is not None else issue_date + timedelta(days=DELAI_PAR_DEFAUT)
         _verifier_l_echeance(issue_date, due_date)
 
     # Le rollback d'une reprise expire les objets chargés : le contact serait
@@ -1241,6 +1252,7 @@ async def _creer_piece(
             currency=request.currency,
             issue_date=issue_date,
             due_date=due_date,
+            echeance_choisie=document_type == "facture" and _echeance_choisie(request.echeance_choisie, issue_date, due_date),
             status="draft",
             notes=request.notes,
             validite_jours=validite_jours,
@@ -1499,6 +1511,9 @@ async def _appliquer_modification(
             echeance, duree = None, None
     elif echeance is not None or request.issue_date is not None:
         _verifier_l_echeance(emission, echeance if echeance is not None else invoice.due_date)
+    if invoice.document_type == "facture" and echeance is not None and (
+            request.echeance_choisie is not None or echeance.date() != invoice.due_date.date()):
+        invoice.echeance_choisie = _echeance_choisie(request.echeance_choisie, emission, echeance)
     if request.issue_date is not None:
         invoice.issue_date = emission
     if echeance is not None:

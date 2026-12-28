@@ -179,6 +179,7 @@ class Fabrique:
                 return self.refuse("créer à l'écran", retour.text, str(champs))
             rep = retour.json()
         p = self.ranger(rep, genre, attendu=[x.montants(sans_tva) for x in lignes], brutes=lignes)
+        p.choisie = genre == "facture" and "due_date" in champs
         self.note(f"créer {genre} {p.id[:8]} {'conversation' if conversation else 'écran'} {[(str(x.quantite), str(float(x.prix)), 'TTC' if x.ttc else 'HT', str(float(x.taux))) for x in lignes]}"
                   f"{' sans TVA' if sans_tva else ''} {devise} éch. {p.echeance} total {eur(p.ttc)}")
         return p
@@ -200,6 +201,8 @@ class Fabrique:
         self.note(f"corriger à l'écran {p.id[:8]} éch. {due} {[(str(x.quantite), str(float(x.prix)), str(float(x.taux))) for x in lignes]}")
         if rep.status_code != 200:
             return self.refuse("corriger à l'écran", rep.text, str(corps))
+        if due != p.echeance:
+            p.choisie = p.genre == "facture" and (due - p.emission).days != 30
         p.echeance = due
         voulues = [(x.taux if not p.sans_tva else F(0), *x.montants(p.sans_tva)) for x in lignes]
         rendues = [(F(x["tva_rate"]) if not p.sans_tva else F(0), cents(x["total_ht"]), cents(x["total_ttc"])) for x in rep.json()["lines"]]
@@ -270,7 +273,7 @@ class Fabrique:
         nouvelles = [(F(x["tva_rate"]) if not p.sans_tva else F(0), cents(x["total_ht"]), cents(x["total_ttc"])) for x in apres["lines"]]
         ttc_avant, ht_avant = p.ttc, p.ht
         if "due_date" in mentions:
-            p.echeance = date.fromisoformat(mentions["due_date"])
+            p.echeance, p.choisie = date.fromisoformat(mentions["due_date"]), p.genre == "facture"
         p.service = date.fromisoformat(mentions["service_date"]) if "service_date" in mentions else p.service
         p.notes, p.commande = mentions.get("notes", p.notes), mentions.get("purchase_order", p.commande)
         if exact:

@@ -40,6 +40,8 @@ export interface Invoice {
   currency: string;
   issue_date: string;
   due_date: string;
+  /** Vrai : la personne a demandé cette date, l'envoi ne la déplace pas. */
+  echeance_choisie?: boolean | null;
   status: 'draft' | 'sent' | 'partial' | 'paid' | 'overdue' | 'cancelled' | 'converted' | 'accepted' | 'refused' | 'expired';
   subtotal_ht: number;
   total_tax: number;

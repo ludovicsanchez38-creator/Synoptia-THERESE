@@ -589,6 +589,15 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
     return true;
   }
 
+  /** L'échéance qui sera imprimée : une date choisie reste, un délai repart du jour de l'envoi (même règle que le moteur). */
+  function echeanceALEnvoi() {
+    const aujourdhui = localDateKey(new Date());
+    const delai = joursCivilsEntre(issueDate, dueDate) ?? 0;
+    const choisie = dueDate === invoice?.due_date.split('T')[0] ? Boolean(invoice.echeance_choisie) : delai !== 30;
+    if (choisie) return dueDate > aujourdhui ? dueDate : aujourdhui;
+    return ajouterJoursCivils(aujourdhui, delai);
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (abandonDemande || invoice?.anomalie) return;
@@ -680,6 +689,8 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
             label: documentType === 'avoir' ? 'Date du remboursement' : 'Date du paiement',
             value: datePaiement.split('-').reverse().join('/'),
           }] : []),
+          ...(premiereEmission && documentType === 'facture' && !passagePaye
+            ? [{ label: 'Échéance', value: echeanceALEnvoi().split('-').reverse().join('/') }] : []),
           ...deductions,
           { label: 'Montant TTC', value: montantAvecDevise(totalTTC, currency) },
         ],

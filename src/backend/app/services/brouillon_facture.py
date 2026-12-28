@@ -249,6 +249,7 @@ def preparer(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
             (delai := delai_dit(demande.get("notes"))) is not None):
         # « Payable à réception » restait une note au-dessus d'une échéance à 30 jours.
         prets["due_date"] = (date_civile_paris() + timedelta(days=delai)).isoformat()
+        prets["_echeance_du_delai"] = True  # Un délai se compte à partir de l'envoi : la date glissera avec lui.
     try:
         CreateInvoiceRequest.model_validate({**{c: v for c, v in prets.items() if not c.startswith("_")},
                                              "contact_id": prets.get("contact_id") or "fiche-en-attente"})

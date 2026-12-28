@@ -51,6 +51,7 @@ class Piece:
     numero: str = ""
     emission: date | None = None
     echeance: date | None = None
+    choisie: bool = False  # la personne a demandé cette échéance
     versements: list = field(default_factory=list)  # [(jour, centimes)]
     paye_le: date | None = None
     origine: str | None = None  # avoir -> facture
@@ -127,10 +128,10 @@ class Registre:
                 and (statuts is None or p.statut in statuts)]
 
     def emettre(self, p: Piece, jour: date):
-        """Numéro à la suite, date du jour, échéance décalée du même délai."""
+        """Numéro à la suite, date du jour. Une échéance demandée reste, un délai repart du jour de l'envoi."""
         self.emissions += 1
         p.rang_emission = self.emissions
-        p.echeance += jour - p.emission
+        p.echeance = max(p.echeance, jour) if p.choisie else p.echeance + (jour - p.emission)
         p.emission = jour
         p.emise = True
         p.statut = "sent"
