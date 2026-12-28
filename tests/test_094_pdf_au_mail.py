@@ -308,7 +308,7 @@ async def test_l_oubli_de_la_reference_se_rattrape_sans_deuxieme_carte(client, b
     piece = await creer("devis")
     mail = {**MESSAGE, "piece_facturation": piece.invoice_number}
     _, cartes, _ = await _jouer(client, monkeypatch, "Envoie-lui le devis", [
-        outils(("send_email", {"to": CLIENT, "subject": "Devis", "body": "Bonjour Zoé", "joindre_pdf": "devis"})),
+        outils(("send_email", {"to": CLIENT, "subject": "Devis", "body": "Bonjour Zoé"})),
         outils(("send_email", mail), ("send_email", mail.copy())), flux_texte("Confirme le mail.")])
     assert set(cartes) == {"send_email"}
     fil = cartes["send_email"]["conversation_id"]
@@ -417,15 +417,14 @@ def test_la_migration_ne_change_pas_les_dates_connues(tmp_path):
         assert conn.execute("SELECT sent_at, envoi_non_confirme FROM invoices").fetchall() == [("2026-03-21", 0)]
 
 
-@pytest.mark.parametrize("demande,corps,options,attendue", [
-    ("Peux-tu envoyer à Zoé la facture ?", "Bonjour Zoé", {"joindre_pdf": "facture"}, False),
-    ("Écris à Zoé pour demander les plans.", "Merci de me les envoyer en pièce jointe.", {}, True),
-    ("Envoie le devis", "Voici le détail.", {"joindre_pdf": "devis"}, False),
+@pytest.mark.parametrize("demande,corps,attendue", [
+    ("Peux-tu envoyer à Zoé la facture ?", "Bonjour Zoé", False),
+    ("Écris à Zoé pour demander les plans.", "Merci de me les envoyer en pièce jointe.", True),
+    ("Envoie le devis", "Voici le détail.", False),
 ])
-async def test_demander_une_piece_au_client_ou_lui_en_envoyer_une(client, boite, monkeypatch, demande, corps, options, attendue):
-    # Le modèle indique le type demandé, mais oublie toujours la référence piece_facturation.
+async def test_demander_une_piece_au_client_ou_lui_en_envoyer_une(client, boite, monkeypatch, demande, corps, attendue):
     _, cartes, _ = await _jouer(client, monkeypatch, demande, [
-        outils(("send_email", {"to": CLIENT, "subject": "Pose", "body": corps, **options})), flux_texte("Vérifie.")])
+        outils(("send_email", {"to": CLIENT, "subject": "Pose", "body": corps})), flux_texte("Vérifie.")])
     assert ("send_email" in cartes) is attendue
     boite.send_message.assert_not_called()
 

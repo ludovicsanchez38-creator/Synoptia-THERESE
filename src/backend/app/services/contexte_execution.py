@@ -15,7 +15,6 @@ message partiel sont explicitement exclus.
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import date
 
 # Classes d'effet des outils du dispatcher. Un outil non classé échappe au
 # raisonnement d'annulation : le test de complétude le rend rouge.
@@ -87,9 +86,6 @@ class ContexteExecution:
 
     generation_id: str | None = None
     arret: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
-
-    # Uniquement les bornes civiles des événements effectivement lus pendant cette génération.
-    jours_agenda: set[date] | None = field(default=None, repr=False)
 
     def annulation_observee(self) -> bool:
         return self.arret.is_set()

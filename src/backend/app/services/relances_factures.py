@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
 GARDE = "_solde_relance"
-CHAMP = "relance_facture"
 _REFERENCE = re.compile(r"\bfact-[0-9]{4}-[0-9]+\b")
 _REVOIR = "Le règlement a changé. Vérifie le reste dû avant de refaire la relance."
 _CIBLE = "Vérifie le numéro de la facture et l’adresse du client avant de relancer."
@@ -41,19 +40,10 @@ def _texte(mail: dict[str, Any]) -> str:
 
 
 def est_une_relance(demande: str, mail: dict[str, Any]) -> bool:
-    """La demande peut aussi contenir un rappel personnel, indépendant du mail."""
-    if CHAMP in mail:
-        return True
-    # Compatibilité avec les mails qui réclament un règlement sans donner la référence.
-    texte = _texte(mail)
-    if not re.search(r"\b(?:factures?|fact-|paiement|reglement|solde|payer|regler)", texte):
-        return False
-    if re.search(r"\b(?:reste (?:du|a (?:regler|payer))|impay\w*|"
-                 r"(?:merci de |a |veuillez )(?:regler|payer)|en retard de paiement)\b", texte):
-        return True
-    # Un simple rappel d’horaire peut aussi préciser les modalités de règlement.
-    return bool(re.search(r"\b(?:relanc\w*|rappel\w*)\b", texte)
-                and (reglements.MONTANTS.search(texte) or re.search(r"\b(?:factures?\b|fact-)", texte)))
+    texte = f"{normaliser(demande)} {_texte(mail)}"
+    return bool(re.search(r"\b(?:relanc\w*|rappel\w*|reste (?:du|a (?:regler|payer))|impay\w*|"
+                          r"(?:merci de |a |veuillez )(?:regler|payer)|en retard de paiement)\b", texte)
+                and re.search(r"\b(?:factures?|fact-|paiement|reglement|solde|payer|regler)", texte))
 
 
 async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None, demande: str) -> None:
@@ -62,15 +52,6 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
 
     if GARDE in mail:
         raise Refus("Redemande une carte de relance.")
-    pdf = mail.get(pdf_au_mail.PRIVE)
-    if isinstance(pdf, pdf_au_mail.PdfConfirme) and pdf.emission:
-        # Le numéro affiché est une projection. Le PDF et les montants ont
-        # été vérifiés sur le brouillon et seront relus à la confirmation.
-        if CHAMP in mail:
-            raise Refus("Une relance doit désigner une facture déjà émise.")
-        return
-    if not fil and CHAMP in mail:
-        raise Refus(_CIBLE)
     if not fil or not est_une_relance(demande, mail):
         return
     cible = mail.get("to")
@@ -78,16 +59,10 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
         cible = cible[0]
     adresse = str(cible or "").strip().lower()
     texte = _texte(mail)
-    # Seuls les numéros servent encore à vérifier l’identité d’une relance.
     references = set(_REFERENCE.findall(f"{normaliser(demande)} {texte}"))
+    pdf = mail.get(pdf_au_mail.PRIVE)
     if isinstance(pdf, pdf_au_mail.PdfConfirme):
         references.update(_REFERENCE.findall(pdf.nom.lower()))
-    explicite = CHAMP in mail
-    if explicite:
-        numero = str(mail.pop(CHAMP)).strip().lower()
-        if not _REFERENCE.fullmatch(numero) or (references and references != {numero}):
-            raise Refus(_CIBLE)
-        references = {numero}
     if not re.fullmatch(r"[^,; @]+@[^,; @]+", adresse):
         if references:
             raise Refus(_CIBLE)
@@ -106,8 +81,6 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
         requete = requete.where(Invoice.contact_id == client)
     lignes = (await session.execute(requete.execution_options(populate_existing=True))).all()
     if not lignes:
-        if explicite:
-            raise Refus(_CIBLE)
         return  # Un rappel sur une facture externe reste un mail simple.
     if any(courriel != adresse for _, courriel in lignes):
         raise Refus(_CIBLE)
@@ -122,8 +95,6 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
             raise Refus("Plusieurs factures dont une partiellement payée. Précise le numéro de chacune avant de relancer.")
         return
     piece = ouvertes[0]
-    if explicite and isinstance(pdf, pdf_au_mail.PdfConfirme) and pdf.identifiant != piece.id:
-        raise Refus("La pièce jointe n’est pas la facture à relancer. Vérifie les deux références.")
     if await reglements.avoirs_ouverts(session, [piece.id]):
         raise Refus("Un avoir est lié à cette facture. Vérifie le solde avant toute relance.")
     reste = reglements.centimes(reglements.reste_du(piece))

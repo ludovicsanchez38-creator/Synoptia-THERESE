@@ -456,8 +456,7 @@ jobs:
           # Mesure à froid sous Linux sur le lot intégré, 891 diagnostics.
           # Les flux des neuf fournisseurs sont typés en D10. Mesure à froid sous Linux, 873 diagnostics.
           # 27/12/2026, brouillons. Deux diagnostics retirés dans routers/invoices.py, 871 à froid sous Linux.
-          # 28/12/2026, j-courrier-015. Le typage de la lecture des agendas retire un diagnostic.
-          MYPY_BASELINE: "870"
+          MYPY_BASELINE: "871"
         run: |
           # `--no-sync` est indispensable : sans lui, `uv run` resynchronise
           # le projet complet et réintroduit les dépendances CUDA évitées à
