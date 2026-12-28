@@ -9621,7 +9621,7 @@ def _recu_a_garder(tool_name: str, arguments: dict[str, Any], resultat: Any) -> 
     echec = isinstance(issue, dict) and (issue.get("success") is False or bool(issue.get("error")))
     if tool_name == changements.OUTIL and isinstance(issue, dict) and issue.get("success") is True and not echec:
         cible = arguments.get("_cible") or {}
-        if cible.get("quoi") in ("devis", "facture") and "lines" in (arguments.get("_valeurs") or {}):
+        if cible.get("quoi") in ("devis", "facture") and cible.get("id") not in (None, "numerotation"):
             return {"brouillon_id": cible["id"]}
     return {"echec_apres_accord": True} if echec else {}
 

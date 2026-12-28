@@ -310,6 +310,11 @@ def verifier_choix(carte: dict[str, Any], choix: str | None) -> None:
 async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
     from app.services.changements import Refus, _Carte
 
+    changements_factures.verifier_champs(
+        arguments.keys() - {"geste", "quoi", "cible", "date", *PROPRIETES,
+                            "_devise_dite", "_sans_montant", "_autres_sommes", "_reste_dit", "_source_verifiee", "_sommes_datees"},
+        "pour un paiement",
+    )
     projet = perimetre.scope_id if perimetre.scope == "project" else None
     if perimetre.scope == "project" and not projet:
         raise Refus("Dossier introuvable. Aucun paiement possible.")
