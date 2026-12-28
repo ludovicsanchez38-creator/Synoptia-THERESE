@@ -178,3 +178,62 @@ async def test_un_tour_ne_prete_pas_ses_dates_au_suivant(client, boutique, monke
         autre, outils(("send_email", JUSTE)), flux_texte("Je ne retrouve pas les dates.")])
     assert not seconde
     boutique.send_message.assert_not_called()
+
+
+@pytest.mark.parametrize("texte", [
+    "Réouverture le 8/2.", "Retour le 08.02.", "Je reprends le 8.2 à 10 h.",
+    "Fermeture du 11/01 au 5/2, reprise le 8/2 à 9 h.", "Réouverture le 08/02, à 9 h.",
+])
+async def test_jour_de_reprise_en_chiffres(client, boutique, monkeypatch, texte):
+    mail = {**JUSTE, "body": JUSTE["body"] + " " + texte}
+    _, cartes, _ = await _jouer(client, monkeypatch, DEMANDES[3], [
+        LECTURE, outils(("send_email", mail)), outils(("send_email", JUSTE)), flux_texte("Vérifie la carte.")])
+    await envoyer(client, boutique, cartes, JUSTE)
+
+
+@pytest.mark.parametrize("texte", [
+    "Nos horaires du matin, 9-12 h.", "Accueil de 09:00-12:00 et de 14:00-18:00.",
+    "Le samedi de 9 h à 12 h, jugez sur place.", "La formule à 12.05 € pour 1/2 journée.",
+])
+async def test_horaires_sans_date(client, carnet, monkeypatch, texte):
+    mail = {**MAIL, "subject": "Nos horaires", "body": texte}
+    _, cartes, _ = await _jouer(client, monkeypatch, "Nos horaires par mail à toute ma clientèle.", [
+        outils(("send_email", mail)), flux_texte("Vérifie la carte.")])
+    await envoyer(client, carnet, cartes, mail)
+
+
+@pytest.mark.parametrize("texte", [
+    "Réouverture le huit février.", "Je reviens lundi huit.", "Fermeture du onze au vingt et un janvier.",
+    "Réouverture le vingt-et-un février.", "Retour le premier février.",
+])
+def test_un_jour_en_lettres_se_verifie_aussi(texte):
+    from datetime import date
+
+    from app.services.dates_du_mail import sans_source
+
+    assert sans_source(texte, {date(2027, 1, 11), date(2027, 2, 5)}, "")
+
+
+@pytest.mark.parametrize("texte", [
+    "Du onze janvier au cinq février.", "Du lundi onze au dix-sept janvier 2027.",
+    "Du 11/01 au 5/2.", "Le vendredi cinq.", "À l’atelier, le 5.2.", "Nous vous souhaitons un bon mois de février.",
+])
+def test_jours_et_mois_ecrits_autrement(texte):
+    from datetime import date
+
+    from app.services.dates_du_mail import sans_source
+
+    assert not sans_source(texte, {date(2027, 1, 11), date(2027, 1, 17), date(2027, 2, 5)}, "")
+
+
+@pytest.mark.parametrize(("demande", "annonce"), [
+    ("On ferme bientôt. Mets les dates du calendrier dans un courriel général à ma clientèle.", "Retour le huit février."),
+    ("Congés annuels au planning. Une annonce dans la boîte de chaque client, merci.", "On reprend le 8/2."),
+    ("Mes clients doivent tous savoir par mail quand je suis en congé. Consulte l’agenda.", "Nous revenons lundi huit."),
+])
+async def test_dates_courtes_ou_en_lettres_du_mail_collectif(client, boutique, monkeypatch, demande, annonce):
+    erreur = {**JUSTE, "body": JUSTE["body"] + " " + annonce}
+    _, cartes, texte = await _jouer(client, monkeypatch, demande, [
+        LECTURE, annonce_et_carte(annonce, erreur), outils(("send_email", JUSTE)), flux_texte("Vérifie la carte.")])
+    assert annonce not in texte
+    await envoyer(client, boutique, cartes, JUSTE)

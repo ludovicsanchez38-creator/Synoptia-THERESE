@@ -10,12 +10,16 @@ from html import unescape
 
 from .civil_time import _JOURS, _MOIS
 from .memory_cards import normaliser
+from .tarifs import _en_lettres
 
 _MOIS_LUS = {normaliser(forme): n for n, mois in enumerate(_MOIS, 1) for forme in (mois, mois[:4], mois[:3])}
 # « juin » et « juillet » ont les trois mêmes premières lettres.
 _MOIS_LUS.pop("jui")
 _SEMAINE = "|".join(_JOURS)
-_QUANTIEME = r"\d{1,2}(?:er)?"
+_JOURS_ECRITS = {_en_lettres(n): n for n in range(2, 32)}
+_JOURS_ECRITS["premier"] = 1
+_EN_LETTRES = "|".join(sorted(_JOURS_ECRITS, key=len, reverse=True)).replace(" ", "[- ]")
+_QUANTIEME = rf"(?:\d{{1,2}}(?:er)?|{_EN_LETTRES})"
 # Le premier jour peut partager le mois du second, comme dans « du 8 au 17 janvier ».
 _DATE = re.compile(
     rf"(?<![\w/])(?:(?P<jour1>{_SEMAINE})\s+)?"
@@ -40,23 +44,40 @@ class _Mention:
                 and (not self.semaine or self.semaine == source.semaine))
 
 
+def _jour(valeur: str) -> int:
+    if valeur[0].isdigit():
+        return int(valeur.removesuffix("er"))
+    return _JOURS_ECRITS[valeur.replace("-", " ")]
+
+
+def _date_courte(lu: re.Match[str], mois: int) -> bool:
+    """Distinguer les jours sans année des prix, fractions et heures."""
+    if not 1 <= mois <= 12:
+        return False
+    if lu["sep"] == "-":
+        # Ni « 9-12 h » ni « 09:00-12:00 ».
+        return not re.match(r"\s*(?:h\b|:\d)", lu.string[lu.end():])
+    if lu["sep"] == "/" and (len(lu["j"]) == 2 or len(lu["m"]) == 2):
+        return True
+    # « Le 8/2 » ou « lundi 08.02 » ont un repère de date.
+    # Les mêmes séparateurs seuls peuvent donner « 1/2 journée » ou « 12.05 € ».
+    return bool(lu["jour1"] or lu["debut"] or re.search(r"\b(?:le|du|au)\s+$", lu.string[:lu.start()]))
+
+
 def _dates(texte: str) -> Iterator[_Mention]:
     texte = normaliser(texte).replace("*", "")
     for lu in _DATE.finditer(texte):
         if lu["court"]:
-            yield _Mention(int(lu["court"].removesuffix("er")), None, None, lu["jour1"])
+            yield _Mention(_jour(lu["court"]), None, None, lu["jour1"])
             continue
         an = lu["iso"] or lu["an"] or lu["a"]
         annee = int(an) + (2000 if len(an) == 2 else 0) if an else None
         mois = _MOIS_LUS[lu["mois"]] if lu["mois"] else int(lu["m"] or lu["mois_iso"])
-        if lu["j"] and not an:
-            # « 1/2 journée », « 9-17 h » et « 12.05 € » ne datent pas un message.
-            if (not 1 <= mois <= 12 or lu["sep"] == "." or
-                    (lu["sep"] == "/" and len(lu["j"]) == len(lu["m"]) == 1 and not lu["jour1"])):
-                continue
+        if lu["j"] and not an and not _date_courte(lu, mois):
+            continue
         if lu["debut"]:
-            yield _Mention(int(lu["debut"].removesuffix("er")), mois, annee, lu["jour1"])
-        jour = int((lu["jj"] or lu["j"] or lu["j_iso"]).removesuffix("er"))
+            yield _Mention(_jour(lu["debut"]), mois, annee, lu["jour1"])
+        jour = _jour(lu["jj"] or lu["j"] or lu["j_iso"])
         yield _Mention(jour, mois, annee, lu["jour2"] if lu["debut"] else lu["jour1"])
 
 
