@@ -17,8 +17,8 @@ from app.services.providers.base import (
     code_de_la_panne,
     message_fournisseur_pour_ecran,
 )
-from app.services.providers.gemini import GeminiProvider
 from app.services.providers.deepseek import DeepSeekProvider
+from app.services.providers.gemini import GeminiProvider
 from app.services.providers.infomaniak import InfomaniakProvider
 from app.services.providers.mistral import MistralProvider
 from app.services.providers.ollama import OllamaProvider
