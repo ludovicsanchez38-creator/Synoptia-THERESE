@@ -920,7 +920,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
       {bandeau}
 
       {/* Content */}
-      <div className="flex-1 overflow-hidden">
+      <div className={standalone ? 'flex-1 overflow-hidden min-h-[320px]' : 'flex-1 overflow-hidden'}>
         {/* B-988 : un chargement ne démonte jamais un formulaire ouvert. */}
         {loading && !isEventFormOpen ? (
           <div className="h-full p-4 space-y-2">
@@ -963,7 +963,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
     // flex-1 min-h-0, pas h-full : la back-bar « Chat » du conteneur de vue
     // ferait déborder le panneau de sa hauteur (cf. bug EmailPanel 11/06).
     return (
-      <div data-testid="calendar-panel" className="flex-1 min-h-0 flex flex-col bg-bg">
+      <div data-testid="calendar-panel" className="flex-1 min-h-0 flex flex-col bg-bg overflow-y-auto">
         {calendarHeader}
         {reauthBanner}
         {calendarContent}
