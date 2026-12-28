@@ -193,9 +193,9 @@ async def test_ce_que_la_fiche_savait_ne_se_perd_pas(db_session):
 
 async def test_deux_lignes_ne_prennent_pas_la_meme_fiche(db_session):
     fiche = Contact(id="martin", last_name="Martin", email="martin@exemple.test")
-    exacte, autre = {"last_name": "Martin", "email": "martin@exemple.test"}, {"first_name": "Léo", "last_name": "Martin", "email": "martin@exemple.test"}
+    exacte, autre = {"last_name": "Martin", "email": "martin@exemple.test"}, {"first_name": "Basile", "last_name": "Martin", "email": "martin@exemple.test"}
     (justes, _), (restantes, note) = rapprocher([exacte, autre], [fiche])
-    assert justes == [fiche] and restantes == [] and "Léo Martin a sa propre fiche" in note
+    assert justes == [fiche] and restantes == [] and "Basile Martin a sa propre fiche" in note
 
 
 @pytest.mark.parametrize(("prenom", "nom", "trouvee"), [("Paul", "Martin", False), ("Anne", "Martin", True), ("Ane", "Martin", True), ("A", "Martin", True),
