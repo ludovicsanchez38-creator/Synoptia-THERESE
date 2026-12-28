@@ -6121,8 +6121,12 @@ def _fallback_from_tool_outcomes(
     for _name, result, is_error in reversed(tool_outcomes):
         if not _resultat_exploitable(_name, result, is_error):
             continue
-        if cartes and _name in {"read_emails", "search_emails", "summarize_emails", "list_calendar_events"}:
-            # Un message reçu ou un rendez-vous peut lui-même inviter à confirmer.
+        if cartes and ("__" in _name or _name in {
+            "read_emails", "search_emails", "summarize_emails", "list_calendar_events", "list_tasks",
+            "read_contact", "search_invoices", "web_search", "telecharger_donnees_web", "invoice_totals",
+            "compter_dans_un_fichier", "totaux_des_telechargements",
+        }):
+            # Même une note importée ou un résultat de recherche peut inviter à confirmer.
             # Ne pas le recopier au-dessus de la décision quand le dernier tour reste muet.
             return _CARTE_A_DECIDER if cartes == 1 else "Des actions attendent ta confirmation. Consulte les cartes pour décider."
         if _name == "upsert_memory_card" and not is_error:
