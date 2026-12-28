@@ -417,20 +417,25 @@ async def passer_les_echeances(instant: datetime | None = None) -> int:
         if ecritures_de_fond_suspendues():
             return 0
         async with get_session_context() as session:
-            dues = [(p.id, e) for p in await programmations_actives(session)
+            dues = [(p.id, p.genre, e) for p in await programmations_actives(session)
                     if (e := echeance_a_passer(p, maintenant)) is not None]
-        for identifiant, echeance in dues:
-            async with get_session_context() as session:
-                prog = await session.get(Programmation, identifiant)
-                if prog is None or not prog.actif:
-                    continue
-                passer = _passer_un_point if prog.genre == POINT else _passer_un_rappel
-                fait = await passer(session, prog, echeance, maintenant)
-                if generation != generation_des_donnees() or ecritures_de_fond_suspendues():
-                    # Une purge ou une restauration a commencé : ne rien réécrire derrière elle.
-                    await session.rollback()
-                    return honorees
-                honorees += fait
+        # Les rappels d'abord : un point lit les agendas et la boîte, parfois une minute.
+        for identifiant, genre, echeance in sorted(dues, key=lambda due: due[1] == POINT):
+            try:
+                async with get_session_context() as session:
+                    prog = await session.get(Programmation, identifiant)
+                    if prog is None or not prog.actif:
+                        continue
+                    passer = _passer_un_point if prog.genre == POINT else _passer_un_rappel
+                    fait = await passer(session, prog, echeance, maintenant)
+                    if generation != generation_des_donnees() or ecritures_de_fond_suspendues():
+                        # Une purge ou une restauration a commencé : ne rien réécrire derrière elle.
+                        await session.rollback()
+                        return honorees
+                    honorees += fait
+            except Exception as exc:
+                # Celui-ci sera repris à la minute suivante. Il ne retient pas les autres.
+                logger.warning('Programmation non honorée (%s, %s)', genre, type(exc).__name__)
     finally:
         maintenance_mode.release(admission)
     return honorees
