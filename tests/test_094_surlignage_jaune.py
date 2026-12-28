@@ -78,3 +78,30 @@ def test_la_carte_montre_le_nom_meme_si_le_groupe_vient_avant(tmp_path):
     mots = mots_a_colorer([{"colonne": "Badge", "valeur": "absent", "couleur": "jaune", "surligner": True}], "xlsx")
     bilan = retoucher("xlsx", chemin, extract_text(chemin), copie, message="Surligne les badges manquants.", passages=mots)
     assert bilan.aspects == ["Célestin", "Anne"]
+
+
+@pytest.mark.parametrize("message", [
+    "Lesquels sont en retard ? Mets-les en rouge",
+    "En rouge, les lignes de la semaine dernière.",
+    "Ceux qui restent à payer, écris-les en rouge.",
+    "Pour les retards, passe les lignes en rouge.",
+])
+def test_une_reference_designee_reste_la_reference_de_la_carte(tmp_path, message):
+    from app.services.retouche.geste import _lignes_designees
+
+    chemin = tmp_path / "Prêts.xlsx"
+    livre = Workbook()
+    f = livre.active
+    f.append(["Référence", "Client", "Durée"])
+    f.append(["L-52", "Parc", 2])
+    f.append(["L-77", "Parc", 8])
+    livre.save(chemin)
+    contenu = "| Référence | Client | Durée |\n| --- | --- | --- |\n| L-52 | Parc | 2 |\n| L-77 | Parc | 8 |"
+    demande = {"style": "En rouge la ligne « | L-77 | Parc | 8 | ».", "_style_demande": {"accents": ["C2282D"]}}
+    passages = _lignes_designees(demande, message, contenu)
+    copie = tmp_path / "copie.xlsx"
+    bilan = retoucher("xlsx", chemin, contenu, copie, message=message, passages=passages)
+    assert bilan.aspects == ["L-77"]
+    resultat = load_workbook(copie).active
+    assert resultat["C3"].font.color.rgb[-6:] == "C2282D"
+    assert resultat["C2"].font.color == f["C2"].font.color
