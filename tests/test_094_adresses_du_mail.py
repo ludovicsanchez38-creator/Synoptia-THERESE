@@ -259,3 +259,16 @@ async def test_l_ecran_mail_recoit_aussi_les_refus(client, boite, smtp, monkeypa
         reponse = await client.post("/api/email/messages?account_id=atelier", json={"to": a, "subject": "Mardi", "body": CORPS})
         assert reponse.status_code == 200, reponse.text
         assert reponse.json().get("refusees") == attendu
+
+
+@pytest.mark.parametrize("vides", [
+    {"cc": None}, {"cc": ""}, {"cc": []}, {"piece_facturation": ""}, {"piece_facturation": None}, {"portee_clients": None},
+    {"cc": None, "piece_facturation": None, "portee_clients": "", "prevenir_sans_reponse_le": None},
+])
+async def test_un_champ_facultatif_vide_ne_perd_pas_la_carte(client, monkeypatch, boite, vides):
+    """Certains modèles remplissent tous les champs, avec du vide là où il n'y a rien : le mail juste était refusé."""
+    carte, retours = await carte_du_mail(client, monkeypatch, "Écris à karim@exemple.test que je passe mardi à 9 h", to="karim@exemple.test", **vides)
+    assert carte, retours
+    assert "E-mail envoyé" in await accepter(client, carte)
+    envoi = boite.send_message.await_args.args[0]
+    assert (envoi.to, envoi.cc, envoi.attachments) == (["karim@exemple.test"], [], [])

@@ -53,6 +53,9 @@ def lire(valeur: Any) -> tuple[list[str], str | None]:
 
 def ranger(mail: dict[str, Any]) -> str | None:
     """Pose sur la carte des adresses qui partiront telles quelles. Rend, sinon, ce que le modèle doit corriger."""
+    # Un champ facultatif laissé vide n'est pas un champ reçu : « cc: null » ou « piece_facturation: "" » perdait la carte d'un mail juste.
+    for champ in [c for c, v in mail.items() if c not in ("to", "subject", "body") and not c.startswith("_") and (v in (None, []) or (isinstance(v, str) and not v.strip()))]:
+        del mail[champ]
     copies = lire(mail.get("cc"))[0]
     for champ, role in (("to", "destinataire"), ("cc", "copie")):
         vide = mail.get(champ) in (None, "", [])
