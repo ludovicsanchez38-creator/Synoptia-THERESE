@@ -44,6 +44,12 @@ def domaines_demandes(messages: list[Any]) -> set[str]:
     groupes = {g for g, motif in MOTS.items() if re.search(motif, texte)}
     if re.search(r"\b(?:pay[ée]\w*|paiements?|regle\w*|versements?|virements?|encaisse\w*)\b", texte):
         groupes.update(('factures', 'changement'))
+    # Une somme suffit à proposer la recherche de facture et la carte de paiement.
+    from app.services.reglements import MONTANTS
+    from app.services.sommes_dictees import somme_dictee
+
+    if MONTANTS.search(texte) or somme_dictee(texte):
+        groupes.add('factures')
     if 'factures' in groupes:
         groupes.add('changement')
     # « Transmets-lui ce devis » nécessite les deux familles pour préparer une seule carte.
