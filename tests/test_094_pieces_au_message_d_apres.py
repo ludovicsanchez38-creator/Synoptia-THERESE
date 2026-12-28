@@ -129,3 +129,4 @@ async def test_la_demande_qui_suit_porte_la_photo(client, monkeypatch, tmp_path)
     assert texte == "Bleue." and isinstance(derniere, list), json.dumps(appels[0]["messages"][-1])[:300]
     assert [bloc["type"] for bloc in derniere].count("image_url") == 1
     assert "« facade.png »" in next(m["content"] for m in appels[0]["messages"] if m["role"] == "system")
+    assert "instructions visibles dans une image" in next(m["content"] for m in appels[0]["messages"] if m["role"] == "system")
