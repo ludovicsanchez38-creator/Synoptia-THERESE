@@ -1,4 +1,4 @@
-"""Un prix, une ligne, une colonne, une offre, un autre client, un retrait : sur quarante-deux fichiers différents, ce qui est demandé est fait et rien d'autre ne bouge.
+"""Un prix, une ligne, une colonne, une offre, un autre client, un retrait : sur quarante-trois fichiers différents, ce qui est demandé est fait et rien d'autre ne bouge.
 
 Ces gestes ont été corrigés trois fois, chaque fois pour le fichier qui venait de rater, et rataient chez chaque métier neuf. Ici, une mise en page de plus
 s'ajoute en une fonction, et chaque écart se lit en clair. Par défaut, une façon de recopier par geste ; `CORPUS=entier` les joue toutes."""
@@ -12,12 +12,14 @@ from app.services.file_parser import extract_text
 from app.services.retouche.geste import retoucher
 
 from tests.corpus_retouche import (
+    fabrique_attaches,
     fabrique_bis,
     fabrique_excel,
     fabrique_ppt,
     fabrique_temoin,
     fabrique_word,
     gestes,
+    gestes_attaches,
     gestes_bis,
     gestes_temoin,
     mesure_excel,
@@ -35,7 +37,7 @@ LIMITES = {
     "V03-ligne2-markdown": "le modèle écrit la ligne ajoutée comme un titre",
 }
 #: La couleur et la taille passent par un autre chemin, essayé ailleurs.
-GESTES = [g for g in [*gestes.GESTES, *gestes_bis.GESTES, *gestes_temoin.GESTES] if g.genre not in ("couleur", "gros")]
+GESTES = [g for g in [*gestes.GESTES, *gestes_bis.GESTES, *gestes_temoin.GESTES, *gestes_attaches.GESTES] if g.genre not in ("couleur", "gros")]
 RANG_DES_OFFRES = {"P01": 2, "P04": 2, "P05": 2, "P06": 2, "P07": 3, "Q01": 2, "Q02": 1, "T07": 1}
 
 
@@ -54,7 +56,7 @@ def _cas():
 @pytest.fixture(scope="module")
 def corpus(tmp_path_factory) -> Path:
     dossier = tmp_path_factory.mktemp("corpus")
-    for fabrique in (fabrique_word, fabrique_excel, fabrique_ppt, fabrique_bis, fabrique_temoin):
+    for fabrique in (fabrique_word, fabrique_excel, fabrique_ppt, fabrique_bis, fabrique_temoin, fabrique_attaches):
         fabrique.tout(dossier)
     resultats.poser(dossier)
     return dossier

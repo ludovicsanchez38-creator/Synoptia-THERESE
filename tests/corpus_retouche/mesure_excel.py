@@ -9,6 +9,8 @@ from openpyxl.utils import column_index_from_string as I
 from openpyxl.utils import get_column_letter as L
 from openpyxl.utils import range_boundaries
 
+from tests.corpus_retouche import attaches_excel
+
 #: Deux listes côte à côte : une ligne ajoutée à l'une ne déplace pas l'autre.
 ZONES = {"X04": [(1, 5), (7, 10)], "X08": [(1, 6), (8, 9)], "T05": [(1, 5), (7, 8)]}
 REF = re.compile(r"(?<![A-Za-zÀ-ÿ_.'!])((?:'[^']+'|[A-Za-zÀ-ÿ_][\wÀ-ÿ.]*)!)?(\$?)([A-Z]{1,3})(\$?)(\d+)(?::(\$?)([A-Z]{1,3})(\$?)(\d+))?(?![\w(])")
@@ -127,7 +129,7 @@ def comparer(o, c, geste, ident, calc_o=None, calc_c=None, attendu=None, permis_
                 )  # La première ligne est partie : la plage commence à la suivante.
             if r1 is None or k1 is None:
                 return "#REF!"
-            s = f"{m_[0] or ''}{m_[1]}{L(k1)}{m_[3]}{r1}"
+            s = f"{m_[0] or ''}{m_[1]}{L(k1)}{m_[3]}{r1 - (etendre[2] if m_[8] else 0)}"
             if m_[8]:
                 r2, k2 = ou(feuille, int(m_[8]), I(m_[6]))
                 if r2 is None:
@@ -137,7 +139,7 @@ def comparer(o, c, geste, ident, calc_o=None, calc_c=None, attendu=None, permis_
                 s += f":{m_[5]}{L(k2 + etendre[1])}{m_[7]}{r2 + etendre[0]}"
             return s
 
-        return {REF.sub(lambda m: une(m, e), f) for e in ((0, 0), (1, 0), (0, 1))}
+        return {REF.sub(lambda m: une(m, e), f) for e in ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1))}
 
     for (n, z0, z1), (mr, mc) in cartes.items():
         x, y = a[n], b[n]
@@ -180,7 +182,7 @@ def comparer(o, c, geste, ident, calc_o=None, calc_c=None, attendu=None, permis_
 
         def plage(p):
             c1, r1, c2, r2 = range_boundaries(p)
-            f1, f2 = ou(n, r1, c1), ou(n, r2, c2)
+            f1, f2 = ou(n, r1, c1), next((q for z in range(r2, r1 - 1, -1) if (q := ou(n, z, c2))[0]), (None, None))  # La dernière ligne a pu partir.
             return None if None in f1 else (f1[1], f1[0], f2[1] or f1[1] + c2 - c1, f2[0] or f1[0] + r2 - r1)
 
         if (z0, z1) != next((k[1:] for k in cartes if k[0] == n)):
@@ -200,7 +202,6 @@ def comparer(o, c, geste, ident, calc_o=None, calc_c=None, attendu=None, permis_
             ("orientation", lambda w: w.page_setup.orientation),
             ("bas de page", lambda w: w.oddFooter.center.text),
             ("titres imprimés", lambda w: w.print_title_rows),
-            ("images", lambda w: [(i.width, i.height) for i in w._images]),
             ("graphiques", lambda w: len(w._charts)),
             ("visibilité", lambda w: w.sheet_state),
         ):
@@ -217,23 +218,6 @@ def comparer(o, c, geste, ident, calc_o=None, calc_c=None, attendu=None, permis_
                     ):
                         ec.append(("graphique", n, f"{ra.f} devient {rb.f}"))
 
-        def zones(w, quoi):
-            return sorted(
-                (str(z.sqref), str([getattr(t, "formula", None) for t in z.rules]) if quoi == "cf" else str(z.formula1))
-                for z in (w.conditional_formatting if quoi == "cf" else w.data_validations.dataValidation)
-            )
-
-        for quoi, dit in (("cf", "couleur d’alerte"), ("dv", "liste de choix")):
-            za, zb = zones(x, quoi), zones(y, quoi)
-            if len(za) != len(zb):
-                ec.append((dit, n, f"{za} devient {zb}"))
-                continue
-            for (sa, _), (sb, _) in zip(za, zb, strict=False):
-                for p1, p2 in zip(sa.split(), sb.split(), strict=False):
-                    p, f = plage(p1), range_boundaries(p2)
-                    if p and (f[:2] != p[:2] or f[2] - p[2] not in (0, 1) or f[3] - p[3] not in (0, 1)):
-                        ec.append((dit, n, f"{sa} devient {sb}"))
-                        break
         if (x.auto_filter.ref or "") != (y.auto_filter.ref or ""):
             p, f = plage(x.auto_filter.ref) if x.auto_filter.ref else None, range_boundaries(y.auto_filter.ref) if y.auto_filter.ref else None
             if not p or not f or f[:2] != p[:2] or f[3] - p[3] not in (0, 1):
@@ -251,13 +235,18 @@ def comparer(o, c, geste, ident, calc_o=None, calc_c=None, attendu=None, permis_
             p = plage(pa)
             if not pb or range_boundaries(pb)[2] < p[2] or range_boundaries(pb)[3] < p[3]:
                 ec.append(("zone d’impression", n, f"{pa} devient {pb}"))
-        for r in x.iter_rows():
-            for k in r:
-                if k.comment or k.hyperlink:
-                    p = ou(n, k.row, k.column)
-                    s = y.cell(*p) if None not in p else None
-                    if s is not None and (bool(k.comment) != bool(s.comment) or bool(k.hyperlink) != bool(s.hyperlink)):
-                        ec.append(("commentaire ou lien", f"{n}!{k.coordinate}", "perdu"))
+        # Un lien, une note, une photo, une liste de choix : à sa ligne, ou parti avec elle.
+        plus = [y.max_row - x.max_row, y.max_column - x.max_column]
+
+        def place(r, k, n=n, x=x, plus=plus):
+            if r <= x.max_row and k <= x.max_column:
+                p = ou(n, r, k)
+                return None if None in p else p
+            ligne = r + plus[0] if r > x.max_row else ou(n, r, 1)[0]  # Au-delà du tableau, un logo ou un graphique suit ce qui s'ajoute avant lui.
+            colonne = k + plus[1] if k > x.max_column else ou(n, 1, k)[1]
+            return None if ligne is None or colonne is None else (ligne, colonne)
+
+        ec += attaches_excel.comparer(o, c, n, place, x.max_row, x.max_column)
         # Les lignes et colonnes neuves.
         for (m, q0, q1), (mr2, mc2) in cartes.items():
             if m != n:
@@ -293,8 +282,12 @@ def comparer(o, c, geste, ident, calc_o=None, calc_c=None, attendu=None, permis_
                                 v.border.left.style,
                             ):
                                 ec.append(("colonne ajoutée mal habillée", f"{n}!{s.coordinate}", f"{s.value!r}"))
+    connues = attaches_excel.validite(o)
+    ec += [("référence", "", v) for v in attaches_excel.validite(c) if v not in connues]
     noms_a, noms_b = {k: v.attr_text for k, v in a.defined_names.items()}, {k: v.attr_text for k, v in b.defined_names.items()}
     for k, v in noms_a.items():
+        if k not in noms_b and all("#REF!" in f for f in suivre(v, a.sheetnames[0])):
+            continue  # Il nommait une case de la ligne partie.
         if noms_b.get(k, "").replace("'", "") not in {f.replace("'", "") for f in suivre(v, a.sheetnames[0])}:
             ec.append(("nom défini", k, f"{v} devient {noms_b.get(k)}"))
     if vb:

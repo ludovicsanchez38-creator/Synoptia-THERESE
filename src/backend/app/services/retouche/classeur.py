@@ -12,7 +12,7 @@ import copy
 import re
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -888,7 +888,9 @@ class _Copie:
                 apres = zone.lignes_de[suivant] - 1  # « Remise » se range avec les totaux, sous la ligne vide.
             # Même en bas de feuille : les plages, les listes et la zone d'impression doivent prendre la ligne.
             bande = self._bande_libre(zone, apres + 1)
-            self._decaler(zone.feuille, "ligne", apres + 1, zones, colonnes=bande)
+            # Sous l'en-tête, ou sous le titre d'une partie (« Lot 2 ») : la ligne ouvre la liste.
+            ouvre = not avant_le_suivant and (apres == zone.entete or sum(zone.feuille.cell(apres, c).value not in (None, "") for c in zone.colonnes) == 1)
+            self._decaler(zone.feuille, "ligne", apres + 1, zones, colonnes=bande, tete=ouvre)
             place = apres + 1
             modele = apres + 2 if avant_le_suivant else apres if apres != zone.entete else (zone.lignes_de.get(rang + 1) or apres + 2)
             modele = self._ligne_semblable(zone, modele, _TOTAL_RE.search(_nom_de_la_ligne([sans_marques(x) for x in grille[rang]])) is not None)
@@ -915,8 +917,7 @@ class _Copie:
 
         feuille = zone.feuille
         plages = [m.bounds for m in feuille.merged_cells.ranges] + [range_boundaries(t.ref) for t in feuille.tables.values()]
-        attachees = any(c.row >= place and a <= c.column <= b and (c.comment or c.hyperlink) for c in feuille._cells.values())
-        return None if attachees or any(a_cheval(*x) for x in plages) else (a, b)
+        return None if any(a_cheval(*x) for x in plages) else (a, b)
 
     def _ajouter_les_colonnes(self, zone: _Zone, zones: list[_Zone]) -> None:
         feuille = zone.feuille
@@ -1375,7 +1376,10 @@ class _Copie:
                 continue  # Une ligne prête à remplir, dont les formules ne montrent encore rien.
             # Le nom de la famille d'abord seul, puis avec elle : « Pains | Baguette », ou « Baguette ».
             if self.permis.retire(texte) or self.permis.retire(f"{texte} {blocs_.get(ligne, '')}"):
-                self._decaler(zone.feuille, "ligne", ligne, zones, -1, colonnes=self._bande_libre(zone, ligne))
+                if (bande := self._bande_libre(zone, ligne)) is None and zone.bande and any(
+                        zone.feuille.cell(ligne, c).value not in (None, "") for c in range(1, zone.feuille.max_column + 1) if not zone.bande[0] <= c <= zone.bande[1]):
+                    raise NonRetouchable("deux listes liées par une fusion : retirer cette ligne emporterait celle de l'autre liste", 1.0)
+                self._decaler(zone.feuille, "ligne", ligne, zones, -1, colonnes=bande)
                 self.bilan.retires.append(f"ligne « {texte} »")
             else:
                 self.bilan.gardes.append(f"ligne « {texte} »")
@@ -1393,7 +1397,14 @@ class _Copie:
                 self.bilan.gardes.append(f"colonne « {texte} »")
 
     def _noter_les_orphelines(self, feuille: Any, axe: str, place: int, colonnes: tuple[int, int] | None = None) -> None:
-        """« =F8+F13+F17 » quand la ligne 17 part : la formule ne sait plus quoi lire."""
+        """« =F8+F13+F17 » quand la ligne 17 part, ou « =D4*TVA » quand part la ligne du taux : la formule ne sait plus quoi lire."""
+        d = Decalage(feuille.title, axe == "ligne", place, -1, colonnes=colonnes)
+        listes = [self.classeur.defined_names, *(f.defined_names for f in self.classeur.worksheets)]
+        partis = [nom for noms in listes for nom, defini in noms.items() if d.perdue(defini.value or "", False)]
+        nommes = re.compile(r"(?<![\w.])(?:" + "|".join(map(re.escape, partis)) + r")(?![\w.(!])", re.IGNORECASE) if partis else None
+        for noms in listes:
+            for nom in [x for x in noms if x in partis]:
+                del noms[nom]
         for autre in self.classeur.worksheets:
             for rangee in autre.iter_rows():
                 for cellule in rangee:
@@ -1401,13 +1412,8 @@ class _Copie:
                         continue
                     if autre is feuille and (cellule.row if axe == "ligne" else cellule.column) == place:
                         continue
-                    for a in adresses(cellule.value):
-                        if (a.feuille or autre.title).casefold() != feuille.title.casefold() or (
-                                colonnes is not None and not colonnes[0] <= a.colonne <= colonnes[1]):
-                            continue
-                        debut, fin = (a.ligne, a.ligne_fin) if axe == "ligne" else (a.colonne, a.colonne_fin)
-                        if debut == fin == place:
-                            self.orphelines[id(cellule)] = cellule
+                    if d.perdue(cellule.value, autre is feuille) or (nommes is not None and nommes.search(cellule.value)):
+                        self.orphelines[id(cellule)] = cellule
 
     # -- accorder ce que le modèle écrit et ce que le classeur calcule
 
@@ -1788,11 +1794,12 @@ class _Copie:
     # -- décaler une feuille entière
 
     def _decaler(self, feuille: Any, axe: str, place: int, zones: list[_Zone], sens: int = 1,
-                 *, lignes_etendues: frozenset[int] = frozenset(), colonnes: tuple[int, int] | None = None) -> None:
+                 *, lignes_etendues: frozenset[int] = frozenset(), colonnes: tuple[int, int] | None = None, tete: bool = False) -> None:
         """Insère (ou retire) une ligne ou une colonne, et tout ce qui s'y réfère suit. `colonnes` : dans cette liste-là seulement."""
         ligne = axe == "ligne"
         if sens < 0:
             self._noter_les_orphelines(feuille, axe, place, colonnes)
+        cumuls = _lisent_jusqu_a_elles(feuille) if ligne and sens > 0 else {}
         fusions = [m.bounds for m in feuille.merged_cells.ranges]
         for plage in list(feuille.merged_cells.ranges):
             feuille.unmerge_cells(str(plage))
@@ -1809,7 +1816,7 @@ class _Copie:
         else:
             (feuille.delete_rows if ligne else feuille.delete_cols)(place)
 
-        d = Decalage(feuille.title, ligne, place, sens, lignes_etendues, colonnes)
+        d = Decalage(feuille.title, ligne, place, sens, lignes_etendues, colonnes, tete)
         self.decalages.append(d)
         bouger, zone_de = d.bouger, d.zone
 
@@ -1818,10 +1825,11 @@ class _Copie:
                 for cellule in rangee:
                     if isinstance(cellule.value, ArrayFormula):
                         cellule.value.text = d.formule(cellule.value.text or "", autre is feuille)
-                        cellule.value.ref = zone_de(cellule.value.ref) if autre is feuille else cellule.value.ref
+                        cellule.value.ref = zone_de(cellule.value.ref) or cellule.value.ref if autre is feuille else cellule.value.ref
                     if not (isinstance(cellule.value, str) and cellule.value.startswith("=")):
                         continue
-                    suivie = d.formule(cellule.value, autre is feuille)
+                    sien = d if (glisse := cumuls.get(id(cellule))) is None else replace(d, stricte=True, tete=tete and not glisse)
+                    suivie = sien.formule(cellule.value, autre is feuille)
                     if suivie != cellule.value:
                         self.a_recalculer[id(cellule)] = cellule
                     if self.origine.get(id(cellule), (None,))[0] == cellule.value:
@@ -1831,10 +1839,10 @@ class _Copie:
         for nom in self.classeur.defined_names.values():
             nom.value = d.formule(nom.value or "", False)
 
-        for c1, l1, c2, l2 in fusions:
-            if sens < 0 and ((l1 if ligne else c1) == (l2 if ligne else c2) == place):
+        for fusion in fusions:
+            if (suivie := d.bornes(*fusion)) is None:
                 continue
-            a, b, e, h = d.bornes(c1, l1, c2, l2, sens < 0)
+            a, b, e, h = suivie
             if (a, b) != (e, h):
                 feuille.merge_cells(start_column=a, start_row=b, end_column=e, end_row=h)
         for rang in mesures:
@@ -1854,11 +1862,12 @@ class _Copie:
         anciennes = [(str(x.sqref), list(x.rules)) for x in regles]
         feuille.conditional_formatting = type(regles)()
         for plage, liste in anciennes:
-            for regle in liste:
-                regle.formula = [d.formule(str(x), True) for x in regle.formula or []]
+            for regle in liste if zone_de(plage) else []:
+                regle.formula = [d.regle(str(x), True, zone_de(plage)) for x in regle.formula or []]
                 feuille.conditional_formatting.add(zone_de(plage), regle)
         for validation in feuille.data_validations.dataValidation:
             validation.sqref = MultiCellRange(zone_de(str(validation.sqref)))
+        feuille.data_validations.dataValidation = [x for x in feuille.data_validations.dataValidation if str(x.sqref)]
         for tableau in feuille.tables.values():
             avant = tableau.ref
             tableau.ref = zone_de(avant)
@@ -1867,9 +1876,9 @@ class _Copie:
             if not ligne:
                 _suivre_les_colonnes(tableau, avant, place, sens)
         if feuille.auto_filter.ref:
-            feuille.auto_filter.ref = zone_de(feuille.auto_filter.ref)
+            feuille.auto_filter.ref = zone_de(feuille.auto_filter.ref) or None
         if feuille.print_area:
-            feuille.print_area = [zone_de(x.split("!")[-1].replace("$", "")) for x in str(feuille.print_area).split(",")]
+            feuille.print_area = [z for x in str(feuille.print_area).split(",") if (z := zone_de(x.split("!")[-1].replace("$", "")))]
         for zone in zones:
             if zone.feuille is not feuille or not (d.touche(zone.colonnes[0]) and d.touche(zone.colonnes[-1])):
                 continue
@@ -1882,6 +1891,24 @@ class _Copie:
                 zone.colonnes_de = {r: bouger(x) for r, x in zone.colonnes_de.items()}
                 if zone.bande:
                     zone.bande = bouger(zone.bande[0]), bouger(zone.bande[1], True)
+
+
+def _lisent_jusqu_a_elles(feuille: Any) -> dict[int, bool]:
+    """Un cumul (« =SUM($F$2:F6) », ligne 6) et une moyenne glissante (« =AVERAGE(F4:F6) ») s'arrêtent à leur ligne : la ligne ajoutée dessous
+    n'y entre pas. Vrai pour la seconde, dont le début glisse aussi. « =F6/SUM($F$2:$F$6) », une part du total, n'en est pas."""
+    def jusqu_a(ligne: int, colonne: int) -> list[Any]:
+        case = feuille._cells.get((ligne, colonne))
+        return [a for a in adresses(_texte_de_formule(case.value) if case is not None else "")
+                if a.plage and a.feuille is None and a.ligne_fin == ligne and not a.fin_fixe and (a.ligne < ligne or a.fixe)]
+
+    trouvees = {}
+    for (ligne, colonne), case in list(feuille._cells.items()):
+        if siennes := jusqu_a(ligne, colonne):
+            if all(a.fixe for a in siennes):
+                trouvees[id(case)] = False
+            elif jusqu_a(ligne - 1, colonne) or jusqu_a(ligne + 1, colonne):
+                trouvees[id(case)] = True
+    return trouvees
 
 
 def _glisser_les_cases(feuille: Any, place: int, sens: int, colonnes: tuple[int, int]) -> None:

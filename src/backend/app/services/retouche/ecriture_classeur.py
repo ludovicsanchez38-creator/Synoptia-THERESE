@@ -17,11 +17,12 @@ from pathlib import Path
 from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from app.services.retouche.commun import NonRetouchable
 from app.services.retouche.formules import Decalage, adresses, nom_de_feuille
 from lxml import etree
 from openpyxl.cell.cell import MergedCell
 from openpyxl.styles.numbers import BUILTIN_FORMATS_REVERSE
-from openpyxl.utils import column_index_from_string, get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter, range_boundaries
 from openpyxl.utils.datetime import to_excel
 from openpyxl.worksheet.formula import ArrayFormula
 from openpyxl.xml.functions import tostring
@@ -32,6 +33,9 @@ _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _XDR = "{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}"
 _X = "{urn:schemas-microsoft-com:office:excel}"
+_V = "{urn:schemas-microsoft-com:vml}"
+_G = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
+_GX = "{http://schemas.microsoft.com/office/drawing/2014/chartex}"
 _ESPACE = "{http://www.w3.org/XML/1998/namespace}space"
 _CASE_RE = re.compile(r"^([A-Z]+)(\d+)$")
 #: L'ordre qu'Excel impose aux morceaux d'une feuille.
@@ -56,6 +60,180 @@ def _glisser(numero: int, decalage: Decalage) -> int:
     """Un numéro compté depuis zéro (ancre d'image, commentaire) après l'ajout ou le retrait."""
     rang: int = decalage.bouger(numero + 1) - 1
     return rang
+
+
+def _oter(element: Any) -> None:
+    """Retire un élément, et la liste qu'il laisserait vide : Excel veut réparer un « dataValidations » sans rien dedans."""
+    while (parent := element.getparent()) is not None:
+        parent.remove(element)
+        if parent.getparent() is None or any(
+                (nom := _nom_local(x)) and nom not in ("sqref", "f") and not nom.startswith("color") for x in parent):
+            if parent.get("count"):
+                parent.set("count", str(len(parent)))
+            return
+        element = parent
+
+
+def _piece_de(relations: str) -> str:
+    """« xl/worksheets/_rels/sheet1.xml.rels » : les liens de « xl/worksheets/sheet1.xml »."""
+    return posixpath.join(posixpath.dirname(posixpath.dirname(relations)), posixpath.basename(relations)[:-5])
+
+
+def _epaisseur(racine: Any, d: Decalage) -> float:
+    """La hauteur de la ligne (ou la largeur de la colonne) qui part, dans l'unité des dessins."""
+    ordinaire = racine.find(f"{_M}sheetFormatPr")
+    if d.ligne:
+        rangee = next((x for x in racine.iterfind(f"{_M}sheetData/{_M}row") if x.get("r") == str(d.place)), None)
+        points = (rangee.get("ht") if rangee is not None else None) or (ordinaire.get("defaultRowHeight") if ordinaire is not None else None) or 15
+        return float(points) * 12700
+    colonne = next((x for x in racine.iterfind(f"{_M}cols/{_M}col") if int(x.get("min")) <= d.place <= int(x.get("max"))), None)
+    largeur = (colonne.get("width") if colonne is not None else None) or (ordinaire.get("defaultColWidth") if ordinaire is not None else None) or 8.43
+    return (float(largeur) * 7 + 5) * 9525
+
+
+def _suivre_la_vue(vue: Any, d: Decalage) -> None:
+    """Ce qui se voit à l'ouverture : les mêmes lignes restent figées, la ligne ajoutée sous l'en-tête se montre, le curseur est sur une case."""
+    rang, axe = (1, "ySplit") if d.ligne else (0, "xSplit")
+    volet, coin = vue.find(f"{_M}pane"), vue.get("topLeftCell")
+    debut = range_boundaries(coin)[rang] if coin else 1
+    fige = volet is not None and (volet.get("state") or "").startswith("frozen") and int(float(volet.get(axe) or 0))
+    if d.colonnes is None and coin:
+        vue.set("topLeftCell", d.repere(coin))
+    if d.colonnes is None and volet is not None and volet.get("topLeftCell"):
+        place = list(range_boundaries(volet.get("topLeftCell"))[:2])
+        if fige:
+            reste = fige + (d.sens if debut <= d.place < debut + fige else 0)
+            haut = (range_boundaries(d.repere(coin))[rang] if coin else 1) + reste
+            suivi = range_boundaries(d.repere(volet.get("topLeftCell")))[rang]
+            place[rang] = haut if place[rang] <= debut + fige else max(haut, suivi)
+            volet.set(axe, str(reste))
+            if not reste:
+                _defiger(vue, volet, axe)
+        else:
+            place[rang] = range_boundaries(d.repere(volet.get("topLeftCell")))[rang]
+        volet.set("topLeftCell", f"{get_column_letter(place[0])}{place[1]}")
+    for selection in vue.iterfind(f"{_M}selection"):
+        active, zones = selection.get("activeCell") or "A1", (selection.get("sqref") or "").split()
+        curseur, suivies = d.repere(active), [d.zone(x, False) for x in zones]
+        colonne, ligne = range_boundaries(curseur)[:2]
+        if zones == [active] or not all(suivies) or not any(
+                a <= colonne <= c and b <= ligne <= e for a, b, c, e in map(range_boundaries, suivies)):
+            suivies = [curseur]
+            selection.attrib.pop("activeCellId", None)
+        if selection.get("activeCell") or selection.get("sqref"):
+            selection.set("activeCell", curseur)
+            selection.set("sqref", " ".join(suivies))
+
+
+def _defiger(vue: Any, volet: Any, axe: str) -> None:
+    """La seule ligne figée est partie : il ne reste rien à figer de ce côté."""
+    del volet.attrib[axe]
+    autre = "xSplit" if axe == "ySplit" else "ySplit"
+    selections = vue.findall(f"{_M}selection")
+    gardee = next((s for s in selections if s.get("pane") == volet.get("activePane")), selections[-1] if selections else None)
+    for selection in selections:
+        if selection is not gardee:
+            vue.remove(selection)
+    cote = ("topRight" if autre == "xSplit" else "bottomLeft") if float(volet.get(autre) or 0) else None
+    if cote is None:
+        vue.remove(volet)
+    else:
+        volet.set("activePane", cote)
+    if gardee is not None:
+        gardee.attrib.pop("pane", None)
+        if cote:
+            gardee.set("pane", cote)
+
+
+def _suivre_les_filtres(filtre: Any, d: Decalage) -> None:
+    """Un filtre posé sur la troisième colonne du tableau : il reste sur elle, ou part avec elle."""
+    debut = range_boundaries(filtre.get("ref"))[0]
+    neuf = range_boundaries(d.zone(filtre.get("ref")) or "A1")[0]
+    for colonne in filtre.findall(f"{_M}filterColumn") if not d.ligne else []:
+        rang = debut + int(colonne.get("colId") or 0)
+        if d.sens < 0 and rang == d.place:
+            filtre.remove(colonne)
+        else:
+            colonne.set("colId", str(d.bouger(rang) - neuf))
+
+
+def _suivre_le_tableau(table: Any, d: Decalage) -> None:
+    for element in list(table.iter()):
+        if element.get("ref"):
+            if _nom_local(element) == "autoFilter":
+                _suivre_les_filtres(element, d)
+            element.set("ref", d.zone(element.get("ref")))
+            if not element.get("ref"):
+                _oter(element)
+    c1, l1, c2, l2 = range_boundaries(table.get("ref"))
+    titres, totaux = int(table.get("headerRowCount") or 1), int(table.get("totalsRowCount") or 0)
+    if l2 - l1 + 1 < titres + totaux + 1:  # Excel ne connaît pas de tableau sans aucune ligne : il garde une ligne vide.
+        if totaux:
+            raise NonRetouchable("un tableau Excel garde au moins une ligne au-dessus de son total", 1.0)
+        for element in (table, *table.iterfind(f"{_M}autoFilter")):
+            element.set("ref", f"{get_column_letter(c1)}{l1}:{get_column_letter(c2)}{l1 + titres}")
+
+
+def _suivre_les_bulles(racine: Any, d: Decalage) -> None:
+    """Les bulles des notes : une case, et huit nombres pour leur cadre. La bulle d'une case partie part aussi."""
+    for forme in list(racine.iter(f"{_V}shape")):
+        donnees = forme.find(f"{_X}ClientData")
+        if donnees is None:
+            continue
+        ligne, colonne, cadre = (donnees.find(f"{_X}{x}") for x in ("Row", "Column", "Anchor"))
+        nombres = [int(x) for x in (cadre.text or "").split(",")] if cadre is not None and (cadre.text or "").count(",") == 7 else []
+        rang = 2 if d.ligne else 0
+        if ligne is not None and colonne is not None:
+            case = int(colonne.text or 0) + 1, int(ligne.text or 0) + 1
+            neuves = d.bornes(*case, *case)
+            if neuves is None:
+                forme.getparent().remove(forme)
+                continue
+            colonne.text, ligne.text = str(neuves[0] - 1), str(neuves[1] - 1)
+            ecart = neuves[1] - case[1] if d.ligne else neuves[0] - case[0]
+            for r in (rang, rang + 4) if nombres and nombres[rang] + ecart >= 0 else ():
+                nombres[r] += ecart
+        elif d.colonnes is None and nombres:
+            for r in (rang, rang + 4):
+                nombres[r] = _glisser(nombres[r], d)
+        if nombres:
+            cadre.text = ", ".join(map(str, nombres))
+
+
+def _suivre_la_serie(formule: Any, d: Decalage) -> None:
+    """Un graphique lit ses cases : la série d'une colonne partie n'est plus tracée, le nom d'une ligne partie n'y reste pas en mémoire."""
+    texte = formule.text or ""
+    if d.perdue(texte, False):
+        roles = [a for a in formule.iterancestors() if _nom_local(a) in ("tx", "cat", "val", "xVal", "yVal", "bubbleSize", "errBars", "ser")]
+        role = _nom_local(roles[0]) if roles else ""
+        if role in ("val", "yVal") and _nom_local(roles[-1]) == "ser":
+            roles[-1].getparent().remove(roles[-1])
+        elif role == "tx" and _nom_local(roles[-1]) == "ser":
+            dit = next((v.text for v in roles[0].iter(f"{_G}v")), None)
+            for enfant in list(roles[0]):
+                roles[0].remove(enfant)
+            etree.SubElement(roles[0], f"{_G}v").text = dit or "Série"
+        elif role:
+            roles[0].getparent().remove(roles[0])
+        return
+    formule.text = d.formule(texte, False)
+    lues = [a for a in adresses(texte) if (a.feuille or "").casefold() == d.feuille.casefold()]
+    if len(lues) != 1 or formule.text == texte:
+        return
+    debut, fin = (lues[0].ligne, lues[0].ligne_fin) if d.ligne else (lues[0].colonne, lues[0].colonne_fin)
+    if not debut <= d.place <= fin or debut == fin:
+        return
+    rang = d.place - debut
+    for memoire in formule.getparent():
+        points = list(memoire.iter(f"{_G}pt"))
+        for point in points:
+            numero = int(point.get("idx") or 0)
+            if d.sens < 0 and numero == rang:
+                point.getparent().remove(point)
+            elif numero >= rang:
+                point.set("idx", str(numero + d.sens))
+        for total in memoire.iter(f"{_G}ptCount"):
+            total.set("val", str(int(total.get("val") or 0) + d.sens))
 
 
 class Ecriture:
@@ -104,28 +282,33 @@ class Ecriture:
                 continue
             racine = self._arbre(piece)
             if nom == decalage.feuille:
+                epaisseur = _epaisseur(racine, decalage)
                 self._decaler_la_grille(racine, decalage)
-                self._decaler_les_voisines(piece, decalage)
-            self._decaler_les_regles(racine, decalage, nom == decalage.feuille)
+                self._decaler_les_voisines(piece, decalage, epaisseur)
+            self._decaler_les_regles(piece, racine, decalage, nom == decalage.feuille)
         for nom in self.pieces:
             if re.match(r"xl/(?:charts/chart|chartsheets/)", nom) and nom.endswith(".xml"):
-                for formule in self._arbre(nom).iter("{http://schemas.openxmlformats.org/drawingml/2006/chart}f"):
-                    formule.text = decalage.formule(formule.text or "", False)
+                for formule in list(self._arbre(nom).iter(f"{_G}f", f"{_GX}f")):
+                    _suivre_la_serie(formule, decalage)
             elif re.match(r"xl/pivotCache/pivotCacheDefinition", nom):
                 for origine in self._arbre(nom).iter(f"{_M}worksheetSource"):
                     if (origine.get("sheet") or "").casefold() == decalage.feuille.casefold() and origine.get("ref"):
                         origine.set("ref", decalage.zone(origine.get("ref")))
-        for defini in self._arbre("xl/workbook.xml").iter(f"{_M}definedName"):
-            if defini.get("name") in ("_xlnm.Print_Area", "_xlnm._FilterDatabase"):
+        for defini in list(self._arbre("xl/workbook.xml").iter(f"{_M}definedName")):
+            if (defini.get("name") or "").startswith("_xlnm."):
                 defini.text = self._zone_nommee(defini.text or "", decalage)
             else:
-                defini.text = decalage.formule(defini.text or "", False)
+                defini.text = "" if decalage.perdue(defini.text or "", False) else decalage.formule(defini.text or "", False)
+            if not defini.text:
+                _oter(defini)  # Ce qu'il nommait est parti ; les formules qui le lisaient ont été vues avant.
 
     @staticmethod
     def _zone_nommee(texte: str, decalage: Decalage) -> str:
-        """La zone d'impression et le filtre prennent la colonne ou la ligne ajoutée à leur bord."""
+        """La zone d'impression et le filtre prennent la colonne ou la ligne ajoutée à leur bord. Vide : il n'en reste rien."""
         morceaux = []
         for morceau in re.split(r",(?=(?:[^']*'[^']*')*[^']*$)", texte):
+            if decalage.perdue(morceau, False):
+                continue
             feuille, _, plage = morceau.rpartition("!")
             if (nom_de_feuille(f"{feuille}!") or "").casefold() != decalage.feuille.casefold() or not re.fullmatch(r"[$A-Z0-9:]+", plage) or (
                     re.fullmatch(r"\$?[A-Z]+:\$?[A-Z]+|\$?\d+:\$?\d+", plage)):
@@ -183,67 +366,121 @@ class Ecriture:
             colonne.set("max", str(d.bouger(fin) if d.sens > 0 else fin - (fin >= d.place)))
         if colonnes is not None and not len(colonnes):
             racine.remove(colonnes)
-        for genre, balise in ((True, "rowBreaks"), (False, "colBreaks")):
-            for saut in racine.iterfind(f"{_M}{balise}/{_M}brk") if genre == d.ligne else []:
-                saut.set("id", str(d.bouger(int(saut.get("id")))))
+        sauts, vus = racine.find(f"{_M}{'rowBreaks' if d.ligne else 'colBreaks'}"), set()
+        for saut in list(sauts) if sauts is not None else []:
+            # « Après la ligne 5 » : la ligne 5 partie, la page se coupe après la ligne 4.
+            rang = d.bouger(int(saut.get("id")), d.sens < 0)
+            saut.set("id", str(rang))
+            if rang < 1 or rang in vus:
+                if saut.get("man") and sauts.get("manualBreakCount"):
+                    sauts.set("manualBreakCount", str(int(sauts.get("manualBreakCount")) - 1))
+                _oter(saut)
+            vus.add(rang)
 
-    def _decaler_les_regles(self, racine: Any, d: Decalage, propre: bool) -> None:
-        """Mises en forme conditionnelles, listes, liens, filtres, volets et extensions d'Excel 2010."""
-        for element in racine.iterdescendants():
-            if element.tag in (f"{_M}c", f"{_M}row", f"{_M}f", f"{_M}v"):
-                continue
+    def _decaler_les_regles(self, piece: str, racine: Any, d: Decalage, propre: bool) -> None:
+        """Mises en forme conditionnelles, listes, liens, filtres, volets et extensions d'Excel 2010. Ce qui n'était que sur la ligne partie part avec elle."""
+        partis: set[str | None] = set()
+        for element in [e for grand in list(racine) if grand.tag != f"{_M}sheetData" for e in grand.iter()]:
             nom = _nom_local(element)
-            if nom in ("formula", "formula1", "formula2", "f") and element.text and not len(element):
-                element.text = d.formule(element.text, propre)
-            elif propre:
-                if nom == "sqref" and element.text:
-                    element.text = d.zone(element.text)
-                for attribut in ("sqref", "topLeftCell", "activeCell"):
-                    if element.get(attribut):
-                        element.set(attribut, d.zone(element.get(attribut)))
-                if nom in ("hyperlink", "autoFilter", "sortState", "sortCondition", "mergeCell") and element.get("ref"):
-                    element.set("ref", d.zone(element.get("ref")))
-                if d.colonnes is None and element.tag == (f"{_XDR}row" if d.ligne else f"{_XDR}col"):
-                    element.text = str(_glisser(int(element.text or 0), d))
+            if nom in ("sheetView", "customSheetView") and propre:
+                _suivre_la_vue(element, d)
+            elif nom in ("formula", "formula1", "formula2", "f") and element.text and not len(element):
+                regle = next((a for a in element.iterancestors() if _nom_local(a) in ("cfRule", "dataValidation", "sparkline")), None)
+                if regle is not None and d.perdue(element.text, propre, ancree=True):
+                    _oter(regle)
+                    continue
+                bloc = next((a for a in element.iterancestors() if _nom_local(a) in ("conditionalFormatting", "dataValidation")), None)
+                plage = "" if bloc is None else bloc.get("sqref") or next((x.text for x in bloc if _nom_local(x) == "sqref"), None) or ""
+                element.text = d.regle(element.text, propre, plage)
+            elif nom == "hyperlink" and element.get("location") and not d.perdue(element.get("location"), propre):
+                element.set("location", d.formule(element.get("location"), propre))
+            elif nom == "cfvo" and element.get("type") == "formula" and element.get("val"):
+                element.set("val", d.formule(element.get("val"), propre))
+            if not propre or nom in ("pane", "selection"):
+                continue
+            if nom == "sqref" and element.text:
+                element.text = d.zone(element.text)
+                if not element.text:
+                    _oter(element.getparent())
+            if nom == "autoFilter" and element.get("ref"):
+                _suivre_les_filtres(element, d)
+            for attribut, porteurs in (("sqref", None), ("ref", ("hyperlink", "autoFilter", "sortState", "sortCondition", "mergeCell")), ("r", ("cellWatch", "inputCells"))):
+                if element.get(attribut) and (porteurs is None or nom in porteurs):
+                    element.set(attribut, d.zone(element.get(attribut)))
+                    if not element.get(attribut):
+                        _oter(element)
+                        partis.add(element.get(f"{_R}id"))
+            if d.colonnes is None and element.tag == (f"{_XDR}row" if d.ligne else f"{_XDR}col"):
+                element.text = str(_glisser(int(element.text or 0), d))
+        self._oublier_les_liens(piece, racine, partis)
 
-    def _decaler_les_voisines(self, piece: str, d: Decalage) -> None:
+    def _oublier_les_liens(self, piece: str, racine: Any, partis: set[str | None]) -> None:
+        """L'adresse mail d'une personne retirée ne reste pas dans le fichier, ni la photo d'une ligne partie."""
+        encore = {v for e in racine.iter() for a, v in e.attrib.items() if a.startswith(_R)}
+        perdus = {x for x in partis if x} - encore
+        if not perdus:
+            return
+        cibles = [chemin for i, sorte, chemin in self._liees(piece) if i in perdus and sorte == "image"]
+        relations = self._arbre(self._relations(piece))
+        for lien in [x for x in relations if x.get("Id") in perdus]:
+            relations.remove(lien)
+        for cible in cibles:
+            if not any(cible == c for n in self.pieces if n.endswith(".rels") for _, _, c in self._liees(_piece_de(n))):
+                self.pieces.pop(cible, None)
+
+    def _decaler_les_voisines(self, piece: str, d: Decalage, epaisseur: float) -> None:
         for _, sorte, voisine in self._liees(piece):
             if voisine not in self.pieces:
                 continue
             if sorte == "table":
-                for element in self._arbre(voisine).iter():
-                    if element.get("ref"):
-                        element.set("ref", d.zone(element.get("ref")))
+                _suivre_le_tableau(self._arbre(voisine), d)
             elif sorte in ("comments", "threadedComment"):
-                for note in self._arbre(voisine).iter():
+                for note in list(self._arbre(voisine).iter()):
                     if note.get("ref") and _nom_local(note) in ("comment", "threadedComment"):
                         note.set("ref", d.zone(note.get("ref")))
-            elif sorte == "drawing" and d.colonnes is None:
-                for ancre in self._arbre(voisine).iter(f"{_XDR}row" if d.ligne else f"{_XDR}col"):
-                    ancre.text = str(_glisser(int(ancre.text or 0), d))
+                        if not note.get("ref"):
+                            note.getparent().remove(note)
+            elif sorte == "drawing":
+                self._decaler_les_dessins(voisine, d, epaisseur)
             elif sorte == "pivotTable":
                 for lieu in self._arbre(voisine).iter(f"{_M}location"):
-                    lieu.set("ref", d.zone(lieu.get("ref")))
+                    lieu.set("ref", d.zone(lieu.get("ref")) or lieu.get("ref"))
             elif sorte == "ctrlProp":
                 racine = self._arbre(voisine)
                 for attribut in ("fmlaLink", "fmlaRange"):
                     if racine.get(attribut):
                         racine.set(attribut, d.formule(racine.get(attribut), True))
             elif sorte == "vmlDrawing":
-                self._decaler_les_bulles(voisine, d)
+                _suivre_les_bulles(self._arbre(voisine), d)
 
-    def _decaler_les_bulles(self, nom: str, d: Decalage) -> None:
-        """Les bulles des commentaires : une case, et huit nombres pour leur cadre."""
-        rang = 2 if d.ligne else 0
-        for element in self._arbre(nom).iter(f"{_X}{'Row' if d.ligne else 'Column'}", f"{_X}Anchor"):
-            if _nom_local(element) != "Anchor":
-                element.text = str(_glisser(int(element.text or 0), d))
+    def _decaler_les_dessins(self, piece: str, d: Decalage, epaisseur: float) -> None:
+        """Une photo posée dans une ligne part avec elle ; les autres suivent la case de leur coin, sans se déformer."""
+        axe, racine, partis = ("row" if d.ligne else "col"), self._arbre(piece), set()
+        for ancre in list(racine.iter(f"{_XDR}twoCellAnchor", f"{_XDR}oneCellAnchor")):
+            debut, fin = ancre.find(f"{_XDR}from"), ancre.find(f"{_XDR}to")
+            if debut is None or ancre.get("editAs") == "absolute":
+                continue  # « Ne pas déplacer avec les cellules ».
+            if not all(d.touche(int(x.find(f"{_XDR}col").text) + 1) for x in (debut, fin) if x is not None):
                 continue
-            nombres = [x.strip() for x in (element.text or "").split(",")]
-            if len(nombres) == 8:
-                for r in (rang, rang + 4):
-                    nombres[r] = str(_glisser(int(nombres[r]), d))
-                element.text = ", ".join(nombres)
+            rang, decalee = int(debut.find(f"{_XDR}{axe}").text), debut.find(f"{_XDR}{axe}Off")
+            if fin is not None:
+                bout, reste = int(fin.find(f"{_XDR}{axe}").text), int(fin.find(f"{_XDR}{axe}Off").text or 0)
+                dedans = bout == rang or (bout == rang + 1 and not reste)
+            else:
+                dedans = int(ancre.find(f"{_XDR}ext").get("cy" if d.ligne else "cx") or 0) <= 1.5 * epaisseur
+            if d.sens < 0 and rang + 1 == d.place and dedans and ancre.getparent() is racine:  # Un bouton de formulaire, plus profond, reste.
+                racine.remove(ancre)
+                partis |= {v for e in ancre.iter() for a, v in e.attrib.items() if a.startswith(_R)}
+                continue
+            neuf = _glisser(rang, d)
+            debut.find(f"{_XDR}{axe}").text = str(neuf)
+            if fin is not None:
+                garde = ancre.get("editAs") == "oneCell" or ancre.find(f"{_XDR}pic") is not None
+                arrivee = bout + neuf - rang if garde else _glisser(bout, d)
+                fin.find(f"{_XDR}{axe}").text = str(max(neuf, arrivee))
+                if arrivee <= neuf and int(decalee.text or 0) >= reste:
+                    decalee.text = "0"
+        self._oublier_les_liens(piece, racine, partis)
 
     # -- cases
 
