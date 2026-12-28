@@ -40,6 +40,7 @@ from app.models.schemas import (
 from app.services import (
     accord_de_tache,
     brouillon_facture,
+    carte_executable,
     cartes_au_retour,
     changements,
     changements_factures,
@@ -6609,6 +6610,7 @@ async def _executer_outils_et_continuer(
     #: Le modèle recrée un client déjà fiché : ses suites se rattachent à cette fiche.
     fiche_existante: str | None = None
     identite_incertaine = False
+    fiche_a_corriger = False
     appels_tache_liee: list[ToolCall] = []
     lot_recherches: list[dict[str, Any]] = []
     annonces_non_proposes: list[str] = []
@@ -7417,6 +7419,15 @@ async def _executer_outils_et_continuer(
                         yield _evenement_du_compte(compte, conversation_id)
                     continue
                 logger.info("Accord de tâche : %s garde sa carte (%s)", tc.name, motif_carte)
+            carte_executable.mettre_en_forme(tc.name, pending_arguments)
+            if (impossible := carte_executable.motif(tc.name, pending_arguments)) is not None:
+                logger.info("%s écarté avant la carte : le clic le refuserait", tc.name)
+                refus_impossible = f"Aucune carte posée, {impossible} Corrige et rappelle {tc.name}, ou demande la précision à la personne."
+                tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_impossible, is_error=True))
+                exec_records.append((tc.name, refus_impossible, True))
+                if tc.name == "create_contact":
+                    fiche_en_carte, fiche_a_corriger = False, True
+                continue
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
                 "(NON exécuté), clés d'arguments : %s",
@@ -7425,6 +7436,9 @@ async def _executer_outils_et_continuer(
             )
             sensitive_pending = True
             empreinte = empreinte_action(tc.name, pending_arguments)
+            if empreinte is None and not (tc.name == "create_invoice" and lignes_ecrites[-1][1].get("piece_distincte") is True):
+                # 0.94 : le modèle répète aussi une création. Deux cartes acceptées faisaient deux factures.
+                empreinte = carte_executable.meme_creation(tc.name, pending_arguments)
             if empreinte is not None and empreinte in empreintes_en_attente:
                 logger.info(
                     f"{tc.name} déjà en attente de confirmation dans ce tour : "
@@ -7851,13 +7865,15 @@ async def _executer_outils_et_continuer(
             compte.compter()
             yield _evenement_du_compte(compte, conversation_id)
 
-    if identite_incertaine and not fiche_en_carte:
+    if (identite_incertaine or fiche_a_corriger) and not fiche_en_carte:
         # Les outils peuvent arriver dans les deux ordres. Aucun accord sur une
         # fiche n'est attendu et aucune suite liée ne doit être annoncée.
         for resultat_suite in tool_results:
             rendu = str(resultat_suite.result)
             if rendu == _TACHE_APRES_ACCORD or (devis_a_presenter and rendu.startswith(devis_du_contact.RESULTAT)):
-                resultat_suite.result = "Aucune carte préparée. Attends que la personne précise de quel contact il s'agit."
+                resultat_suite.result = (
+                    "Aucune carte préparée. Attends que la personne précise de quel contact il s'agit." if identite_incertaine
+                    else "Aucune carte préparée, la fiche est à corriger d'abord. Rappelle create_contact, puis cet outil.")
                 resultat_suite.is_error = True
 
     elif fiche_existante is not None and not fiche_en_carte:
