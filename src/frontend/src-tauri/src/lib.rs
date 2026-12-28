@@ -19,6 +19,8 @@ mod arret_moteur;
 
 #[cfg(target_os = "linux")]
 mod placement_linux;
+#[cfg(any(windows, test))]
+mod placement_windows;
 #[cfg(target_os = "linux")]
 mod reprise_linux;
 
@@ -726,6 +728,8 @@ pub fn run() {
                         let _ = window.center();
                     }
                 }
+                #[cfg(windows)]
+                let _ = placement_windows::ajuster(&window, ajuster_fenetre);
 
                 // Afficher la fenêtre rapidement.
                 // F-09 (macOS) : réduit à 100ms (vs 300ms) car index.html contient
