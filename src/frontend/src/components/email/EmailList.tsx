@@ -530,7 +530,7 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col @min-[60rem]:w-96 @min-[60rem]:flex-none @min-[60rem]:border-r @min-[60rem]:border-border/30">
       {/* Search */}
-      <div className="p-4 border-b border-border/30">
+      <div className="p-4 border-b border-border/30 [@media(max-height:550px)]:py-1">
         <Input ref={rechercheRef} aria-label="Rechercher dans les messages"
             type="text"
             value={searchQuery}
