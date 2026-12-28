@@ -346,6 +346,8 @@ export function modeleParDefaut(fournisseur: LLMProvider): string {
   return FOURNISSEURS.find((p) => p.id === fournisseur)?.models[0]?.id ?? '';
 }
 
+export const MISTRAL_LARGE = 'mistral-large-4-0';
+
 /** Le badge d'un autre service n'implique pas les conditions de Mistral. */
 export function preversionMistral(
   fournisseur: string | null, modele: string | null, choixFait = false,

@@ -1,11 +1,11 @@
 import { useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { MISTRAL_LARGE as LARGE } from '../../lib/catalogueModeles';
 import { Shield, X } from '../../lib/icones';
+import { suivrePassageALarge } from '../../lib/fournisseursDuBoard';
 import { setLLMConfig, setPreference } from '../../services/api';
 import { Button } from '../ui/Button';
 import { DialogShell } from '../ui/DialogShell';
-
-const LARGE = 'mistral-large-4-0';
 
 interface Props {
   modele: string;
@@ -32,7 +32,7 @@ export function ChoixMistral({ modele, demarrage, independant, onFermer, onChoix
     setErreur(false);
     try {
       if (independant) {
-        // La mission garde son propre réglage. Ne pas remplacer le service du fil.
+        // Une mission ou un conseiller peut avoir son propre modèle.
         await setPreference('choix_preversion_mistral_1', true, 'onboarding');
         window.dispatchEvent(new Event('therese:llm-config-changed'));
         onChoix(cible);
@@ -42,6 +42,7 @@ export function ChoixMistral({ modele, demarrage, independant, onFermer, onChoix
       if (cfg.provider !== 'mistral' || cfg.model !== cible || !cfg.choix_mistral_fait) {
         throw new Error('Choix non confirmé');
       }
+      if (cible === LARGE) suivrePassageALarge();
       window.dispatchEvent(new CustomEvent('therese:llm-config-changed', { detail: cfg }));
       onChoix(cfg.model);
     } catch {
@@ -65,8 +66,8 @@ export function ChoixMistral({ modele, demarrage, independant, onFermer, onChoix
       </div>
       <div id={description} className="space-y-3 px-4 pb-5 pt-3 text-base leading-relaxed sm:px-6">
         <p><strong>Mistral {nom} est une préversion.</strong>{' '}
-          Mistral peut se servir de ce que tu lui envoies pour entraîner ses modèles, même si tu as refusé l'entraînement dans ton compte.</p>
-        <p>Pour les dossiers de tes clients, prends plutôt <strong>Mistral Large 4.0</strong> : environ deux centimes la demande{nano ? '.' : ", au lieu d'un demi-centime."}</p>
+          Mistral peut se servir de ce que tu lui envoies pour entraîner ses modèles, même si tu as refusé l’entraînement dans ton compte.</p>
+        <p>Pour les dossiers de tes clients, prends plutôt <strong>Mistral Large 4.0</strong> : environ deux centimes la demande{nano ? '.' : ', au lieu d’un demi-centime.'}</p>
       </div>
       {erreur && <p className="px-4 pb-4 text-sm text-error sm:px-6" role="alert">
         Impossible d’enregistrer ton choix. Réessaie ou ferme cette fenêtre pour vérifier tes réglages.

@@ -180,6 +180,8 @@ class FournisseursDuBoard(BaseModel):
     synthese_modele: str | None = None
     synthese_tarif_connu: bool | None = None
     synthese_locale: bool | None = None
+    #: Tarif à afficher en passant de la préversion à Large, distinct du plafond.
+    tarif_large_usd_par_million: dict[str, float] | None = None
 
 
 class AdvisorOpinion(BaseModel):

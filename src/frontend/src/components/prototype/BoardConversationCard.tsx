@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { BoutonOuvrirLaVue } from './BoutonOuvrirLaVue';
 import { formaterCout } from '../../lib/coutAffiche';
+import { preversionMistral } from '../../lib/catalogueModeles';
 import {
   AlertCircle,
   Check,
@@ -895,12 +896,24 @@ function NewBoardForm({
     });
   }, [mode, ollama.modeles]);
   const [confirmationSnapshot, setConfirmationSnapshot] = useState<
-    (BoardRequest & { advisorCount: number; synthese: string; tarifsInconnus: string[]; choix: ChoixDuConseiller[] | null }) | null
+    (BoardRequest & { advisorCount: number; synthese: string; tarifsInconnus: string[]; tarifLarge?: string; choix: ChoixDuConseiller[] | null }) | null
   >(null);
   const [error, setError] = useState<string | null>(null);
   const erreurQuestion = error === QUESTION_TROP_COURTE ? error : undefined;
-  const [debat, setDebat] = useState<{ demande: BoardRequest; carte: PreparationDebat } | null>(null);
+  const [debat, setDebat] = useState<{ demande: BoardRequest; carte: PreparationDebat; tarifLarge?: string } | null>(null);
   const [enCours, setEnCours] = useState(false);
+  const preparation = useRef<AbortController | null>(null);
+  useEffect(() => () => preparation.current?.abort(), []);
+  useEffect(() => {
+    if (confirmationSnapshot?.mode !== 'cloud' && debat?.demande.mode !== 'cloud') return;
+    function reprendre() {
+      setConfirmationSnapshot(null);
+      setDebat(null);
+      setError('Les réglages ont changé. Prépare à nouveau ta demande pour vérifier les modèles.');
+    }
+    window.addEventListener('therese:llm-config-changed', reprendre);
+    return () => window.removeEventListener('therese:llm-config-changed', reprendre);
+  }, [confirmationSnapshot, debat]);
   const champQuestion = useRef<HTMLTextAreaElement>(null);
   const boutonDebat = useRef<HTMLButtonElement>(null);
   const descriptionDebat = useId();
@@ -959,7 +972,7 @@ function NewBoardForm({
   }
 
   async function requestConfirmation(preparer?: PreparerDebat) {
-    if (enCours) return;
+    if (enCours || preparation.current) return;
     const snapshot: BoardRequest = {
       question: question.trim(),
       context: context.trim() || undefined,
@@ -980,19 +993,31 @@ function NewBoardForm({
     }
     setEnCours(true);
     setError(null);
+    const controle = new AbortController();
+    preparation.current = controle;
     try {
-      const verification = mode === 'cloud' ? await fournisseurs.verifierAvantLancement() : null;
+      const verification = mode === 'cloud' ? await fournisseurs.verifierAvantLancement(controle.signal) : null;
+      if (controle.signal.aborted) return;
       if (verification?.erreur) {
         setError(verification.erreur);
         return;
       }
       const demande = { ...snapshot, fournisseurs: verification?.fournisseurs, modeles: verification?.modeles };
+      const tarifLarge = verification?.tarifLarge;
       if (preparer) {
         const carte = await preparer(demande);
-        setDebat({ demande, carte });
+        if (verification && carte.participants.some(p => {
+          const attendu = p.id === 'therese' ? verification.synthese : verification.choix?.find(c => c.role === p.id);
+          return preversionMistral(p.fournisseur, p.modele)
+            && (attendu?.fournisseur !== p.fournisseur || attendu.modele !== p.modele);
+        })) {
+          throw new Error('Les modèles ont changé. Prépare le débat à nouveau pour vérifier les destinataires.');
+        }
+        setDebat({ demande, carte, tarifLarge });
       } else {
         setConfirmationSnapshot({
           ...demande, advisorCount: advisors.length || 5, choix: verification?.choix ?? null,
+          tarifLarge,
           tarifsInconnus: verification?.tarifsInconnus ?? [],
           synthese: mode === 'sovereign' ? 'Ollama local' : serviceDeSynthese(verification?.synthese),
         });
@@ -1000,6 +1025,7 @@ function NewBoardForm({
     } catch (e) {
       setError(e instanceof Error && e.message ? e.message : 'Impossible de préparer la demande.');
     } finally {
+      preparation.current = null;
       setEnCours(false);
     }
   }
@@ -1169,7 +1195,7 @@ function NewBoardForm({
       {error && !erreurQuestion && <p id="board-form-error" className="text-sm font-semibold text-error" role="alert">{error}</p>}
 
       {debat && (
-        <AccordDebat demande={debat.demande} carte={debat.carte} enCours={enCours}
+        <AccordDebat demande={debat.demande} carte={debat.carte} tarifLarge={debat.tarifLarge} enCours={enCours}
           confirmer={() => void confirmerDebat()} annuler={retourAuDebat} />
       )}
 
@@ -1191,6 +1217,7 @@ function NewBoardForm({
               <p>Mode : {confirmationSnapshot.mode === 'cloud' ? 'Cloud avec recherche web' : 'Souverain via Ollama local'}</p>
               <p>Conseillers : {confirmationSnapshot.advisorCount}</p>
               <p>Synthèse par {confirmationSnapshot.synthese}</p>
+              {confirmationSnapshot.tarifLarge && <p>{confirmationSnapshot.tarifLarge}</p>}
               {confirmationSnapshot.mode === 'cloud' && <RappelDesFournisseurs choix={confirmationSnapshot.choix} />}
               {confirmationSnapshot.mode === 'sovereign' && confirmationSnapshot.ollama_models && (
                 <ul className="mt-1 space-y-0.5" aria-label="Modèles locaux des conseillers">

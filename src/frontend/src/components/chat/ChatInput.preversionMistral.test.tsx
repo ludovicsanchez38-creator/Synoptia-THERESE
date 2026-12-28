@@ -38,7 +38,7 @@ import { installLocalStorageStub } from '../../test/localStorage-stub';
 const FLASH = 'mistral-5-0-flash';
 const LARGE = 'mistral-large-4-0';
 const DEMANDE = 'Prépare le compte rendu de la visite de Chantelle.';
-const TEXTE = "Mistral 5 Flash est une préversion. Mistral peut se servir de ce que tu lui envoies pour entraîner ses modèles, même si tu as refusé l'entraînement dans ton compte. Pour les dossiers de tes clients, prends plutôt Mistral Large 4.0 : environ deux centimes la demande, au lieu d'un demi-centime.";
+const TEXTE = "Mistral 5 Flash est une préversion. Mistral peut se servir de ce que tu lui envoies pour entraîner ses modèles, même si tu as refusé l’entraînement dans ton compte. Pour les dossiers de tes clients, prends plutôt Mistral Large 4.0 : environ deux centimes la demande, au lieu d’un demi-centime.";
 const profil = (model: string, choix = false) => ({
   provider: 'mistral', model, available_models: [FLASH, LARGE, model], available: true, choix_mistral_fait: choix,
 });

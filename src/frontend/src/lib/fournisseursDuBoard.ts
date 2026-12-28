@@ -23,6 +23,7 @@
  * revient dans la liste, il revient au conseiller.
  */
 import type { AdvisorRole, FournisseursDuBoard } from '../services/api';
+import { MISTRAL_LARGE, preversionMistral } from './catalogueModeles';
 import { libelleDuFournisseur } from './libellesFournisseurs';
 
 export const CLE_DU_CHOIX = 'therese:board-fournisseurs';
@@ -137,6 +138,22 @@ export function memoriserLesModeles(modeles: ModelesMemorises): void {
   } catch {
     // Stockage plein ou refusé : le choix vaut pour cette fois.
   }
+}
+
+/** Le service principal vient de passer de la préversion à Large, y compris au
+ * démarrage. Les places sans fournisseur choisi suivent ce service. Garder
+ * les choix explicites des autres modèles et ne figer aucun fournisseur. */
+export function suivrePassageALarge(): void {
+  const fournisseurs = lireLeChoix();
+  const modeles = lireLesModeles();
+  for (const role of ORDRE_DES_CONSEILLERS) {
+    if ((fournisseurs[role] ?? 'mistral') !== 'mistral') continue;
+    const garde = modeles[role];
+    if (!garde || preversionMistral(garde.fournisseur, garde.modele)) {
+      modeles[role] = { fournisseur: 'mistral', modele: MISTRAL_LARGE };
+    }
+  }
+  memoriserLesModeles(modeles);
 }
 
 /** Le fournisseur et le modèle de chaque conseiller : le choix gardé, sinon la proposition du moteur. */

@@ -46,7 +46,7 @@ export function ChoixDesFournisseurs({ fournisseurs }: { fournisseurs: Fournisse
           ton="attention"
           action={<Button variant="secondary" size="sm" onClick={() => void recharger()}>Réessayer</Button>}
         >
-          Les clés saisies n’ont pas pu être lues. Au lancement, le moteur choisira lui-même et refusera toute clé absente.
+          Les clés saisies n’ont pas pu être lues. Réessaie pour vérifier les modèles avant le lancement.
         </Alerte>
       )}
 
