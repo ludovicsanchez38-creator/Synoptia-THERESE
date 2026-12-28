@@ -10,6 +10,7 @@ from app.models.schemas import adresse_unique_valide
 
 #: Ce que le modèle écrit à la place d'une adresse, et que le moteur lit dans le carnet.
 DESIGNES = ("client", "tous_mes_clients")
+DE_LA_PIECE = ("piece_facturation", "joindre_pdf", "relance_facture")
 #: Les boîtes de la personne, posées quand le courrier s'ouvre.
 MIENNES: ContextVar[frozenset[str]] = ContextVar("mes_adresses", default=frozenset())
 #: L'apostrophe est permise dans une adresse : la couper enverrait « o'connor@… » à « connor@… ».
@@ -53,8 +54,9 @@ def lire(valeur: Any) -> tuple[list[str], str | None]:
 
 def ranger(mail: dict[str, Any]) -> str | None:
     """Pose sur la carte des adresses qui partiront telles quelles. Rend, sinon, ce que le modèle doit corriger."""
-    # Un champ facultatif laissé vide n'est pas un champ reçu : « cc: null » ou « piece_facturation: "" » perdait la carte d'un mail juste.
-    for champ in [c for c, v in mail.items() if c not in ("to", "subject", "body") and not c.startswith("_") and (v in (None, []) or (isinstance(v, str) and not v.strip()))]:
+    # Un champ facultatif laissé vide n'est pas un champ reçu : « cc: null » perdait la carte d'un mail juste. Ceux d'une pièce, si :
+    # même vide, il dit que le modèle pensait à un document, et le moteur le lui redemande.
+    for champ in [c for c, v in mail.items() if c not in ("to", "subject", "body", *DE_LA_PIECE) and not c.startswith("_") and (v in (None, []) or (isinstance(v, str) and not v.strip()))]:
         del mail[champ]
     copies = lire(mail.get("cc"))[0]
     for champ, role in (("to", "destinataire"), ("cc", "copie")):

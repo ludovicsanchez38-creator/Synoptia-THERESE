@@ -262,8 +262,8 @@ async def test_l_ecran_mail_recoit_aussi_les_refus(client, boite, smtp, monkeypa
 
 
 @pytest.mark.parametrize("vides", [
-    {"cc": None}, {"cc": ""}, {"cc": []}, {"piece_facturation": ""}, {"piece_facturation": None}, {"portee_clients": None},
-    {"cc": None, "piece_facturation": None, "portee_clients": "", "prevenir_sans_reponse_le": None},
+    {"cc": None}, {"cc": ""}, {"cc": []}, {"portee_clients": None}, {"prevenir_sans_reponse_le": ""},
+    {"cc": None, "portee_clients": "", "prevenir_sans_reponse_le": None},
 ])
 async def test_un_champ_facultatif_vide_ne_perd_pas_la_carte(client, monkeypatch, boite, vides):
     """Certains modèles remplissent tous les champs, avec du vide là où il n'y a rien : le mail juste était refusé."""
