@@ -558,6 +558,23 @@ class CorrectionsDuTour:
         return carte
 
 
+async def _verifier_l_acompte(piece: Invoice, lignes: list[InvoiceLineRequest], session: AsyncSession) -> None:
+    """Le contrôle du clic, fait avant la carte : une carte affichée s'exécute."""
+    from app.routers import invoices
+    from app.services.changements import Refus
+    from app.services.solde_devis import verifier_facture
+
+    if not piece.acompte_sur_id:
+        return
+    corrigee = Invoice(**piece.model_dump())
+    corrigee.lines = invoices._lignes_calculees(corrigee, lignes)
+    corrigee.subtotal_ht, corrigee.total_tax, corrigee.total_ttc = invoices._calculate_invoice_totals(corrigee.lines)
+    try:
+        await verifier_facture(session, corrigee)
+    except HTTPException as erreur:
+        raise Refus(str(erreur.detail)) from erreur
+
+
 async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
     from app.routers import invoices
     from app.services.brouillon_facture import verifier_taux_repris
@@ -606,6 +623,7 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
     # Une ligne simplement redite ne doit pas recréer les lignes de la pièce.
     if lignes and (not valeurs or lignes != [InvoiceLineRequest.model_validate(ligne, from_attributes=True) for ligne in piece.lines]):
         valeurs["lines"] = [ligne.model_dump() for ligne in lignes]
+        await _verifier_l_acompte(piece, lignes, session)
     avant, apres = _apercus(piece, UpdateInvoiceRequest.model_validate(valeurs))
     return _Carte(nom, cible, avant=avant, apres=apres, valeurs=valeurs)
 

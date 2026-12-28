@@ -12,7 +12,7 @@ from tests.argent_094.gestes import poste
 from tests.test_093_changer_depuis_la_conversation import ranger
 
 
-@pytest.mark.parametrize("graine", [3, 8, 14, 32, 56])
+@pytest.mark.parametrize("graine", [3, 8, 14, 32, 38, 56])
 async def test_le_registre_et_l_application_disent_la_meme_chose(client, monkeypatch, tmp_path, graine):
     poste(monkeypatch, tmp_path)
     horloge.regler(2026, 12, 1 + graine % 24, 9 + graine % 9)
