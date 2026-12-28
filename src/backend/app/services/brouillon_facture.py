@@ -461,8 +461,12 @@ def note_pour_le_modele(ecrits: dict[str, Any], prets: dict[str, Any]) -> str:
 
     if prets.get("solde_devis"):
         ttc_solde = sum((Decimal(str(ligne["total_ttc"])) for ligne in prets["lines"]), Decimal(0))
+        date_prestation = prets.get("service_date")
+        precision = (f"La date de prestation reprise du devis est le {date_prestation}. "
+                     "Elle ne confirme pas le jour de la pose." if date_prestation else
+                     "Aucune date de prestation sur cette facture. N’annonce aucune date de pose ou de livraison.")
         return (f" Solde du devis {prets['solde_devis']} sur la carte : {_euros(ttc_solde, prets['currency'])} TTC. "
-                "Les factures d’acompte y sont déjà déduites. Ne recalcule rien.")
+                f"Les factures d’acompte y sont déjà déduites. Ne recalcule rien. {precision}")
     try:
         montants = [_montants_de_ligne(InvoiceLineRequest(**ligne), prets.get("tva_applicable") is not False) for ligne in prets["lines"]]
         ht, _, ttc = _calculate_invoice_totals([InvoiceLine(description="", unit_price_ht=0, tva_rate=0, invoice_id="", total_ht=h, total_ttc=t)
