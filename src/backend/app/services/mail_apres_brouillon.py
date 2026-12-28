@@ -98,7 +98,8 @@ class BrouillonsDuTour:
             raise Refus("Plusieurs pièces ou un avoir. Précise la pièce à envoyer après sa création.")
         carte = self.cartes[0]
         carte.pop(CLE, None)
-        acceptes = {"to", "subject", "body", "is_html", "cc", pdf_au_mail.CHAMP, pdf_au_mail.ECRAN, pdf_au_mail.PRIVE,
+        acceptes = {"to", "subject", "body", "is_html", "cc", pdf_au_mail.CHAMP, pdf_au_mail.GENRE,
+                    pdf_au_mail.ECRAN, pdf_au_mail.PRIVE,
                     "_confirmation_destination", "_compte_ecran", "_ai_provenance", "_provenance_documents"}
         if mail.keys() - acceptes or mail.get("cc") or mail.get("to") == "tous_mes_clients":
             raise Refus("Un seul destinataire pour ce PDF. Vérifie le mail après création du brouillon.")

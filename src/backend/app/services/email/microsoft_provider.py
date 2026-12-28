@@ -11,12 +11,11 @@ from typing import Any
 from weakref import WeakValueDictionary
 
 import httpx
-from app.services.html_sanitizer import sanitize_html
+from app.services.html_sanitizer import sanitize_html, texte_du_mail
 from app.services.http_client import get_http_client
 from app.services.marquage_ia import entete_ia
 from app.services.microsoft_auth import lire_profil_microsoft
 from app.services.microsoft_graph import MicrosoftGraph, segment_graph
-from bs4 import BeautifulSoup
 from fastapi import HTTPException
 
 from .base_provider import (
@@ -74,7 +73,7 @@ def _message(distant: dict[str, Any], etiquette: str | None = None) -> EmailMess
     html = sanitize_html(contenu) if contenu and est_html else None
     texte = contenu
     if est_html:
-        texte = BeautifulSoup(html, "html.parser").get_text(" ", strip=True) if html else None
+        texte = texte_du_mail(html, separateur=" ") if html else None
     return EmailMessageDTO(
         id=distant["id"], thread_id=distant.get("conversationId"), subject=distant.get("subject"),
         snippet=distant.get("bodyPreview"), from_email=expediteur.get("address", ""),

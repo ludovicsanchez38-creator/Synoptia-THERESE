@@ -127,8 +127,13 @@ async def verifier_un_envoi(
     return {'etat': constat.etat, 'message': _resume_envoi(constat.message, compte)}
 
 
-async def _derniers_envois(session: AsyncSession, au_plus: int = 8) -> tuple[list[tuple[EmailMessageDTO, EmailAccount]], list[EmailAccount], list[str]]:
-    comptes = list((await session.execute(select(EmailAccount).order_by(col(EmailAccount.email)))).scalars().all())
+async def _derniers_envois(
+    session: AsyncSession, au_plus: int = 8, compte_id: str | None = None,
+) -> tuple[list[tuple[EmailMessageDTO, EmailAccount]], list[EmailAccount], list[str]]:
+    requete = select(EmailAccount).order_by(col(EmailAccount.email))
+    if compte_id:
+        requete = requete.where(EmailAccount.id == compte_id)
+    comptes = list((await session.execute(requete)).scalars().all())
     envois: list[tuple[EmailMessageDTO, EmailAccount]] = []
     indisponibles: list[str] = []
     for compte in comptes:
@@ -279,7 +284,10 @@ async def preparer_la_relance(
 
 
 
-async def dernier_envoi_a(session: AsyncSession, destinataire: str) -> dict[str, Any] | None:
+async def dernier_envoi_a(
+    session: AsyncSession, destinataire: str, *, compte_id: str | None = None,
+    apercu: bool = False, attendu: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
     """Le dernier mail envoyé à cette personne, reconnue à son adresse ou au nom de sa fiche.
 
     Cent envois relus, pas huit : après un mot à tous ses clients, la question posée la veille passait pour jamais envoyée (passe 10).
@@ -297,12 +305,24 @@ async def dernier_envoi_a(session: AsyncSession, destinataire: str) -> dict[str,
             nom = suivi_reponses.mots_du_nom(f'{fiche.first_name or ""} {fiche.last_name or ""} {fiche.company or ""}')
             if all(mot in nom for mot in mots):
                 adresses.add((fiche.email or '').strip().casefold())
-    envois, _, indisponibles = await _derniers_envois(session, 100)
+    envois, _, indisponibles = await _derniers_envois(session, 100, compte_id)
+    if not adresses:
+        adresses = {adresse.casefold() for dto, _ in envois for adresse in dto.to_emails
+                    if suivi_reponses.nomme(adresse, mots)}
+    if len(adresses) > 1:
+        raise HTTPException(409, 'Plusieurs adresses correspondent à ce nom. Précise le destinataire du mail à surveiller.')
     for dto, compte in envois:
-        cibles = {adresse.casefold() for adresse in dto.to_emails}
-        if cibles & adresses or (not adresses and any(suivi_reponses.nomme(cible, mots) for cible in cibles)):
-            await _garder_en_cache(session, dto, compte.id)
-            return _resume_envoi(dto, compte)
+        if adresses.intersection(adresse.casefold() for adresse in dto.to_emails):
+            envoi = _resume_envoi(dto, compte)
+            # Une carte périmée ne doit même pas prendre le verrou d'écriture du cache.
+            if attendu is not None and envoi != attendu:
+                raise HTTPException(409, 'Le dernier mail a changé. Rien n’est surveillé. Demande une nouvelle carte.')
+            if not apercu:
+                message = await _garder_en_cache(session, dto, compte.id)
+                if (suivi_reponses.destinataires_du(message) != dto.to_emails
+                        or (message.subject or 'Sans objet') != (dto.subject or 'Sans objet')):
+                    raise HTTPException(409, 'Le mail retrouvé ne correspond plus à celui de la boîte. Rien n’est surveillé.')
+            return envoi
     if indisponibles:
         raise HTTPException(503, f"Je n'ai pas pu lire {', '.join(indisponibles)} : je ne sais pas si ce mail est parti. Rien n'est surveillé.")
     return None

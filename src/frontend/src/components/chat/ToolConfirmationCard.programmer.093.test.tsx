@@ -28,3 +28,16 @@ it('un point et un rappel se lisent sans code', () => {
   expect(rappel).toHaveTextContent('mardi 22 décembre 2026');
   expect(rappel).toHaveTextContent('Rappeler le meunier');
 });
+
+it('montre le mail à surveiller et son compte avant accord', () => {
+  const { container } = carte('programmer', {
+    type: 'alerte_sans_reponse', date: '2026-12-29', destinataire: 'berengere@example.test',
+    mail_suivi: '« Choix du tissu », envoyé le 22 décembre depuis atelier@example.test',
+  });
+  expect(container).toHaveTextContent('Mail à surveiller');
+  expect(container).toHaveTextContent('Choix du tissu');
+  expect(container).toHaveTextContent('atelier@example.test');
+  expect(container).toHaveTextContent('berengere@example.test');
+  expect(container).toHaveTextContent('mardi 29 décembre 2026');
+  expect(container).not.toHaveTextContent('mail_suivi');
+});
