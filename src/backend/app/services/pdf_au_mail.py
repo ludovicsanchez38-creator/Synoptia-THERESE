@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from html import unescape
@@ -31,7 +32,8 @@ CHAMP = "piece_facturation"
 GENRE = "joindre_pdf"
 PRIVE = "_pdf_confirme"
 ECRAN = "_piece_ecran"
-_A_REFAIRE = "La pièce, le client ou le numéro prévu a changé. Vérifie une nouvelle carte."
+_A_REFAIRE = "La pièce ou ton profil a changé depuis cette carte. Vérifie une nouvelle carte."
+_AUTRE_ADRESSE = "L’adresse de la fiche client a changé depuis cette carte. Vérifie le destinataire sur une nouvelle carte."
 _MANQUE = ("Aucun mail préparé. Pour joindre le PDF d’un devis ou d’une facture locale, rappelle send_email "
            "avec piece_facturation, référence exacte de search_invoices ou ce_brouillon pour le dernier créé ou corrigé dans ce fil. "
            "Utilise to=client pour sa propre adresse. Ne propose jamais un mail sans la pièce demandée.")
@@ -46,7 +48,9 @@ class PdfConfirme:
     projet: str | None
     identifiant: str
     version: tuple[Any, ...]
+    adresse: str
     empreinte: str
+    hors_emission: str
     dossier: str
     nom: str
     emission: bool
@@ -66,6 +70,14 @@ class _Rendu:
         origine = self.original["sha256"] if self.original else ""
         fichier = hashlib.sha256(self.contenu).hexdigest() if self.contenu else ""
         return f"{donnees}:{origine}:{fichier}"
+
+    def hors_emission(self) -> str:
+        """Tout ce qui s'imprime, sauf ce que l'émission pose au clic : le numéro, la date et l'échéance décalée d'autant.
+
+        Une échéance corrigée par la personne change la version de la pièce : elle ne passe pas par ici."""
+        lues = {cle: self.donnees[cle] for cle in ("statut", "invoice_data", "contact_data", "user_profile", "currency")}
+        lues["invoice_data"] = {cle: v for cle, v in lues["invoice_data"].items() if cle not in ("invoice_number", "issue_date", "due_date")}
+        return hashlib.sha256(json.dumps(lues, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
     def composer(self, piece: Invoice, dossier: str) -> bytes:
         from app.routers import invoices
@@ -214,8 +226,12 @@ def _piece_demandee(
 
 
 def _version(piece: Invoice, devis: str | None) -> tuple[Any, ...]:
-    return (piece.acompte_sur_id, devis, piece.updated_at, piece.contact_id, piece.contact.email if piece.contact else None, piece.client_email,
+    return (piece.acompte_sur_id, devis, piece.updated_at, piece.contact_id, piece.client_email,
             piece.invoice_number, piece.status, piece.sent_at, piece.payment_date, piece.envoi_non_confirme)
+
+
+def _adresse_du_client(piece: Invoice) -> str:
+    return ((piece.contact.email if piece.contact else None) or piece.client_email or "").strip()
 
 
 async def _projection(session: AsyncSession, piece: Invoice) -> Invoice:
@@ -338,7 +354,7 @@ async def preparer(
     devis = await _devis_de_l_acompte(session, piece)
     if not _piece_demandee(demande, piece, devis, genres, references):
         raise Refus("Cette pièce ne correspond pas à la demande. Vérifie le type et le numéro avec search_invoices.")
-    adresse = ((piece.contact.email if piece.contact else None) or piece.client_email or "").strip()
+    adresse = _adresse_du_client(piece)
     if "to" not in mail or mail["to"] == "client":
         mail["to"] = adresse
     cible = mail["to"]
@@ -378,7 +394,7 @@ async def preparer(
     if any(ref.casefold() not in {numero.casefold(), devis} for ref in _REFERENCE.findall(texte)):
         raise Refus("Le numéro dans le mail ne correspond pas à la pièce. Rappelle send_email sans numéro dans le texte.")
     contenu = rendu.composer(prevue, dossier)
-    pdf = PdfConfirme(fil, projet, piece.id, _version(piece, devis), rendu.empreinte(prevue),
+    pdf = PdfConfirme(fil, projet, piece.id, _version(piece, devis), adresse, rendu.empreinte(prevue), rendu.hors_emission(),
                       dossier, numero + ".pdf", emission, contenu)
     mail[PRIVE] = pdf
     mail[ECRAN] = {"nom": pdf.nom, "genre": piece.document_type, "client": nom_du_client(piece, piece.contact),
@@ -394,8 +410,34 @@ async def accessible(session: AsyncSession, pdf: PdfConfirme) -> bool:
     return _version(piece, await _devis_de_l_acompte(session, piece)) == pdf.version
 
 
-async def valider(session: AsyncSession, mail: dict[str, Any], pdf: PdfConfirme) -> None:
-    """Relire sous réservation, émettre et libérer la base avant toute remise au fournisseur."""
+def _emise_maintenant(pdf: PdfConfirme, piece: Invoice, rendu: _Rendu, dossier: str) -> PdfConfirme | None:
+    """La même facture, avec le numéro qu'une autre lui laisse ou la date d'aujourd'hui. None si autre chose a changé.
+
+    D'une année à l'autre, la personne choisit son premier numéro : la carte de la veille ne le prend pas pour elle."""
+    nom = piece.invoice_number + ".pdf"
+    if (not pdf.emission or piece.document_type != "facture" or rendu.hors_emission() != pdf.hors_emission
+            or nom.split("-")[:2] != pdf.nom.split("-")[:2]):
+        return None
+    return replace(pdf, nom=nom, contenu=rendu.composer(piece, dossier), empreinte=rendu.empreinte(piece))
+
+
+async def a_jour(session: AsyncSession, pdf: PdfConfirme) -> PdfConfirme:
+    """Pour l'aperçu : la pièce telle qu'elle partirait si la personne acceptait maintenant."""
+    if not pdf.emission:
+        return pdf
+    try:
+        piece = await _projection(session, await _piece(session, pdf.fil, pdf.projet, pdf.identifiant, par_id=True))
+        rendu = await _rendu(session, piece, pdf.dossier, True)
+        return pdf if rendu.empreinte(piece) == pdf.empreinte else _emise_maintenant(pdf, piece, rendu, pdf.dossier) or pdf
+    except (Refus, HTTPException):
+        return pdf  # Le clic dira pourquoi.
+
+
+async def valider(session: AsyncSession, mail: dict[str, Any], pdf: PdfConfirme) -> PdfConfirme:
+    """Relire sous réservation, émettre et libérer la base avant toute remise au fournisseur.
+
+    Rend le PDF à joindre. C'est celui de la carte ; si une autre facture a pris son numéro entre-temps,
+    ou si le jour a changé, c'est la même pièce avec ce que l'émission pose maintenant."""
     from app.routers import invoices
     from app.services.workspace_tools import get_email_confirmation_destination
 
@@ -406,6 +448,9 @@ async def valider(session: AsyncSession, mail: dict[str, Any], pdf: PdfConfirme)
         if compte != mail["_confirmation_destination"]:
             raise Refus("Le compte d’envoi a changé. Vérifie une nouvelle carte.")
         piece = await _piece(session, pdf.fil, pdf.projet, pdf.identifiant, par_id=True)
+        vers = mail["to"].strip().casefold()
+        if vers == pdf.adresse.casefold() != _adresse_du_client(piece).casefold():
+            raise Refus(_AUTRE_ADRESSE)
         dossier = await invoices._get_invoice_output_dir(session)
         if _version(piece, await _devis_de_l_acompte(session, piece)) != pdf.version or dossier != pdf.dossier:
             raise Refus(_A_REFAIRE)
@@ -414,10 +459,17 @@ async def valider(session: AsyncSession, mail: dict[str, Any], pdf: PdfConfirme)
             piece = await invoices._appliquer_modification(piece, UpdateInvoiceRequest(status="sent"), session)
         rendu = await _rendu(session, piece, dossier, pdf.emission)
         if rendu.empreinte(piece) != pdf.empreinte or pdf.nom != piece.invoice_number + ".pdf":
-            raise Refus(_A_REFAIRE)
+            # Deux factures à envoyer portaient le même numéro prévu : la première l'a pris.
+            emise = _emise_maintenant(pdf, piece, rendu, dossier)
+            if emise is None:
+                raise Refus(_A_REFAIRE)
+            if emise.nom != pdf.nom and pdf.nom.removesuffix(".pdf").casefold() in f"{mail['subject']} {mail['body']}".casefold():
+                raise Refus("Le mail cite un numéro qu’une autre facture vient de prendre. Vérifie une nouvelle carte.")
+            pdf = emise
         await session.flush()
         rendu.archiver(piece, pdf)
         await session.commit()
+        return pdf
     except BaseException:
         await session.rollback()
         raise

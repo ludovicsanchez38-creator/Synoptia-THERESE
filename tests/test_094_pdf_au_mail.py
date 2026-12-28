@@ -134,14 +134,11 @@ async def emettre(piece):
         return await invoices.update_invoice(piece.id, UpdateInvoiceRequest(status="sent"), session)
 
 
-@pytest.mark.parametrize("changement", ["montant", "numero", "profil", "client", "compte", "fichier"])
+@pytest.mark.parametrize("changement", ["montant", "profil", "client", "compte", "fichier"])
 async def test_tout_changement_avant_le_clic_arrete_les_deux_gestes(client, boite, monkeypatch, tmp_path, changement):
     piece = await creer()
     fil, carte = await proposer(client, monkeypatch, piece)
-    if changement == "numero":
-        autre = await emettre(await creer())
-        assert carte["arguments"]["_piece_ecran"]["nom"] == autre.invoice_number + ".pdf"
-    elif changement == "profil":
+    if changement == "profil":
         monkeypatch.setattr(invoices, "get_cached_profile", lambda: UserProfile(
             name="Autre Société", legal_form="EI", address="1 place Neuve", siret="73282932000074"))
     elif changement == "fichier":
