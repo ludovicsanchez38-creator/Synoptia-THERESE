@@ -1,3 +1,4 @@
+import { useRechercheModeles } from '../llm/RechercheModeles';
 import { moteursImage } from '../../lib/fournisseurImage';
 import { ConnexionChatGPT } from '../llm/ConnexionChatGPT';
 import { GuidePremierServiceIA } from '../llm/GuidePremierServiceIA';
@@ -151,6 +152,7 @@ export function LLMTab({
     ? PROVIDERS
     : PROVIDERS.filter((p) => !secondairesRepliables.some((s) => s.id === p.id));
   const hasApiKey = apiKeys[selectedProvider] === true;
+  const cleOpenRouter = selectedProvider === 'openrouter' && hasApiKey;
   const needsApiKey = selectedProvider !== 'ollama';
 
   // Catalogue dynamique (dette 0.43.4) : la LISTE vient du backend, la liste
@@ -164,7 +166,7 @@ export function LLMTab({
       if (!annule) setCatalogueDynamique(modeles);
     });
     return () => { annule = true; };
-  }, [selectedProvider]);
+  }, [selectedProvider, cleOpenRouter]);
 
   // Adresse personnalisée Qwen : l'adresse d'espace de travail est propre au
   // compte - sans elle, le fournisseur ne peut pas fonctionner.
@@ -582,6 +584,7 @@ function ModelSelector({
   const [customModelId, setCustomModelId] = useState('');
 
   // Vérifier si le modèle sélectionné est dans la liste prédéfinie
+  const { champ, visibles } = useRechercheModeles(selectedProvider, availableModels, selectedModel);
   const isCustomModel = selectedModel && !availableModels.some(m => m.id === selectedModel);
 
   /**
@@ -592,7 +595,7 @@ function ModelSelector({
    * enregistré (BUG-084).
    */
   const options = [
-    ...availableModels.map((model) => ({
+    ...visibles.map((model) => ({
       value: model.id,
       label: model.badge ? `${model.name} (${model.badge})` : model.name,
     })),
@@ -623,6 +626,7 @@ function ModelSelector({
   return (
     <>
       <div className={rangee}>
+        {champ}
         <label htmlFor="settings-llm-model" className="text-sm font-semibold">Modèle</label>
         <Select
           id="settings-llm-model"

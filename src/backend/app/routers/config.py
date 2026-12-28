@@ -1545,7 +1545,7 @@ async def _available_models_for(provider_value: str) -> list[str]:
                             if m.startswith(p):
                                 return (i, m)
                         return (len(priority_prefixes), m)
-                    available_models = sorted(models, key=sort_key)[:50]  # Max 50
+                    available_models = sorted(dict.fromkeys(models), key=sort_key) or fallback_models
                 else:
                     available_models = fallback_models
             else:

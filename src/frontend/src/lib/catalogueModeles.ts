@@ -156,7 +156,8 @@ export async function chargerCatalogue(
     const { models } = await fetcher(provider);
     if (!Array.isArray(models) || models.length === 0) return null;
     const decores = decorer(models);
-    cache.set(provider, decores);
+    // Le catalogue OpenRouter dépend de la clé enregistrée au cours de cette session.
+    if (provider !== 'openrouter') cache.set(provider, decores);
     return decores;
   } catch {
     return null;
