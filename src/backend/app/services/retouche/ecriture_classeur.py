@@ -134,8 +134,25 @@ class Ecriture:
             morceaux.append(f"{feuille}!" + re.sub(r"([A-Z]+)(\d+)", r"$\1$\2", decalage.zone(plage)))
         return ",".join(morceaux)
 
+    def _decaler_une_bande(self, donnees: Any, d: Decalage) -> None:
+        """Les cases d'une liste descendent ou remontent d'un rang ; celles de la liste d'à côté restent où elles sont."""
+        rangees = {int(r.get("r")): r for r in donnees}
+        bougees = sorted(((ligne, colonne, case) for ligne, r in rangees.items() for case in r for colonne in [_place(case)[1]]
+                          if ligne >= d.place and d.touche(colonne)), key=lambda x: x[:2])
+        for _, _, case in bougees:
+            case.getparent().remove(case)
+        for ligne, colonne, case in bougees:
+            if d.sens < 0 and ligne == d.place:
+                continue
+            neuve = self._case_neuve(donnees, rangees, d.bouger(ligne), colonne)
+            case.set("r", neuve.get("r"))
+            neuve.getparent().replace(neuve, case)
+
     def _decaler_la_grille(self, racine: Any, d: Decalage) -> None:
         donnees = racine.find(f"{_M}sheetData")
+        if d.colonnes is not None:
+            self._decaler_une_bande(donnees, d)
+            return
         for rangee in list(donnees):
             rangee.attrib.pop("spans", None)
             if d.ligne:
@@ -186,7 +203,7 @@ class Ecriture:
                         element.set(attribut, d.zone(element.get(attribut)))
                 if nom in ("hyperlink", "autoFilter", "sortState", "sortCondition", "mergeCell") and element.get("ref"):
                     element.set("ref", d.zone(element.get("ref")))
-                if element.tag == (f"{_XDR}row" if d.ligne else f"{_XDR}col"):
+                if d.colonnes is None and element.tag == (f"{_XDR}row" if d.ligne else f"{_XDR}col"):
                     element.text = str(_glisser(int(element.text or 0), d))
 
     def _decaler_les_voisines(self, piece: str, d: Decalage) -> None:
@@ -201,7 +218,7 @@ class Ecriture:
                 for note in self._arbre(voisine).iter():
                     if note.get("ref") and _nom_local(note) in ("comment", "threadedComment"):
                         note.set("ref", d.zone(note.get("ref")))
-            elif sorte == "drawing":
+            elif sorte == "drawing" and d.colonnes is None:
                 for ancre in self._arbre(voisine).iter(f"{_XDR}row" if d.ligne else f"{_XDR}col"):
                     ancre.text = str(_glisser(int(ancre.text or 0), d))
             elif sorte == "pivotTable":

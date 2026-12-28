@@ -101,6 +101,11 @@ class Decalage:
     sens: int = 1
     #: Une catégorie ajoutée à droite entre dans les sommes des lignes de ce tableau.
     lignes_etendues: frozenset[int] = frozenset()
+    #: Deux listes côte à côte : une ligne de plus dans l'une ne descend que ses colonnes.
+    colonnes: tuple[int, int] | None = None
+
+    def touche(self, colonne: int) -> bool:
+        return self.colonnes is None or self.colonnes[0] <= colonne <= self.colonnes[1]
 
     def bouger(self, n: int, fin: bool = False) -> int:
         if self.sens > 0:
@@ -118,13 +123,13 @@ class Decalage:
                 return colonne, rang
             # « =SUM(B13:M13) », le total d'une ligne, ne prend pas la ligne ajoutée dessous.
             if self.ligne:
-                return colonne, self.bouger(rang, fin == 1 or (fin == 2 and self.sens < 0))
+                return colonne, self.bouger(rang, fin == 1 or (fin == 2 and self.sens < 0)) if self.touche(colonne) else rang
             etendre = fin == 2 and rang in self.lignes_etendues
             return self.bouger(colonne, etendre or (bool(fin) and self.sens < 0)), rang
 
         def entiere(trouve: re.Match[str]) -> str:
             genre = trouve["la"] is not None
-            if trouve["texte"] or genre != self.ligne or not visee(nom_de_feuille(trouve["feuille"])):
+            if trouve["texte"] or genre != self.ligne or self.colonnes is not None or not visee(nom_de_feuille(trouve["feuille"])):
                 return trouve[0]
             if genre:
                 return f"{trouve['feuille'] or ''}{trouve['l1']}{self.bouger(int(trouve['la']))}:{trouve['l2']}{self.bouger(int(trouve['lb']), self.sens < 0)}"
@@ -135,6 +140,9 @@ class Decalage:
         return _ENTIERE_RE.sub(entiere, transformer(texte, adresse))
 
     def bornes(self, c1: int, l1: int, c2: int, l2: int, etendre: bool = False) -> tuple[int, int, int, int]:
+        if self.ligne and not (self.touche(c1) and self.touche(c2)):
+            # La zone d'impression couvre les deux listes : elle s'agrandit, elle ne descend pas.
+            return c1, l1, c2, l2 + (self.sens > 0 and etendre and c1 <= (self.colonnes or (0, 0))[0] <= c2 and l1 < self.place <= l2 + 1)
         if self.ligne:
             return c1, self.bouger(l1), c2, self.bouger(l2, etendre)
         return self.bouger(c1), l1, self.bouger(c2, etendre), l2
