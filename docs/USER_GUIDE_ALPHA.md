@@ -169,10 +169,18 @@ Si le service d’IA choisi ne peut pas répondre, le bandeau du chat explique l
 | **Anthropic** | Claude Opus 5.5, Sonnet 5.5, Haiku 5.5 | `sk-ant-...` |
 | **OpenAI** | GPT-6.2 Sol par défaut, GPT-6.2 Astra pour les tâches complexes, GPT-6 Sol | `sk-...` |
 | **Gemini** | Gemini 3.8 Flash par défaut, Gemini 4 Hydrogen, Neon et Carbon | `AIza...` |
-| **Mistral** (recommandé à la mise en route) | Mistral Large 4.0 par défaut | Code Mistral |
+| **Mistral** (recommandé à la mise en route) | Mistral 5 Flash par défaut (préversion), Mistral Large 4.0 | Code Mistral |
 | **Grok** | Grok 4.7 par défaut | `xai-...` |
 | **Ollama** | Modèles locaux installés | Aucun pour les modèles locaux |
 | **Synthetic** | Grand modèle texte (`syn:large:text`), Kimi K3.1 Pro (`hf:moonshotai/Kimi-K3.1-Pro`) | Code d’accès Synthetic |
+
+**Avant ta première demande à Mistral 5 Flash**
+
+Mistral 5 Flash est une préversion. Mistral peut se servir de ce que tu lui envoies pour entraîner ses modèles, même si tu as refusé l'entraînement dans ton compte. Pour les dossiers de tes clients, prends plutôt Mistral Large 4.0 : environ deux centimes la demande, au lieu d'un demi-centime.
+
+Choisis **Passer à Mistral Large 4.0** ou **Continuer avec 5 Flash**. Ta demande attend ton choix. Si tu utilises déjà Flash lors de la mise à jour, les boutons sont **Passer à Mistral Large 4.0** et **Garder 5 Flash**. Fermer la fenêtre conserve ton texte et reporte le choix à ta prochaine demande. Une fois ton choix enregistré, tu peux toujours changer de modèle dans **Paramètres > Service d’IA**.
+
+Mistral 5 Nano est aussi une préversion. La même règle d’entraînement s’applique. Les points programmés et les tâches de fond continuent sans attendre ton choix. Le modèle reste celui que tu as réglé.
 
 Le modèle Codestral 2508 quitte le catalogue : un réglage qui le visait passe sur Mistral Large 4.0. Le sélecteur indique la date de retrait de Mistral Large 2512.
 
