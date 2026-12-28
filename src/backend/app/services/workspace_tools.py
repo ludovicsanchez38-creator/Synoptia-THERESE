@@ -2371,6 +2371,7 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
     import asyncio
 
     from app.services import pdf_au_mail, relances_factures
+    from app.services.changements import Refus
     from app.services.email.base_provider import SendEmailRequest
     from app.services.tool_result import ResultatOutil
 
@@ -2443,6 +2444,8 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
         if relances_factures.GARDE in args:
             try:
                 await relances_factures.verifier(session, args[relances_factures.GARDE])
+            except Refus as refus:
+                return echec(f"{refus} Aucun mail envoyé.")
             except Exception:
                 return echec("Le solde de la facture a changé ou n’a pas pu être vérifié. Aucun mail envoyé. Redemande la relance.")
         if pdf is not None:

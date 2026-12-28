@@ -121,10 +121,13 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
     projet = conversation.project_id
     client = await changements_factures._client(session, projet, fil)
     # Une référence connue doit appartenir au destinataire, même si sa fiche est la seule à cette adresse.
-    destinataire = func.lower(func.trim(func.coalesce(func.nullif(Contact.email, ""), Invoice.client_email)))
+    # Retrouver aussi une relance sans numéro à l'ancienne adresse pour pouvoir
+    # la refuser. Seule l'adresse actuelle de la fiche autorise l'envoi.
+    destinataire = func.lower(func.trim(Contact.email))
+    recherche = func.coalesce(func.nullif(destinataire, ""), func.lower(func.trim(Invoice.client_email)))
     requete = select(Invoice, destinataire).outerjoin(Contact, Contact.id == Invoice.contact_id).where(
         Invoice.document_type == "facture", Invoice.status.in_((*reglements.OUVERTES, "paid")),
-        or_(destinataire == adresse, func.lower(Invoice.invoice_number).in_(references)))
+        or_(recherche == adresse, func.lower(Invoice.invoice_number).in_(references)))
     if client:
         requete = requete.where(Invoice.contact_id == client)
     lignes = (await session.execute(requete.execution_options(populate_existing=True))).all()
@@ -178,5 +181,5 @@ async def verifier(session: AsyncSession, garde: Any) -> None:
             or round(reglements.reste_du(piece) * 100) != garde.reste):
         raise Refus(_REVOIR)
     fiche = await session.get(Contact, piece.contact_id, populate_existing=True)
-    if ((fiche and fiche.email) or piece.client_email or "").strip().lower() != garde.adresse:
+    if ((fiche and fiche.email) or "").strip().lower() != garde.adresse:
         raise Refus(_CIBLE)

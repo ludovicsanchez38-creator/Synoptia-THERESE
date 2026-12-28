@@ -232,7 +232,8 @@ def _version(piece: Invoice, devis: str | None) -> tuple[Any, ...]:
 
 
 def _adresse_du_client(piece: Invoice) -> str:
-    return ((piece.contact.email if piece.contact else None) or piece.client_email or "").strip()
+    # L'adresse imprimée reste dans l'archive, y compris si on l'a retirée du carnet.
+    return ((piece.contact and piece.contact.email) or "").strip()
 
 
 async def _projection(session: AsyncSession, piece: Invoice) -> Invoice:
