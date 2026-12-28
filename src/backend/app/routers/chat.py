@@ -7261,7 +7261,7 @@ async def _executer_outils_et_continuer(
                 deja_ecrit = "\n".join([*(tour.assistant_content or "" for tour in prior_turns or []), assistant_content or ""])
                 note_retouche = await poser_la_retouche(
                     pending_arguments, session, conversation_id, demande_document, deja_ecrit,
-                    carnet_autorise=context.memory_cards_enabled,
+                    carnet_autorise=getattr(context, "memory_cards_enabled", False) is True,
                 )
                 # La copie a déjà été essayée. La limite du gabarit pour la
                 # taille du texte en PowerPoint ne la concerne pas.
