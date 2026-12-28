@@ -10,7 +10,7 @@ import { useRelireApresUnGeste } from '../../lib/listesARelire';
 import { montantAvecDevise } from '../../lib/devise';
 import { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, FileText, X } from '../../lib/icones';
+import { AlertCircle, FileText, Search, X } from '../../lib/icones';
 import { filtresAvecType, statutsProposesPour, useInvoiceStore } from '../../stores/invoiceStore';
 import { useStatusStore } from '../../stores/statusStore';
 import { useBillingProfileStore } from '../../stores/billingProfileStore';
@@ -27,7 +27,9 @@ import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
 import { BoutonNouveau } from '../ui/BoutonNouveau';
 import { Carte } from '../ui/Carte';
+import { Input } from '../ui/Input';
 import { EtatVide } from '../ui/EtatVide';
+import { replierPourRecherche } from '../../lib/replierPourRecherche';
 import { Etiquette } from '../ui/Etiquette';
 import { Segments } from '../ui/Segments';
 import { Squelette } from '../ui/Squelette';
@@ -36,6 +38,8 @@ import { cellulesStatut, compteurPieces, libelleAccessiblePiece, numeroAffiche, 
 
 /** Lot F : le GET factures plafonne à 100. Atteint = liste incomplète. */
 const PLAFOND_FACTURES = 100;
+/** Cinq mille pièces lues au plus pour une recherche. */
+const PAGES_AU_PLUS = 50;
 
 const OPTIONS_TYPE = [
   { id: 'all', label: 'Tout' },
@@ -62,6 +66,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   const {
     isInvoicePanelOpen,
     setIsInvoicePanelOpen,
+    invoices,
     setInvoices,
     getFilteredInvoices,
     filters,
@@ -76,6 +81,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   const lireProfilFacturation = useBillingProfileStore((s) => s.refresh);
 
   const [isLoading, setIsLoading] = useState(false);
+  const [recherche, setRecherche] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
@@ -170,6 +176,41 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
       if (lecture === derniereLecture.current) setIsLoading(false);
     }
   }
+
+  // 0.94 : cent pièces, et rien pour voir la cent unième. La suite se demande page après page ; une recherche les lit toutes,
+  // sinon elle dirait « rien » d'une facture qui existe.
+  const [suiteEnCours, setSuiteEnCours] = useState(false);
+  const chercher = replierPourRecherche(recherche.trim());
+  async function lireLaSuite(toutes: boolean) {
+    const lecture = derniereLecture.current;
+    setSuiteEnCours(true);
+    try {
+      for (let page = 0; page < PAGES_AU_PLUS; page += 1) {
+        const { invoices: lues, filters: courants } = useInvoiceStore.getState();
+        const suite = await listInvoices({
+          skip: lues.length, limit: PLAFOND_FACTURES,
+          status: courants.status && courants.status !== 'all' ? courants.status : undefined,
+          document_type: courants.document_type, contact_id: courants.contact_id,
+        });
+        if (lecture !== derniereLecture.current) return;
+        const connues = new Set(lues.map((piece) => piece.id));
+        const neuves = suite.filter((piece) => !connues.has(piece.id));
+        const encore = suite.length >= PLAFOND_FACTURES && neuves.length > 0;
+        setInvoices([...lues, ...neuves], encore);
+        if (!toutes || !encore) return;
+      }
+    } catch {
+      if (lecture === derniereLecture.current) {
+        addNotification({ type: 'error', title: 'Suite illisible', message: 'Les pièces plus anciennes n’ont pas pu être lues. Réessaie.' });
+      }
+    } finally {
+      setSuiteEnCours(false);
+    }
+  }
+  useEffect(() => {
+    if (chercher && listeTronquee && !isLoading && !suiteEnCours) void lireLaSuite(true);
+    // La lecture part quand la recherche commence, ou quand la liste relue redevient partielle.
+  }, [Boolean(chercher), listeTronquee, isLoading]);
 
   async function handleGeneratePDF(invoice: Invoice) {
     try {
@@ -299,7 +340,9 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
     });
   }
 
-  const filteredInvoices = getFilteredInvoices();
+  const filteredInvoices = getFilteredInvoices().filter((piece) => !chercher || replierPourRecherche(
+    [piece.invoice_number, piece.contact_name, piece.contact_company, String(piece.total_ttc).replace('.', ','), ...piece.lines.map((ligne) => ligne.description)].filter(Boolean).join(' '),
+  ).includes(chercher));
   // B-646 (Nadia, c4) : Statut = Toutes (la valeur par défaut) comptait comme
   // un filtre, et l'écran vide accusait « ce filtre » avec pour seule action
   // de le réinitialiser. Seul un filtre qui restreint compte.
@@ -368,7 +411,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
         </p>
         {listeTronquee && (
           <p role="alert" className="text-sm text-warning">
-            Liste incomplète : seules les {PLAFOND_FACTURES} pièces les plus
+            Liste incomplète : seules les {invoices.length} pièces les plus
             récentes de ce filtre sont affichées.
           </p>
         )}
@@ -399,6 +442,14 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
 
   const invoicesFilters = (
     <div className="px-4 py-3 border-b border-border space-y-2">
+      <Input
+        type="search"
+        icon={<Search size={18} />}
+        aria-label="Chercher un devis ou une facture"
+        placeholder="Chercher un client, un numéro, un montant, un chantier"
+        value={recherche}
+        onChange={(e) => setRecherche(e.target.value)}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-text-muted">Type</span>
         <Segments
@@ -468,6 +519,21 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
         >
           {loadError}
         </Alerte>
+      );
+    }
+
+    if (filteredInvoices.length === 0 && chercher) {
+      return suiteEnCours ? (
+        <p role="status" className="px-4 py-3 text-sm text-text-muted">Recherche dans les pièces plus anciennes…</p>
+      ) : (
+        <EtatVide
+          titre={`Aucune pièce ne correspond à « ${recherche.trim()} »${filtreEffectif ? ' avec ces filtres' : ''}.`}
+          action={
+            <Button variant="secondary" size="md" type="button" onClick={() => setRecherche('')}>
+              Effacer la recherche
+            </Button>
+          }
+        />
       );
     }
 
@@ -687,7 +753,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   })();
 
   const invoicesList = (
-    <div className="flex-1 min-h-0 overflow-y-auto p-6">
+    <div className={cn('flex-1 min-h-0 overflow-y-auto p-6', standalone && '[@media(max-height:700px)]:flex-none [@media(max-height:700px)]:overflow-visible [@media(max-height:700px)]:p-4')}>
       {mentionColonnes && (
         <p id={indiceColonnesId} aria-live="polite" className="mb-2 text-sm text-text-muted">
           {mentionColonnes}
@@ -705,6 +771,13 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
           {corpsListe}
         </div>
       </Carte>
+      {listeTronquee && !isLoading && !loadError && (
+        <div className="mt-4 flex justify-center">
+          <Button variant="secondary" size="md" type="button" disabled={suiteEnCours} onClick={() => void lireLaSuite(false)}>
+            {suiteEnCours ? 'Lecture…' : 'Afficher les pièces plus anciennes'}
+          </Button>
+        </div>
+      )}
     </div>
   );
 
@@ -782,7 +855,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
     // flex-1 min-h-0, pas h-full : la back-bar « Chat » du conteneur de vue
     // ferait déborder le panneau de sa hauteur (cf. bug EmailPanel 11/06).
     return (
-      <div className="flex-1 min-h-0 flex flex-col bg-bg" data-testid="invoices-panel">
+      <div className="flex-1 min-h-0 flex flex-col bg-bg [@media(max-height:700px)]:overflow-y-auto" data-testid="invoices-panel">
         {invoicesHeader}
         {invoicesFilters}
         {invoicesList}

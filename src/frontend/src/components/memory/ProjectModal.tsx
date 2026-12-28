@@ -27,6 +27,7 @@ import { useDemoStore } from '../../stores/demoStore';
 import { useStatusStore } from '../../stores/statusStore';
 import { buildReplacementMap, maskText as appliquerMasque } from '../../lib/demoMask';
 import { entreeValide } from '../../lib/entreeValide';
+import { rangerParNom, toutLeCarnet } from '../../lib/toutLeCarnet';
 import { demanderLOuvertureDuTravail, type DestinationDuTravail } from '../../lib/destinationDuTravail';
 import { gesteBloqueEnDemo } from '../../lib/gesteEnDemo';
 
@@ -308,8 +309,7 @@ export function ProjectModal({ isOpen, onClose, onSaved, project, fermerSiIntact
     setContactsCharges(false);
     setLoadingContacts(true);
     try {
-      const data = await api.listContacts();
-      setContacts(data);
+      setContacts(rangerParNom((await toutLeCarnet(api.listContacts)).contacts));
       setContactsCharges(true);
     } catch (err) {
       console.error('Failed to load contacts:', err);

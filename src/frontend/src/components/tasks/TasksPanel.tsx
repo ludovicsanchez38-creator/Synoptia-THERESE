@@ -27,6 +27,7 @@ import { useDemoMask } from '../../hooks';
 import * as api from '../../services/api';
 import { Z_LAYER } from '../../styles/z-layers';
 import { sortieRetenueParUneSaisie } from '../../lib/saisieEnCours';
+import { toutLeCarnet } from '../../lib/toutLeCarnet';
 import { useRelireApresUnGeste } from '../../lib/listesARelire';
 
 interface TasksPanelProps {
@@ -188,8 +189,8 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
   useEffect(() => {
     if (!effectiveOpen || !demoEnabled) return;
 
-    Promise.all([api.listContacts(), api.listProjects()])
-      .then(([contacts, projects]) => {
+    Promise.all([toutLeCarnet(api.listContacts), api.listProjects()])
+      .then(([{ contacts }, projects]) => {
         populateMap(contacts, projects);
       })
       .catch((err) => {

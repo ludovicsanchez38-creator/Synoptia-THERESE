@@ -160,9 +160,10 @@ export async function deleteContactWithCascade(
 }
 
 // Projects
+// 0.94 : cinquante par défaut coupaient en silence les listes de choix (tâche, document, conversation) d'un carnet de deux ans.
 export async function listProjects(
   offset = 0,
-  limit = 50
+  limit = 200
 ): Promise<Project[]> {
   return request<Project[]>(`/api/memory/projects?offset=${offset}&limit=${limit}`);
 }

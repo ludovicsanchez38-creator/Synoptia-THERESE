@@ -17,11 +17,12 @@ import {
   searchMemory as apiSearchMemory,
 } from '../services/api/memory';
 import { replierPourRecherche } from '../lib/replierPourRecherche';
+import { toutLeCarnet } from '../lib/toutLeCarnet';
 
 /** B-1391 : une mise à jour peut porter la version lue par le formulaire. */
 export type MiseAJourDeContact = Partial<Contact> & { version_lue?: string };
 
-/** Plafond du GET /contacts (le=200). Atteint = liste incomplète. */
+/** Plafond du GET /contacts (le=200), et nombre de fiches montrées d'un coup. Le carnet, lui, se lit en entier (`toutLeCarnet`). */
 export const PLAFOND_CONTACTS = 200;
 
 interface ContactsStore {
@@ -34,7 +35,7 @@ interface ContactsStore {
   selectedContactId: string | null;
   /** Par contact, null pendant l’écriture et un message en cas de refus. */
   etatsEtapeCrm: ReadonlyMap<string, string | null>;
-  /** Lot F : le GET est plafonné à 200. True = le carnet a d'autres fiches. */
+  /** True = le carnet a d'autres fiches que celles lues ici (plus de cinq mille, ou une page en panne). */
   truncated: boolean;
 
   fetchContacts: () => Promise<void>;
@@ -117,13 +118,13 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
   fetchContacts: async () => {
     set({ loading: true, error: null });
     try {
-      const contacts = await apiListContacts(0, PLAFOND_CONTACTS);
+      const { contacts, incomplet } = await toutLeCarnet(apiListContacts);
       set({
         contacts,
         loading: false,
         loaded: true,
         error: null,
-        truncated: contacts.length >= PLAFOND_CONTACTS,
+        truncated: incomplet,
       });
     } catch (e) {
       set({ loading: false, loaded: false, error: 'Impossible de charger les contacts.' });

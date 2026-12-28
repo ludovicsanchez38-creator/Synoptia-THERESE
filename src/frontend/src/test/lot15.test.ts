@@ -45,9 +45,10 @@ describe('lot 15 : gardes de source', () => {
     expect(formulaire).toContain('ne peut pas leur envoyer d’invitation');
   });
 
-  it('B-574 : le canevas Facturer charge le même plafond de contacts que le formulaire et sait qu’il est tronqué', () => {
+  // 0.94 : le plafond commun (deux cents) devient une lecture commune, celle du carnet entier.
+  it('B-574 : le canevas Facturer lit le même carnet que le formulaire et sait s’il est tronqué', () => {
     const donnees = lire('components/prototype/usePrototypeInvoiceData.ts');
-    expect(donnees).toContain('PLAFOND_CONTACTS');
+    for (const source of [donnees, lire('components/invoices/InvoiceForm.tsx')]) expect(source).toContain('toutLeCarnet(listContacts)');
     expect(donnees).toContain('contactsTronques');
     expect(donnees).not.toContain('listContacts(0, 100)');
   });
