@@ -78,9 +78,16 @@ def motif(nom: str, arguments: dict[str, Any]) -> str | None:
 
 
 async def avis(nom: str, arguments: dict[str, Any], session: Any, fil: str | None = None) -> str:
-    """Ce que la personne doit savoir avant de dire oui, posé sur la carte. Rend au modèle le moment que la carte montre.
+    """Ce que la personne doit savoir avant de dire oui, posé sur la carte. Rend au modèle le moment que la carte montre."""
+    try:
+        return await _avis(nom, arguments, session, fil)
+    except Exception:  # noqa: BLE001 - un avis en panne ne retire ni cette carte ni les autres
+        logger.warning("Avis avant la carte en panne : %s", nom, exc_info=True)
+        return ""
 
-    Le reçu disait « ton agenda a déjà » une fois le rendez-vous posé. Sans cette phrase, le modèle annonce sa date, la carte la sienne."""
+
+async def _avis(nom: str, arguments: dict[str, Any], session: Any, fil: str | None) -> str:
+    """Le reçu disait « ton agenda a déjà » une fois le rendez-vous posé. Et sans le moment, le modèle annonce sa date, la carte la sienne."""
     from app.services import changements, date_de_la_carte
     from app.services.civil_time import a_l_heure_du_poste, heure_en_clair
 
@@ -116,7 +123,7 @@ def moment(nom: str, arguments: dict[str, Any]) -> tuple[str, ...] | None:
 
         return nom, str(normaliser_arguments_agenda(arguments).get("start"))
     if nom == "programmer":
-        return nom, *(str(arguments.get(champ) or "") for champ in ("type", "date", "heure", "jours", "destinataire"))
+        return nom, str(arguments.get("heure") or "").rjust(5, "0"), *(str(arguments.get(champ) or "") for champ in ("type", "date", "jours", "destinataire"))
     return None
 
 
@@ -177,7 +184,7 @@ def _rendez_vous(arguments: dict[str, Any]) -> str | None:
     if en_trop := sorted(cle for cle, v in arguments.items() if not cle.startswith("_") and cle not in _CHAMPS_DU_RENDEZ_VOUS
                          and v not in (None, "", [], {}, False)):
         return (f"champ que THÉRÈSE ne sait pas poser : {', '.join(en_trop)}. Un rendez-vous a un début et une fin à l’heure du poste, il ne se répète "
-                "pas et ne se rappelle pas d’ici. Rappelle l’outil sans ce champ, un appel par date, et dis à la personne ce qui n’est pas fait.")
+                "pas et ne se rappelle pas d’ici. Rappelle l’outil sans ce champ, pour la première date ou celles que la personne a données, et dis-lui ce qui n’est pas fait.")
     if manque := [mot for cle, mot in (("summary", "le titre"), ("start", "le début"), ("end", "la fin")) if not arguments.get(cle)]:
         return "il manque " + " et ".join(manque) + "."
     maintenant = datetime.now().astimezone()

@@ -3055,8 +3055,8 @@ def _journees_dites(arguments: dict[str, Any]) -> dict[str, Any]:
         return arguments
     if _fuseau_du_poste(arguments.get("timezone"), premier):
         arguments.pop("timezone", None)
-    journee = arguments.pop("all_day") if arguments.get("all_day") in (True, False, None, "") and "all_day" in arguments else None
-    if premier.time() == time.min and (len(fin) == 10 and dernier.date() > premier.date() or journee is True and (not fin or len(fin) == 10)):
+    journee = str(arguments.pop("all_day", "")).strip().lower() in ("true", "1")
+    if premier.time() == time.min and (len(fin) == 10 and dernier.date() > premier.date() or journee and (not fin or len(fin) == 10)):
         arguments.update(start=f"{premier.date()}T00:00:00", end=f"{dernier.date()}T23:59:00")
     return arguments
 

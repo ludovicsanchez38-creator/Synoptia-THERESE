@@ -6,6 +6,7 @@ la carte en porte un autre, le modèle le relit une fois. S'il insiste, la carte
 
 Sans jour dans la phrase, ou avec un repère que ce module ne sait pas compter (« la veille de », « dans deux mois »), aucun avis."""
 
+import logging
 import re
 from datetime import date, datetime, time, timedelta
 from typing import Any
@@ -14,6 +15,7 @@ from app.services.civil_time import _JOURS, _MOIS, jour_en_clair
 from app.services.dates_du_mail import MARQUE, jours_dits
 from app.services.memory_cards import normaliser
 
+logger = logging.getLogger(__name__)
 _JOURS_DITS, _MOIS_DITS = "|".join(_JOURS), "|".join(normaliser(m) for m in _MOIS)
 #: Ces mots déplacent la date (« la veille de mardi ») ou en nomment une autre (« le lundi de Pâques ») : rien à en conclure.
 _SANS_AVIS = re.compile(
@@ -83,6 +85,14 @@ def _jour_deplace(arguments: dict[str, Any]) -> date | None:
 
 def date_douteuse(nom: str, arguments: dict[str, Any], demande: str) -> tuple[str, list[str]] | None:
     """(la date de la carte, ce que la personne a dit), ou None quand tout concorde ou que rien ne permet d'en juger."""
+    try:
+        return _comparer(nom, arguments, demande)
+    except Exception:  # noqa: BLE001 - un contrôle en panne ne retire ni cette carte ni les autres
+        logger.warning("Date de la carte non comparée : %s", nom, exc_info=True)
+        return None
+
+
+def _comparer(nom: str, arguments: dict[str, Any], demande: str) -> tuple[str, list[str]] | None:
     moment = moment_de_la_carte(nom, arguments)
     texte = _LE_PREMIER.sub("", " ".join(normaliser(demande).replace("-", " ").split()))
     if moment is None or _SANS_AVIS.search(texte):
