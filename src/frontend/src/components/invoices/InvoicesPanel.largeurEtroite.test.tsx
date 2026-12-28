@@ -10,10 +10,11 @@
  * jsdom ne mesure pas : la structure est vérifiée ici, la mesure a été faite
  * dans Chrome (800 px).
  */
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useInvoiceStore } from '../../stores/invoiceStore';
+import { useDemoStore } from '../../stores/demoStore';
 
 const mockListInvoices = vi.fn();
 vi.mock('../../services/api', async () => {
@@ -61,5 +62,21 @@ describe('B-1387 : montant et actions restent dans le cadre', () => {
 
     expect(echeance.className).not.toMatch(/whitespace-nowrap/);
     expect(echeance.querySelector('.whitespace-nowrap')).not.toBeNull();
+  });
+
+  it('en démo, le nom et la société restent masqués sur la ligne et ses commandes', async () => {
+    mockListInvoices.mockResolvedValue([{ ...devis, contact_company: 'Menuiserie du Midi' }]);
+    useDemoStore.getState().setEnabled(true);
+    try {
+      render(<InvoicesPanel standalone />);
+      const ligne = await screen.findByTestId('invoice-item');
+      expect(ligne.outerHTML).not.toMatch(/Zoé Clavier|Menuiserie du Midi/);
+      expect(ligne).toHaveTextContent('DEV-2026-004');
+      fireEvent.click(within(ligne).getAllByRole('button')[0]);
+      expect(screen.queryByTestId('invoice-form')).toBeNull();
+      expect(useInvoiceStore.getState().invoices[0].contact_name).toBe('Zoé Clavier');
+    } finally {
+      useDemoStore.getState().setEnabled(false);
+    }
   });
 });

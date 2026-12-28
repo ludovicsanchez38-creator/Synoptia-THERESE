@@ -8,6 +8,8 @@ import './tableauFactures.css';
  */
 
 import { useRelireApresUnGeste } from '../../lib/listesARelire';
+import { useDemoMask } from '../../hooks/useDemoMask';
+import { gesteBloqueEnDemo } from '../../lib/gesteEnDemo';
 import { montantAvecDevise } from '../../lib/devise';
 import { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -64,6 +66,7 @@ interface InvoicesPanelProps {
 }
 
 export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
+  const { enabled: demonstration, maskContact } = useDemoMask();
   const {
     isInvoicePanelOpen,
     setIsInvoicePanelOpen,
@@ -214,6 +217,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   }, [Boolean(chercher), listeTronquee, isLoading]);
 
   async function handleGeneratePDF(invoice: Invoice) {
+    if (gesteBloqueEnDemo()) return;
     try {
       const result = await generateInvoicePDF(invoice.id);
       try {
@@ -254,11 +258,12 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   }
 
   function handleDeleteInvoice(invoice: Invoice) {
+    if (gesteBloqueEnDemo()) return;
     if (!pieceEstEmise(invoice) && !invoice.anomalie) setDeletingInvoice(invoice);
   }
 
   async function confirmDeleteInvoice() {
-    if (!deletingInvoice) return;
+    if (!deletingInvoice || gesteBloqueEnDemo()) return;
 
     const origine = deleteDialogRef.current;
     setIsDeleting(true);
@@ -289,12 +294,14 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   }
 
   function handleCreateNew(origine: Invoice | null = null) {
+    if (gesteBloqueEnDemo()) return;
     setFactureACorriger(origine);
     setEditingInvoice(null);
     setShowForm(true);
   }
 
   function handleEdit(invoice: Invoice) {
+    if (gesteBloqueEnDemo()) return;
     setEditingInvoice(invoice);
     setShowForm(true);
   }
@@ -608,7 +615,16 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
           </tr>
         </thead>
         <tbody>
-          {filteredInvoices.map((invoice) => {
+          {filteredInvoices.map((piece) => {
+            // Une pièce garde le nom à l'émission, même après modification de la fiche.
+            const client = demonstration ? maskContact({
+              id: piece.id, first_name: piece.contact_name, last_name: '', company: piece.contact_company,
+            }) : null;
+            const invoice = client ? {
+              ...piece,
+              contact_name: [client.first_name, client.last_name].filter(Boolean).join(' '),
+              contact_company: client.company,
+            } : piece;
             const { envoi, paiement, echeance } = cellulesStatut(invoice);
             const prerequisPdf = invoice.status === 'draft' ? [
               profilPdfManquant.length > 0
@@ -626,7 +642,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                 key={invoice.id}
                 data-testid="invoice-item"
                 className="cursor-pointer hover:[&>td]:bg-surface-2"
-                onClick={() => handleEdit(invoice)}
+                onClick={() => handleEdit(piece)}
               >
                 <td className="px-4 py-2.5 border-b border-border align-middle">
                   <span className="font-mono text-sm whitespace-nowrap">{numeroAffiche(invoice.invoice_number)}</span>
@@ -638,7 +654,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                     onClick={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      handleEdit(invoice);
+                      handleEdit(piece);
                     }}
                     className="inline-flex min-h-9 items-center font-semibold text-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
                     aria-label={libelleAccessiblePiece(invoice)}
@@ -698,7 +714,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        void handleGeneratePDF(invoice);
+                        void handleGeneratePDF(piece);
                       }}
                     >
                       PDF
@@ -712,7 +728,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                         aria-describedby={conservationId}
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleCreateNew(invoice);
+                          handleCreateNew(piece);
                         }}
                       >
                         Préparer un avoir
@@ -729,7 +745,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
-                          handleDeleteInvoice(invoice);
+                          handleDeleteInvoice(piece);
                         }}
                       >
                         Supprimer
