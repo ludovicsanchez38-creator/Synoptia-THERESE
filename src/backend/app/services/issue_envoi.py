@@ -39,6 +39,16 @@ def _chaine(erreur: BaseException) -> list[BaseException]:
     return suite
 
 
+def code_rendu(erreur: BaseException) -> int | None:
+    """Le code HTTP que le service distant a rendu, s'il en a rendu un."""
+    for cause in _chaine(erreur):
+        if isinstance(cause, HTTPException):
+            return int(cause.status_code)
+        if isinstance(cause, httpx.HTTPStatusError):
+            return int(cause.response.status_code)
+    return None
+
+
 def _refus_smtp(cause: aiosmtplib.SMTPException) -> str | None:
     if isinstance(cause, aiosmtplib.SMTPRecipientsRefused):
         adresses = ", ".join(str(r.recipient) for r in cause.recipients)
@@ -89,10 +99,9 @@ def refus_certain(erreur: BaseException, fournisseur: str = "") -> str | None:
 
 def rendez_vous_refuse(erreur: BaseException) -> str | None:
     """Pourquoi un agenda distant n'a sûrement rien créé ; None quand il a pu créer sans le confirmer."""
-    suite = _chaine(erreur)
-    if any(isinstance(cause, _JAMAIS_ARRIVE) for cause in suite):
+    if any(isinstance(cause, _JAMAIS_ARRIVE) for cause in _chaine(erreur)):
         return "ton agenda ne répond pas. Vérifie ta connexion internet, puis redemande-le-moi."
-    code = next((c.status_code for c in suite if isinstance(c, HTTPException)), 500)
+    code = code_rendu(erreur) or 500
     if code in (401, 403):
         return "ton compte d’agenda demande d’être reconnecté. Fais-le dans Agenda, puis redemande-le-moi."
     if 400 <= code < 500 and code != 408:
@@ -114,5 +123,5 @@ def doute(a_qui: str, fournisseur: Any = "") -> str:
     debut = f"Le serveur n’a pas confirmé l’envoi à {a_qui}. Le mail est peut-être parti"
     if fournisseur == "imap":
         return debut + (", sans forcément laisser de copie dans tes messages envoyés. "
-                        "Demande à la personne si elle l’a reçu avant de me le redemander.")
-    return debut + " : regarde dans tes messages envoyés avant de me le redemander."
+                        "Vérifie avec la personne si elle l’a reçu avant de me le redemander.")
+    return debut + " : vérifie dans tes messages envoyés avant de me le redemander."

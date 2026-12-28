@@ -87,7 +87,7 @@ async def test_smtp(client, monkeypatch, etape, pris, issue, attendu, interdit):
     assert double.pris == pris and dite is issue
     assert attendu in recu and interdit not in recu
     if etape == "accuse":  # un serveur SMTP ne range rien : l'absence de copie ne prouve rien
-        assert "Demande à la personne" in recu and "regarde dans tes messages envoyés" not in recu
+        assert "Vérifie avec la personne" in recu and "vérifie dans tes messages envoyés" not in recu
 
 
 COUPURES = [httpx.ReadTimeout(""), httpx.ReadError("[Errno 104] Connection reset by peer"),
@@ -97,7 +97,7 @@ JAMAIS_ARRIVE = [httpx.ConnectError("[Errno -3] Temporary failure in name resolu
 
 @pytest.mark.parametrize("compte", ["gmail", "microsoft"])
 @pytest.mark.parametrize(("reponse", "issue", "attendu"), [
-    *((c, None, "regarde dans tes messages envoyés") for c in COUPURES),
+    *((c, None, "vérifie dans tes messages envoyés") for c in COUPURES),
     *((c, False, "Vérifie ta connexion internet") for c in JAMAIS_ARRIVE),
     (500, None, "peut-être parti"), (429, False, "limite"), (401, False, "econnect"), (400, False, "a refusé"), (413, False, "Le mail n'est pas parti"),
 ])
