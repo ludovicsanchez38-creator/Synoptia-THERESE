@@ -1342,12 +1342,10 @@ function ConfirmationItem({ confirmation, rang, combien, passerAuSecondAccord }:
         </fieldset>
       )}
       {tachePossible && <p id={idPortee} className="mb-2 text-xs text-text-muted">{PORTEE_DE_L_ACCORD_DE_TACHE}</p>}
-      {!choixEnEntete && (
-        <PiedDeCarte lecture={lecture}>
-          {idBilan && <BilanVersement id={idBilan} selection={versement} />}
-          {choix}
-        </PiedDeCarte>
-      )}
+      <PiedDeCarte lecture={lecture}>
+        {idBilan && <BilanVersement id={idBilan} selection={versement} />}
+        {!choixEnEntete && choix}
+      </PiedDeCarte>
       {/* Le compte et l'arrêt ne s'affichent que si le moteur dit qu'une tâche tourne
           (accord donné ici, ou tâche reprise après un oui en cours de route). */}
       {busy === 'approve' && <ProgresDeLaTache conversationId={confirmation.conversationId} />}

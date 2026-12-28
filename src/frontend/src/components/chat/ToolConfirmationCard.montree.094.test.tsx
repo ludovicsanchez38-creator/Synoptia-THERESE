@@ -51,6 +51,9 @@ describe('une carte plus longue que sa place', () => {
     ['create_invoice', { document_type: 'devis', lines: [{ description: 'Pose', quantity: 1, unit_price_ht: 45 }] }, 'Confirmer'],
     ['generate_document', { format: 'docx', title: 'Lettre', content: 'Madame' }, 'Confirmer'],
     ['atelier__write_file', { path: '/Formation/essai.txt', content: 'test' }, 'Confirmer'],
+    ['atelier__list_directory', { path: '/Formation/essai' }, 'Confirmer'],
+    ['atelier__create_directory', { path: '/Formation/essai' }, 'Confirmer'],
+    ['atelier__search_files', { path: '/Formation', pattern: '*.txt' }, 'Confirmer'],
     ['web_search', { query: 'grès cérame' }, 'Confirmer'],
   ])('%s : le bouton attend la dernière ligne, et la lecture est le geste principal', async (outil, args, nom) => {
     fin = 480;
