@@ -1786,7 +1786,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
 
   return (
     // B-1437 : repère du bord haut du composeur, pour la carte de confirmation.
-    <div className="@container/composeur relative p-4 [@media(max-height:560px)]:py-2" data-zone-composeur="">
+    <div className="@container/composeur relative p-4 [@media(max-height:760px)]:py-2" data-zone-composeur="">
       {/* Slash commands menu */}
       <SlashCommandsMenu
         isOpen={showSlashMenu}
@@ -2059,14 +2059,14 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         )}
       </AnimatePresence>
 
-      <div className="[@media(max-height:560px)]:mb-2 [@media(max-height:560px)]:flex [@media(max-height:560px)]:flex-wrap [@media(max-height:560px)]:items-center [@media(max-height:560px)]:gap-x-3 [@media(max-height:560px)]:gap-y-1">
+      <div className="[@media(max-height:760px)]:mb-2 [@media(max-height:760px)]:flex [@media(max-height:760px)]:flex-wrap [@media(max-height:760px)]:items-center [@media(max-height:760px)]:gap-x-3 [@media(max-height:760px)]:gap-y-1">
         {currentProvider === 'chatgpt' && !modelUnavailable && (
           <p className="mb-1 px-2 text-xs text-text-muted">Forfait ChatGPT · Texte uniquement, sans outils. <UtilisationChatGPT /></p>
         )}
         {/* F-12/F-14/F-15 : sélecteur de modèle actif (pill interactif) */}
         {currentModel && !modelUnavailable && (
-          <div className="mb-2 flex items-center px-2 [@media(max-height:560px)]:mb-0 [@media(max-height:560px)]:px-0">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-sm bg-accent-cyan/10 border border-accent-cyan/20 hover:border-accent-cyan/40 transition-all [@media(max-height:560px)]:py-1">
+          <div className="mb-2 flex items-center px-2 [@media(max-height:760px)]:mb-0 [@media(max-height:760px)]:px-0">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-sm bg-accent-cyan/10 border border-accent-cyan/20 hover:border-accent-cyan/40 transition-all [@media(max-height:760px)]:py-1">
               <Cpu className="w-3.5 h-3.5 text-accent-cyan-ink" />
               {availableModels.length > 1 ? (
                 <SelecteurModele modeles={availableModels} modele={currentModel} fournisseur={currentProvider ?? undefined}
@@ -2111,7 +2111,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             </div>
           </div>
         )}
-        <label className="mb-2 flex items-center gap-2 text-sm text-text-muted [@media(max-height:560px)]:mb-0">
+        <label className="mb-2 flex items-center gap-2 text-sm text-text-muted [@media(max-height:760px)]:mb-0">
           <input type="checkbox" checked={includeMemory} disabled={isStreaming} onChange={event => {
             setIncludeMemory(event.target.checked);
             if (!event.target.checked && pendingCloudConsent?.memoryOrigin) setPendingCloudConsent(null);
@@ -2154,7 +2154,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       <div
         ref={containerRef}
         className={cn(
-          'flex items-center gap-2 p-3 rounded-md [@media(max-height:560px)]:py-1.5',
+          'flex items-center gap-2 p-3 rounded-md [@media(max-height:760px)]:py-1.5',
           'bg-surface-elevated/80 backdrop-blur-sm border border-border',
           'focus-within:border-accent-cyan/50 focus-within:shadow-[0_0_20px_rgba(34,211,238,0.1)]',
           'hover:border-border/80 transition-all duration-200',

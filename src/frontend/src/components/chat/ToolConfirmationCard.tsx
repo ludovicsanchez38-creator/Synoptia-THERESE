@@ -19,6 +19,7 @@ import { libelleDuCompte, useChatStore, type CompteEtapes } from '../../stores/c
 import { useVoletFichiersStore } from '../../stores/voletFichiersStore';
 import { nommerLesDocuments } from '../../lib/nommerLesDocuments';
 import { Button } from '../ui/Button';
+import { useLectureDeCarte } from './lectureDeCarte';
 import { useLignesVues } from './lignesVues';
 import { BilanVersement, ChoixVersement, type VersementPropose } from './ChoixVersement';
 import { PiedDeCarte } from './PiedDeCarte';
@@ -41,20 +42,29 @@ export function ToolConfirmationCard() {
   if (pending.length === 0) return null;
   // Les avis de remplacement restent consultables après les décisions.
   // Garder dans chaque groupe l’ordre des demandes, y compris au clavier.
-  const cartes = [
-    ...pending.filter(carte => !carte.retiree),
-    ...pending.filter(carte => carte.retiree),
-  ];
+  const actives = pending.filter(carte => !carte.retiree);
+  const cartes = [...actives, ...pending.filter(carte => carte.retiree)];
   return (
     <div className="space-y-2 px-4 py-2">
-      {cartes.map((confirmation) => (
+      {cartes.map((confirmation, rang) => (
         <ConfirmationItem
           key={confirmation.confirmation_id}
           confirmation={confirmation}
+          rang={rang}
+          combien={actives.length}
           passerAuSecondAccord={(id, bouton) => { relais.current = { id, bouton }; }}
         />
       ))}
     </div>
+  );
+}
+
+/** 0.94 : ce que le moteur dit de savoir avant d'accepter. Après le texte d'un mail, la phrase restait sous le bouton : elle se lit en tête. */
+function ASavoir({ phrase }: { phrase: string }) {
+  return (
+    <p data-testid="a-savoir" className="mt-2 w-full rounded-md border border-border bg-surface-2 p-2 text-xs text-text [overflow-wrap:anywhere]">
+      <span className="font-semibold">À savoir : </span>{phrase}
+    </p>
   );
 }
 
@@ -888,11 +898,18 @@ function ProgresDeLaTache({ conversationId }: { conversationId: string }) {
   );
 }
 
-function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
+function ConfirmationItem({ confirmation, rang, combien, passerAuSecondAccord }: {
   confirmation: PendingConfirmation;
+  /** Sa place dans la pile et le nombre de cartes à trancher : une seule se voit à la fois sur un petit écran. */
+  rang: number;
+  combien: number;
   passerAuSecondAccord: (id: string, bouton: HTMLButtonElement) => void;
 }) {
   const [busyLocal, setBusy] = useState<'approve' | 'cancel' | null>(null);
+  const lecture = useLectureDeCarte(JSON.stringify(confirmation.arguments), rang);
+  const aSavoir = estOutilDeConnecteur(confirmation.tool_name) ? '' : value(confirmation.arguments, 'a_savoir');
+  // Dite en tête, la phrase ne se répète pas dans le détail.
+  const detail = aSavoir ? { ...confirmation, arguments: { ...confirmation.arguments, a_savoir: undefined } } : confirmation;
   // 0.91 (Camille, vague 4) : l'accord déjà parti survit au retour dans la
   // conversation (carte démontée puis remontée) ; le bouton reste inactif.
   const enCoursAuMagasin = useToolConfirmationStore((state) => state.enCours[confirmation.confirmation_id] ?? null);
@@ -911,7 +928,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   const [choixVersement, choisirVersement] = useState<string>();
   const versement = versements?.find(option => option.id === choixVersement);
   const idBilan = versements ? `bilan-versement-${confirmation.confirmation_id}` : undefined;
-  const choixManquant = (!!serie && !portee) || (!!versements && !versement);
+  // La carte à lire jusqu'au bout compte comme un choix qui manque : aucun des boutons qui engagent ne répond avant.
+  const choixManquant = !lecture.prete || (!!serie && !portee) || (!!versements && !versement);
   const isEmail = toolName === 'send_email';
   const sansPiece = pieceEnAttente(confirmation);
   const visibles = isEmail && !sansPiece ? adressesVisibles(confirmation.arguments) : [];
@@ -957,7 +975,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       <span className="block text-xs text-text">Si ce fichier existe déjà, son contenu risque d’être remplacé.</span>
     </span>
   );
-  const choixEnEntete = isDocument || cheminPage !== null || ecriture || titreConnecteur !== null;
+  // 0.94 : un document, une page ou un fichier à écrire se lisent avant le bouton, qui reste en vue au pied de la pile.
+  const choixEnEntete = titreConnecteur !== null;
   const requetesDuLotDeRecherches = toolName === 'web_search' ? requetesDuLot(confirmation.arguments) : null;
   const choisirDossier = confirmation.tool_name === 'autoriser_dossier_local';
   const creerDossier = confirmation.tool_name === 'creer_dossier_local';
@@ -1206,9 +1225,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   );
 
   return (
-    <div className="rounded-md border border-accent-cyan/30 bg-surface p-3" data-testid="tool-confirmation">
-      <div className={ecriture ? 'mb-1 flex items-center justify-between gap-2'
-        : choixEnEntete ? 'mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1' : 'mb-2'}>
+    <div ref={lecture.carte} className="rounded-md border border-accent-cyan/30 bg-surface p-3" data-testid="tool-confirmation">
+      <div className={choixEnEntete ? 'mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1' : 'mb-2'}>
         <div className="flex items-center gap-2 text-accent-cyan-ink">
           {isCalendar ? <Calendar className="h-4 w-4" /> : isEmail ? <Mail className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
           <Titre
@@ -1221,8 +1239,10 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           >
             {gesteLocal ? titreDossier : avisEcriture || title}
           </Titre>
+          {combien > 1 && <span className="ml-auto shrink-0 pl-2 text-xs text-text-muted">{rang + 1} sur {combien}</span>}
         </div>
         {choixEnEntete && choix}
+        {aSavoir && <ASavoir phrase={aSavoir} />}
       </div>
       {gesteLocal ? (
         <dl id={idChemin} className="mb-3 text-sm [overflow-wrap:anywhere]">
@@ -1240,14 +1260,14 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       ) : poursuite ? (
         <p className="mb-2 text-sm text-text">{PORTEE_DE_LA_POURSUITE}</p>
       ) : champs ? (
-        <ChampsAValider confirmation={confirmation} champs={champs} coches={coches} liste={listeDesChamps} cocher={(champ) => {
+        <ChampsAValider confirmation={detail} champs={champs} coches={coches} liste={listeDesChamps} cocher={(champ) => {
           cocherLesChamps(coches.includes(champ) ? coches.filter((c) => c !== champ) : [...coches, champ]);
         }} />
       ) : versements ? (
         <ChoixVersement groupe={confirmation.confirmation_id} options={versements}
           facture={value(confirmation.arguments, 'element')} avant={value(confirmation.arguments, 'avant')}
           selection={versement} choisir={choisirVersement} occupe={busy !== null} />
-      ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
+      ) : isCalendar ? <CalendarDetails confirmation={detail} /> : isEmail ? <EmailDetails confirmation={detail} /> : isDocument ? <DocumentDetails confirmation={detail} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={detail} />}
       {listeVisible && (
         <label className="mb-3 flex cursor-pointer items-start gap-2 rounded-md border border-border p-2 text-sm text-text">
           <input type="checkbox" className="mt-1" checked={!accordManquant} disabled={busy !== null}
@@ -1272,7 +1292,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       )}
       {tachePossible && <p id={idPortee} className="mb-2 text-xs text-text-muted">{PORTEE_DE_L_ACCORD_DE_TACHE}</p>}
       {!choixEnEntete && (
-        <PiedDeCarte>
+        <PiedDeCarte lecture={lecture}>
           {idBilan && <BilanVersement id={idBilan} selection={versement} />}
           {choix}
         </PiedDeCarte>
