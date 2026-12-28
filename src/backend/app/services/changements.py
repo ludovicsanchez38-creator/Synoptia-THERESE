@@ -201,10 +201,12 @@ def _choisir(elements: list[_Element], cible: Any, moment: Any) -> list[_Element
     return memes if len(memes) == 1 else retenus
 
 
-def _un_seul(elements: list[_Element], arguments: dict[str, Any], noms: tuple[str, str], genre: str) -> _Element:
-    """`noms` : « Aucun rappel », « Plusieurs rappels »."""
-    trouves = _choisir(elements, arguments.get('cible'), arguments.get('moment_actuel'))
-    return _departager(elements, trouves, noms, genre)
+def _un_seul(elements: list[_Element], arguments: dict[str, Any], noms: tuple[str, str], genre: str) -> tuple[_Element, list[str]]:
+    """`noms` : « Aucun rappel », « Plusieurs rappels ». Rend aussi ce que la carte doit dire du choix."""
+    trouves, ecart = _designes(
+        _choisir(elements, arguments.get('cible'), arguments.get('moment_actuel')), arguments, str(arguments.get('geste') or ''))
+    choisi = _departager(elements, trouves, noms, genre)
+    return choisi, [ecart] if ecart else []
 
 
 def _departager(elements: list[_Element], trouves: list[_Element], noms: tuple[str, str], genre: str) -> _Element:
@@ -309,6 +311,11 @@ _MODIFIABLES = {
 }
 
 
+def _sans_les_vides(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Un champ laissé vide par le modèle n'est pas un champ reçu : « même heure » arrive avec un lieu à \"\"."""
+    return {k: v for k, v in arguments.items() if v is not None and v != [] and not (isinstance(v, str) and not v.strip())}
+
+
 def _verifier_champs(arguments: dict[str, Any], quoi: str, geste: str) -> None:
     """Refuser aussi les demandes mixtes avant de proposer la partie réalisable."""
     if quoi not in _MODIFIABLES:
@@ -320,10 +327,12 @@ def _verifier_champs(arguments: dict[str, Any], quoi: str, geste: str) -> None:
         permis.update(_MODIFIABLES[quoi])
         if quoi == 'rendez_vous':
             permis.add('portee_rendez_vous')
-    elif geste == 'annuler' and quoi in ('point', 'rendez_vous'):
-        # L’heure désigne ce qui doit être arrêté. Ce n’est jamais une nouvelle heure.
-        permis.add('heure')
-    recus = {k for k, valeur in arguments.items() if valeur is not None}
+    elif quoi in ('tache', 'rappel', 'rendez_vous'):
+        # « Annule mon rappel de demain 9 h » : la date et l’heure désignent l’élément, comme moment_actuel.
+        permis.update(('date', 'heure'))
+    elif quoi == 'point':
+        permis.update(('heure', 'jours'))
+    recus = set(arguments)
     inconnus = sorted(recus - permis)
     if inconnus:
         suite = ' Pour un point, donne les jours de la semaine dans jours, sans date.' if quoi == 'point' and 'date' in inconnus else ''
@@ -332,9 +341,27 @@ def _verifier_champs(arguments: dict[str, Any], quoi: str, geste: str) -> None:
         raise Refus('Pour priority, choisis low, medium, high ou urgent.')
     if 'moment_actuel' in recus and _lire_moment(arguments['moment_actuel']) is None:
         raise Refus('Précise moment_actuel au format AAAA-MM-JJ ou AAAA-MM-JJTHH:MM.')
-    for champ in sorted(recus.intersection(CHAMPS_DE_TEXTE)):
-        if not _nouveau_texte(arguments, champ):
-            raise Refus(f'Indique le texte voulu dans {champ}. Une valeur vide ne permet pas de le supprimer.')
+
+
+def _designes(trouves: list[_Element], arguments: dict[str, Any], geste: str) -> tuple[list[_Element], str]:
+    """À l’annulation ou à la fin, la date et l’heure départagent. Un écart se dit sur la carte, il ne la supprime pas."""
+    if geste == 'modifier':
+        return trouves, ''
+    jour, heure = _nouvelle_date(arguments), _nouvelle_heure(arguments)
+    if not jour and not heure:
+        return trouves, ''
+
+    def juste(element: _Element) -> bool:
+        moment = element.moment
+        return moment is not None and jour in (None, _en_date(moment)) and (
+            heure is None or (isinstance(moment, datetime) and (moment.hour, moment.minute) == (heure.hour, heure.minute)))
+
+    if justes := [e for e in trouves if juste(e)]:
+        return justes, ''
+    if geste != 'annuler':
+        return trouves, ''  # « C’est fait » : la date est souvent celle du jour où c’est fait.
+    dit = ' à '.join(filter(None, (_jour(jour) if jour else '', heure_en_clair(heure) if heure else '')))
+    return trouves, f'Tu parlais de {dit} : vérifie que c’est bien celui-ci.'
 
 
 async def preparer(
@@ -365,6 +392,10 @@ async def preparer(
             'rendez_vous': 'Un rendez-vous se modifie ou s’annule ; il ne se termine pas.',
             'rappel': 'Un rappel se modifie ou s’annule. « C’est fait » avant l’heure : geste=annuler.',
         }.get(quoi, 'Pour une tâche, geste vaut modifier, terminer, rouvrir ou annuler.'))
+    arguments = _sans_les_vides(arguments)
+    if geste != 'modifier' and (dits := _mots(str(arguments.get('titre') or ''))) and dits <= _mots(str(arguments.get('cible') or '')):
+        # Le titre répété en terminant ou en annulant nomme l'élément, il n'en change pas.
+        arguments.pop('titre')
     _verifier_champs(arguments, quoi, geste)
     preparations: dict[str, Any] = {
         'tache': _preparer_tache, 'rendez_vous': _preparer_rendez_vous, 'rappel': _preparer_rappel, 'point': _preparer_point,
@@ -446,10 +477,11 @@ async def _preparer_tache(arguments: dict[str, Any], geste: str, session: AsyncS
     if geste != 'rouvrir':
         requete = requete.limit(300)
     taches = (await session.execute(requete)).scalars().all()
-    choisi = _un_seul([_Element(t.id, t.title, _echeance(t.due_date), t.due_date, t, t.description or '') for t in taches],
-                      arguments, (aucun, 'Plusieurs tâches'), 'task')
+    choisi, a_savoir = _un_seul([_Element(t.id, t.title, _echeance(t.due_date), t.due_date, t, t.description or '') for t in taches],
+                                arguments, (aucun, 'Plusieurs tâches'), 'task')
     tache: Task = choisi.objet
-    carte = _Carte(_nomme('Tâche', tache.title), {'id': tache.id, 'version': tache.updated_at.isoformat()}, avant=_echeance(tache.due_date))
+    carte = _Carte(_nomme('Tâche', tache.title), {'id': tache.id, 'version': tache.updated_at.isoformat()}, avant=_echeance(tache.due_date),
+                   a_savoir=a_savoir)
     if geste == 'rouvrir':
         carte.cible.update(fil=perimetre.conversation_id, dossier=dossier, projet=tache.project_id)
         carte.apres = f'à faire, {carte.avant}'
@@ -501,9 +533,9 @@ async def _preparer_rappel(arguments: dict[str, Any], geste: str, session: Async
     from app.routers.programmations import DemandeRappel
     from app.services import programmations
 
-    choisi = _un_seul(await _rappels(session), arguments, ('Aucun rappel', 'Plusieurs rappels'), 'programmation')
+    choisi, a_savoir = _un_seul(await _rappels(session), arguments, ('Aucun rappel', 'Plusieurs rappels'), 'programmation')
     prog: Programmation = choisi.objet
-    carte = _Carte(_nomme('Rappel', choisi.nom), {'id': prog.id, 'version': f'{prog.le} {prog.heure} {prog.texte}'}, avant=choisi.quand)
+    carte = _Carte(_nomme('Rappel', choisi.nom), {'id': prog.id, 'version': f'{prog.le} {prog.heure} {prog.texte}'}, avant=choisi.quand, a_savoir=a_savoir)
     if geste == 'annuler':
         carte.apres = 'annulé'
         return carte
@@ -546,6 +578,8 @@ async def _preparer_point(arguments: dict[str, Any], geste: str, session: AsyncS
     heure = _nouvelle_heure(arguments)
     if geste == 'annuler' and heure and len(trouves) > 1:
         trouves = [e for e in trouves if e.objet.heure == heure.strftime('%H:%M')]
+    if geste == 'annuler' and (jours_dits := ''.join(sorted(set(str(arguments.get('jours') or ''))))):
+        trouves = [e for e in trouves if e.objet.jours == jours_dits] or trouves
     choisi = _departager(elements, trouves, ('Aucun point', 'Plusieurs points'), 'programmation')
     prog: Programmation = choisi.objet
     carte = _Carte('Point du jour', {'id': prog.id, 'version': f'{prog.jours} {prog.heure}'}, avant=choisi.quand, apres='arrêté')
@@ -745,6 +779,7 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
             prochaines = [e for e in trouves if e.moment is not None and (
                 e.moment >= maintenant if isinstance(e.moment, datetime) else e.moment >= maintenant.date())]
             trouves = prochaines[:1]
+    trouves, ecart = _designes(trouves, arguments, geste)
     choisi = _departager(elements, trouves, ('Aucun rendez-vous', 'Plusieurs rendez-vous'), 'event')
     source = ou[id(choisi)]
     destination = source.destination
@@ -752,14 +787,10 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
     dto, debut, fin = choisi.objet.dto, choisi.objet.debut, choisi.objet.fin
     serie = bool(dto.recurrence or dto.recurring_event_id or str(dto.id).startswith('occurrence:'))
     if serie and (geste != 'modifier' or not dto.recurring_event_id):
-        precision = ' Le champ heure ne permet pas d’annuler une séance.' if arguments.get('heure') else ''
-        raise Refus(f'{choisi.en_clair()} se répète.{precision} Pour une suppression ou une date non identifiable, ouvre l’agenda d’origine.')
-    if geste == 'annuler' and (heure := _nouvelle_heure(arguments)):
-        if not isinstance(debut, datetime) or heure != debut.time():
-            raise Refus('Le champ heure ne correspond pas au rendez-vous à annuler. Vérifie le début.')
+        raise Refus(f'{choisi.en_clair()} se répète. Pour une suppression ou une date non identifiable, ouvre l’agenda d’origine.')
     carte = _Carte(_nomme('Rendez-vous' if isinstance(debut, datetime) else 'Dans ton agenda,', choisi.nom), {
         'id': str(dto.id), 'agenda': destination['calendar_id'], 'compte': source.compte, 'destination': destination,
-        'debut': debut.isoformat(), 'fin': fin.isoformat()}, avant=choisi.quand)
+        'debut': debut.isoformat(), 'fin': fin.isoformat()}, avant=choisi.quand, a_savoir=[ecart] if ecart else [])
     if serie or not local or len(agendas) > 1 or destination.get('par_defaut'):
         libelle = 'Agenda par défaut' if destination.get('par_defaut') else 'Agenda'
         nom = _court(destination['calendar_name'], 80)
@@ -815,8 +846,8 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
 async def _preparer_contact(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
     contacts = (await session.execute(cloison_contacts(
         select(Contact), perimetre.scope, perimetre.scope_id, perimetre.conversation_id))).scalars().all()
-    choisi = _un_seul([_Element(c.id, c.display_name, '', None, c, f'{c.company or ""} {c.email or ""}') for c in contacts],
-                      arguments, ('Aucun contact', 'Plusieurs contacts'), 'contact')
+    choisi, _ = _un_seul([_Element(c.id, c.display_name, '', None, c, f'{c.company or ""} {c.email or ""}') for c in contacts],
+                         arguments, ('Aucun contact', 'Plusieurs contacts'), 'contact')
     contact: Contact = choisi.objet
     carte = _Carte(f'Fiche de {_court(contact.display_name)}', {
         'id': contact.id, 'version': contact.updated_at.isoformat(), 'nom': contact.display_name})
