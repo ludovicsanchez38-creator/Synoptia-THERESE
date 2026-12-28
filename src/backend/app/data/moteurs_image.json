@@ -4,7 +4,7 @@
     "nom": "GPT Image 2"
   },
   "nanobanan-pro": {
-    "modele": "gemini-3.1-flash-image-preview",
+    "modele": "gemini-3.1-flash-image",
     "nom": "Nano Banana 2",
     "court": "Nano Banana"
   },

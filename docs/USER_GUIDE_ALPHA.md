@@ -437,7 +437,7 @@ Le **Studio Images** propose trois moteurs. Un moteur **configuré** a une clé 
 | Moteur | Modèle | Formats | Clé API |
 |----------|--------|---------|---------|
 | **GPT Image 2** | gpt-image-2 | Carré, Paysage, Portrait | Clé OpenAI (séparée de celle du LLM) |
-| **Nano Banana 2** | gemini-3.1-flash-image-preview | Carré, Paysage, Portrait | Clé Gemini (séparée de celle du LLM) |
+| **Nano Banana 2** | gemini-3.1-flash-image | Carré, Paysage, Portrait | Clé Gemini (séparée de celle du LLM) |
 | **Fal Flux Pro** | Flux Pro v1.1 | Carré, Paysage, Portrait | Clé Fal |
 
 **Comment tester** :

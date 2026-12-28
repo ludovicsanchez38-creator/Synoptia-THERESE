@@ -50,7 +50,7 @@ def moteurs(client, monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(("moteur", "nom", "fournisseur"), [
-    (OPENAI, "gpt-image-2", "openai"), (GEMINI, "gemini-3.1-flash-image-preview", "gemini"), (FAL, "fal-ai/flux-pro/v1.1", "fal"),
+    (OPENAI, "gpt-image-2", "openai"), (GEMINI, "gemini-3.1-flash-image", "gemini"), (FAL, "fal-ai/flux-pro/v1.1", "fal"),
 ])
 @pytest.mark.parametrize("nouveau", [False, True])
 async def test_un_seul_choix_pour_l_appel_et_la_provenance(tmp_path, monkeypatch, moteurs, moteur, nom, fournisseur, nouveau):
