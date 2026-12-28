@@ -2196,6 +2196,11 @@ async def _reponse_premier_geste(
     nom_a_placer: str | None = None, carte_locale: dict[str, Any] | None = None,
 ) -> ChatResponse | StreamingResponse:
     _marquer_deterministe(user_message)
+    if carte_locale and carte_locale.get("type") == "rappel":
+        from app.services.programmations import limite_des_rappels
+
+        if limite := await limite_des_rappels(session):
+            contenu, carte_locale = limite, None
     attente: dict[str, Any] = {"carte_locale": carte_locale} if carte_locale else {}
     if lieu_en_attente:
         attente["dossier_a_nommer"] = lieu_en_attente
@@ -6914,7 +6919,12 @@ async def _executer_outils_et_continuer(
                 destination_agenda = {"error": "Agenda illisible. Ouvre Agenda et vérifie la destination."}
 
         if tc.name == "programmer" and session is not None:
-            from app.services.programmations import rappel_deja_pose
+            from app.services.programmations import limite_des_rappels, rappel_deja_pose
+
+            if tc.arguments.get("type") == "rappel" and (limite := await limite_des_rappels(session)):
+                tool_results.append(ToolResult(tool_call_id=tc.id, result=limite, is_error=True))
+                exec_records.append((tc.name, limite, True))
+                continue
 
             if deja := await rappel_deja_pose(session, tc.arguments):
                 tool_results.append(ToolResult(tool_call_id=tc.id, result=deja, is_error=True))

@@ -27,6 +27,7 @@ from sqlmodel import col, select
 logger = logging.getLogger(__name__)
 
 POINT, RAPPEL = 'point', 'rappel'
+RAPPELS_AU_PLUS = 50
 MODELE_DU_POINT = 'point-programme'
 #: Au-delà, un passage est un rattrapage et le dit.
 RETARD_TOLERE = timedelta(minutes=5)
@@ -102,6 +103,12 @@ async def programmations_actives(session: AsyncSession) -> list[Programmation]:
         select(Programmation).where(col(Programmation.actif).is_(True)).order_by(col(Programmation.created_at))
     )
     return list(resultat.scalars().all())
+
+
+async def limite_des_rappels(session: AsyncSession) -> str | None:
+    if sum(p.genre == RAPPEL for p in await programmations_actives(session)) >= RAPPELS_AU_PLUS:
+        return f'Tu as déjà {RAPPELS_AU_PLUS} rappels en attente. Retire un rappel ou attends qu’il sonne avant d’en ajouter un.'
+    return None
 
 
 async def points_actifs(session: AsyncSession) -> list[Programmation]:

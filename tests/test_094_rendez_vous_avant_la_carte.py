@@ -191,3 +191,17 @@ async def test_le_meme_rendez_vous_redit_n_a_qu_une_carte(agenda, monkeypatch):
 def test_normaliser_deux_fois_ne_bouge_rien():
     une = normaliser_arguments_agenda({"summary": "Congés", "start": "2027-01-11", "end": "2027-01-15", "all_day": True, "timezone": "Europe/Paris"})
     assert normaliser_arguments_agenda(une) == une
+
+
+async def test_limite_des_rappels_avant_les_deux_cartes(agenda, monkeypatch):
+    from tests.test_chat_tool_confirmation import _parse_chunks
+
+    await ranger(*(Programmation(genre="rappel", heure="10:00", le=str(DEMAIN), texte=f"Client {n}",
+                                 derniere_echeance="2026-01-01T10:00") for n in range(50)))
+    fil, cartes, _, appels = await demander(agenda, monkeypatch, "Rappelle-moi ça demain", outils(
+        ("programmer", {"type": "rappel", "texte": "Appeler Karim", "date": str(DEMAIN), "heure": "14:30"})))
+    assert not cartes and "50 rappels" in appels[1]["messages"][-1]["content"]
+    rep = await agenda.post("/api/chat/send", json={"message": "Rappelle-moi demain à 9 h d'appeler Karim", "stream": True})
+    flux = _parse_chunks(rep.text.splitlines())
+    assert not any(e.get("carte_locale") for e in flux)
+    assert "50 rappels" in "".join(e["content"] for e in flux if e["type"] == "text")
