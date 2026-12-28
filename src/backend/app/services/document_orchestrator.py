@@ -73,13 +73,20 @@ def parse_outline_response(raw: str) -> list[dict[str, str | int]]:
     « trame illisible, réessaie »."""
     text = _strip_code_fence(raw)
 
+    # Une phrase autour du plan est courante. Lire une seule valeur complète,
+    # sans récupérer une sous-liste dans un objet tronqué ni choisir entre deux plans.
+    debut = re.search(r"[\[{]", text)
     try:
-        data = json.loads(text)
+        data, fin = json.JSONDecoder().raw_decode(text, debut.start() if debut else 0)
     except json.JSONDecodeError as exc:
         raise ValueError(
             "trame illisible : la réponse du modèle n'est pas du JSON valide"
         ) from exc
 
+    if re.search(r"[\[\]{}]", text[fin:]):
+        raise ValueError("trame illisible : plusieurs structures ou réponse incomplète")
+    if isinstance(data, dict) and data.keys() == {"sections"}:
+        data = data["sections"]
     if not isinstance(data, list):
         raise ValueError(
             "trame illisible : un tableau JSON de sections était attendu"
