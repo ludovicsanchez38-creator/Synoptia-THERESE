@@ -6559,6 +6559,10 @@ async def _executer_outils_et_continuer(
         # Comme à la réouverture du fil, les données de réécriture restent côté moteur.
         pour_l_ecran = (_arguments_de_la_carte(nom, arguments) if nom in (changements.OUTIL, "send_email", "programmer")
                         else arguments_de_page_pour_l_ecran(arguments) or arguments)
+        # Le flux d’un point conserve sa provenance. La reprise du fil garde
+        # sa vue publique et le suivi de mail ne livre aucune clé privée.
+        if nom == "programmer" and arguments.get("type") == "point" and "_provenance_documents" in arguments:
+            pour_l_ecran["_provenance_documents"] = arguments["_provenance_documents"]
         if nom == "create_invoice":
             pour_l_ecran = {k: v for k, v in pour_l_ecran.items() if k != mail_apres_brouillon.CLE}
         carte = StreamChunk(type="confirmation_required", conversation_id=conversation_id, tool_name=nom,
