@@ -25,6 +25,8 @@ _SANS_AVIS = re.compile(
     rf"|semaine (?:de |d')?(?:{_MOIS_DITS})|(?:{_JOURS_DITS}) (?:gras|saint|de (?!la semaine)))\b")
 #: « Le premier me va », « au premier créneau libre » ne parlent pas du 1er du mois.
 _LE_PREMIER = re.compile(rf"\b(?:le|au|du) premier\b(?! (?:{_MOIS_DITS}))")
+_NUMERO_DE_VOIE = re.compile(
+    r"\b(?:au|du|le)\s+\d{1,4}\s+(?:(?:bis|ter)\s+)?(?:rue|avenue|boulevard|bd|chemin|impasse|allee|route|quai|place)\b")
 
 
 def _murale(texte: str) -> datetime:
@@ -101,7 +103,7 @@ def _comparer(nom: str, arguments: dict[str, Any], demande: str) -> tuple[str, l
     if moment is None or _SANS_AVIS.search(texte):
         return None
     aujourd_hui = date.today()
-    propre = _LE_PREMIER.sub("", normaliser(demande))
+    propre = _NUMERO_DE_VOIE.sub(" ", _LE_PREMIER.sub("", normaliser(demande)))
     dits = jours_dits(propre, aujourd_hui)
     if not dits:
         return None
