@@ -91,12 +91,19 @@ DANS_LE_DOUTE = [
     ({"first_name": "Jean", "last_name": "Martin", "phone": "06 11 11 11 11", "address": "1 rue Haute"}, ["Prénom", "Nom", "Téléphone", "Adresse"], ["Jean", "Martin", "06 11 11 11 11", "2 chemin Bas"], 2, "autre adresse"),
     ({"company": "Résidence Les Roses", "email": "gestion@syndic.test", "phone": "04 92 00 00 02"}, ["Société", "Mail", "Téléphone"], ["Résidence Les Roses", "gestion@syndic.test", "04 92 99 99 99"], 2, "autre téléphone"),
     ({"first_name": "Marie", "last_name": "Blanc", "email": "contact@cabinet.test"}, ["Prénom", "Nom", "Mail"], ["Marie", "Noir", "contact@cabinet.test"], 2, "aussi l’adresse de Marie Blanc"),
-    ({"first_name": "Anne", "last_name": "Martin", "phone": "04 92 11 11 11"}, ["Prénom", "Nom", "Téléphone"], ["Paul", "Martin", "04 92 11 11 11"], 2, "aussi le téléphone de Anne Martin"),
+    ({"first_name": "Anne", "last_name": "Martin", "phone": "04 92 11 11 11"}, ["Prénom", "Nom", "Téléphone"], ["Paul", "Martin", "04 92 11 11 11"], 2, "aussi le téléphone d’Anne Martin"),
     # Rien ne contredit : une seule fiche, et ce qui n'est pas sûr se lit.
     ({"first_name": "Jean", "last_name": "Martin", "phone": "06 11 11 11 11"}, ["Prénom", "Nom", "Mail"], ["Jean", "Martin", "jean@exemple.test"], 1, "sur le nom seul"),
     ({"last_name": "Martin", "phone": "04 92 11 11 11"}, ["Prénom", "Nom", "Téléphone"], ["Anne", "Martin", "04 92 11 11 11"], 1, "Martin s’appelle maintenant Anne Martin : même téléphone"),
     ({"first_name": "J.", "last_name": "Martin", "email": "jean.martin@exemple.test"}, ["Prénom", "Nom", "Mail"], ["Jean", "Martin", "jean.martin@exemple.test"], 1, "s’appelle maintenant Jean Martin"),
     ({"company": "Garage Mistral", "email": "contact@mistral.test"}, ["Société", "Mail"], ["SARL Garage Mistral", "contact@mistral.test"], 1, ""),
+    ({"first_name": "Paul", "last_name": "Giraud", "email": "contact@mistral.test"}, ["Société", "Mail"], ["Garage Mistral", "contact@mistral.test"], 1, ""),
+    ({"first_name": "Paul", "last_name": "Giraud", "email": "gestion@syndic.test"}, ["Société", "Mail"], ["Résidence Les Lilas", "gestion@syndic.test"], 1, "partagent gestion@syndic.test"),
+    ({"first_name": "Jo", "last_name": "Martin", "email": "famille@exemple.test"}, ["Prénom", "Nom", "Mail"], ["Joseph", "Martin", "famille@exemple.test"], 1, "s’appelle maintenant Joseph Martin"),
+    ({"company": "Les Pins", "phone": "04 92 11 11 11"}, ["Société", "Mail"], ["SCI Les Pins", "gestion@pins.test"], 2, "rien d’autre que le nom"),
+    # Deux noms incompatibles à la même adresse : deux fiches, et le bilan le dit.
+    ({"first_name": "Jean", "last_name": "Martin", "email": "famille@exemple.test"}, ["Prénom", "Nom", "Mail"], ["Jeanne", "Martin", "famille@exemple.test"], 2, "aussi l’adresse de Jean Martin"),
+    ({"company": "SCI Les Pins", "email": "gestion@pins.test"}, ["Société", "Mail"], ["SARL Les Pins", "gestion@pins.test"], 2, "aussi l’adresse de SCI Les Pins"),
     # Sa propre boîte dit que c'est elle : le numéro corrigé dans le tableur se corrige, et le bilan garde l'ancien.
     ({"first_name": "Anne", "last_name": "Roy", "email": "anne.roy@exemple.test", "phone": "06 11 11 11 11"}, ["Prénom", "Nom", "Mail", "Téléphone"], ["Anne", "Roy", "anne.roy@exemple.test", "06 22 22 22 22"], 1,
      "Anne Roy : 06 11 11 11 11 remplacé par 06 22 22 22 22"),

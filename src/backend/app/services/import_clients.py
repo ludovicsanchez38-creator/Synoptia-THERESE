@@ -182,11 +182,21 @@ def _meme_societe(ici: _Vue, la: _Vue) -> bool:
     return ici.societe == la.societe or (ici.societe - _FORMES == la.societe - _FORMES and not (ici.societe & _FORMES and la.societe & _FORMES))
 
 
+#: Une liste, pas un début de mot : « Jean » n'est pas « Jeanne », « Luc » n'est pas « Lucie ».
+_DIMINUTIFS = {
+    "alex": "alexandre alexandra alexis", "bea": "beatrice", "ben": "benjamin benoit", "caro": "caroline", "cathy": "catherine", "chris": "christophe christian christine christelle",
+    "clem": "clement clementine", "dan": "daniel daniele danielle", "dom": "dominique", "domi": "dominique", "flo": "florence florian", "fred": "frederic frederique",
+    "gab": "gabriel gabrielle", "greg": "gregory", "isa": "isabelle", "jo": "joseph joel joelle jonathan jocelyn jocelyne", "manu": "emmanuel emmanuelle manuel", "max": "maxime maximilien",
+    "mick": "mickael", "mika": "mickael", "nath": "nathalie", "nico": "nicolas", "pat": "patrick patricia", "phil": "philippe", "raph": "raphael", "sam": "samuel", "seb": "sebastien",
+    "steph": "stephane stephanie", "theo": "theodore", "tony": "anthony antoine", "vero": "veronique", "xav": "xavier"}
+
+
 def _initiales(ici: _Vue, la: _Vue) -> bool:
-    """« J. Martin » ou « JP Martin » à côté de Jean-Pierre Martin."""
+    """« J. Martin », « JP Martin » à côté de Jean-Pierre Martin, « Jo » à côté de Joseph."""
     court, entier = sorted((ici, la), key=lambda vue: len(vue.prenom))
     noms = [vue.mots[len(vue.prenom.split()):] for vue in (court, entier)]
-    return bool(court.prenom) and noms[0] == noms[1] and court.prenom.replace(" ", "") in (entier.prenom[0], "".join(mot[0] for mot in entier.prenom.split()))
+    entiers = (entier.prenom[:1], "".join(mot[0] for mot in entier.prenom.split()))
+    return bool(court.prenom) and noms[0] == noms[1] and (court.prenom.replace(" ", "") in entiers or entier.prenom in _DIMINUTIFS.get(court.prenom, "").split())
 
 
 def _compris(court: _Vue, entier: _Vue) -> bool:
@@ -200,12 +210,18 @@ def _noms(ici: _Vue, la: _Vue) -> int:
         return 0
     ensemble = bool(ici.societe and la.societe)
     if not ici.mots or not la.mots:
-        return (3 if ici.mots == la.mots else 2) if ensemble else 1
+        return (3 if ici.mots == la.mots and ici.societe == la.societe else 2) if ensemble else 1
     if ici.mots == la.mots:
         return 3 if ensemble or len(set(ici.mots) - _PARTICULES) > 1 else 2
     if _compris(ici, la) or _compris(la, ici) or _initiales(ici, la):
         return 2
     return int(bool(ici.prenom) and ici.prenom == la.prenom)
+
+
+def _sa_boite(vue: _Vue) -> bool:
+    """« anne@… » est à Anne, « contact@mistral… » au Garage Mistral. « gestion@syndic… » peut servir à tout le monde."""
+    boite = vue.courriel.split("@")[0] if vue.prenom else vue.courriel
+    return any(len(mot) > 2 and mot in boite for mot in vue.prenom.split() or vue.societe)
 
 
 def _preuve(ligne: _Vue, fiche: _Vue) -> int:
@@ -214,8 +230,7 @@ def _preuve(ligne: _Vue, fiche: _Vue) -> int:
     Il faut une chose qui concorde et rien qui contredise. Un nom de famille seul ne suffit jamais. Une seule exception : sa propre
     boîte, qui porte son nom (« anne@… »), dit que c'est elle, même quand elle a changé de numéro, d'adresse ou de nom."""
     noms, (concorde, contredit) = _noms(ligne, fiche), _coordonnees(ligne, fiche)
-    boite = ligne.courriel.split("@")[0] if ligne.prenom else ligne.courriel
-    a_elle = "email" in concorde and any(len(mot) > 2 and mot in boite for mot in ligne.prenom.split() or ligne.societe)
+    a_elle = "email" in concorde and _sa_boite(ligne)
     if contredit:
         # La moins forte des preuves : une autre fiche que rien ne contredit passe devant.
         return int(noms == 3 and a_elle and len(contredit) == 1)
@@ -248,7 +263,9 @@ def _dire_la_fiche(lu: dict[str, Any], ligne: _Vue, contact: Any, fiche: _Vue) -
         raisons = ["même prénom"] * (bool(ligne.prenom) and ligne.prenom == fiche.prenom) + [_RAISONS[champ] for champ in concorde]
         return f"{contact.display_name} s’appelle maintenant {_nom_de(lu)} : {', '.join(raisons)}."
     if not concorde and _apporte(ligne, fiche) and _joignable(fiche):
-        return f"Fiche de {contact.display_name} complétée sur le nom seul : ni téléphone, ni e-mail, ni adresse en commun. Si c’est quelqu’un d’autre, sépare les deux."
+        return f"Fiche {_de(contact.display_name)} complétée sur le nom seul : ni téléphone, ni e-mail, ni adresse en commun. Si c’est quelqu’un d’autre, sépare les deux."
+    if _noms(ligne, fiche) == 1 and not (_sa_boite(ligne) or _sa_boite(fiche)):
+        return f"{_nom_de(lu)} et {contact.display_name} partagent {lu['email']} : une seule fiche. Si ce sont deux clients, sépare les deux."
     return ""
 
 
@@ -261,14 +278,18 @@ def _dire_a_part(lu: dict[str, Any], ligne: _Vue, proches: Iterable[tuple[Any, _
             return (f"{_nom_de(lu)} a sa propre fiche : {contact.display_name} est déjà là, "
                     f"{f'avec {contraires}' if contraires else 'et rien d’autre que le nom ne les rapproche'}. Si c’est la même personne, garde une seule des deux.")
         if not partage and ligne.courriel and ligne.courriel == fiche.courriel:
-            partage = f"{_nom_de(lu)} a sa propre fiche : {lu['email']} est aussi l’adresse de {contact.display_name}."
+            partage = f"{_nom_de(lu)} a sa propre fiche : {lu['email']} est aussi l’adresse {_de(contact.display_name)}."
         elif not partage and ligne.telephone and ligne.telephone == fiche.telephone:
-            partage = f"{_nom_de(lu)} a sa propre fiche : {lu['phone']} est aussi le téléphone de {contact.display_name}."
+            partage = f"{_nom_de(lu)} a sa propre fiche : {lu['phone']} est aussi le téléphone {_de(contact.display_name)}."
     return partage
 
 
 def _nom_de(lu: dict[str, Any]) -> str:
     return " ".join(str(lu.get(champ) or "") for champ in ("first_name", "last_name")).strip() or str(lu.get("company") or "")
+
+
+def _de(nom: str) -> str:
+    return f"d’{nom}" if _replier(nom)[:1] in ("a", "e", "i", "o", "u") else f"de {nom}"
 
 
 def _cles(vue: _Vue) -> list[tuple[str, Any]]:
