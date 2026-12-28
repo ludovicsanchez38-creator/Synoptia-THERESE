@@ -74,7 +74,16 @@ def parse_outline_response(raw: str) -> list[dict[str, str | int]]:
     text = _strip_code_fence(raw)
 
     try:
-        data = json.loads(text)
+        # Une phrase peut accompagner la trame. Ne pas extraire une sous-liste
+        # d'un objet cassé, ni choisir entre deux propositions.
+        debut = re.search(r"[\[{]", text)
+        if not debut:
+            raise ValueError("trame illisible : aucun tableau de sections")
+        data, fin = json.JSONDecoder().raw_decode(text, debut.start())
+        if re.search(r"[\[\]{}]", text[fin:]):
+            raise ValueError("trame illisible : la fin du tableau est ambiguë")
+        if isinstance(data, dict) and "sections" in data:
+            data = data["sections"]
     except json.JSONDecodeError as exc:
         raise ValueError(
             "trame illisible : la réponse du modèle n'est pas du JSON valide"

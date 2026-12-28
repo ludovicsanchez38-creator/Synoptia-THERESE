@@ -50,6 +50,18 @@ class TestBuildOutlinePrompt:
 
 
 class TestParseOutlineResponse:
+    @pytest.mark.parametrize("texte", [
+        'Trame proposée\n[{"title":"Pose"}]', '[{"title":"Pose"}]\nUne précision ?',
+        '{"sections":[{"title":"Pose"}]}',
+    ])
+    def test_trame_accompagnee(self, texte):
+        assert parse_outline_response(texte) == [{"title": "Pose", "depth": 0, "brief": ""}]
+
+    @pytest.mark.parametrize("texte", ['[{"title":"A"}] [{"title":"B"}]', '{"autre":[{"title":"A"}]}', '{"sections":[{"title":"A"}]'])
+    def test_ne_choisit_pas_une_liste_au_hasard(self, texte):
+        with pytest.raises(ValueError, match="trame illisible"):
+            parse_outline_response(texte)
+
     def test_json_pur(self):
         raw = json.dumps(
             [{"title": "Introduction", "brief": "Présenter le sujet", "depth": 0}]
