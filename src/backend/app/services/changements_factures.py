@@ -281,7 +281,7 @@ def operations(arguments: dict[str, Any]) -> list[dict[str, Any]]:
     lot = arguments.get("operations", [simple])
     if ("operations" in arguments and simple) or not isinstance(lot, list) or not lot or any(
         not isinstance(op, dict) or not op or op.keys() - _OPERATION.keys()
-        or any(v is None or isinstance(v, bool) for v in op.values()) for op in lot
+        or any(v is None or isinstance(v, bool) for k, v in op.items() if k != "remise_pourcent") for op in lot
     ):
         raise Refus("Regroupe tous les changements du brouillon dans operations, avec une entrée par ligne.")
     return lot
@@ -411,7 +411,7 @@ class CorrectionsDuTour:
             ancien = self._lots[identifiant]
             lot = [*ancien, *(op for op in lot if op not in ancien)]
             arguments = {"geste": arguments.get("geste"), "quoi": arguments["quoi"], "cible": identifiant, "operations": lot}
-        carte = await changements.preparer(arguments, session, fil, scope, projet)
+        carte: dict[str, Any] = await changements.preparer(arguments, session, fil, scope, projet)
         if precedent and (precedent["_cible"] != carte["_cible"] or precedent["avant"] != carte["avant"]):
             raise changements.Refus("Le brouillon a changé entre les deux corrections. Vérifie ses lignes avant de reprendre.")
         self._lots[carte["_cible"]["id"]] = lot
