@@ -2370,7 +2370,14 @@ async def send_message(
         if demande_de_briefing_recurrent(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_POINT, request.stream,
                                                 carte_locale=carte_du_briefing(request.message))
-        if (programmee := carte_locale(request.message, datetime.now())) is not None:
+        # V15. La boîte et la disponibilité des outils décident qui choisit le mail.
+        # Une demande explicitement locale ne peut jamais basculer vers le modèle.
+        from app.models.entities import EmailAccount
+
+        suivi_local = request.locale_seulement or request.disable_tools or not request.stream or (
+            await session.scalar(select(EmailAccount.id).limit(1)) is None
+        )
+        if (programmee := carte_locale(request.message, datetime.now(), suivi_local=suivi_local)) is not None:
             return await _reponse_premier_geste(session, user_message, programmee[0], request.stream, carte_locale=programmee[1])
         # Dans un fil général aussi, ces consignes visent un projet.
         # Les confier à la mémoire ici créerait une fiche de portée générale.
@@ -6496,7 +6503,7 @@ async def _executer_outils_et_continuer(
         if nom == "create_contact" and devis_lie is not None and devis_du_contact.joindre(conversation_id, devis_lie):
             phrases_moteur.append(devis_du_contact.phrase(devis_lie))
         # Comme à la réouverture du fil, les données de réécriture restent côté moteur.
-        pour_l_ecran = (_arguments_de_la_carte(nom, arguments) if nom in (changements.OUTIL, "send_email")
+        pour_l_ecran = (_arguments_de_la_carte(nom, arguments) if nom in (changements.OUTIL, "send_email", "programmer")
                         else arguments_de_page_pour_l_ecran(arguments) or arguments)
         if nom == "create_invoice":
             pour_l_ecran = {k: v for k, v in pour_l_ecran.items() if k != mail_apres_brouillon.CLE}
@@ -6756,14 +6763,17 @@ async def _executer_outils_et_continuer(
         if requires_confirmation(tc.name):
             arguments_appel = tc.arguments
             consigne_du_changement = ""
-            if tc.name == "programmer" and tc.arguments.get("type") == "point" and session is not None:
-                from app.services.outils_metier import preparer_ajout_point
+            if tc.name == "programmer" and session is not None:
+                from app.services.outils_metier import preparer_ajout_point, preparer_alerte
 
                 try:
-                    arguments_appel = await preparer_ajout_point(tc.arguments, session)
-                except changements.Refus as refus_point:
-                    tool_results.append(ToolResult(tool_call_id=tc.id, result=str(refus_point), is_error=True))
-                    exec_records.append((tc.name, "point sans carte", True))
+                    if tc.arguments.get("type") == "point":
+                        arguments_appel = await preparer_ajout_point(tc.arguments, session)
+                    elif tc.arguments.get("type") == "alerte_sans_reponse":
+                        arguments_appel = await preparer_alerte(tc.arguments, session)
+                except changements.Refus as refus_programmation:
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=str(refus_programmation), is_error=True))
+                    exec_records.append((tc.name, "programmation sans carte", True))
                     continue
             if tc.name == changements.OUTIL and session is not None:
                 # 0.93 : l'élément est retrouvé AVANT la carte ; le doute repart au modèle, sans carte.

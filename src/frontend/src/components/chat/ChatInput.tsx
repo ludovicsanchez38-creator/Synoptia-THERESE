@@ -26,6 +26,7 @@ import { useChatStore, type Message } from '../../stores/chatStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { champsDuVoletFichiers } from '../../stores/voletFichiersStore';
 import { useStatusStore } from '../../stores/statusStore';
+import { demandeDeSuivi } from '../../lib/demandesProgrammees';
 import { selectionMail } from '../../lib/mailOuvert';
 import { useCalendarStore } from '../../stores/calendarStore';
 import {
@@ -47,7 +48,7 @@ import { useFileDrop, type DroppedFile } from '../../hooks/useFileDrop';
 import { SelecteurModele } from './SelecteurModele';
 import { getWorkingDirectory } from '../../services/api/config';
 import { copyToWorkingDirectory } from '../../services/api/files';
-import { streamMessage, streamDeepResearch, indexFile, cancelGeneration, annulerTraitement, ApiError, getLLMConfig, setLLMConfig, retirerMessageSansReponse, type LLMProvider } from '../../services/api';
+import { streamMessage, streamDeepResearch, indexFile, cancelGeneration, annulerTraitement, ApiError, getEmailAuthStatus, getLLMConfig, setLLMConfig, retirerMessageSansReponse, type LLMProvider } from '../../services/api';
 import type { StreamChunk } from '../../services/api/chat';
 import { useAutosave } from '../../hooks/useAutosave';
 import { cn, isTauri } from '../../lib/utils';
@@ -729,6 +730,14 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     await (async () => {
     const mailAuDepart = selectionMail();
     let envoyerLocalement = !dossier && envoiLocal;
+    if (envoyerLocalement && modelAvailable === true && demandeDeSuivi(trimmed)) {
+      // La boîte peut être branchée sans que le volet Mail ait été ouvert.
+      // Aucun texte envoyé pour le vérifier. Le choix manuel reste possible en cas de panne.
+      const boite = await getEmailAuthStatus().catch(() => null);
+      if (textareaRef.current?.value !== input || attachedFilesRef.current.length > 0
+        || currentConversationId !== useChatStore.getState().currentConversationId) return;
+      envoyerLocalement = !boite?.connected;
+    }
     if (!dossier && cibleEcriture && !envoyerLocalement) {
       const travail = await getWorkingDirectory().catch(() => null);
       if (textareaRef.current?.value !== input || attachedFilesRef.current.length > 0
