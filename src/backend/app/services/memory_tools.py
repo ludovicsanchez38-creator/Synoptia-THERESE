@@ -513,6 +513,13 @@ def _noms_de_meme_son(cherche: str, fiches: Iterable[Contact]) -> list[str]:
     return suggestions
 
 
+def _meme_prenom(un: str, autre: str) -> bool:
+    """« Hélène » et « Helene », « Jean » et « Jean Pierre » : la même personne. « Paul » et « Anne », non."""
+    from app.services.oreille import cle_sonore
+
+    return cle_sonore(un) == cle_sonore(autre) or un.split()[0] == autre.split()[0] or un[0] == autre[0] and 1 in (len(un), len(autre))
+
+
 async def _find_existing_contact(
     session: AsyncSession,
     first_name: str,
@@ -538,9 +545,12 @@ async def _find_existing_contact(
                 conversation_id,
             )
         )
-        match = result.scalars().first()
-        if match is not None:
-            return match
+        # Un couple partage souvent une adresse : « Paul Martin » n'est pas « Anne Martin », ses devis non plus.
+        prenom, famille = _nom_complet_normalise(first_name, None), _nom_complet_normalise(None, last_name)
+        for memes in result.scalars().all():
+            sien = _nom_complet_normalise(memes.first_name, None)
+            if not (prenom and sien and famille and _nom_complet_normalise(None, memes.last_name) == famille) or _meme_prenom(prenom, sien):
+                return memes
 
     # B-1322 : nom complet comparé sans casse ni accents (comme B-1311,
     # B-1316) ; « Helene » face à « Hélène », ou « Jean » « Pierre Martin »

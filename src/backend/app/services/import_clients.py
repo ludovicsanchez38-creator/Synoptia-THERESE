@@ -113,18 +113,88 @@ def completer(fiche: dict[str, Any], passages: Iterable[tuple[str, Any]]) -> dic
     return fiche
 
 
+def _lu(porteur: Any, champ: str) -> str:
+    return _replier(porteur.get(champ) if isinstance(porteur, dict) else getattr(porteur, champ, None))
+
+
+def _courriel(porteur: Any) -> str:
+    return str((porteur.get("email") if isinstance(porteur, dict) else porteur.email) or "").strip().casefold()
+
+
+def _identite(porteur: Any) -> tuple[frozenset[str], str]:
+    """Les mots du nom, dans n'importe quel ordre, et l'entreprise."""
+    return frozenset(f"{_lu(porteur, 'first_name')} {_lu(porteur, 'last_name')}".split()), _lu(porteur, "company")
+
+
+def autre_personne(fiche: Any, contact: Any) -> bool:
+    """Le nom contredit-il l'adresse commune ? « Paul Martin » n'est pas « Anne Martin » ; « Martin » peut l'être.
+
+    Sans personne des deux côtés, l'entreprise décide : un syndic écrit pour deux immeubles depuis la même boîte."""
+    (ici, societe), (la, autre_societe) = _identite(fiche), _identite(contact)
+    if ici and la:
+        return not (ici <= la or la <= ici)
+    return not ici and not la and bool(societe and autre_societe) and societe != autre_societe
+
+
+def _homonyme(fiche: dict[str, Any], contact: Any) -> bool:
+    """Même nom, mais ni le téléphone ni l'adresse : deux Jean Martin. Un seul des deux change quand on déménage."""
+    def chiffres(texte: Any) -> str:
+        return re.sub(r"\D", "", str(texte or ""))
+
+    ici, la = chiffres(fiche.get("phone"))[-9:], chiffres(contact.phone)
+    rue, autre_rue = _lu(fiche, "address"), _lu(contact, "address")
+    if not (ici and la and rue and autre_rue):
+        return False
+    return ici not in la and ici not in chiffres(contact.notes) and rue not in autre_rue and autre_rue not in rue
+
+
 def meme_client(fiche: dict[str, Any], contacts: Sequence[Any]) -> list[Any]:
-    """Les fiches déjà là pour cette ligne : même e-mail, sinon mêmes prénom et nom, sinon même entreprise sans personne."""
-    if courriel := str(fiche.get("email") or "").strip().casefold():
-        trouvees = [c for c in contacts if (c.email or "").strip().casefold() == courriel]
+    """Les fiches déjà là pour cette ligne : même e-mail si le nom ne dit pas le contraire, sinon mêmes prénom et nom,
+    sinon même entreprise sans personne."""
+    if courriel := _courriel(fiche):
+        trouvees = [c for c in contacts if _courriel(c) == courriel and not autre_personne(fiche, c)]
         if trouvees:
-            return trouvees
-    prenom, nom, societe = (_replier(fiche.get(champ)) for champ in ("first_name", "last_name", "company"))
+            return [c for c in trouvees if _identite(c) == _identite(fiche)] or trouvees
+    prenom, nom, societe = (_lu(fiche, champ) for champ in ("first_name", "last_name", "company"))
 
     def memes(contact: Any) -> bool:
-        la = tuple(_replier(getattr(contact, champ)) for champ in ("first_name", "last_name", "company"))
+        la = tuple(_lu(contact, champ) for champ in ("first_name", "last_name", "company"))
         if nom and (prenom or societe):
             return la[:2] == (prenom, nom) and (not societe or not la[2] or la[2] == societe)
         return bool(societe) and not nom and not prenom and la[2] == societe
 
-    return [c for c in contacts if memes(c) and not (courriel and (c.email or "").strip())]
+    return [c for c in contacts if memes(c) and not (courriel and _courriel(c)) and not _homonyme(fiche, c)]
+
+
+def rapprocher(fiches: Sequence[dict[str, Any]], contacts: Sequence[Any]) -> list[tuple[list[Any], str]]:
+    """Pour chaque ligne du fichier, les fiches déjà là, et ce qu'il faut dire quand elle en ouvre une à côté d'une autre.
+
+    Une fiche que nomme exactement une ligne n'est pas à prendre par une autre : Paul, qui partage l'adresse d'Anne,
+    remplaçait Anne, et ses factures passaient à son nom."""
+    par_identite: dict[tuple[frozenset[str], str], list[Any]] = {}
+    for contact in contacts:
+        par_identite.setdefault(_identite(contact), []).append(contact)
+    exactes: dict[int, Any] = {}
+    prises: set[str] = set()
+    for rang, fiche in enumerate(fiches):
+        justes = [c for c in par_identite.get(_identite(fiche), []) if _courriel(fiche) in ("", _courriel(c)) or not _courriel(c)]
+        justes = [c for c in justes if not _homonyme(fiche, c)] if any(_identite(fiche)) else []
+        if len(justes) == 1 and justes[0].id not in prises:
+            exactes[rang] = justes[0]
+            prises.add(justes[0].id)
+    rendu: list[tuple[list[Any], str]] = []
+    for rang, fiche in enumerate(fiches):
+        if rang in exactes:
+            rendu.append(([exactes[rang]], ""))
+            continue
+        trouvees = [c for c in meme_client(fiche, contacts) if c.id not in prises]
+        note = ""
+        if not trouvees:
+            nom = " ".join(str(fiche.get(c) or "") for c in ("first_name", "last_name")).strip() or str(fiche.get("company") or "")
+            if partage := next((c for c in contacts if _courriel(fiche) and _courriel(c) == _courriel(fiche)), None):
+                note = f"{nom} a sa propre fiche : {fiche['email']} est aussi l’adresse de {partage.display_name}."
+            elif homonyme := next((c for c in par_identite.get(_identite(fiche), []) if _homonyme(fiche, c)), None):
+                note = (f"{nom} a sa propre fiche : un autre {homonyme.display_name} est déjà là, avec un autre téléphone et une autre adresse. "
+                        "Si c’est la même personne, garde une seule des deux.")
+        rendu.append((trouvees, note))
+    return rendu
