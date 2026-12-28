@@ -201,6 +201,13 @@ SEND_EMAIL_TOOL = {
                         "Pour une lecture ou un refus d’écrire, aucun et ne prépare pas de mail."
                     ),
                 },
+                "raccourcir": {
+                    "type": "boolean",
+                    "description": (
+                        "Seulement pour abréger le mail en attente à la demande de la personne. "
+                        "Conserve les informations demandées. Attends la mesure avant d’annoncer une réduction."
+                    ),
+                },
             },
             "required": ["to", "subject", "body"],
         },
