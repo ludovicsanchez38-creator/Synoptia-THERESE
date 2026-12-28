@@ -333,11 +333,17 @@ async def lister(*, query: str = '', kind: str | None = None, state: str = 'acti
 
 async def _liens(session: Any, f: MemoryCard, automatique: bool, scope: str, scope_id: str | None,
                  conversation_id: str | None) -> None:
-    for identifiant in (f.scope_id, f.project_id):
+    from app.services.memory_tools import _cloison_projets
+
+    for identifiant, a_nommer in ((f.scope_id, False), (f.project_id, scope != 'project')):
         if identifiant and not await session.get(Project, identifiant):
             raise RefusMemoire('Ce dossier est introuvable.', 404)
         if automatique and identifiant and (scope != 'project' or identifiant != scope_id):
-            raise RefusMemoire('Ce dossier est hors du périmètre de cet échange.', 403)
+            # 0.94 : hors d'un dossier, la personne peut ranger une fiche dans un projet qu'elle voit et qu'elle nomme
+            # (`_liens_par_leur_nom`). Depuis un dossier, jamais dans un autre.
+            if not a_nommer or not await session.scalar(_cloison_projets(
+                    select(col(Project.id)).where(col(Project.id) == identifiant), scope, scope_id, conversation_id)):
+                raise RefusMemoire('Ce dossier est hors du périmètre de cet échange.', 403)
     if f.contact_id:
         requete = select(Contact).where(col(Contact.id) == f.contact_id)
         if automatique:
@@ -418,6 +424,71 @@ async def _verifier_textes(session: Any, textes: list[str], scope: str, scope_id
         raise RefusMemoire(refus)
 
 
+#: « (projet 3f2a…) » : l'identifiant interne que le modèle recopie, avec ce qui l'annonce.
+_IDENTIFIANT_ANNONCE = re.compile(
+    r"[ \t]*[(\[]?(?:\b(?:dans|pour|sur|du|de|le|la|projet|project|dossier|contact|client|fiche|id|identifiant|project_id|contact_id)\b[ \t:=n°]*)*"
+    r"(?<![\w/-])([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![\w/-])[)\]]?", re.IGNORECASE)
+
+
+async def _projet_nomme(session: Any, nom: str, scope: str, scope_id: str | None, conversation_id: str | None) -> str:
+    """« Range-la dans le projet Bassin » : le modèle donne un nom, l'application retrouve le projet. Au doute, elle demande."""
+    from app.services.memory_tools import _cloison_projets
+
+    visibles = [(i, n) for i, n in (await session.execute(_cloison_projets(
+        select(Project.id, Project.name), scope, scope_id, conversation_id))).all() if n]
+    voulu = normaliser(nom).replace('-', ' ').split()
+    cherches = [m for m in voulu if m not in ('projet', 'dossier', 'chantier', 'le', 'la', 'du', 'de')] or voulu
+    trouves = [p for p in visibles if normaliser(p[1]).replace('-', ' ').split() == voulu] or [
+        p for p in visibles if set(cherches) <= set(re.findall(r'[^\W_]+', normaliser(p[1])))]
+    if len(trouves) == 1:
+        return str(trouves[0][0])
+    if trouves:
+        noms = ', '.join(f'« {n} »' for _, n in trouves[:5])
+        raise RefusMemoire(f'Plusieurs projets correspondent à « {nom[:80]} » : {noms}. Dis lequel, la fiche n’est pas encore enregistrée.', 409)
+    raise RefusMemoire(f'Je ne trouve pas de projet « {nom[:80]} » ici. Donne son nom comme il est écrit dans Projets ; la fiche n’est pas encore enregistrée.', 404)
+
+
+async def _liens_par_leur_nom(session: Any, donnees: dict[str, Any], message: str, scope: str, scope_id: str | None,
+                              conversation_id: str | None) -> dict[str, Any]:
+    """0.94 (un testeur, 28/12) : pour ranger une fiche, le modèle recopiait l'identifiant interne du projet dans le texte, et la
+    garde y voyait un secret. Un identifiant que la personne n'a pas écrit sort du texte ; un nom devient le bon lien."""
+    from app.services.contacts_du_message import chercher
+
+    propres = {cle: valeur for cle, valeur in donnees.items() if not (cle in ('project_id', 'contact_id') and not str(valeur or '').strip())}
+    dits = message.lower()
+    recopies: list[str] = []
+
+    def retirer(trouve: re.Match[str]) -> str:
+        if trouve.group(1).lower() in dits:
+            return trouve.group()
+        recopies.append(trouve.group(1).lower())
+        return ''
+
+    for champ in ('title', 'content', 'reason', 'subject'):
+        if isinstance(propres.get(champ), str):
+            net = _IDENTIFIANT_ANNONCE.sub(retirer, propres[champ])
+            propres[champ] = re.sub(r'^[\s:,;.-]+|(?<=\S)\s+(?=[,.;])', '', net).strip() if net != propres[champ] else net
+    if isinstance(projet := propres.get('project_id'), str) and not await session.get(Project, projet.strip()):
+        propres['project_id'] = await _projet_nomme(session, projet.strip(), scope, scope_id, conversation_id)
+    if 'project_id' not in propres and scope != 'project':
+        # L'identifiant était dans le texte, et la personne a nommé ce projet : c'est bien là qu'elle la range.
+        for identifiant in recopies:
+            lu = await session.get(Project, identifiant)
+            if lu is not None and mots(lu.name) and mots(lu.name) <= mots(message):
+                propres['project_id'] = identifiant
+    if scope != 'project' and (choisi := propres.get('project_id')) and (lu := await session.get(Project, choisi)) is not None and not (
+            mots(lu.name) & mots(message)):
+        # Une fiche rangée ne se relit que dans son projet : pas sans que la personne l'ait nommé.
+        propres.pop('project_id')
+    if isinstance(personne := propres.get('contact_id'), str) and not await session.get(Contact, personne.strip()):
+        carnet = (await session.execute(cloison_contacts(select(Contact), scope, scope_id, conversation_id))).scalars().all()
+        trouves = chercher(carnet, personne)
+        propres.pop('contact_id')
+        if len(trouves) == 1:
+            propres['contact_id'] = trouves[0].id
+    return propres
+
+
 async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, scope: str,
                   scope_id: str | None, conversation_id: str | None, message_id: str | None,
                   contient_documents: bool | None = None) -> dict[str, Any]:
@@ -426,6 +497,8 @@ async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, s
     for champ in ("title", "content", "reason", "subject", "kind", "state"):
         if champ in donnees and not isinstance(donnees[champ], str):
             raise RefusMemoire("Les champs de la fiche doivent être du texte.")
+    if automatique and message_id and (dit := await session.get(Message, message_id)) is not None:
+        donnees = await _liens_par_leur_nom(session, donnees, dit.content, scope, scope_id, conversation_id)
     await _verifier_textes(session, [donnees.get(champ, '') for champ in ('title', 'content', 'reason', 'subject')],
                            scope, scope_id, conversation_id)
     if automatique:

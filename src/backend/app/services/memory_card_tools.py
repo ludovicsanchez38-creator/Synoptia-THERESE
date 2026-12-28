@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from app.models.database import get_session_context
-from app.models.entities import Message
+from app.models.entities import Message, Project
 from app.services.memory_cards import RefusMemoire, ecrire
 from sqlmodel import col, select
 
@@ -44,7 +45,9 @@ MEMORY_CARD_TOOL: dict[str, Any] = {
                 'title': {'type': 'string', 'maxLength': 120},
                 'content': {'type': 'string', 'maxLength': 1200},
                 'reason': {'type': 'string', 'maxLength': 600},
-                'contact_id': {'type': 'string'}, 'project_id': {'type': 'string'},
+                'contact_id': {'type': 'string', 'description': 'La personne concernée : son nom, ou son identifiant.'},
+                'project_id': {'type': 'string', 'description': (
+                    'Le projet où la personne demande de ranger la fiche : son nom suffit. Aucun identifiant dans title, content ou reason.')},
                 'id': {'type': 'string'}, 'version': {'type': 'integer'},
             },
             'required': ['kind', 'subject', 'title', 'content', 'relecture'],
@@ -63,6 +66,36 @@ async def message_du_tour(conversation_id: str) -> str | None:
         return source.id if source else None
 
 
+async def _nom_du_projet(identifiant: str | None) -> str | None:
+    if not identifiant:
+        return None
+    async with get_session_context() as session:
+        projet = await session.get(Project, identifiant)
+        return ' '.join(projet.name.split())[:80] if projet else None
+
+
+def conditions_de_relecture(resultats: Iterable[str]) -> str:
+    """Une fiche rangée dans un projet ne se relit que là : « quand une conversation porte sur ce sujet » serait faux."""
+    projets: list[str] = []
+    ailleurs = False
+    for texte in resultats:
+        try:
+            projet = json.loads(texte).get('projet')
+        except (TypeError, ValueError, AttributeError):
+            projet = None
+        if projet:
+            projets.append(f'« {projet} »')
+        else:
+            ailleurs = True
+    if not projets:
+        return CONDITIONS_RELECTURE_FICHE
+    dans = ', '.join(dict.fromkeys(projets))
+    if ailleurs:
+        return f'{CONDITIONS_RELECTURE_FICHE} Ce qui est rangé dans le projet {dans} ne se relit que dans ses conversations.'
+    return (f'Rangée dans le projet {dans}, elle est relue dans les conversations de ce projet, si « Utiliser les fiches mémoire » est coché. '
+            + CONDITIONS_RELECTURE_FICHE.partition('coché. ')[2])
+
+
 async def executer_outil(arguments: dict[str, Any], *, scope: str, scope_id: str | None,
                          conversation_id: str, include_memory: bool = True,
                          contexte: Any = None, contient_documents: bool | None = None) -> dict[str, Any]:
@@ -77,7 +110,8 @@ async def executer_outil(arguments: dict[str, Any], *, scope: str, scope_id: str
         message_id = await message_du_tour(conversation_id)
         fiche = await ecrire(arguments, automatique=True, scope=scope, scope_id=scope_id,
                               conversation_id=conversation_id, message_id=message_id, contexte=contexte, generation_attendue=generation, contient_documents=contient_documents)
-        return {'success': True, 'receipt': fiche['receipt']}
+        projet = await _nom_du_projet(fiche.get('project_id')) if scope != 'project' else None
+        return {'success': True, 'receipt': fiche['receipt'], **({'projet': projet} if projet else {})}
     except RefusMemoire as refus:
         resultat = {'success': False, 'message': str(refus), 'card_id': refus.card_id}
         return resultat | ({'detail': refus.detail} if refus.detail else {})
@@ -99,13 +133,14 @@ def demande_de_regle_seule(message: str) -> bool:
 
 def texte_resultat(resultat: dict[str, Any]) -> str:
     if resultat.get('receipt'):
+        projet = resultat.get('projet')
         resultat = resultat | {
-            'confirmation': CONFIRMATION_FICHE,
+            'confirmation': f'La fiche est enregistrée dans Mémoire, dans le projet « {projet} ».' if projet else CONFIRMATION_FICHE,
             'usage': (
                 'Pour confirmer cet enregistrement, reprends uniquement la phrase du champ confirmation. '
                 'Ne promets aucune application future, même si la règle dit « toujours ». '
                 'Traite aussi les autres demandes éventuelles. Le logiciel affiche lui-même cet avis. '
-                + CONDITIONS_RELECTURE_FICHE
+                + conditions_de_relecture([json.dumps(resultat, ensure_ascii=False)])
             ),
         }
     return json.dumps(resultat, ensure_ascii=False)

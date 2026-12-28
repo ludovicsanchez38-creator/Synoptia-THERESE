@@ -123,7 +123,7 @@ from app.services.llm import (
 )
 from app.services.mcp_service import MCPServerStatus, MCPService, ToolCallResult, get_mcp_service
 from app.services.memory_card_context import RefusDeFiches
-from app.services.memory_card_tools import CONDITIONS_RELECTURE_FICHE, CONFIRMATION_FICHE
+from app.services.memory_card_tools import CONFIRMATION_FICHE, conditions_de_relecture
 from app.services.memory_tools import (
     MEMORY_TOOL_NAMES,
     MEMORY_TOOLS,
@@ -5238,7 +5238,8 @@ async def _do_stream_response(
     if (any(nom == "upsert_memory_card" and not erreur for nom, _, erreur in tool_outcomes)
             # Le modèle reprend souvent la première phrase : la redire entière faisait doublon.
             and not re.search(r"est relue\b[^\n]{0,160}« Utiliser les fiches mémoire »", full_content)):
-        notice_fiche = separateur_de_reprise(full_content, CONDITIONS_RELECTURE_FICHE) + CONDITIONS_RELECTURE_FICHE
+        conditions = conditions_de_relecture(r for nom, r, erreur in tool_outcomes if nom == "upsert_memory_card" and not erreur)
+        notice_fiche = separateur_de_reprise(full_content, conditions) + conditions
         full_content += notice_fiche
         chunk = StreamChunk(type="text", content=notice_fiche, conversation_id=conversation_id)
         yield f"data: {json.dumps(chunk.model_dump())}\n\n"
