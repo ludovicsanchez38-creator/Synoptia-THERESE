@@ -9,13 +9,12 @@ export function PremierNumero() {
   const serie = useBillingProfileStore((s) => s.numerotation);
   const relire = useBillingProfileStore((s) => s.refresh);
   const confirmer = useExternalActionConfirmation();
-  const [choix, saisir] = useState<{ annee: number; valeur: string }>();
+  const [saisie, saisir] = useState('');
   if (!serie?.premiere_emission) return null;
   if (!serie.choix_possible) {
     return <p role="status" className="basis-full text-sm text-text-muted">Première facture prévue en {serie.annee} · {serie.prochain}</p>;
   }
 
-  const saisie = choix?.annee === serie.annee ? choix.valeur : '';
   const rang = Number(saisie);
   const valide = /^\d{1,9}$/.test(saisie) && rang > 0;
   const numero = 'FACT-' + serie.annee + '-' + String(rang).padStart(3, '0');
@@ -30,7 +29,7 @@ export function PremierNumero() {
         if (!valide) return;
         confirmer({
           title: 'Confirmer le premier numéro de facture',
-          description: `Choix définitif pour ${serie.annee}. Aucune facture ne sera émise. Les devis gardent leur propre série.`,
+          description: 'Ce choix est définitif pour la série de cette année. Aucune facture ne sera émise. Les devis gardent leur propre série.',
           details: [
             { label: 'Première facture', value: numero },
             { label: 'Facture ou avoir suivant', value: 'FACT-' + serie.annee + '-' + String(rang + 1).padStart(3, '0') },
@@ -48,7 +47,7 @@ export function PremierNumero() {
           error={saisie && !valide ? 'Entre un entier positif de 1 à 9 chiffres.' : undefined}>
           <input id="premier-numero-facture" type="text" inputMode="numeric" value={saisie}
             className="w-36 rounded-md border border-border bg-bg px-3 py-2 text-text tabular-nums"
-            onChange={(e) => saisir({ annee: serie.annee, valeur: e.target.value.trim() })} />
+            onChange={(e) => saisir(e.target.value.trim())} />
         </FormField>
         <Button type="submit" variant="secondary" disabled={!valide}>Vérifier le numéro</Button>
       </form>

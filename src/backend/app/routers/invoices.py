@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from app.models.database import get_session
-from app.models.entities import Contact, Invoice, InvoiceLine, Preference, SerieFacturation
+from app.models.entities import Contact, DebutFacturation, Invoice, InvoiceLine, Preference
 from app.models.schemas import (
     ConvertDevisRequest,
     CreateInvoiceRequest,
@@ -132,8 +132,8 @@ async def _get_invoice_with_lines(session: AsyncSession, invoice_id: str) -> Inv
 
 
 async def _debut_de_serie(session: AsyncSession, annee: int) -> int:
-    choix = await session.get(SerieFacturation, annee)
-    return choix.rang if choix else 1
+    choix = await session.get(DebutFacturation, 1)
+    return choix.rang if choix and choix.annee == annee else 1
 
 
 async def _generate_invoice_number(
@@ -914,7 +914,6 @@ def _invoice_to_response(invoice: Invoice) -> InvoiceResponse:
         )
 
     societe = invoice.client_company or getattr(contact, "company", None)
-    anomalie = reglements.anomalie(invoice)
     return InvoiceResponse(
         id=invoice.id,
         invoice_number=invoice.invoice_number,
@@ -943,12 +942,11 @@ def _invoice_to_response(invoice: Invoice) -> InvoiceResponse:
         legal_mentions=invoice.legal_mentions,
         converted_from_id=invoice.converted_from_id,
         acompte_sur_id=invoice.acompte_sur_id,
-        acomptes_deduits=solde_devis.lire_lien(invoice)["acomptes"] if invoice.solde_devis and not anomalie else [],
+        acomptes_deduits=solde_devis.lire_lien(invoice)["acomptes"] if invoice.solde_devis else [],
         validite_jours=invoice.validite_jours,
-        payment_date=invoice.payment_date.isoformat() if invoice.payment_date and not anomalie else None,
+        payment_date=invoice.payment_date.isoformat() if invoice.payment_date else None,
         envoi_non_confirme=invoice.envoi_non_confirme,
-        anomalie=anomalie,
-        **({} if anomalie else reglements.bilan(invoice)),
+        **reglements.bilan(invoice),
         # P-139 : toujours en UTC explicite (relue de SQLite, la date perd son fuseau).
         sent_at=(invoice.sent_at if invoice.sent_at.tzinfo else invoice.sent_at.replace(tzinfo=UTC)).isoformat() if invoice.sent_at else None,
         created_at=invoice.created_at.isoformat(),
@@ -1310,7 +1308,6 @@ async def _modifier_piece_verrouillee(
     invoice: Invoice, request: UpdateInvoiceRequest, session: AsyncSession,
 ) -> InvoiceResponse:
     """L'écran et la carte écrivent après la même réservation et la lecture de la pièce à jour."""
-    reglements.verifier_suivi(invoice)
     invoice = await _appliquer_modification(invoice, request, session)
     await session.commit()
 
@@ -1567,7 +1564,6 @@ async def delete_invoice(
     if not invoice:
         raise HTTPException(status_code=404, detail="Pièce introuvable.")
 
-    reglements.verifier_suivi(invoice)
     if _facture_emise(invoice):
         raise HTTPException(
             status_code=409,
@@ -1676,7 +1672,6 @@ async def mark_invoice_paid(
             ),
         )
 
-    reglements.verifier_suivi(invoice)
     jour = reglements.jour_du_paiement(request.payment_date)
     if {"montant", "reste_attendu"} & request.model_fields_set:
         _verifier_numero_attendu(invoice, request.numero_attendu, False)
@@ -1805,23 +1800,19 @@ async def convert_invoice(
 
 
 async def numerotation(session: AsyncSession) -> dict[str, Any]:
-    """Série de l’année civile de Paris, indépendante du filtre de la liste."""
+    """Indépendante des filtres de la liste, même pour les pièces des années antérieures."""
     instant = datetime.now(UTC)
     annee = date_civile_paris(instant).year
     prochain = await _generate_invoice_number(session, emission=instant)
     rang = int(prochain.rsplit("-", 1)[1])
-    choix = await session.get(SerieFacturation, annee)
-    # La date imprimée fait foi même pour un import sans numéro standard.
-    # Une référence déjà émise dans cette série la verrouille aussi si ses dates divergent.
+    choix = await session.get(DebutFacturation, 1)
+    # Même règle que _facture_emise, y compris pour un avoir annulé avant la 0.93.
     emise = (await session.execute(select(Invoice.id).where(
-        or_(and_(Invoice.issue_date >= datetime(annee, 1, 1), Invoice.issue_date < datetime(annee + 1, 1, 1)),
-            col(Invoice.invoice_number).startswith(f"FACT-{annee}-"),
-            col(Invoice.invoice_number).startswith(f"AV-{annee}-")),
         col(Invoice.document_type).in_(("facture", "avoir")),
         or_(col(Invoice.sent_at).is_not(None), col(Invoice.status).in_(_STATUTS_QUI_EMETTENT),
             and_(Invoice.status == "cancelled", ~col(Invoice.invoice_number).startswith("PROV-"))),
     ).limit(1))).first()
-    premier = choix.rang if choix else 1
+    premier = choix.rang if choix and choix.annee == annee else 1
     return {
         "annee": annee, "prochain": prochain, "premiere_emission": emise is None,
         "choix_possible": choix is None and emise is None,
@@ -1831,7 +1822,7 @@ async def numerotation(session: AsyncSession) -> dict[str, Any]:
 
 def verifier_premier_numero(choix: PremierNumero, serie: dict[str, Any]) -> str:
     if not serie["choix_possible"]:
-        raise HTTPException(409, "La numérotation est déjà fixée pour cette année. Les factures et les avoirs se suivent automatiquement.")
+        raise HTTPException(409, "La numérotation est déjà fixée. Les factures et les avoirs se suivent automatiquement.")
     if choix.annee != serie["annee"]:
         raise HTTPException(409, "L’année a changé. Vérifie le numéro de départ de la nouvelle année.")
     if choix.rang < int(serie["prochain"].rsplit("-", 1)[1]):
@@ -1851,7 +1842,7 @@ async def _fixer_premier_numero(choix: PremierNumero, session: AsyncSession) -> 
     session.expire_all()
     serie = await numerotation(session)
     numero = verifier_premier_numero(choix, serie)
-    session.add(SerieFacturation(annee=choix.annee, rang=choix.rang))
+    session.add(DebutFacturation(annee=choix.annee, rang=choix.rang))
     await session.commit()
     return {**serie, "choix_possible": False, "prochain": numero, "dernier_conservable": None}
 
@@ -1940,7 +1931,6 @@ async def generate_invoice_pdf(
     if not invoice:
         raise HTTPException(status_code=404, detail="Pièce introuvable.")
 
-    reglements.verifier_suivi(invoice)
     output_dir = await _get_invoice_output_dir(session)
     if _facture_emise(invoice):
         try:

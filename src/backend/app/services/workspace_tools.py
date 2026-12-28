@@ -412,7 +412,7 @@ SEARCH_INVOICES_TOOL = {
                     "description": "paiement pour ce qui a été encaissé dans la période ; sinon emission.",
                 },
                 "numerotation": {"type": "boolean", "description": (
-                    "Seul, true pour lire l’année, le prochain numéro de facture et savoir si le choix annuel reste possible.")},
+                    "Seul, true pour lire le prochain numéro de facture et savoir si le choix initial reste possible.")},
             },
             "required": [],
         },
@@ -949,7 +949,6 @@ async def _invoice_totals(
     from datetime import datetime
 
     from app.models.entities import Invoice
-    from sqlmodel import col
 
     maintenant = datetime.now(PARIS).replace(tzinfo=None)
 
@@ -965,20 +964,11 @@ async def _invoice_totals(
         .options(selectinload(Invoice.contact))
         .where(
             Invoice.document_type.in_(["facture", "avoir"]),
-            (Invoice.status.in_(reglements.OUVERTES)
-             | ((col(Invoice.status) == "paid") & col(Invoice.versements).is_not(None))),
+            Invoice.status.in_(reglements.OUVERTES),
             *([Invoice.contact_id == client_id] if cloisonne else []),
         )
     )
-    candidats = list(lignes.scalars().all())
-    # Une ancienne version a pu solder la facture sans compléter les versements.
-    if doutes := [p for p in candidats if reglements.anomalie(p)]:
-        from app.services.prompt_security import get_prompt_security
-
-        noter_lecture("invoice", [p.id for p in doutes])
-        references = get_prompt_security().sanitize_for_context(", ".join(p.invoice_number for p in doutes), source="factures")
-        return f"Encours incertain. Factures à vérifier dans Devis et factures · {references}. Aucun total à annoncer."
-    documents = [p for p in candidats if p.status in reglements.OUVERTES]
+    documents = list(lignes.scalars().all())
     # 0.93 : « rien à encaisser » à qui vient de préparer quatre factures. Un brouillon n'est pas dû, mais il s'explique.
     brouillons = (await session.execute(select(Invoice).where(
         Invoice.document_type == "facture", Invoice.status == "draft", *([Invoice.contact_id == client_id] if cloisonne else []),
@@ -1065,7 +1055,7 @@ async def _search_invoices(
         if any(v for k, v in args.items() if k != "numerotation"):
             return "Pour le prochain numéro de facture, donne seulement numerotation=true."
         serie = await numerotation(session)
-        return json.dumps({k: serie[k] for k in ("annee", "prochain", "choix_possible")}, ensure_ascii=False)
+        return json.dumps({k: serie[k] for k in ("prochain", "choix_possible")}, ensure_ascii=False)
 
     query, genre, statut = _filtres_de_facturation(args)
     periode = releve.lire_la_periode(args)
@@ -1102,13 +1092,8 @@ async def _search_invoices(
     toutes = [
         (piece, contact) for piece, contact in (await session.execute(statement)).all()
         if (not query or releve.correspond(piece, contact, query)) and (statut != "en_retard" or reglements.en_retard(piece))
+        and (not sur_paiement or reglements.pendant(piece, *periode))
     ]
-    if anomalies := {p.id: avis for p, _ in toutes if (avis := reglements.anomalie(p))}:
-        # Ne jamais donner un total tronqué ni exporter des paiements douteux.
-        noter_lecture("invoice", [p.id for p, _ in toutes])
-        return str(releve.liste_a_verifier(toutes, anomalies, periode if sur_paiement else None))
-    if sur_paiement:
-        toutes = [(p, c) for p, c in toutes if reglements.pendant(p, *periode)]
     rows = toutes[:releve.LISTEES]
 
     if not rows and not query:

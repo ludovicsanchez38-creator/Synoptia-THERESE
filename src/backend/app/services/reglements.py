@@ -72,36 +72,6 @@ def historique(piece: Any) -> list[Versement]:
     raise HTTPException(409, "Les paiements de cette facture sont incohérents. Vérifie les règlements avant de poursuivre.")
 
 
-def anomalie(piece: Any) -> str | None:
-    """Isoler les seules incohérences connues sans masquer une erreur de lecture de la base."""
-    if piece.document_type != "facture":
-        return None
-    if getattr(piece, "solde_devis", None):
-        from app.services.solde_devis import lire_lien
-
-        try:
-            lire_lien(piece)
-        except HTTPException as erreur:
-            if erreur.status_code != 409:
-                raise
-            return str(erreur.detail)
-    if piece.status == "partial" or getattr(piece, "versements", None) is not None:
-        try:
-            historique(piece)
-        except HTTPException as erreur:
-            if erreur.status_code not in (400, 409):
-                raise
-            if piece.status == "paid":
-                return "Facture marquée payée, mais les versements ne confirment pas le règlement intégral. Vérifie tes relevés."
-            return "Les versements ne concordent pas avec la facture. Vérifie tes relevés."
-    return None
-
-
-def verifier_suivi(piece: Invoice) -> None:
-    if raison := anomalie(piece):
-        raise HTTPException(409, raison)
-
-
 def reste_du(piece: Any) -> float:
     if getattr(piece, "status", None) == "partial":
         return (centimes(piece.total_ttc) - sum(v.centimes for v in historique(piece))) / 100
@@ -141,7 +111,6 @@ async def avoirs_ouverts(session: AsyncSession, ids: list[str]) -> set[str]:
 
 
 def verifier(piece: Invoice, montant: int, avant: int) -> None:
-    verifier_suivi(piece)
     if piece.document_type != "facture" or piece.status not in OUVERTES or piece.invoice_number.startswith("PROV-"):
         raise HTTPException(409, "Seule une facture émise et non soldée peut recevoir ce paiement.")
     if avant != centimes(reste_du(piece)):

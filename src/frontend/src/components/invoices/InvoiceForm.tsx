@@ -584,7 +584,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (abandonDemande || invoice?.anomalie) return;
+    if (abandonDemande) return;
 
     // B-1677 : une pièce émise est figée (B-1614) ; seul son statut part,
     // ses lignes désactivées ne se valident plus (une ligne héritée à
@@ -828,7 +828,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
     || contact.id;
 
   const titreFormulaire = invoice
-    ? `${invoice.anomalie ? 'Consulter' : 'Modifier'} ${numeroAffiche(invoice.invoice_number)}`
+    ? `Modifier ${numeroAffiche(invoice.invoice_number)}`
     : documentType === 'devis'
       ? 'Nouveau devis'
       : documentType === 'avoir'
@@ -916,12 +916,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
             </div>
           )}
 
-          {invoice?.anomalie && (
-            <p role="alert" className={bandeauProfil}>
-              {invoice.anomalie} Cette facture reste en lecture seule.
-            </p>
-          )}
-          {pieceEmise && !invoice?.anomalie && (
+          {pieceEmise && (
             <p className="rounded-md border border-border bg-surface-2 p-3 text-sm text-text">
               Pièce émise : son contenu est figé (numérotation continue). Seul son statut change ;
               {' '}{documentType === 'avoir'
@@ -985,12 +980,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
 
             {/* B-1439 : le moteur crée toujours un brouillon. À la création, un
                 sélecteur de statut promettait ce qu'il ignore. */}
-            {invoice?.anomalie ? (
-              <div>
-                <p className="text-sm font-medium text-text">Statut</p>
-                <p className="mt-1 text-sm text-warning">À vérifier</p>
-              </div>
-            ) : invoice ? (
+            {invoice ? (
               <FormField label="Statut" htmlFor="status">
                 <Select
                   id="status"
@@ -1261,7 +1251,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
           </FormField>
           </fieldset>
 
-          {invoice && !invoice.anomalie && fractionne && (
+          {invoice && fractionne && (
             <div className="space-y-1 text-sm tabular-nums">
               <h3 className="font-semibold">Paiements reçus</h3>
               {invoice.versements?.map((v, i) => (
@@ -1319,7 +1309,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
         )}
         <div className="px-6 py-4 border-t border-border flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div hidden={abandonDemande} style={abandonDemande ? { display: 'none' } : undefined} className="flex flex-wrap items-center gap-2">
-            {invoice && !invoice.anomalie && invoice.document_type !== 'devis' && invoice.status !== 'paid' && invoice.status !== 'cancelled' && invoice.status !== 'converted' && (
+            {invoice && invoice.document_type !== 'devis' && invoice.status !== 'paid' && invoice.status !== 'cancelled' && invoice.status !== 'converted' && (
               <div className="flex flex-wrap items-center gap-2 [&>button]:shrink-0 [&>button]:whitespace-nowrap">
                 {saisiePaiement && (
                   <label htmlFor="invoiceform-montant-recu" className="text-sm text-text-muted">
@@ -1387,12 +1377,12 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
           )}
           <div hidden={abandonDemande} style={abandonDemande ? { display: 'none' } : undefined} className="flex items-center gap-3 shrink-0 ml-auto whitespace-nowrap">
             <Button ref={annulerRef} variant="secondary" size="md" type="button" onClick={demanderFermeture}>
-              {invoice?.anomalie ? 'Fermer la fiche' : 'Annuler'}
+              Annuler
             </Button>
-            {!invoice?.anomalie && <Button variant="primary" size="md" type="submit" form={ID_FORMULAIRE} disabled={isSaving}>
+            <Button variant="primary" size="md" type="submit" form={ID_FORMULAIRE} disabled={isSaving}>
               <Save className="h-[18px] w-[18px]" />
               {isSaving ? 'Sauvegarde...' : invoice ? 'Mettre à jour' : 'Créer'}
-            </Button>}
+            </Button>
           </div>
         </div>
 

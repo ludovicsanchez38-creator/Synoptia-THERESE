@@ -114,9 +114,6 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
     pieces = [p for p, _ in lignes if not references or p.invoice_number.lower() in references]
     if references and len(pieces) != len(references):
         raise Refus(_CIBLE)
-    for facture in pieces:
-        if raison := reglements.anomalie(facture):
-            raise Refus(f"{facture.invoice_number} à vérifier. {raison}")
     ouvertes = [p for p in pieces if p.status in reglements.OUVERTES]
     if not ouvertes or (references and len(ouvertes) < len(pieces)):
         raise Refus("Facture déjà payée. Ne réclame pas cette somme.")
@@ -142,7 +139,7 @@ async def verifier(session: AsyncSession, garde: Any) -> None:
     client = await changements_factures._client(session, garde.projet, garde.fil)
     piece = await session.get(Invoice, garde.facture, populate_existing=True)
     if (piece is None or (client and piece.contact_id != client) or piece.contact_id != garde.client
-            or reglements.anomalie(piece) or piece.status not in reglements.OUVERTES or piece.currency != garde.devise
+            or piece.status not in reglements.OUVERTES or piece.currency != garde.devise
             or reglements.centimes(reglements.reste_du(piece)) != garde.reste
             or await reglements.avoirs_ouverts(session, [piece.id])):
         raise Refus(_REVOIR)

@@ -319,17 +319,3 @@ it.each([
   render(<InvoiceWorkspaceCard resource={{ status: 'ready', data: data({ invoices: [{ ...invoice, document_type: type, status: statut }] }), error: null }} onRetry={vi.fn()} onOpenInvoice={vi.fn()} onCreateDevis={vi.fn()} onOpenClassic={vi.fn()} />);
   expect(screen.getByText(attendu)).toBeInTheDocument();
 });
-
-it('la liste du fil et son détail signalent une facture au paiement incertain', () => {
-  const anomalie = 'Le statut et les versements ne concordent pas.';
-  const piece: Invoice = { ...invoice, document_type: 'facture', status: 'paid', anomalie };
-  const resource = { status: 'ready' as const, data: data({ invoices: [piece] }), error: null };
-  render(<InvoiceWorkspaceCard resource={resource} onRetry={vi.fn()} onOpenInvoice={vi.fn()}
-    onCreateDevis={vi.fn()} onOpenClassic={vi.fn()} />);
-  render(<InvoiceWorkspaceCanvas resource={resource} invoiceResource={{ status: 'ready', data: piece, error: null }}
-    selection="invoice-1" onRetry={vi.fn()} onRetryInvoice={vi.fn()} onCreateDraft={vi.fn()}
-    onCreateContact={vi.fn()} onOpenClassic={vi.fn()} />);
-  expect(screen.queryByText('Payée')).toBeNull();
-  expect(screen.getAllByText('À vérifier')).toHaveLength(2);
-  expect(screen.getByTestId('invoice-detail')).toHaveTextContent(anomalie);
-});

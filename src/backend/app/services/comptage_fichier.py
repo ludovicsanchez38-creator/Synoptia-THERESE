@@ -123,10 +123,7 @@ def _tableaux(chemin: Path) -> list[tuple[str, list[str], list[list[str]]]]:
         for (nom, ligne, colonne), valeur in valeurs_manquantes(chemin).items():
             classeur[nom].cell(ligne, colonne).value = valeur
         for feuille in classeur.worksheets:
-            # openpyxl crée les cases vides jusqu'au dernier rang demandé.
-            fin = min(feuille.max_row, _LIGNES_MAX)
-            rangs = feuille.iter_rows(values_only=True, max_row=fin)
-            feuilles.append((feuille.title, [["" if v is None else _ecrite(v) for v in rang] for rang in rangs]))
+            feuilles.append((feuille.title, [["" if v is None else _ecrite(v) for v in rang] for rang in feuille.iter_rows(values_only=True, max_row=_LIGNES_MAX)]))
     lus = []
     for nom, lignes in feuilles:
         debut = _rang_des_titres(lignes)

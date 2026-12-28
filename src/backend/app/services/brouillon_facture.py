@@ -302,12 +302,12 @@ async def preparer_dans_le_fil(
 ) -> tuple[dict[str, Any], str | None]:
     """La référence désigne le devis. Les montants du solde viennent exclusivement de la base."""
     from app.models.entities import Conversation
-    from app.services import changements_factures
     from app.services.changements import Refus
+    from app.services.changements_factures import _client, refus_de_double
     from app.services.origines_documentaires import noter_lecture
 
     arguments = {k: v for k, v in bruts.items() if not k.startswith("_") and k != "converted_from_id"}
-    if refus := changements_factures.refus_de_double(demande, arguments):
+    if refus := refus_de_double(demande, arguments):
         return arguments, refus
     facture = arguments.get("document_type") == "facture"
     solde = "solde_devis" in arguments or (facture and re.search(
@@ -334,7 +334,7 @@ async def preparer_dans_le_fil(
             if conversation and conversation.memory_scope == "project" and not conversation.project_id:
                 raise Refus("Ce dossier n’est plus accessible.")
             projet = conversation.project_id if conversation else None
-            client = await changements_factures._client(session, projet, fil)
+            client = await _client(session, projet, fil)
             numeros = {str(r).strip().upper() for r in (arguments.get("devis_origine"), arguments.get("solde_devis"),
                                                        acompte) if r} | solde_devis.references(demande)
             if len(numeros) != 1 or (client and arguments.get("contact_id") not in (None, client)):
@@ -367,14 +367,11 @@ async def preparer_dans_le_fil(
                 }, None
             if client:
                 arguments["contact_id"] = client
-        distincte = arguments.pop("piece_distincte", False)
         prets, refus = preparer(arguments)
         if refus or not session:
             return prets, refus
         if not prets.get("lines"):
             raise Refus("Il manque les lignes du brouillon.")
-        if distincte is not True:
-            await changements_factures.verifier_brouillon_distinct(session, prets)
         rattacher = rattacher_l_avoir if prets.get("document_type") == "avoir" else rattacher_le_devis
         return prets, await rattacher(prets, session)
     except (HTTPException, Refus) as erreur:

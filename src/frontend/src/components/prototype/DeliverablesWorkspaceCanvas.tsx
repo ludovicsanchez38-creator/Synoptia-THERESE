@@ -201,7 +201,7 @@ function RelatedInvoice({ invoice }: { invoice: Invoice }) {
   return (
     <div className="flex items-start gap-2 border-t border-border py-2 first:border-0 first:pt-0">
       <Receipt className="mt-0.5 h-3.5 w-3.5 shrink-0 text-domaine-factures" />
-      <div className="min-w-0 flex-1"><div className="flex items-center justify-between gap-2"><span className="truncate text-xs font-medium text-text">{invoiceLabel(invoice)}</span><span className="shrink-0 text-xs font-semibold text-text">{formatMoney(invoice.total_ttc, invoice.currency)}</span></div><div className="mt-0.5 text-xs text-text-muted">{invoice.anomalie ? 'À vérifier' : libelleStatutPiece(invoice.status, invoice.document_type, invoice.envoi_non_confirme)} · {formatDate(invoice.issue_date)}
+      <div className="min-w-0 flex-1"><div className="flex items-center justify-between gap-2"><span className="truncate text-xs font-medium text-text">{invoiceLabel(invoice)}</span><span className="shrink-0 text-xs font-semibold text-text">{formatMoney(invoice.total_ttc, invoice.currency)}</span></div><div className="mt-0.5 text-xs text-text-muted">{libelleStatutPiece(invoice.status, invoice.document_type, invoice.envoi_non_confirme)} · {formatDate(invoice.issue_date)}
         {invoice.status === 'partial' && invoice.reste_du != null && (
           <span className="block">Reste dû {formatMoney(invoice.reste_du, invoice.currency)}</span>
         )}

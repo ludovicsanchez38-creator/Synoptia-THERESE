@@ -51,22 +51,6 @@ const invoice: Invoice = {
 };
 
 describe('InvoiceForm décimaux', () => {
-
-  it.each(['paid', 'partial'] as const)('garde le détail %s en lecture seule quand les versements divergent', async (status) => {
-    const anomalie = 'Le statut et les versements ne concordent pas.';
-    const doute = { ...invoice, status, anomalie, reste_du: null, montant_regle: null };
-    render(<InvoiceForm invoice={doute} onClose={vi.fn()} onSave={vi.fn()} />);
-    const fiche = await screen.findByRole('dialog');
-    expect(fiche).toHaveTextContent(anomalie);
-    expect(fiche).toHaveTextContent('À vérifier');
-    expect(fiche).not.toHaveTextContent(/naît en brouillon/);
-    expect(fiche).not.toHaveTextContent(/Reste dû|Enregistrer le paiement|Marquer comme payée/);
-    expect(screen.queryByRole('button', { name: 'Mettre à jour' })).toBeNull();
-    expect(screen.getByLabelText('Prix HT ligne 1')).toBeDisabled();
-    expect(markInvoicePaidMock).not.toHaveBeenCalled();
-    expect(updateInvoiceMock).not.toHaveBeenCalled();
-  });
-
   it('conserve les deux adresses, la date de prestation et le bon de commande du brouillon', async () => {
     updateInvoiceMock.mockResolvedValue(invoice);
     render(<InvoiceForm invoice={{ ...invoice, invoice_number: 'PROV-test', status: 'draft', client_address: 'Lyon' }} onClose={vi.fn()} onSave={vi.fn()} />);

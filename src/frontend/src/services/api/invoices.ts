@@ -55,7 +55,6 @@ export interface Invoice {
   solde?: ApercuSolde | null;
   validite_jours: number | null;
   payment_date: string | null;
-  anomalie?: string | null;
   montant_regle?: number | null;
   reste_du?: number | null;
   en_retard?: boolean;

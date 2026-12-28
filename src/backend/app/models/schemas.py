@@ -1382,7 +1382,6 @@ class InvoiceResponse(BaseModel):
     payment_date: str | None  # ISO datetime
     sent_at: str | None = None  # P-139 : premier envoi, ISO datetime
     envoi_non_confirme: bool = False
-    anomalie: str | None = None
     versements: list[VersementResponse] = []
     montant_regle: float | None = None
     reste_du: float | None = None

@@ -68,24 +68,6 @@ describe('InvoicesPanel suppression', () => {
     });
   });
 
-
-  it.each(['paid', 'partial'])('isole la facture %s au règlement incertain, de la ligne à la fiche', async (status) => {
-    const anomalie = 'Le statut et les versements ne concordent pas.';
-    const doute = { ...invoice, contact_name: 'Alix Martin', document_type: 'facture', status, anomalie, reste_du: null, montant_regle: null };
-    mockListInvoices.mockResolvedValue([doute, { ...invoice, document_type: 'facture', contact_name: 'Alba Roux', id: 'f2', invoice_number: 'FAC-002' }]);
-    render(<InvoicesPanel standalone />);
-    const ligne = (await screen.findByText('FAC-001')).closest('tr')!;
-    expect(within(ligne).getByText('À vérifier')).toBeVisible();
-    expect(ligne).toHaveTextContent(anomalie);
-    expect(ligne).not.toHaveTextContent(/Payée|Partiellement payée|Reste dû/);
-    expect(screen.getByRole('button', { name: /^Facture.*FAC-002.*Alba Roux/ })).toBeVisible();
-    expect(within(ligne).getByRole('button', { name: /PDF/ })).toBeDisabled();
-    expect(within(ligne).getByRole('button', { name: /Supprimer/ })).toBeDisabled();
-    fireEvent.click(within(ligne).getByRole('button', { name: /^Facture.*FAC-001/ }));
-    expect(await screen.findByTestId('invoice-form')).toBeInTheDocument();
-    expect(mockGenerateInvoicePDF).not.toHaveBeenCalled();
-  });
-
   it('garde le total et le reste d’une facture partiellement payée même sous le filtre En retard', async () => {
     const piece = { ...invoice, document_type: 'facture', status: 'partial', montant_regle: 29.99,
       reste_du: 90.01, en_retard: true, envoi_non_confirme: true };
