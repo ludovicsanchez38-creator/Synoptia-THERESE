@@ -24,6 +24,7 @@ from app.models.entities import (
     Task,
 )
 from app.services import reglements
+from app.services.calendar.periode import rendez_vous_de_la_periode
 from app.services.civil_time import date_civile_paris, instant_pour_ecran
 from app.services.email_cache import identifiant_fournisseur
 from app.services.invoice_status import statut_effectif_facture
@@ -283,7 +284,6 @@ async def get_today_dashboard(session: AsyncSession = Depends(get_session)):
     today = date_civile_paris(datetime.now(UTC))
     today_dt = datetime.combine(today, datetime.min.time())
     tomorrow_dt = datetime.combine(today + timedelta(days=1), datetime.min.time())
-    today_str = today.isoformat()  # "YYYY-MM-DD" pour all-day events
     follow_up_horizon = (today + timedelta(days=2)).isoformat()
 
     # B-051 : ce que l'écran n'a PAS PU lire, nommément. Les cinq blocs
@@ -296,32 +296,10 @@ async def get_today_dashboard(session: AsyncSession = Depends(get_session)):
     # --- RDV du jour (CalendarEvent) ---
     events_today = []
     try:
-        # Events avec heure (start_datetime dans la journée)
-        stmt_timed = select(CalendarEvent).where(
-            and_(
-                CalendarEvent.start_datetime >= today_dt,
-                CalendarEvent.start_datetime < tomorrow_dt,
-                CalendarEvent.status != "cancelled",
-            )
-        )
-        result_timed = await session.execute(stmt_timed)
-        timed_events = result_timed.scalars().all()
-
-        # La fin est inclusive dans le modèle local : un événement du 29 au
-        # 31 doit rester visible le 30, pas uniquement son jour de départ.
-        stmt_allday = select(CalendarEvent).where(
-            and_(
-                CalendarEvent.all_day == True,  # noqa: E712
-                CalendarEvent.start_date <= today_str,
-                or_(
-                    CalendarEvent.end_date == None,  # noqa: E711
-                    CalendarEvent.end_date >= today_str,
-                ),
-                CalendarEvent.status != "cancelled",
-            )
-        )
-        result_allday = await session.execute(stmt_allday)
-        allday_events = result_allday.scalars().all()
+        # Séries développées, et ce qui a commencé hier sans être fini : la même lecture que l'écran Agenda.
+        du_jour = await rendez_vous_de_la_periode(session, select(CalendarEvent), today, today + timedelta(days=1))
+        timed_events = [ev for ev in du_jour if not ev.all_day]
+        allday_events = [ev for ev in du_jour if ev.all_day]
 
         attendee_emails_by_event = {
             ev.id: _attendee_emails(ev.attendees) for ev in [*timed_events, *allday_events]
@@ -645,21 +623,8 @@ async def get_semaine(session: AsyncSession = Depends(get_session)) -> dict[str,
         # B-1430 (recette P-146, lot 1) : « Rien de daté » s'affichait au-dessus
         # de deux rendez-vous. Les rendez-vous de demain à J+7 en font partie
         # (avec heure, ou sur la journée, qui commencent dans la fenêtre).
-        demain_str = (today + timedelta(days=1)).isoformat()
-        horizon_str = (today + timedelta(days=HORIZON_DE_LA_SEMAINE + 1)).isoformat()
-        rendez_vous = (await session.execute(
-            select(CalendarEvent).where(
-                CalendarEvent.status != "cancelled",
-                or_(
-                    and_(CalendarEvent.start_datetime >= demain, CalendarEvent.start_datetime < horizon),
-                    and_(
-                        CalendarEvent.all_day == True,  # noqa: E712
-                        CalendarEvent.start_date >= demain_str,
-                        CalendarEvent.start_date < horizon_str,
-                    ),
-                ),
-            ).limit(PLAFOND_SEMAINE)
-        )).scalars().all()
+        rendez_vous = await rendez_vous_de_la_periode(
+            session, select(CalendarEvent), demain.date(), horizon.date(), a_commencer=True)
         for evenement in rendez_vous:
             debut = instant_pour_ecran(evenement.start_datetime) or evenement.start_date
             a_venir.append({

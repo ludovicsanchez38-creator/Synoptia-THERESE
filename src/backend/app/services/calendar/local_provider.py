@@ -176,6 +176,9 @@ def _developper_occurrences_locales(
     # restent appliquées par rruleset, comme pour les dates ajoutées par RDATE.
     serie.rdate(depart)
     duree = event.end - event.start if event.end else None
+    if duree and borne > depart:
+        # Une astreinte du vendredi soir au lundi matin, chaque semaine : elle occupe aussi le samedi.
+        borne -= min(duree, borne - depart)
     occurrences = []
     for instant in serie.xafter(borne, inc=True):
         mural = instant if event.all_day else instant.astimezone(PARIS).replace(tzinfo=None)
@@ -184,11 +187,14 @@ def _developper_occurrences_locales(
         if mural.date() in jours_exclus:
             continue
         nouveau_debut = mural.date() if event.all_day else mural
-        occurrences.append(replace(
+        seance = replace(
             event, start=nouveau_debut,
             end=nouveau_debut + duree if duree is not None else None,
             recurring_event_id=event.id,
-        ))
+        )
+        if mural < debut and not _encore_en_cours(seance, debut):
+            continue
+        occurrences.append(seance)
         if len(occurrences) >= limite:
             break
     return occurrences

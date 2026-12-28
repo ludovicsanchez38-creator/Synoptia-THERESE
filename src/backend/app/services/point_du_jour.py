@@ -70,6 +70,18 @@ def _montant(valeur: float | None, devise: str | None) -> str:
     return f"{entier.replace(',', chr(0x202f))},{centimes} {'€' if (devise or 'EUR') == 'EUR' else devise}"
 
 
+def _heure_du_jour(evenement: dict[str, Any], aujourdhui: date) -> str:
+    """« 14 h » ; « Jusqu’à 8 h » pour l'astreinte commencée hier soir ; « Toute la journée » au milieu d'un salon."""
+    debut, fin = evenement['start_datetime'], evenement.get('end_datetime')
+    if evenement['all_day'] or not debut:
+        return 'Toute la journée'
+    commence = a_l_heure_du_poste(datetime.fromisoformat(debut))
+    if commence.date() >= aujourdhui:
+        return heure_en_clair(commence)
+    finit = a_l_heure_du_poste(datetime.fromisoformat(fin)) if fin else None
+    return f'Jusqu’à {heure_en_clair(finit)}' if finit and finit.date() == aujourdhui else 'Toute la journée'
+
+
 def rubriques_du_jour(donnees: dict[str, Any], aujourdhui: date) -> list[str]:
     def retard(valeur: str | None, avant: str) -> str:
         jour = _jour(valeur)
@@ -78,8 +90,7 @@ def rubriques_du_jour(donnees: dict[str, Any], aujourdhui: date) -> list[str]:
     rendez_vous = []
     evenements = sorted(donnees['events'], key=lambda e: (not e['all_day'], e['start_datetime'] or ''))
     for evenement in evenements:
-        debut = evenement['start_datetime']
-        quand = 'Toute la journée' if evenement['all_day'] or not debut else heure_en_clair(a_l_heure_du_poste(datetime.fromisoformat(debut)))
+        quand = _heure_du_jour(evenement, aujourdhui)
         lieu = f", {_ligne(evenement['location'], 60)}" if evenement['location'] else ''
         rendez_vous.append(f"{quand} : {_ligne(evenement['summary'])}{lieu}")
     taches = [
