@@ -9,6 +9,7 @@ import datetime
 import json
 import logging
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
@@ -39,6 +40,7 @@ from app.services.skills.formules_tableur import (
     nommer_l_onglet,
     onglets_manquants,
     references_de,
+    remettre_l_ecriture,
     reparer_classeur,
     sommes_hors_de_leur_colonne,
     texte_incompatible_avec_une_date,
@@ -243,9 +245,11 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 feuilles[-1].append(data)
             else:
                 feuilles.append([data])
+        titres = [str(groupe[0].get("title") or "Données") for groupe in feuilles]
+        noms = [self._nom_onglet(titre, noms_pris) for titre in titres]
+        _citer_les_onglets(tables, titres, noms)
         poses: list[_Pose] = []
-        for index, groupe in enumerate(feuilles):
-            nom = self._nom_onglet(str(groupe[0].get("title") or "Données"), noms_pris)
+        for index, (groupe, nom) in enumerate(zip(feuilles, noms, strict=True)):
             if index == 0:
                 ws = wb.active
                 assert ws is not None
@@ -2062,6 +2066,47 @@ _BORNE_OUVREE = re.compile(
 )
 
 
+_ONGLET_CITE = re.compile(r"'((?:[^']|'')+)'!|(?<![\w'.])([^\W\d][\w.]*)!")
+
+
+def _cle_d_onglet(nom: str) -> str:
+    plat = unicodedata.normalize("NFKD", nom.casefold())
+    return re.sub(r"[\W_]+", "", "".join(c for c in plat if not unicodedata.combining(c)))
+
+
+def _citer_les_onglets(tables: list[dict[str, Any]], titres: list[str], noms: list[str]) -> None:
+    """Le modèle cite l'onglet tel qu'il l'a pensé : « Hypotheses », « 'Chiffre d'affaires'! », « Recettes / Dépenses », un titre coupé
+    à trente et un signes. Une apostrophe non doublée rendait le fichier illisible pour Excel, et il était annoncé créé (0.94)."""
+    if len(noms) < 2:
+        return
+    connus: dict[str, str] = {}
+    for texte, nom in (*zip(titres, noms, strict=True), *((n, n) for n in noms)):
+        connus.setdefault(_cle_d_onglet(texte), nom)
+
+    def ecrire(nom: str) -> str:
+        return nom + "!" if re.fullmatch(r"[^\W\d]\w*", nom) else "'" + nom.replace("'", "''") + "'!"
+
+    def retrouver(m: re.Match[str]) -> str:
+        cite = m[1].replace("''", "'") if m[1] else m[2]
+        if cite in noms:
+            return ecrire(cite)
+        cle = _cle_d_onglet(cite)
+        proches = {n for c, n in connus.items() if len(cle) >= 4 and (c.startswith(cle) or cle.startswith(c) or c.endswith(cle))}
+        nom = connus.get(cle) or (proches.pop() if len(proches) == 1 else None)
+        return ecrire(nom) if nom else m[0]
+
+    apostrophes = {t: n for t, n in (*zip(titres, noms, strict=True), *((n, n) for n in noms)) if re.search("['’]", t)}
+    for table in tables:
+        for rang in table.get("rows") or []:
+            for j, valeur in enumerate(rang):
+                if not (isinstance(valeur, str) and valeur.startswith("=") and "!" in valeur):
+                    continue
+                for titre, nom in apostrophes.items():
+                    for ecrit in {titre, titre.replace("’", "'"), titre.replace("'", "’")}:
+                        valeur = valeur.replace(f"'{ecrit}'!", ecrire(nom))
+                rang[j] = _ONGLET_CITE.sub(retrouver, valeur)
+
+
 def _borne_ouvree(cellule: str) -> tuple[datetime.date, int] | None:
     formule, _ = _valeur_de_cellule(cellule)
     if not isinstance(formule, str) or not formule.startswith("="):
@@ -2206,7 +2251,9 @@ def _valeur_de_cellule(texte: str) -> tuple[Any, dict[str, Any]]:
         style["gras"] = True
     brut = re.sub(r"\*\*(.+?)\*\*", r"\1", brut)
     if brut.startswith("=") and len(brut) > 1:
-        return brut, style
+        if en_euros := re.fullmatch(r"(=.*[\w)%])\s*(?:€|EUR|euros?)", brut):
+            brut, style["format"] = en_euros[1], FORMAT_EUROS_CENTIMES  # « =SUM(B2:B3) € »
+        return remettre_l_ecriture(brut), style
     date = _date_a_la_francaise(brut)
     if date is not None:
         style["format"] = "DD/MM/YYYY"
