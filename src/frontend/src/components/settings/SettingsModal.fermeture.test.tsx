@@ -9,6 +9,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 import { SettingsModal } from './SettingsModal';
+import { useAccessibilityStore } from '../../stores/accessibilityStore';
 import { usePersonalisationStore } from '../../stores/personalisationStore';
 
 // Mock PARTIEL (leçon 22/07 : un mock total masque des exports et fait
@@ -50,6 +51,21 @@ describe('SettingsModal - fermeture', () => {
     fireEvent.click(screen.getByTestId('settings-close-btn'));
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('avec les animations réduites, les Paramètres apparaissent et se ferment sans délai', () => {
+    const avant = useAccessibilityStore.getState().reduceMotion;
+    useAccessibilityStore.getState().setReduceMotion(true);
+    try {
+      const onClose = vi.fn();
+      const { rerender, container } = render(<SettingsModal isOpen onClose={onClose} />);
+      expect.soft(screen.getByTestId('settings-modal')).toBeVisible();
+      rerender(<SettingsModal isOpen={false} onClose={onClose} />);
+      expect(screen.queryByTestId('settings-modal')).not.toBeInTheDocument();
+      expect(container.querySelector('[data-dialog-backdrop]')).toBeNull();
+    } finally {
+      useAccessibilityStore.getState().setReduceMotion(avant);
+    }
   });
 
   // BUG-159 : le testeur cherchait le chemin du dépôt local des agents. En mode

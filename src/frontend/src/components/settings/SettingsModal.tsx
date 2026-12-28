@@ -32,6 +32,7 @@ import { effortOpenAIAutomatique, effortXhighPropose } from '../../lib/effortOpe
 import { modeleParDefaut } from '../../lib/catalogueModeles';
 import { Z_LAYER } from '../../styles/z-layers';
 import { useUXMode } from '../../hooks/useUXMode';
+import { useReducedMotion } from '../../stores/accessibilityStore';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 import { useBillingProfileStore } from '../../stores/billingProfileStore';
 import { resolveSettingsTab, type SettingsTab } from '../../lib/deepLinks';
@@ -112,6 +113,7 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
   useEffect(() => { setOperationStatus(null); }, [activeTab, isOpen]);
   const [retryOperation, setRetryOperation] = useState<(() => void) | null>(null);
   const { isContributeur, setUXMode } = useUXMode();
+  const animationsReduites = useReducedMotion();
   const visibleTabs = ALL_TABS.filter(
     (tab) => profileOnly ? tab.id === 'profile' : !tab.contributeurOnly || isContributeur || tab.id === activeTab,
   );
@@ -922,8 +924,11 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
     });
   }
 
+  // Sans animation, Échap doit aussi retirer le fond qui intercepte les clics.
+  if (!isOpen && animationsReduites) return null;
+
   return (
-    <AnimatePresence>
+    <AnimatePresence initial={!animationsReduites}>
       {isOpen && (
         <>
           {/* Backdrop */}
