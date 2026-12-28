@@ -37,3 +37,54 @@ REPRENDRE = (
     "d’information. Omets la mention facultative en entier ou demande la précision dans ta réponse."
 )
 REFUS = "Il reste un blanc entre crochets dans le mail. Vérifie les informations manquantes. Aucun mail envoyé."
+
+
+DOCUMENT = (
+    "Le document contient un champ à compléter. Reprends generate_document avec les mots de la personne "
+    "sans rien inventer. Si une information est indispensable, demande-la dans la conversation. "
+    "Pour un formulaire à remplir, utilise des pointillés ou des cases vides."
+)
+_SUFFIXE = re.compile(
+    r"(?P<expression>\b[^\W\d_]+[ \t]+(?P<nombre>\d{1,6}))(?:\*\*|__)?"
+    r"(?P<fin>[ \t]*:?[ \t]*(?P<champ>\[[^\[\]\n]+\]))(?=[ \t]*[.!?]?[ \t]*$)", re.MULTILINE
+)
+
+
+def _mots_suffisants(texte: str, demande: str) -> str:
+    """Ne retirer qu’une annotation en fin de ligne après une quantité déjà dite telle quelle."""
+    from .tarifs import _en_lettres
+
+    dits = " ".join(normaliser(demande).replace("-", " ").split())
+
+    def reprendre(m: re.Match[str]) -> str:
+        if not _INSTRUCTION.search(normaliser(m["champ"])):
+            return m[0]
+        expression = normaliser(m["expression"]).split()
+        nombre = int(m["nombre"])
+        formes = [m["nombre"]]
+        if nombre < 100:
+            formes.append(normaliser(_en_lettres(nombre)))
+        if any(re.search(rf"\b{re.escape(expression[0])} {forme}\b(?![,.]\d)", dits) for forme in formes):
+            return m[0][:-len(m["fin"])]
+        return m[0]
+
+    return _SUFFIXE.sub(reprendre, texte)
+
+
+def document_incomplet(arguments: dict[str, Any], demande: str) -> bool:
+    """Préserver les blancs d’un modèle à remplir et les citations fournies."""
+    fmt = str(arguments.get("format") or "").strip().lower()
+    if fmt not in ("pptx", "docx", "pdf", "xlsx") or arguments.get("reprise") == "vider":
+        return False
+    for cle in ("title", "content"):
+        texte = arguments.get(cle)
+        if not isinstance(texte, str) or "[" not in texte:
+            continue
+        if fmt == "pptx":
+            texte = arguments[cle] = _mots_suffisants(texte, demande)
+        for occurrence in _CROCHETS.finditer(texte):
+            if occurrence[0] in demande:
+                continue
+            if _INSTRUCTION.search(normaliser(occurrence[1])) or (fmt == "pptx" and blanc(occurrence[0])):
+                return True
+    return False

@@ -7263,6 +7263,10 @@ async def _executer_outils_et_continuer(
                 )
 
                 demande_document = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                if blancs.document_incomplet(pending_arguments, demande_document):
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=blancs.DOCUMENT, is_error=True))
+                    exec_records.append((tc.name, blancs.DOCUMENT, True))
+                    continue
                 _noter_sortie_demandee(pending_arguments, demande_document)
                 # 0.93 : le style et le nombre demandés suivent le document.
                 await poser_la_demande_du_fil(pending_arguments, _messages_de_la_personne(context), session, conversation_id)
