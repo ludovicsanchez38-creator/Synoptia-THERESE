@@ -6373,6 +6373,8 @@ async def _executer_outils_et_continuer(
     déjà faites (prior_turns) qui ont rapporté des données ; elles comptent
     comme les résultats exploitables de cette réponse (D-15).
     """
+    from app.services import dates_du_mail, mail_aux_clients
+
     if remaining_iterations <= 0:
         logger.warning("Max tool iterations reached, stopping")
         if echec_suite is not None:
@@ -6989,7 +6991,6 @@ async def _executer_outils_et_continuer(
                     "Présente seulement la tâche à confirmer et le contact si sa fiche est indiquée."
                 )
             if tc.name == "send_email" and session is not None:
-                from app.services import mail_aux_clients
                 from app.services.email_response_generator import texte_de_courriel
                 from app.services.workspace_tools import (
                     MAIL_A_REVOIR,
@@ -7007,6 +7008,11 @@ async def _executer_outils_et_continuer(
                         autres=[a.arguments for a in allowed_calls if a.name == "send_email" and a is not tc],
                     )
                     if cci:
+                        jours_lus = contexte.jours_agenda if contexte else None
+                        if (dates_du_mail.sans_source(pending_arguments["subject"], jours_lus, demande_mail)
+                                or dates_du_mail.sans_source(pending_arguments["body"], jours_lus, demande_mail,
+                                                             html=bool(pending_arguments.get("is_html")))):
+                            raise changements.Refus(dates_du_mail.REPRENDRE)
                         if any(mail_aux_clients.PRIVE in autre for _, outil, autre in
                                cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
                             raise changements.Refus("Le mail à tous attend déjà ton accord sur une seule carte.")
@@ -7799,6 +7805,11 @@ async def _executer_outils_et_continuer(
     # 0.92 (défauts du 14/12, point 5) : le paragraphe d'avant l'outil, redit
     # mot pour mot en tête de la suite, ne s'affiche ni ne s'enregistre deux fois.
     filtre_redite = FiltreRediteDeJonction(assistant_content)
+    # Après lecture de l’agenda, le modèle peut annoncer une date avant de
+    # proposer son envoi. Attendre la cible de l’outil pour contrôler ce texte.
+    jours_du_tour = contexte.jours_agenda if contexte else None
+    annonce_en_cours = any(a.name == "send_email" and a.arguments.get("to") == mail_aux_clients.GROUPE for a in tool_calls)
+    verifier_annonce = annonce_en_cours or (jours_du_tour is not None and "send_email" in noms_offerts)
 
     async for event in llm_service.continue_with_tool_results(
         context,
@@ -7823,7 +7834,7 @@ async def _executer_outils_et_continuer(
             texte = texte_en_attente[:-retenus] if retenus else texte_en_attente
             texte_en_attente = texte_en_attente[-retenus:] if retenus else ""
             continued_content += texte
-            if texte:
+            if texte and not verifier_annonce:
                 data = StreamChunk(type="text", content=texte, conversation_id=conversation_id)
                 yield f"data: {json.dumps(data.model_dump())}\n\n"
 
@@ -7891,11 +7902,20 @@ async def _executer_outils_et_continuer(
                     phrases_moteur.append(devis_du_contact.phrase(devis_tardif))
                 fiche_en_carte = False
             texte_en_attente += filtre_redite.pousser(filtre_notes.vider()) + filtre_redite.vider()
-            if texte_en_attente:
-                continued_content += texte_en_attente
-                data = StreamChunk(type="text", content=texte_en_attente, conversation_id=conversation_id)
+            continued_content += texte_en_attente
+            a_montrer = continued_content if verifier_annonce else texte_en_attente
+            if verifier_annonce and (annonce_en_cours or any(
+                    a.name == "send_email" and a.arguments.get("to") == mail_aux_clients.GROUPE for a in new_tool_calls)):
+                demande_annonce = next(iter(_messages_de_la_personne(context, 1)), "")
+                if dates_du_mail.sans_source(a_montrer, jours_du_tour, demande_annonce):
+                    if any(nom == "send_email" and _ATTENTE_CONFIRMATION in retour for nom, retour, _ in exec_records):
+                        a_montrer = "Vérifie les dates et les destinataires sur la carte avant l’envoi."
+                    else:
+                        a_montrer = "" if new_tool_calls else "Je ne peux pas confirmer ces dates avec ton agenda."
+            if a_montrer:
+                data = StreamChunk(type="text", content=a_montrer, conversation_id=conversation_id)
                 yield f"data: {json.dumps(data.model_dump())}\n\n"
-                texte_en_attente = ""
+            texte_en_attente = ""
             if usage_totals is not None:
                 _noter_usage_d_appel(usage_totals, event)
 

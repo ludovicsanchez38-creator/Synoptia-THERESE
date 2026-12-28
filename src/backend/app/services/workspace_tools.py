@@ -550,7 +550,11 @@ async def execute_workspace_tool(
     elif tool_name == pieces_recues.OUTIL:
         return await _lire_piece_recue(arguments, session, llm_config)
     elif tool_name == "list_calendar_events":
-        return await _list_calendar_events(arguments, session, project_id=_dossier)
+        if contexte is not None and contexte.jours_agenda is None:
+            contexte.jours_agenda = set()
+        return await _list_calendar_events(
+            arguments, session, project_id=_dossier, jours_lus=contexte.jours_agenda if contexte else None,
+        )
     elif tool_name == "create_calendar_event":
         return await _create_calendar_event(arguments, session, project_id=_dossier)
     elif tool_name == "generate_document":
@@ -2619,10 +2623,12 @@ async def _lire_piece_recue(args: dict[str, Any], session: AsyncSession, config:
 
 
 async def _list_calendar_events(
-    args: dict, session: AsyncSession, project_id: str | None = None
+    args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: set[date] | None = None,
 ) -> str:
     """L'agenda, puis les rappels posés sur la même période : « j'ai quoi demain ? » les oubliait."""
-    lu = await _tous_les_agendas(args, session, project_id) or await _agenda_de_la_periode(args, session, project_id)
+    lu = await _tous_les_agendas(args, session, project_id, jours_lus=jours_lus)
+    if not lu:
+        lu = await _agenda_de_la_periode(args, session, project_id, jours_lus=jours_lus)
     if not isinstance(session, AsyncSession):
         return lu
     from app.services import programmations
@@ -2643,7 +2649,9 @@ async def _list_calendar_events(
     return str(lu + suite)
 
 
-async def _tous_les_agendas(args: dict[str, Any], session: AsyncSession, project_id: str | None) -> str:
+async def _tous_les_agendas(
+    args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: set[date] | None = None,
+) -> str:
     """0.93 (Plateau, passe 8) : « c'est quoi mon programme ? » était refusé dès qu'il y avait deux agendas, et un compte Google en a presque toujours
     plusieurs. Aucun n'est choisi à l'écran : ils se lisent tous, l'un après l'autre, chacun sous son nom. Écrire demande toujours lequel. Vide s'il n'y en a qu'un."""
     from app.models.entities import Calendar
@@ -2656,7 +2664,7 @@ async def _tous_les_agendas(args: dict[str, Any], session: AsyncSession, project
         return ""
     parties, vides = [], []
     for identifiant, nom in agendas[:_AGENDAS_LUS]:
-        lu = await _agenda_de_la_periode({**args, "calendar_id": identifiant}, session, project_id)
+        lu = await _agenda_de_la_periode({**args, "calendar_id": identifiant}, session, project_id, jours_lus=jours_lus)
         if lu.startswith("Aucun événement dans"):
             vides.append(nom)
         else:
@@ -2677,7 +2685,7 @@ def _date_et_jour(quand: date) -> str:
 
 
 async def _agenda_de_la_periode(
-    args: dict[str, Any], session: AsyncSession, project_id: str | None = None
+    args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: set[date] | None = None,
 ) -> str:
     """List upcoming calendar events.
 
@@ -2798,9 +2806,13 @@ async def _agenda_de_la_periode(
         lines.extend([
             f"**{len(events)} événement(s) dans {periode} :**\n", *avertissements,
         ])
+        bornes: set[date] = set()
         for event in events:
             premier = heure_agenda_au_poste(event.start, journee=event.all_day) if event.start else None
             dernier = heure_agenda_au_poste(event.end, journee=event.all_day) if event.end else None
+            for instant in (premier, dernier):
+                if instant:
+                    bornes.add(instant.date() if isinstance(instant, datetime) else instant)
             date_str = _date_et_jour(premier) if premier else ""
             if event.all_day:
                 time_str = "(journée)"
@@ -2828,11 +2840,11 @@ async def _agenda_de_la_periode(
         from app.services.prompt_security import get_prompt_security
 
         try:
-            return str(
-                get_prompt_security().sanitize_for_context(
-                    "\n".join(lines), source="agenda"
-                )
-            )
+            lecture = str(get_prompt_security().sanitize_for_context("\n".join(lines), source="agenda"))
+            if jours_lus is not None:
+                # Ne jamais reprendre les dates de la recherche, d’un titre ou d’un lieu écrit par un tiers.
+                jours_lus.update(bornes)
+            return lecture
         except Exception:
             logger.warning("Enveloppe de l'agenda impossible, fragment non injecte")
             return "Erreur lors de la lecture du calendrier."
