@@ -301,7 +301,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   const filtreEffectif = Boolean(
     (filters.status && filters.status !== 'all') || filters.document_type || filters.contact_id,
   );
-  const echues = filteredInvoices.filter((invoice) => invoice.status === 'overdue' || invoice.en_retard).length;
+  const echues = filteredInvoices.filter((invoice) => !invoice.anomalie && (invoice.status === 'overdue' || invoice.en_retard)).length;
   const tableauActif = effectiveOpen && !isLoading && !loadError && filteredInvoices.length > 0;
 
   // P162 : le repère décrit le vrai cadre horizontal, pas la Carte qui
@@ -571,6 +571,9 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                       <span className="text-text-muted">{numeroAffiche(invoice.invoice_number)}</span>
                     )}
                   </button>
+                  {invoice.anomalie && (
+                    <p className="mt-1 max-w-64 whitespace-normal text-xs text-warning">{invoice.anomalie}</p>
+                  )}
                   {invoice.contact_company ? <p className="text-xs text-text-muted">{invoice.contact_company}</p> : null}
                 </td>
                 <td className="px-4 py-2.5 border-b border-border align-middle">
@@ -612,7 +615,8 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                       variant="ghost"
                       size="md"
                       type="button"
-                      title="Générer et ouvrir le PDF"
+                      disabled={Boolean(invoice.anomalie)}
+                      title={invoice.anomalie || "Générer et ouvrir le PDF"}
                       aria-label={`Générer et ouvrir le PDF : ${libelleAccessiblePiece(invoice)}`}
                       aria-describedby={prerequisPdf ? descriptionPdfId : undefined}
                       onClick={(e) => {
@@ -628,7 +632,8 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                       size="md"
                       type="button"
                       className="text-error"
-                      title="Supprimer"
+                      disabled={Boolean(invoice.anomalie)}
+                      title={invoice.anomalie || "Supprimer"}
                       aria-label={`Supprimer : ${libelleAccessiblePiece(invoice)}`}
                       onClick={(e) => {
                         e.preventDefault();

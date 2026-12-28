@@ -40,6 +40,7 @@ export function libelleAccessiblePiece(invoice: Invoice): string {
     montantAvecDevise(invoice.total_ttc, invoice.currency),
     ...(invoice.status === 'partial' && invoice.reste_du != null ? [`reste dû ${montantAvecDevise(invoice.reste_du, invoice.currency)}`] : []),
     identite,
+    ...(invoice.anomalie ? ['à vérifier'] : []),
   ].join(', ');
 }
 
@@ -106,6 +107,10 @@ export function cellulesStatut(invoice: Invoice): CellulesStatut {
   if (invoice.envoi_non_confirme) {
     const accord = masculin(invoice.document_type) ? 'Émis' : 'Émise';
     cellules.envoi = { ton: 'attention', texte: 'Envoi non confirmé', sous: `${accord} le ${dateListe(invoice.issue_date)}` };
+  }
+  if (invoice.anomalie) {
+    cellules.paiement = { ton: 'attention', texte: 'À vérifier' };
+    cellules.echeance = { texte: dateListe(invoice.due_date), muted: true };
   }
   return cellules;
 }

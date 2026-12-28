@@ -863,13 +863,23 @@ class PlanningSnapshot(SQLModel, table=True):
 
 
 class DebutFacturation(SQLModel, table=True):
-    """Un seul choix sur ce poste, hors des préférences modifiables."""
+    """Choix unique des premières installations de la 0.94, repris au démarrage."""
 
     __tablename__ = "debut_facturation"
     __table_args__ = (CheckConstraint("id = 1 AND rang BETWEEN 1 AND 999999999"),)
 
     id: int = Field(default=1, primary_key=True)
     annee: int
+    rang: int
+
+
+class SerieFacturation(SQLModel, table=True):
+    """Un choix par année, y compris si aucune facture n’a finalement été émise."""
+
+    __tablename__ = "series_facturation"
+    __table_args__ = (CheckConstraint("rang BETWEEN 1 AND 999999999"),)
+
+    annee: int = Field(primary_key=True, sa_column_kwargs={"autoincrement": False})
     rang: int
 
 

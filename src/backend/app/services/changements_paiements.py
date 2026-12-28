@@ -18,8 +18,14 @@ if TYPE_CHECKING:
 
 PROPRIETES = {
     "montant": {"type": "number", "description": (
-        "Paiement reçu sur une facture émise. Montant TTC de ce versement dans la devise de la facture. "
-        "Sans montant, tout le reste dû. Date du paiement dans date, par défaut aujourd’hui.")},
+        "Paiement effectivement reçu sur une facture émise. Montant TTC de ce seul versement, jamais le total ou le reste promis. "
+        "Date du paiement dans date, par défaut aujourd’hui.")},
+    "extrait_versement": {"type": "string", "description": (
+        "Si plusieurs sommes se complètent ou si plusieurs dates sont indiquées, cite mot pour mot la proposition entière "
+        "qui indique la somme reçue, avec son contexte, sa date et ce seul montant. Ne cite pas le reste.")},
+    "reglement_integral": {"type": "boolean", "description": (
+        "Vrai seulement si la personne confirme le règlement de tout le solde sans en chiffrer le montant. "
+        "Ne jamais enregistrer une promesse de paiement.")},
 }
 
 
@@ -43,46 +49,148 @@ def _jour_lu(expression: str, annee: int) -> date:
                 int(jour.removesuffix("er")))
 
 
+def _reste_chiffre(avant: str, apres: str) -> bool:
+    """Lire le libellé du montant et son complément, sans consulter les autres propositions."""
+    # Un solde est un reste dû, quelle que soit sa place par rapport au nombre.
+    avant = re.sub(r"\bsolde\b", "reste", avant)
+    apres = re.sub(r"\bsolde\b", "reste", apres)
+    return bool(
+        re.search(r"\breste(?: du)?(?: a \w+)?(?: de)?\s*:?\s*$", avant)
+        or re.search(r"\bdoit(?: [a-z]+){0,3}\s*:?\s*$", avant)
+        or re.match(r"\s*(?:de reste|restent a \w+|ne \w+ pas)\b", apres)
+    )
+
+
+def _montants_du_message(texte: str) -> tuple[list[tuple[str, str]], set[int]]:
+    from app.services.changements import Refus
+    from app.services.sommes_dictees import chiffres_dans_les_sommes
+
+    # Les dates et les références ne sont pas des sommes, même en l’absence du symbole €.
+    texte = _JOUR.sub(" ", _REFERENCE.sub(" ", texte))
+    try:
+        texte = chiffres_dans_les_sommes(texte)
+    except (ValueError, KeyError) as erreur:
+        raise Refus("Vérifie le montant dicté avant de préparer la carte.") from erreur
+    texte = re.sub(r"(?<=\d) dollars?\b", " $", texte)
+    sommes = list(reglements.MONTANTS.finditer(texte))
+    if not sommes and re.search(r"\d\s*%|\bpour cent\b", texte):
+        raise Refus("Indique le montant du versement, un pourcentage ne suffit pas.")
+    # « 400 sur les 1 008 € » ne signifie pas que 1 008 € ont été encaissés.
+    # Garder les positions pour distinguer le paiement du reste, quel que soit leur ordre.
+    def masquer(m: re.Match[str]) -> str:
+        return " " * len(m[0])
+
+    sans_devise = reglements.MONTANTS.sub(masquer, texte)
+    sans_devise = re.sub(r"\ble \d{1,2}\b|\d+(?:[.,]\d+)? *%", masquer, sans_devise)
+    nombres = re.finditer(r"(?<![\w.,])([-+]?\d+(?: \d{3})*(?:[.,]\d+)?)\b", sans_devise)
+    montants = [(m[1], m[2]) for m in sommes]
+    seuls = list(nombres)
+    montants.extend((m[1], "") for m in seuls)
+    restes = {
+        reglements.centimes(m[1].replace(" ", "")) for m in (*sommes, *seuls)
+        if _reste_chiffre(texte[max(0, m.start() - 48):m.start()], texte[m.end():m.end() + 32])
+    }
+    return montants, restes
+
+
+def _source_du_versement(message: str, extrait: Any, montant: int, jour: date, *, plusieurs_jours: bool) -> str:
+    """L'extrait doit être une proposition entière, pas un nombre isolé ou réécrit par le modèle."""
+    from app.services.changements import Refus
+
+    def comparer(texte: str) -> str:
+        return " ".join(normaliser(texte).replace("’", "'").split()).strip(" .;,:!?")
+
+    # À défaut de citation, retrouver la proposition datée sans mélanger deux jours.
+    chercher = extrait is None and plusieurs_jours
+    if chercher or (isinstance(extrait, str) and 0 < len(extrait) <= 320):
+        # Conserver la virgule décimale, les apostrophes et les mots autour du montant.
+        morceaux = re.split(r"[;!?\n]|[.,](?!\d)", message)
+        for morceau in morceaux:
+            texte = comparer(morceau)
+            if not texte or len(morceau.strip()) > 320 or (not chercher and texte != comparer(extrait)):
+                continue
+            jours = {_jour_lu(d, jour.year) for d in _JOUR.findall(texte)}
+            if (jours or plusieurs_jours) and jours != {jour}:
+                if chercher:
+                    continue
+                raise Refus("La date de l’extrait ne correspond pas au versement. Vérifie la date et la somme ensemble.")
+            montants, restes = _montants_du_message(texte)
+            if len(montants) != 1 or restes:
+                continue
+            from app.services.sommes_dictees import chiffres_dans_les_sommes
+
+            contexte = reglements.MONTANTS.sub("", chiffres_dans_les_sommes(texte))
+            if re.search(r"[a-z]", contexte) and reglements.centimes(montants[0][0].replace(" ", "")) == montant:
+                if not jours:
+                    # Une date isolée peut valoir pour le message. Une date donnée
+                    # avec une autre somme ne peut pas être empruntée par la citation.
+                    for autre in morceaux:
+                        partie = comparer(autre)
+                        if not _JOUR.search(partie):
+                            continue
+                        sommes, _ = _montants_du_message(partie)
+                        if any(reglements.centimes(n.replace(" ", "")) != montant for n, _ in sommes):
+                            raise Refus("La date accompagne une autre somme. Vérifie la date et le montant reçus ensemble.")
+                return morceau.strip()
+    raise Refus(
+        "Le montant ne correspond pas à sa source. Recopie dans extrait_versement la proposition entière "
+        "qui précise ce qui a été reçu, avec le montant et sans le solde."
+    )
+
+
 def verifier_demande(arguments: dict[str, Any], message: str) -> None:
     """Contrôler la proposition du modèle avant de présenter un montant ou une date."""
     from app.services.changements import Refus
 
     texte = " ".join(normaliser(message).split())
-    if re.search(r"\b(?:pas|jamais|rien) (?:encore |tout )?(?:paye|regle|recu|verse)|\bimpaye|"
-                 r"\b(?:demain|(?:va|doit|devrait) (?:me )?(?:payer|regler|verser))\b", texte):
-        raise Refus("La demande ne confirme pas de règlement reçu. N’enregistre aucun paiement.")
     references = set(_REFERENCE.findall(texte))
     if references and references != {normaliser(str(arguments.get("cible") or ""))}:
         raise Refus("Vérifie le numéro de la facture indiquée avant de préparer le règlement.")
     arguments.pop("_devise_dite", None)
     arguments.pop("_sans_montant", None)
+    arguments.pop("_autres_sommes", None)
+    arguments.pop("_reste_dit", None)
+    arguments.pop("_source_verifiee", None)
     try:
         jour = reglements.jour_du_paiement(arguments.get("date"))
-        dates = _JOUR.findall(texte)
-        if dates:
-            if len(dates) != 1 or _jour_lu(dates[0], jour.year) != jour:
+        jours = {_jour_lu(d, jour.year) for d in _JOUR.findall(texte)}
+        if jours:
+            if jour not in jours:
                 raise Refus("La date ne correspond pas à la demande. Vérifie la date du versement.")
         elif not re.search(r"\b(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|semaine|mois|le \d{1,2}\b)", texte):
             if jour != date.today():
                 raise Refus("Sans date indiquée, propose la date du jour.")
-        # Une référence et un jour ne sont pas des sommes, même en l'absence du symbole €.
-        sans_date = _JOUR.sub(" ", _REFERENCE.sub(" ", texte))
-        montants = reglements.MONTANTS.findall(sans_date)
-        if not montants:
-            montants = [(brut, "") for brut in re.findall(
-                r"(?<![\w.,])([-+]?\d+(?: \d{3})*(?:[.,]\d+)?)\b", re.sub(r"\ble \d{1,2}\b", "", sans_date))]
-        if len(montants) > 1 or re.search(r"\d\s*%|\bpour cent\b", texte):
-            raise Refus("Précise le montant reçu sur cette facture, un paiement à la fois.")
+        montants, restes = _montants_du_message(texte)
+        if len(restes) > 1:
+            raise Refus("Deux restes différents sont indiqués. Vérifie le versement.")
+        if restes and len(montants) > 1:
+            arguments["_reste_dit"] = restes.pop()
         if montants:
             montant = reglements.centimes(arguments.get("montant"))
-            brut, devise = montants[0]
-            if devise:
-                arguments["_devise_dite"] = reglements.devise_de(devise)
-            if reglements.centimes(brut.replace(" ", "")) != montant:
+            sommes = [reglements.centimes(brut.replace(" ", "")) for brut, _ in montants]
+            if montant not in sommes:
                 raise Refus("Le montant ne correspond pas à la demande. Vérifie le versement, sans solder la facture.")
-        elif re.search(r"\b(?:acompte|partie|partiel\w*|moitie|avance|euros?|eur|chf|usd|gbp|cad)\b|[€£$]", texte):
-            raise Refus("Quel montant a été reçu ? Demande le montant en chiffres avant de préparer la carte.")
+            devises = {reglements.devise_de(d) for _, d in montants if d}
+            if len(devises) > 1:
+                raise Refus("Plusieurs devises sont indiquées. Vérifie la devise de ce versement.")
+            if devises:
+                arguments["_devise_dite"] = devises.pop()
+            sommes.remove(montant)
+            if sommes:
+                arguments["_autres_sommes"] = sommes
+            if "extrait_versement" in arguments or len(jours) > 1:
+                arguments["_source_verifiee"] = _source_du_versement(
+                    message, arguments.get("extrait_versement"), montant, jour, plusieurs_jours=len(jours) > 1,
+                )
+        elif "montant" in arguments or arguments.get("reglement_integral") is True:
+            arguments["_sans_montant"] = True
         else:
+            # Ancien appel sans montant. Ne solder d’office ni une avance ni une facture non réglée.
+            if re.search(r"\b(?:pas|jamais|rien) (?:encore |tout )?(?:paye|regle|recu|verse)|\bimpaye|"
+                         r"\b(?:demain|(?:va|doit|devrait) (?:me )?(?:payer|regler|verser))\b", texte):
+                raise Refus("La demande ne confirme pas de règlement reçu. N’enregistre aucun paiement.")
+            if re.search(r"\b(?:acompte|partie|partiel\w*|moitie|avance|euros?|eur|chf|usd|gbp|cad)\b|[€£$%]", texte):
+                raise Refus("Quel montant a été reçu ? Demande le montant avant de préparer la carte.")
             arguments["_sans_montant"] = True
     except HTTPException as erreur:
         raise Refus(str(erreur.detail)) from erreur
@@ -117,6 +225,8 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
     if not str(arguments.get("cible") or "").strip():
         raise Refus("Retrouve la facture avec search_invoices et donne sa référence exacte.")
     piece = await changements_factures._retrouver({**arguments, "quoi": "facture"}, session, client, fil, paiement=True)
+    if raison := reglements.anomalie(piece):
+        raise Refus(raison)
     if piece.status == "paid":
         raise Refus("Cette facture est déjà payée. Aucun autre paiement à enregistrer.")
     if piece.status not in reglements.OUVERTES:
@@ -129,14 +239,34 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
         avant = reglements.centimes(reglements.reste_du(piece))
         montant = reglements.centimes(arguments["montant"]) if "montant" in arguments else avant
         jour = reglements.jour_du_paiement(arguments.get("date"))
-        if arguments.get("_sans_montant") and montant != avant:
+        if (arguments.get("_sans_montant") or arguments.get("reglement_integral") is True) and montant != avant:
             raise Refus("Aucun montant n’est précisé. Propose le solde de la facture ou demande le montant reçu.")
+        # Si les deux montants sont intervertis, leur somme reste exacte.
+        if "_reste_dit" in arguments and arguments["_reste_dit"] != avant - montant:
+            raise Refus("Le reste indiqué diffère de celui de la carte. Vérifie le montant effectivement reçu.")
+        # Accepter les autres chiffres seulement si la facture explique ces montants.
+        autres = arguments.get("_autres_sommes", [])
+        if autres:
+            reperes = {reglements.centimes(piece.total_ttc), avant, avant - montant}
+            if len(autres) != len(set(autres)) or not set(autres) <= reperes:
+                raise Refus("Vérifie le montant reçu sur cette facture, un paiement à la fois.")
+            # Deux nombres différents qui se complètent sont interchangeables par le seul calcul.
+            # Il faut soit le reste chiffré, soit la source du versement, dans les deux ordres.
+            if (avant - montant in autres and montant != avant - montant
+                    and "_reste_dit" not in arguments and "_source_verifiee" not in arguments):
+                raise Refus(
+                    "Le reçu et le reste pourraient être intervertis. Rappelle modifier_ou_annuler avec extrait_versement, "
+                    "la proposition entière qui indique le paiement reçu, avec cette seule somme. Ne devine pas."
+                )
         reglements.verifier(piece, montant, avant)
     except HTTPException as erreur:
         raise Refus(str(erreur.detail)) from erreur
     element, maintenant, ensuite = _texte(piece, jour, montant, avant)
     cible = {"id": piece.id, "fil": fil, "projet": projet, "version": piece.updated_at.isoformat(), "client": piece.contact_id}
-    return _Carte(element, cible, avant=maintenant, apres=ensuite,
+    avis = ["Vérifie que la somme indiquée a bien été reçue. Le reste n’est pas enregistré."] if montant < avant else []
+    if source := arguments.get("_source_verifiee"):
+        avis.insert(0, f"Versement relevé dans « {source} ».")
+    return _Carte(element, cible, avant=maintenant, apres=ensuite, a_savoir=avis,
                   valeurs={"jour": jour.isoformat(), "centimes": montant, "avant": avant})
 
 
