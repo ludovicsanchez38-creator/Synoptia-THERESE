@@ -13,6 +13,7 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
+from zipfile import BadZipFile, ZipFile
 
 from app.models.entities import Message
 from app.services.demande_comprise import (
@@ -105,6 +106,20 @@ REFAIT = (
     "« {nom} » est refait avec la mise en page de THÉRÈSE : ses couleurs, ses polices, son en-tête et son pied de page "
     "ne sont pas repris.")
 REFAIT_EN_CLASSEUR = "« {nom} » est rendu en classeur Excel, pas dans son format d'origine."
+CALCULS_PERDUS = " Ses formules ne sont pas toutes reprises : des calculs deviennent de simples nombres, qui ne changeront plus tout seuls."
+
+
+def _refait(nom: str, chemin: Path, contenu: str) -> str:
+    """Ce que perd un document refait au gabarit. Un classeur y laisse ses calculs, et personne ne le voyait."""
+    if chemin.suffix.lower() in (".csv", ".tsv"):
+        return REFAIT_EN_CLASSEUR.format(nom=nom)
+    try:
+        with ZipFile(chemin) as archive:
+            formules = sum(len(re.findall(rb"<f[ >/]", archive.read(n))) for n in archive.namelist() if n.startswith("xl/worksheets/"))
+    except (OSError, BadZipFile):
+        formules = 0
+    ecrites = len(re.findall(r"(?:^|\|)\s*=[^|\n]+", contenu, re.MULTILINE))
+    return REFAIT.format(nom=nom) + (CALCULS_PERDUS if formules > ecrites else "")
 
 
 @dataclass(frozen=True)
@@ -651,6 +666,7 @@ async def poser_la_retouche(
     sans_aspect = bool(comprise.get("reprise")) and not any(comprise.get(x) for x in ("couleur", "texte_plus_grand", "a_colorer")) and (
         not str(arguments.get("style") or "").strip()) and not any(style.get(x) for x in ("theme", "police", "grand", "centre"))
     proche: _Source | None = None
+    lectrices: tuple[str, ...] = ()
     for source in await fichiers_du_fil(session, conversation_id, fmt):
         if source.chemin.suffix.lower() in (".csv", ".tsv") and (_EN_CLASSEUR_RE.search(message) or refaire or comprise.get("une_page")):
             continue
@@ -661,7 +677,7 @@ async def poser_la_retouche(
             if not source.du_gabarit and proche is None and (
                     refus.part >= _PART_COMMUNE or permis(message, (), comprise).traduction
                     or await asyncio.to_thread(_meme_document, source.chemin, contenu)):
-                proche = source
+                proche, lectrices = source, refus.lectrices
             continue
         except Exception as exc:  # noqa: BLE001 - un fichier qu'on ne sait pas reprendre se refait au gabarit
             logger.warning("Retouche impossible (%s), gabarit", type(exc).__name__)
@@ -749,7 +765,14 @@ async def poser_la_retouche(
             f"{MARQUE_A_REVOIR} : ce texte ne retrouve pas ses colonnes dans « {proche.nom} », et le document serait refait sans sa mise en page. Aucune carte n'est posée. "
             "Rappelle generate_document avec tout le contenu, chaque tableau du fichier en tableau Markdown : | entre les colonnes, une case vide pour chaque case vide, "
             "les mêmes lignes dans le même ordre. N'en parle pas à l'utilisateur.")
-    avis = (REFAIT_EN_CLASSEUR if proche.chemin.suffix.lower() in (".csv", ".tsv") else REFAIT).format(nom=proche.nom)
+    if lectrices and not aspect and not refaire:
+        # « On ne loue plus le Pigeonnier » : une réservation en lisait le tarif. Le classeur se refaisait sans ses formules, et la carte ne parlait que de couleurs.
+        arguments[CLE_A_REVOIR] = (
+            f"{MARQUE_A_REVOIR} : dans « {proche.nom} », des calculs se servent de ce que tu retires : {', '.join(lectrices[:4])}{' et d’autres' if len(lectrices) > 4 else ''}. "
+            "Sans lui, ils seraient en erreur, et le classeur serait refait sans ses formules. Aucune carte n'est posée. Rappelle generate_document avec ce passage remis, "
+            "ou en retirant aussi les lignes qui s'en servent si l'utilisateur l'a demandé, ou en écrivant dans ces cases la formule qui s'en passe. "
+            "Si tu ne peux pas choisir à sa place, dis-lui quelles lignes s'en servent et demande-lui.")
+    avis = _refait(proche.nom, proche.chemin, contenu)
     arguments[ASPECT_INCHANGE] = " ".join(p for p in (arguments.get(ASPECT_INCHANGE), avis) if p)
     return f" À dire à l'utilisateur : {avis} N'écris pas que le reste est conservé tel quel."
 
@@ -795,7 +818,7 @@ async def deposer_la_retouche(
     except Exception as exc:  # noqa: BLE001 - l'original a pu être déplacé entre la carte et l'accord
         logger.warning("Retouche non écrite (%s), gabarit", type(exc).__name__)
         sortie.unlink(missing_ok=True)
-        arguments["_aspect_inchange"] = REFAIT.format(nom=nom)
+        arguments["_aspect_inchange"] = _refait(nom, Path(str(pose.get("chemin") or "")), str(pose.get("contenu") or ""))
         return None
     resultat = SkillResult(
         file_id=identifiant, file_path=sortie, file_name=sortie.name, file_size=sortie.stat().st_size,

@@ -299,6 +299,8 @@ class _Copie:
         self.avant: dict[int, str] = {}
         #: Combien de ses formules étaient déjà en erreur.
         self.erreurs = 0
+        #: Les cases en erreur au dernier compte (`_en_erreur`).
+        self.fautives: list[Any] = []
         #: Formules qui lisaient une ligne ou une colonne retirée.
         self.orphelines: dict[int, Any] = {}
 
@@ -1484,10 +1486,10 @@ class _Copie:
             self.bilan.modifies.append((avant, self._resultat(calcul, cellule)))
             self.bilan.calcules.append((nom, str(cellule.value), self.bilan.modifies[-1][1]))
         self._dire_ce_qui_change(zones, calcul)
-        if any(isinstance(c.value, str) and c.value.startswith("=") and i not in ecrites for i, c in self.orphelines.items()):
-            raise NonRetouchable("une formule lisait la ligne retirée", 1.0)
+        if perdues := [c for i, c in self.orphelines.items() if isinstance(c.value, str) and c.value.startswith("=") and i not in ecrites]:
+            raise NonRetouchable("une formule lisait la ligne retirée", 1.0, map(_en_mots, perdues))
         if self._en_erreur() > self.erreurs:
-            raise NonRetouchable("formule en erreur dans la copie", 1.0)
+            raise NonRetouchable("formule en erreur dans la copie", 1.0, map(_en_mots, self.fautives) if self.bilan.retires else ())
 
     def _dire_ce_qui_change(self, zones: list[_Zone], calcul: Any) -> None:
         """« … et dis-moi ce que je gagne sur chaque pièce » : la marge est dans le fichier, que le modèle ne relit pas ; sa réponse l'oubliait."""
@@ -1525,11 +1527,11 @@ class _Copie:
     def _formule_sans_la_ligne(self, zone: _Zone, zones: list[_Zone], cellule: Any, propose: str) -> str:
         """La formule du modèle, si elle ne lit que ce que l'ancienne lisait déjà."""
         if not propose.startswith("="):
-            raise NonRetouchable("une formule lisait la ligne retirée", 1.0)
+            raise NonRetouchable("une formule lisait la ligne retirée", 1.0, [_en_mots(cellule)])
         neuve = self._traduire(propose, zone, zones)
         avant = {(a.colonne, a.ligne, a.colonne_fin, a.ligne_fin) for a in adresses(cellule.value)}
         if not {(a.colonne, a.ligne, a.colonne_fin, a.ligne_fin) for a in adresses(neuve)} < avant:
-            raise NonRetouchable("une formule lisait la ligne retirée", 1.0)
+            raise NonRetouchable("une formule lisait la ligne retirée", 1.0, [_en_mots(cellule)])
         return neuve
 
     def _valeur_voulue(self, calcul: Any, zone: _Zone, zones: list[_Zone], cellule: Any, propose: str, nombres: set[float]) -> Any:
@@ -1592,6 +1594,7 @@ class _Copie:
         from app.services.retouche.calcul import Calcul, EnErreur
 
         calcul, erreurs = Calcul(self.classeur), 0
+        self.fautives = []
         self.bilan.valeurs_avant, self.bilan.valeurs = self.bilan.valeurs, []
         for feuille in self.classeur.worksheets:
             for rangee in feuille.iter_rows(max_row=min(feuille.max_row, _LIGNES_MAX)):
@@ -1602,6 +1605,7 @@ class _Copie:
                             lue = calcul.valeur(feuille, cellule.row, cellule.column)
                         except EnErreur:
                             erreurs += 1
+                            self.fautives.append(cellule)
                     if isinstance(lue, int | float) and not isinstance(lue, bool):
                         self.bilan.valeurs.append(float(lue))
                     elif isinstance(lue, str):
@@ -1955,6 +1959,12 @@ def _texte_de_formule(valeur: Any) -> str:
         texte = valeur.text or ""
         return texte if texte.startswith("=") else f"={texte}"
     return valeur if isinstance(valeur, str) and valeur.startswith("=") else ""
+
+
+def _en_mots(cellule: Any) -> str:
+    """« Le Pigeonnier, 12 au 15 mars », feuille Réservations : le modèle lit des lignes, pas des adresses."""
+    nom = _nom_de_la_ligne([str(c.value) for c in cellule.parent[cellule.row] if isinstance(c.value, str)])
+    return f"« {nom or cellule.coordinate} » (feuille {cellule.parent.title})"
 
 
 def _nom_de_la_ligne(textes: list[str]) -> str:

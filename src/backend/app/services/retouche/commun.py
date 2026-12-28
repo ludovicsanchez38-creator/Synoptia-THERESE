@@ -24,11 +24,12 @@ AVIS_PRESENTATION = "Vérifie la mise en page de la copie."
 
 class NonRetouchable(ValueError):
     """Le texte proposé ne se reporte pas sûrement dans le fichier d'origine.
-    `part` : la part de l'original retrouvée dans ce texte."""
+    `part` : la part de l'original retrouvée dans ce texte. `lectrices` : les calculs qui se servent de ce que la personne enlève."""
 
-    def __init__(self, motif: str, part: float = 0.0) -> None:
+    def __init__(self, motif: str, part: float = 0.0, lectrices: Sequence[str] = ()) -> None:
         super().__init__(motif)
         self.part = part
+        self.lectrices = tuple(dict.fromkeys(lectrices))
 
 
 @dataclass
