@@ -139,10 +139,23 @@ async def test_changer_l_heure_ne_parle_pas_du_jour(client, monkeypatch, mardi):
     "Le premier me va", "Rappelle-moi la veille de mardi", "dans deux mois, contrôle technique", "le lendemain du 3 janvier", "deux jours avant vendredi", "à 14 h", "oui",
     "Fermé le lundi de Pâques", "Mets-la au premier créneau libre", "On ferme pour mardi gras", "mardi, la première semaine de mars",
     "mardi de la deuxième semaine d'avril", "un mardi sur deux à partir du 5 janvier", "tous les lundis de mars", "chaque vendredi",
+    "D'ici vendredi, trouve-moi une heure", "À partir de lundi, quand tu peux",
 ])
 def test_sans_jour_clair_aucun_avis(phrase):
     arguments = {"type": "rappel", "date": (date.today() + timedelta(40)).isoformat(), "heure": "09:00"}
     assert date_de_la_carte.date_douteuse("programmer", arguments, phrase) is None
+
+
+@pytest.mark.parametrize(("phrase", "debut", "fin", "doute"), [
+    ("En congés du 11 au 15 janvier 2027", "2027-01-11", "2027-01-15", None), ("En congés du 11 au 15 janvier 2027", "2027-01-11", "2027-01-14", "fin le jeudi 14"),
+    ("Fermé du lundi 11 au vendredi 15 janvier 2027", "2027-01-11", "2027-01-14", "fin le jeudi 14"),
+    ("Fermé toute la semaine du 11 janvier 2027, je reprends le 18 janvier 2027", "2027-01-11", "2027-01-17", None),
+    ("Un créneau entre le 11 et le 15 janvier 2027", "2027-01-13", "2027-01-13", None), ("Un créneau entre le 11 et le 15 janvier 2027", "2027-01-19", "2027-01-19", "mardi 19"),
+])
+def test_les_periodes_dites(poste_a_paris, phrase, debut, fin, doute):
+    arguments = {"summary": "Congés", "start": f"{debut}T00:00:00", "end": f"{fin}T23:59:00"}
+    lu = date_de_la_carte.date_douteuse("create_calendar_event", arguments, phrase)
+    assert (lu is None) if doute is None else (lu is not None and lu[0].startswith(doute)), lu
 
 
 async def test_le_dernier_jour_des_conges(client, monkeypatch, poste_a_paris):

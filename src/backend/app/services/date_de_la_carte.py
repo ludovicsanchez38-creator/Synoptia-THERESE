@@ -18,10 +18,10 @@ from app.services.memory_cards import normaliser
 
 logger = logging.getLogger(__name__)
 _JOURS_DITS, _MOIS_DITS = "|".join(_JOURS), "|".join(normaliser(m) for m in _MOIS)
-#: Ces mots déplacent la date (« la veille de mardi »), en nomment une autre (« le lundi de Pâques ») ou une suite (« un mardi sur
-#: deux à partir du 5 ») : rien à en conclure.
+#: Ces mots déplacent la date (« la veille de mardi »), en nomment une autre (« le lundi de Pâques »), une suite (« un mardi sur
+#: deux ») ou un délai (« d'ici vendredi, trouve-moi une heure ») : rien à en conclure.
 _SANS_AVIS = re.compile(
-    r"\b(?:mois|ans?|annees?|trimestre|veille|lendemain|surlendemain|avant|apres(?! (?:midi|demain))|sur deux|tou(?:s|tes) les|chaque"
+    r"\b(?:mois|ans?|annees?|trimestre|veille|lendemain|surlendemain|avant|apres(?! (?:midi|demain))|ici|a partir|sur deux|tou(?:s|tes) les|chaque"
     rf"|semaine (?:de |d')?(?:{_MOIS_DITS})|(?:{_JOURS_DITS}) (?:gras|saint|de (?!la semaine)))\b")
 #: « Le premier me va », « au premier créneau libre » ne parlent pas du 1er du mois.
 _LE_PREMIER = re.compile(rf"\b(?:le|au|du) premier\b(?! (?:{_MOIS_DITS}))")
@@ -108,12 +108,16 @@ def _comparer(nom: str, arguments: dict[str, Any], demande: str) -> tuple[str, l
     if depart := _jour_deplace(arguments):
         dits |= jours_dits(propre, depart)
     premier, dernier = _jour(moment[0]), _jour(moment[1])
+    if re.search(r"\bentre\b", texte) and min(dits) <= premier <= max(dits):
+        return None  # « Un créneau entre mardi et vendredi. »
     a_venir = [_nommer(j) for j in sorted(dits) if j >= aujourd_hui][:4]
     if premier not in dits:
         return _nommer(premier), a_venir
-    # « En congés du 11 au 15 », et la carte s'arrête au 14 : le dernier jour dit est compris.
-    if dernier not in dits and not isinstance(moment[1], datetime) and dernier + timedelta(days=1) in dits:
-        return f"fin le {_nommer(dernier)}", [_nommer(dernier + timedelta(days=1))]
+    # « En congés du 11 au 15 », et la carte s'arrête au 14 : le dernier jour dit est compris. « Je reprends le 18 » n'en est pas un.
+    suivant = dernier + timedelta(days=1)
+    if (dernier not in dits and not isinstance(moment[1], datetime) and suivant in dits
+            and re.search(rf"\bau (?:(?:{_JOURS_DITS}) )?0?{suivant.day}(?:er)?\b", texte)):
+        return f"fin le {_nommer(dernier)}", [_nommer(suivant)]
     return None
 
 

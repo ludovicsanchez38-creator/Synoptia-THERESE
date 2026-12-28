@@ -212,7 +212,8 @@ def _rendez_vous(arguments: dict[str, Any]) -> str | None:
         return "le début et la fin s’écrivent AAAA-MM-JJTHH:MM:SS." + inconnus
     if en_trop:
         return (f"champ que THÉRÈSE ne sait pas poser : {en_trop}. Un rendez-vous a un début et une fin à l’heure du poste, il ne se répète "
-                "pas et ne se rappelle pas d’ici. Rappelle l’outil sans ce champ, pour la première date ou celles que la personne a données, et dis-lui ce qui n’est pas fait.")
+                "pas ; un rappel avant l’heure se pose à part, avec programmer. Rappelle l’outil sans ce champ, pour la première date ou celles que la personne a données, "
+                "et dis-lui ce qui n’est pas fait.")
     if fin <= debut and _journees_entieres(*(a_l_heure_du_poste(h).replace(tzinfo=None) for h in (debut, fin))) is None:
         return "la fin du rendez-vous doit venir après son début."
     return _deja_loin(a_l_heure_du_poste(debut)) if annee_oubliee(fin) else None
