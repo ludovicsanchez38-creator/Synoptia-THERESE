@@ -127,12 +127,14 @@ def _identite(porteur: Any) -> tuple[frozenset[str], str]:
 
 
 def autre_personne(fiche: Any, contact: Any) -> bool:
-    """Le nom contredit-il l'adresse commune ? « Paul Martin » n'est pas « Anne Martin » ; « Martin » peut l'être.
+    """Le nom contredit-il l'adresse commune ? « Paul Martin » n'est pas « Anne Martin » ; « Martin » peut l'être,
+    et « Anne Dupont » aussi : même prénom et même adresse, c'est un mariage ou une faute corrigée.
 
     Sans personne des deux côtés, l'entreprise décide : un syndic écrit pour deux immeubles depuis la même boîte."""
     (ici, societe), (la, autre_societe) = _identite(fiche), _identite(contact)
     if ici and la:
-        return not (ici <= la or la <= ici)
+        prenoms = set((_lu(fiche, "first_name") or _lu(contact, "first_name")).split())
+        return not (ici <= la or la <= ici or (prenoms and prenoms <= ici & la))
     return not ici and not la and bool(societe and autre_societe) and societe != autre_societe
 
 
@@ -189,8 +191,10 @@ def rapprocher(fiches: Sequence[dict[str, Any]], contacts: Sequence[Any]) -> lis
             continue
         trouvees = [c for c in meme_client(fiche, contacts) if c.id not in prises]
         note = ""
+        nom = " ".join(str(fiche.get(c) or "") for c in ("first_name", "last_name")).strip() or str(fiche.get("company") or "")
+        if len(trouvees) == 1 and (ici := _identite(fiche)[0]) and (la := _identite(trouvees[0])[0]) and not (ici <= la or la <= ici):
+            note = f"{trouvees[0].display_name} s’appelle maintenant {nom} : même prénom, même adresse e-mail."
         if not trouvees:
-            nom = " ".join(str(fiche.get(c) or "") for c in ("first_name", "last_name")).strip() or str(fiche.get("company") or "")
             if partage := next((c for c in contacts if _courriel(fiche) and _courriel(c) == _courriel(fiche)), None):
                 note = f"{nom} a sa propre fiche : {fiche['email']} est aussi l’adresse de {partage.display_name}."
             elif homonyme := next((c for c in par_identite.get(_identite(fiche), []) if _homonyme(fiche, c)), None):

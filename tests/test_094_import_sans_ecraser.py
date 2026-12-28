@@ -75,6 +75,22 @@ async def test_la_meme_personne_se_complete(db_session, ligne):
     assert list(fiches) == ["jean"] and (bilan.created, bilan.updated, bilan.errors) == (0, 1, [])
 
 
+@pytest.mark.parametrize("nom", ["Delorme", "Dupont"])
+async def test_un_nom_corrige_se_corrige_et_se_dit(db_session, nom):
+    """La faute de frappe, ou le mariage : même prénom, même adresse. Une seule fiche, et le bilan le dit."""
+    await ranger_fiches(db_session, Contact(id="anne", first_name="Anne", last_name="Delrome", email="anne@exemple.test"))
+    bilan, fiches = await importer(db_session, ["Anne", nom, "anne@exemple.test", "", "", "", ""])
+    assert list(fiches) == ["anne"] and fiches["anne"].last_name == nom
+    assert f"Anne Delrome s’appelle maintenant Anne {nom}" in bilan.errors[0].message
+
+
+async def test_deux_collegues_de_meme_prenom_restent_deux(db_session):
+    await ranger_fiches(db_session, Contact(id="blanc", first_name="Marie", last_name="Blanc", email="contact@cabinet.test"))
+    lignes = [["Marie", nom, "contact@cabinet.test", "", "", "", ""] for nom in ("Noir", "Blanc")]
+    _, fiches = await importer(db_session, *lignes)
+    assert fiches["blanc"].last_name == "Blanc" and sorted(f.last_name for f in fiches.values()) == ["Blanc", "Noir"]
+
+
 async def test_l_entreprise_deja_la_recoit_sa_personne(db_session):
     await ranger_fiches(db_session, Contact(id="garage", company="Garage Mistral", email="contact@mistral.test"))
     _, fiches = await importer(db_session, ["Paul", "Giraud", "contact@mistral.test", "", "", "", ""])

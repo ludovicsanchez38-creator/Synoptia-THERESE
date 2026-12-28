@@ -945,6 +945,8 @@ class CRMImportService:
                 )
 
                 if existing and update_existing:
+                    if not contact_id and rapproches[idx][1]:
+                        result.errors.append(ImportError(row=idx + 1, column=None, message=rapproches[idx][1], data=mapped))
                     # Un champ présent dans l'export fait foi, y compris une
                     # valeur vide ou un score nul : sinon l'aller-retour
                     # invente silencieusement un autre état.
