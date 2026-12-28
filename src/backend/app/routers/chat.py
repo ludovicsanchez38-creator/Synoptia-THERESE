@@ -239,7 +239,7 @@ from sqlmodel import col, select
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
-from ..services import mail_revu
+from ..services import blancs, mail_revu
 
 logger = logging.getLogger(__name__)
 
@@ -4543,6 +4543,7 @@ async def _do_stream_response(
         context.system_prompt = (context.system_prompt or "") + "\nLa messagerie est en lecture seule : ne propose pas d'envoyer des mails.\n"
 
     mail_precedent = mail_revu.precedent(conversation_id) if "send_email" in noms_offerts else None
+    verifier_le_mail = "send_email" in noms_offerts
     introduction_du_mail = ""
     if mail_precedent:
         context.system_prompt += (
@@ -4664,7 +4665,7 @@ async def _do_stream_response(
                 texte_montre = filtre_notes.pousser(event.content)
                 # Le modèle peut annoncer une réduction dès le premier jeton,
                 # avant même de proposer le texte qui permettra de la vérifier.
-                if mail_precedent:
+                if verifier_le_mail:
                     introduction_du_mail += texte_montre
                 elif texte_montre:
                     if texte_montre.strip():
@@ -4690,11 +4691,12 @@ async def _do_stream_response(
                 if event.assistant_content_brut is not None:
                     assistant_brut_collected = event.assistant_content_brut
 
-            if event.type == "done" or ((tableur_demande or mail_precedent) and event.type == "error"):
+            if event.type == "done" or ((tableur_demande or verifier_le_mail) and event.type == "error"):
                 retenu = filtre_notes.vider()
-                if mail_precedent:
-                    remplacement = len(tool_calls_collected) == 1 and tool_calls_collected[0].name == "send_email"
-                    retenu = "" if remplacement else introduction_du_mail + retenu
+                if verifier_le_mail:
+                    remplacement = mail_precedent and len(tool_calls_collected) == 1 and tool_calls_collected[0].name == "send_email"
+                    incomplet = any(a.name == "send_email" and blancs.mail_incomplet(a.arguments) for a in tool_calls_collected)
+                    retenu = "" if remplacement or incomplet else introduction_du_mail + retenu
                 if retenu:
                     if retenu.strip():
                         attente.etape = ""
@@ -5745,7 +5747,7 @@ async def _reprendre_mail(
                 return None
             reprise = propositions[0]
             if reprise.name == "send_email" and not getattr(reprise, "arguments_invalides", False):
-                return mail_revu.correction(mail, reprise.arguments, mesure.cible)
+                return mail_revu.correction(mail, reprise.arguments, mesure.limite)
             return None
     return None
 
@@ -6893,6 +6895,7 @@ async def _executer_outils_et_continuer(
                         arguments_appel = await corrections.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
                     else:
                         arguments_appel = await changements.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
+                        changements.verifier_heure_arret(arguments_appel)
                     if any(changements.meme_cible(arguments_appel, deja_posee) for _, outil, deja_posee in
                            cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
                         raise changements.Refus("Ce changement attend DÉJÀ la validation de l'utilisateur sur sa carte. Ne le redemande pas.")
@@ -7160,12 +7163,13 @@ async def _executer_outils_et_continuer(
 
                 if not pending_arguments.get("is_html") and isinstance(pending_arguments.get("body"), str):
                     pending_arguments["body"] = texte_de_courriel(pending_arguments["body"])
+                demande_mail = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 raccourcir = pending_arguments.pop("raccourcir", None) is True
                 pending_arguments.pop("a_savoir", None)
                 ancien_mail = mail_revu.precedent(conversation_id) if len(tool_calls) == 1 else None
                 if (raccourcir and remaining_iterations > 1 and not pending_arguments.get("is_html")
-                        and (mesure := mail_revu.comparer(ancien_mail, pending_arguments))
-                        and mesure.apres > mesure.cible and not annulation_observee()):
+                        and (mesure := mail_revu.comparer(ancien_mail, pending_arguments, demande_mail))
+                        and mesure.depasse and not annulation_observee()):
                     bref = await _reprendre_mail(
                         llm_service, context, assistant_content, tc, tools, assistant_content_brut, usage_totals,
                         prior_turns, pending_arguments, mesure,
@@ -7174,8 +7178,9 @@ async def _executer_outils_et_continuer(
                         return
                     if bref and ancien_mail is mail_revu.precedent(conversation_id):
                         pending_arguments["body"] = bref
-                demande_mail = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 try:
+                    if blancs.mail_incomplet(pending_arguments):
+                        raise changements.Refus(blancs.REPRENDRE)
                     cci = await mail_aux_clients.preparer(
                         pending_arguments, session, conversation_id, carnet_offert="read_contact" in noms_offerts,
                         autres=[a.arguments for a in allowed_calls if a.name == "send_email" and a is not tc],
@@ -7207,6 +7212,11 @@ async def _executer_outils_et_continuer(
                 courrier = await lire_le_courrier(pending_arguments, session)
                 if courrier is not None:
                     pending_arguments.update(await reprendre_l_objet(pending_arguments, demande_mail, session, courrier))
+                if blancs.mail_incomplet(pending_arguments):
+                    # La reprise de l’objet peut elle-même avoir réintroduit un champ.
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=blancs.REPRENDRE, is_error=True))
+                    exec_records.append((tc.name, blancs.REPRENDRE, True))
+                    continue
                 if attend := await message_laisse_sans_reponse(pending_arguments, courrier):
                     # 0.93 (Plateau, passe 5) : la relance partait sans voir que le client venait d'écrire.
                     lus = [r.result for tour in prior_turns or [] for r in tour.tool_results if isinstance(r.result, str)]
@@ -7223,9 +7233,10 @@ async def _executer_outils_et_continuer(
                         pending_arguments["a_savoir"] = attend.pour_la_carte()
                         consigne_suite += f" Sur la carte : {attend.sans_le_texte()} Dis-le à l’utilisateur."
                 # Mesurer le texte effectivement proposé après la reprise de l’objet et les contrôles du mail.
-                if ancien_mail is mail_revu.precedent(conversation_id) and (comparaison := mail_revu.comparer(ancien_mail, pending_arguments)):
+                if ancien_mail is mail_revu.precedent(conversation_id) and (
+                        comparaison := mail_revu.comparer(ancien_mail, pending_arguments, demande_mail if raccourcir else "")):
                     bilan_du_mail = comparaison.bilan()
-                    if raccourcir and comparaison.apres > comparaison.cible:
+                    if raccourcir and comparaison.depasse:
                         bilan_du_mail += " Je n’ai pas réussi à le raccourcir suffisamment."
                     pending_arguments["a_savoir"] = " ".join(filter(None, (pending_arguments.get("a_savoir"), bilan_du_mail)))
                 elif raccourcir and len(tool_calls) == 1 and not cci:
@@ -7253,6 +7264,10 @@ async def _executer_outils_et_continuer(
                 )
 
                 demande_document = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                if blancs.document_incomplet(pending_arguments, demande_document):
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=blancs.DOCUMENT, is_error=True))
+                    exec_records.append((tc.name, blancs.DOCUMENT, True))
+                    continue
                 _noter_sortie_demandee(pending_arguments, demande_document)
                 # 0.93 : le style et le nombre demandés suivent le document.
                 await poser_la_demande_du_fil(pending_arguments, _messages_de_la_personne(context), session, conversation_id)
@@ -8024,7 +8039,8 @@ async def _executer_outils_et_continuer(
     annonce_en_cours = any(a.name == "send_email" and a.arguments.get("to") == mail_aux_clients.GROUPE for a in tool_calls)
     # La nouvelle version peut aussi arriver après une recherche dans la boîte.
     mail_en_attente = "send_email" in noms_offerts and mail_revu.precedent(conversation_id) is not None
-    verifier_annonce = mail_en_attente or annonce_en_cours or (jours_du_tour is not None and "send_email" in noms_offerts)
+    blanc_refuse = any(nom == "send_email" and retour == blancs.REPRENDRE for nom, retour, _ in exec_records)
+    verifier_annonce = "send_email" in noms_offerts or annonce_en_cours
 
     async for event in llm_service.continue_with_tool_results(
         context,
@@ -8129,6 +8145,10 @@ async def _executer_outils_et_continuer(
                         a_montrer = "Vérifie les dates et les destinataires sur la carte avant l’envoi."
                     else:
                         a_montrer = "" if new_tool_calls else "Je ne peux pas confirmer ces dates avec ton agenda."
+            if any(a.name == "send_email" and blancs.mail_incomplet(a.arguments) for a in new_tool_calls):
+                a_montrer = ""
+            if blanc_refuse:
+                a_montrer = "" if new_tool_calls else blancs.REFUS
             if a_montrer:
                 data = StreamChunk(type="text", content=a_montrer, conversation_id=conversation_id)
                 yield f"data: {json.dumps(data.model_dump())}\n\n"

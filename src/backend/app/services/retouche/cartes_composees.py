@@ -20,7 +20,7 @@ from statistics import median
 from typing import Any
 
 from app.services.retouche.cartes import _cadre, _mesures
-from app.services.retouche.commun import Bloc, cle, sans_marques
+from app.services.retouche.commun import Bloc, NonRetouchable, cle, sans_marques
 from pptx.oxml.ns import qn
 
 _CADRES = ("p:sp", "p:grpSp", "p:pic", "p:cxnSp")
@@ -185,13 +185,27 @@ def _compagnons(formes: list[tuple[Any, Mesure]], cartes: list[list[Any]], fonds
     Laissés à part, la carte neuve n'avait pas le sien, et son texte cherchait place dans un numéro (passe 11). `axe` : celui de la file."""
     prises = {id(g) for c in cartes for g in c}
     reste = [(g, n) for g, n in formes if id(g) not in prises and g.tag != qn("p:cxnSp")]
+    centres = [f[axe] + f[2 + axe] / 2 for f in fonds]
+    demi_pas = (centres[1] - centres[0]) / 2
+    tolerance = 0.02 * fonds[0][2 + axe]
     for g, n in reste:
-        if id(g) in prises or not fonds[0][axe] <= n[axe] + n[2 + axe] / 2 <= fonds[0][axe] + fonds[0][2 + axe]:
+        # Deux décors peuvent encadrer le fond sans le toucher. La limite
+        # entre deux cartes est à mi-chemin de leurs centres.
+        if id(g) in prises or abs(n[axe] + n[2 + axe] / 2 - centres[0]) >= demi_pas:
             continue
         ecart = (n[0] - fonds[0][0], n[1] - fonds[0][1], n[2], n[3])
-        suite = [next((h for h, m in reste if h.tag == g.tag and bool(_texte(h)) == bool(_texte(g)) and all(
-            abs(a - b) <= 0.02 * max(fonds[0][2 + axe], 1) for a, b in zip((m[0] - f[0], m[1] - f[1], m[2], m[3]), ecart, strict=True))), None) for f in fonds]
-        if any(h is None for h in suite) or len({id(h) for h in suite}) < len(fonds):
+        suite = [g]
+        for f in fonds[1:]:
+            # Des traits très proches ne doivent pas emprunter deux fois le même jumeau.
+            distances = [(max(abs(a - b) for a, b in zip((m[0] - f[0], m[1] - f[1], m[2], m[3]), ecart, strict=True)), h)
+                         for h, m in reste if id(h) not in prises and h.tag == g.tag and bool(_texte(h)) == bool(_texte(g))]
+            if not distances:
+                break
+            distance, jumeau = min(distances, key=lambda x: x[0])
+            if distance > tolerance or jumeau in suite:
+                break
+            suite.append(jumeau)
+        if len(suite) != len(fonds):
             continue
         for carte, h in zip(cartes, suite, strict=True):
             carte.append(h)
@@ -331,7 +345,7 @@ def _resserrer(forme: Any, x: float, y: float, ex: float, ey: float, large: floa
                         _resserrer(enfant, ox + (m[0] - ox) * ex, oy + (m[1] - oy) * ey, ex, ey, large, haut)
                 etendue.set("cx", str(round(int(etendue.get("cx")) * ex)))
                 etendue.set("cy", str(round(int(etendue.get("cy")) * ey)))
-        elif _texte(forme) and mesure[3] < 0.75 * haut:
+        elif ex != ey and _texte(forme) and mesure[3] < 0.75 * haut:
             # Un petit cadre garde son corps et son centre. Le cadre qui
             # occupe la bande entière suit au contraire ses deux bords.
             y += (h - mesure[3]) / 2
@@ -346,10 +360,39 @@ def resserrer_groupe(forme: Any, echelle: float) -> None:
     """Resserrer les cadres du groupe, en conservant les proportions de ses prix et de ses titres."""
     if mesure := _mesures(forme):
         _resserrer(forme, mesure[0], mesure[1], echelle, 1.0, mesure[2], mesure[3])
-        for r in forme.iter(qn("a:rPr"), qn("a:defRPr"), qn("a:endParaRPr")):
-            if (r.get("sz") or "").isdigit():
-                taille = int(r.get("sz"))
-                r.set("sz", str(min(taille, max(900, round(taille * echelle)))))
+        _reduire_corps(forme, echelle)
+
+
+def _reduire_corps(forme: Any, echelle: float) -> None:
+    for r in forme.iter(qn("a:rPr"), qn("a:defRPr"), qn("a:endParaRPr")):
+        if (r.get("sz") or "").isdigit():
+            taille = int(r.get("sz"))
+            r.set("sz", str(min(taille, max(900, round(taille * echelle)))))
+
+
+def _fond_rond(carte: list[Any], taille: tuple[float, float]) -> bool:
+    for forme in carte:
+        dessin = forme.find(f"{qn('p:spPr')}/{qn('a:prstGeom')}")
+        if dessin is None or dessin.get("prst") != "ellipse":
+            continue
+        m = _mesures(forme)
+        if m and abs(m[2] - m[3]) <= 0.02 * m[2] and m[2] >= 0.85 * taille[0] and m[3] >= 0.75 * taille[1]:
+            return True
+    return False
+
+
+def _reduire_dessins(grille: Grille, cadres: list[tuple[Any, int, int]], colonnes: int, part: float) -> None:
+    """Un dessin complet change d’échelle autour du milieu de la file, légendes comprises."""
+    axe = 1 if grille.colonnes > 1 else 0
+    mesures = [m for f in grille.formes if (m := _mesures(f))]
+    milieu = (min(m[axe] for m in mesures) + max(m[axe] + m[2 + axe] for m in mesures)) / 2
+    recul = (milieu - grille.origine[axe]) * (1 - part)
+    for forme, _, _ in cadres:
+        _reduire_corps(forme, part)
+        for cadre in forme.iter(qn("a:bodyPr")):
+            for marge, defaut in (("lIns", 91440), ("rIns", 91440), ("tIns", 45720), ("bIns", 45720)):
+                cadre.set(marge, str(round(int(cadre.get(marge, defaut)) * part)))
+    _replacer(grille, cadres, colonnes, (part, part), (0.0, recul) if axe else (recul, 0.0))
 
 
 def _replacer(grille: Grille, cadres: list[tuple[Any, int, int]], colonnes: int, echelle: tuple[float, float], recul: tuple[float, float] = (0.0, 0.0)) -> None:
@@ -376,6 +419,19 @@ def _copie(arbre: Any, modele: Any) -> Any:
     return neuf
 
 
+def _se_couvrent(a: Mesure, b: Mesure) -> bool:
+    # Une unité d'arrondi lors du changement d’échelle ne fait pas un recouvrement.
+    return all(min(a[i] + a[i + 2], b[i] + b[i + 2]) - max(a[i], b[i]) > 1 for i in (0, 1))
+
+
+def _textes_isoles(arbre: Any, grille: Grille) -> list[Mesure]:
+    """Les textes libres hors des cartes, en laissant les superpositions voulues par l’auteur."""
+    formes = grille.formes + grille.liens
+    places = [m for f in formes if (m := _mesures(f))]
+    return [m for f in arbre.iterchildren(*(qn(x) for x in _CADRES))
+            if f not in formes and _texte(f) and (m := _mesures(f)) and not any(_se_couvrent(m, p) for p in places)]
+
+
 def ajouter_une_carte(arbre: Any, grille: Grille, apres: int, taille: tuple[int, int], modele: int | None = None) -> list[Any]:
     """Une carte de plus après la carte `apres` (-1 : avant la première), à l'image de `modele`. Rend ses cadres."""
     rang_modele = max(apres, 0) if modele is None else modele
@@ -388,6 +444,7 @@ def ajouter_une_carte(arbre: Any, grille: Grille, apres: int, taille: tuple[int,
         besoin = grille.pas[axe] * (maintenant - 1) + grille.taille[axe]
         if maintenant > avant and grille.origine[axe] + besoin > taille[axe] * 0.97:
             echelle[axe] = (grille.pas[axe] * (avant - 1) + grille.taille[axe]) / besoin
+    libres = _textes_isoles(arbre, grille)
     ordre, en_rangees = list(arbre), grille.par_rangee(arbre)
     # Les cadres neufs passent tous au-dessus de la carte voisine : son fond ne recouvre pas leur texte.
     # Avant la première, la carte neuve se lit aussi avant elle : rangée après, tout son texte se réécrivait dans sa voisine (passe 11).
@@ -420,8 +477,13 @@ def ajouter_une_carte(arbre: Any, grille: Grille, apres: int, taille: tuple[int,
         grille.liens[-1].addnext(dernier)
         cadres += [(f, k, k) for k, f in enumerate(grille.liens)] + [(dernier, nombre - 2, nombre - 1)]
         grille.liens.append(dernier)
-    _replacer(grille, cadres, colonnes, (echelle[0], echelle[1]))
+    if grille.d_une_file and min(echelle) < 1 and all(_fond_rond(c, grille.taille) for c in grille.cartes):
+        _reduire_dessins(grille, cadres, colonnes, min(echelle))
+    else:
+        _replacer(grille, cadres, colonnes, (echelle[0], echelle[1]))
     grille.cartes.insert(apres + 1, neufs)
+    if any(_se_couvrent(m, p) for f in grille.formes if (m := _mesures(f)) for p in libres):
+        raise NonRetouchable("une carte recouvre un texte de la diapositive", 1.0)
     return neufs
 
 
@@ -446,6 +508,61 @@ def _genre(texte: str) -> bool:
 
 
 _PRIX_RE = re.compile(r"\d\s*(?:€|euros?\b)", re.IGNORECASE)
+
+
+def ordre_des_cadres(corps: list[Bloc], cartes: list[list[str]]) -> list[Bloc]:
+    """Un prix dessiné avant le nom peut se lire après lui. Ne transférer cet
+    ordre à une carte neuve que si toutes les anciennes le démontrent."""
+    if len(cartes) < 2 or not cartes[0] or any(b.genre == "tableau" for b in corps):
+        return corps
+    n = len(cartes[0])
+    lus = [cle(b.texte) for b in corps]
+    reperes: list[dict[tuple[int, ...], list[int]]] = []
+    for carte in cartes:
+        mots = [cle(t) for t in carte]
+        if len(mots) != n or len(set(mots)) != n or sum(bool(_PRIX_RE.search(t)) for t in mots) != 1:
+            return corps
+        signes = set(mots)
+        possibles: dict[tuple[int, ...], list[int]] = {}
+        for j in range(len(lus) - n + 1):
+            if lus[j] not in signes or set(lus[j:j + n]) != signes:
+                continue
+            indices = {t: i for i, t in enumerate(lus[j:j + n])}
+            possibles.setdefault(tuple(indices[t] for t in mots), []).append(j)
+        reperes.append(possibles)
+    # Deux tarifs identiques peuvent donner plusieurs découpages d’une
+    # carte. Seul l’ordre commun à toute la série peut lever ce doute.
+    ordres = set.intersection(*(set(r) for r in reperes))
+    if len(ordres) != 1:
+        return corps
+    ordre = ordres.pop()
+    if ordre == tuple(range(n)) or any(len(r[ordre]) != 1 for r in reperes):
+        return corps
+    departs = [r[ordre][0] for r in reperes]
+    if any(b < a + n for a, b in zip(departs, departs[1:], strict=False)):
+        return corps
+    longueur = 1 + max(i for i, origine in enumerate(ordre) if i != origine)
+    prix = next(i for i, texte in enumerate(cartes[0]) if _PRIX_RE.search(texte))
+    if prix >= longueur or prix == ordre[prix]:
+        return corps
+    # La fin de la description peut être plus courte. Le prix sert de
+    # repère, et les mentions communes doivent rester au même endroit.
+    communs = {i: cle(t) for i, t in enumerate(cartes[0][:longueur])
+               if i != prix and all(cle(c[i]) == cle(t) for c in cartes)}
+    prefixes = {re.split(r"\d", cle(c[prix]), maxsplit=1)[0] for c in cartes}
+    rendus = corps.copy()
+    voisins = {0, *(j + n for j in departs)}
+    for j in set(departs) | voisins:
+        if j not in departs:
+            if j + longueur > len(lus) or any(k - longueur < j < k + n for k in departs):
+                continue
+            tarif = lus[j + ordre[prix]]
+            if not _PRIX_RE.search(tarif) or re.split(r"\d", tarif, maxsplit=1)[0] not in prefixes:
+                continue
+            if any(lus[j + ordre[i]] != t for i, t in communs.items()):
+                continue
+        rendus[j:j + longueur] = [corps[j + i] for i in ordre[:longueur]]
+    return rendus
 
 
 def carte_courte(lignes: list[str], modele: list[str]) -> list[str] | None:

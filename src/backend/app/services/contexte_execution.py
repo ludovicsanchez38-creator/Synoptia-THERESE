@@ -77,6 +77,14 @@ def classe_de(nom: str) -> str:
 
 
 @dataclass
+class DatesAgenda:
+    """Jours effectivement lus. Chaque date écrite reste liée à son événement."""
+
+    bornes: set[date] = field(default_factory=set)
+    ecrites: dict[date, set[date]] = field(default_factory=dict)
+
+
+@dataclass
 class ContexteExecution:
     """Identité et token d'annulation d'UNE génération.
 
@@ -88,8 +96,8 @@ class ContexteExecution:
     generation_id: str | None = None
     arret: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
-    # Uniquement les bornes civiles des événements effectivement lus pendant cette génération.
-    jours_agenda: set[date] | None = field(default=None, repr=False)
+    # Seulement des dates, aucune description de rendez-vous conservée.
+    jours_agenda: DatesAgenda | None = field(default=None, repr=False)
 
     def annulation_observee(self) -> bool:
         return self.arret.is_set()

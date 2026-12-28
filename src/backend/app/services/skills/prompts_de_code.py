@@ -12,7 +12,7 @@ from __future__ import annotations
 
 _REGLES_COMMUNES = """
 ### Règles communes
-- Un contenu fourni se reprend en entier : chaque chiffre, chaque nom, chaque date, à l'identique, sans rien ajouter. Sans contenu fourni, écris-le d'après la demande ; ce que tu ne sais pas s'écrit entre crochets, jamais inventé.
+- Un contenu fourni se reprend en entier : chaque chiffre, chaque nom, chaque date, à l'identique, sans rien ajouter. Sans contenu fourni, reprends les mots de la demande sans inventer de précision. Omets les informations inconnues, sans champ entre crochets. Pour un modèle à remplir, laisse des pointillés ou des cases vides.
 - Ne jamais inventer de donnée, et n'ajouter aucun bloc récapitulatif (Sujet, Action, Date) après le document.
 - Aucune marque Markdown (`**`, `#`, `|`) dans le texte écrit : un passage en gras se pose avec `font.bold = True`.
 - Bibliothèques permises : celles du format, plus datetime, json, re, math, decimal. Pas de fichier lu, pas de réseau, pas de classe, pas de `getattr` ni `setattr`.
