@@ -163,8 +163,18 @@ async def _piece(session: AsyncSession, fil: str, projet: str | None, reference:
     return piece
 
 
-def _version(piece: Invoice) -> tuple[Any, ...]:
-    return (piece.updated_at, piece.contact_id, piece.contact.email if piece.contact else None, piece.client_email,
+async def _devis_de_l_acompte(session: AsyncSession, piece: Invoice) -> str | None:
+    """Seul le lien enregistré vers un devis du même client fait foi."""
+    if piece.document_type != "facture" or not piece.acompte_sur_id or not piece.contact_id:
+        return None
+    numero = (await session.execute(select(Invoice.invoice_number).where(
+        Invoice.id == piece.acompte_sur_id, Invoice.document_type == "devis", Invoice.contact_id == piece.contact_id,
+    ))).scalar_one_or_none()
+    return numero.casefold() if numero else None
+
+
+def _version(piece: Invoice, devis: str | None) -> tuple[Any, ...]:
+    return (piece.acompte_sur_id, devis, piece.updated_at, piece.contact_id, piece.contact.email if piece.contact else None, piece.client_email,
             piece.invoice_number, piece.status, piece.sent_at, piece.payment_date, piece.envoi_non_confirme)
 
 
@@ -263,7 +273,10 @@ async def preparer(
         piece = await _piece(session, fil, projet, reference.strip())
     genres = set(re.findall(r"\b(?:devis|facture)\b", normaliser(demande)))
     references = {ref.casefold() for ref in _REFERENCE.findall(demande)}
-    if (len(genres) == 1 and piece.document_type not in genres) or (references and references != {piece.invoice_number.casefold()}):
+    devis = await _devis_de_l_acompte(session, piece)
+    # La référence du devis situe sa facture d’acompte, même quand les deux numéros sont cités.
+    lie = bool(devis and devis in references)
+    if (not lie and len(genres) == 1 and piece.document_type not in genres) or references - {piece.invoice_number.casefold(), devis}:
         raise Refus("Cette pièce ne correspond pas à la demande. Vérifie le type et le numéro avec search_invoices.")
     adresse = ((piece.contact.email if piece.contact else None) or piece.client_email or "").strip()
     if "to" not in mail or mail["to"] == "client":
@@ -290,12 +303,12 @@ async def preparer(
     numero = prevue.invoice_number
     if not re.fullmatch(r"[\w.-]+", numero) or invoices._numero_provisoire(numero):
         raise Refus("Vérifie le numéro de cette pièce avant l’envoi.")
-    if any(ref.casefold() != numero.casefold() for ref in _REFERENCE.findall(texte)):
+    if any(ref.casefold() not in {numero.casefold(), devis} for ref in _REFERENCE.findall(texte)):
         raise Refus("Le numéro dans le mail ne correspond pas à la pièce. Rappelle send_email sans numéro dans le texte.")
     dossier = await invoices._get_invoice_output_dir(session)
     rendu = await _rendu(session, prevue, dossier, emission)
     contenu = rendu.composer(prevue, dossier)
-    pdf = PdfConfirme(fil, projet, piece.id, _version(piece), rendu.empreinte(prevue),
+    pdf = PdfConfirme(fil, projet, piece.id, _version(piece, devis), rendu.empreinte(prevue),
                       dossier, numero + ".pdf", emission, contenu)
     mail[PRIVE] = pdf
     mail[ECRAN] = {"nom": pdf.nom, "genre": piece.document_type, "client": nom_du_client(piece, piece.contact),
@@ -308,7 +321,7 @@ async def accessible(session: AsyncSession, pdf: PdfConfirme) -> bool:
         piece = await _piece(session, pdf.fil, pdf.projet, pdf.identifiant, par_id=True)
     except Refus:
         return False
-    return _version(piece) == pdf.version
+    return _version(piece, await _devis_de_l_acompte(session, piece)) == pdf.version
 
 
 async def valider(session: AsyncSession, mail: dict[str, Any], pdf: PdfConfirme) -> None:
@@ -324,7 +337,7 @@ async def valider(session: AsyncSession, mail: dict[str, Any], pdf: PdfConfirme)
             raise Refus("Le compte d’envoi a changé. Vérifie une nouvelle carte.")
         piece = await _piece(session, pdf.fil, pdf.projet, pdf.identifiant, par_id=True)
         dossier = await invoices._get_invoice_output_dir(session)
-        if _version(piece) != pdf.version or dossier != pdf.dossier:
+        if _version(piece, await _devis_de_l_acompte(session, piece)) != pdf.version or dossier != pdf.dossier:
             raise Refus(_A_REFAIRE)
         if pdf.emission:
             piece.envoi_non_confirme = True
