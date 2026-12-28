@@ -844,11 +844,13 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
   const texteDuClasseur = typeof apercuDuMoteur === 'string' && apercuDuMoteur.trim() ? apercuDuMoteur : '';
   const contenu = texteDuClasseur || String(confirmation.arguments.content ?? '');
   const apercu = contenu.length > 280 ? `${contenu.slice(0, 280)}…` : contenu;
+  const titre = typeof confirmation.arguments.title === 'string' ? confirmation.arguments.title.trim() : '';
   if (retouche) return <RetoucheDetails retouche={retouche} />;
   return (
     <dl className="space-y-1 text-xs text-text-muted">
       {/* N1 (Karim, 08/12) : la ligne Format ne disparaît jamais ; le moteur refuse déjà un appel sans format. */}
       <Detail label="Format">{FORMATS_DE_DOCUMENT[format] ?? (format ? format.toUpperCase() : 'non précisé')}</Detail>
+      {titre && <Detail label="Titre">{titre}</Detail>}
       {/* 0.94 : un total qui ne retombe pas sur ses lignes se lit avant l'accord. */}
       {typeof confirmation.arguments.a_savoir === 'string' && confirmation.arguments.a_savoir && (
         <Detail label="À savoir">{confirmation.arguments.a_savoir}</Detail>
@@ -858,6 +860,7 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
           Le titre mesure {tailleAvant}. {typeof avisAffiche === 'string' && avisAffiche ? avisAffiche : 'Sa taille sera vérifiée après la création de la copie.'}
         </Detail>
       )}
+      {!grille && contenu.length > 280 && <Detail label="Aperçu">Début du document uniquement</Detail>}
       {grille ? <ApercuClasseur {...grille} /> : apercu && (texteDuClasseur ? (
         <Detail label="Contenu">{apercu}</Detail>
       ) : <ContenuMarkdown contenu={apercu} />)}
