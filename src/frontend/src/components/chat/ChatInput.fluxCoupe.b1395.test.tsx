@@ -42,6 +42,25 @@ describe('ChatInput - une coupure du flux se dit en français (B-1395)', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('garde la saisie commencée avant que la première carte arrive', async () => {
+    let liberer!: () => void;
+    const attente = new Promise<void>(resolve => { liberer = resolve; });
+    apiMocks.streamMessage.mockImplementation(async function* () {
+      await attente;
+      yield { type: 'confirmation_required', conversation_id: 'conv-serveur',
+        confirmation: { confirmation_id: 'attente', tool_name: 'create_contact', arguments: { first_name: 'Zoé' } } };
+    });
+    render(<ChatInput />);
+    const champ = await screen.findByTestId('chat-message-input');
+    fireEvent.change(champ, { target: { value: 'Ajoute Zoé.' } });
+    fireEvent.keyDown(champ, { key: 'Enter' });
+    await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledOnce());
+    fireEvent.change(champ, { target: { value: 'Et son adresse' } });
+    liberer();
+    await waitFor(() => expect(useChatStore.getState().isStreaming).toBe(false));
+    expect(champ).toHaveValue('Et son adresse');
+  });
+
   it('la bulle de Thérèse ne contient pas « network error »', async () => {
     apiMocks.streamMessage.mockImplementation(async function* () {
       yield { type: 'text', content: '', conversation_id: 'conv-1' };

@@ -925,13 +925,16 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       }, filEnvoi ?? undefined);
       if (useChatStore.getState().currentConversationId === filEnvoi) {
         window.dispatchEvent(new CustomEvent('therese:scroll-chat-bottom'));
-        setInput('');
-        // B-1509 : effacer au départ du texte pour conserver ce qui est
-        // saisi pendant la réponse.
-        clearDraft();
-        setAttachedFiles([]);
-        attachedPathsRef.current.clear();
-        if (textareaRef.current) textareaRef.current.style.height = 'auto';
+        // La première carte peut arriver après le début du brouillon suivant.
+        if (textareaRef.current?.value === input) {
+          setInput('');
+          clearDraft();
+          textareaRef.current.style.height = 'auto';
+        }
+        if (sentFiles.length) {
+          for (const file of sentFiles) attachedPathsRef.current.delete(file.path);
+          setAttachedFiles(current => current.filter(file => !sentFiles.includes(file)));
+        }
       }
       assistantMessageId = addMessage({
         role: 'assistant',
