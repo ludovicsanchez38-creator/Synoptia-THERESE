@@ -7635,7 +7635,11 @@ async def _executer_outils_et_continuer(
                 consigne_suite += await carte_executable.avis(tc.name, pending_arguments, session, conversation_id)
             # 0.94 : une adresse, un compte ou un lien que la personne n'a pas donné se dit sur la carte.
             consigne_suite += await venu_d_ailleurs.poser(
-                tc.name, pending_arguments, session, conversation_id, courrier if tc.name == "send_email" and session is not None else None)
+                tc.name, pending_arguments, session, conversation_id, courrier if tc.name == "send_email" and session is not None else None,
+                apres_mail=tc.name == "modifier_ou_annuler" and any(
+                    a.name in {"read_emails", "search_emails", "summarize_emails", pieces_recues.OUTIL}
+                    and any(r.tool_call_id == a.id and not r.is_error for r in tour.tool_results)
+                    for tour in prior_turns or [] for a in tour.tool_calls))
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
                 "(NON exécuté), clés d'arguments : %s",
