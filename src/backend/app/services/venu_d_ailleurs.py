@@ -198,6 +198,7 @@ def _reponse_detournee(adresses: list[str], connu: _Connu, courrier: Any) -> lis
 
 async def _doutes_sur_les_adresses(
     adresses: list[str], citees: list[str], connu: _Connu, contacts: list[Contact], session: AsyncSession, courrier: Any, fiche_neuve: bool = False,
+    *, invitation: bool = False,
 ) -> list[str]:
     """`adresses` reçoivent la carte. `citees` se lisent dans son texte : celle d'un correspondant n'y surprend personne."""
     inconnues = [a for a in dict.fromkeys([*adresses, *citees]) if a.casefold() not in connu.miennes | connu.carnet and not _dictee(a, connu.dits)]
@@ -226,6 +227,8 @@ async def _doutes_sur_les_adresses(
             phrases.append(f"Deux adresses t’ont écrit au nom de « {cite(dernier.from_name, 40)} » : {min(sosies)} et {adresse}. Vérifie laquelle est la bonne.")
         elif not siens and (dernier.from_email or "").strip().casefold() in connu.carnet | deja:
             phrases.append(f"Le message de {dernier.from_email.strip()} demande de répondre à {adresse}, qui n’est pas dans ton carnet. Vérifie cette adresse.")
+        elif invitation:
+            phrases.append(f"Tu n’as pas demandé d’inviter {adresse}, et ton carnet ne l’a pas. Vérifie qui doit recevoir l’invitation.")
         elif not fiche_neuve and not _designe(dernier, connu, courrier):
             phrases.append(f"Ta demande ne parle pas de {adresse}, qui t’a écrit « {cite(dernier.subject) or 'sans objet'} ».")
     collees = [a for a in nues if a.casefold() in connu.colles]
@@ -335,7 +338,8 @@ async def doutes(nom: str, carte: dict[str, Any], session: AsyncSession, fil: st
     fiche_neuve = nom == "create_contact"
     if nom in ("send_email", "create_calendar_event") or (fiche_neuve and not d_un_document) or connecteur:
         ailleurs = _ADRESSE.findall(ecrits) if nom == "send_email" or connecteur else []
-        phrases += await _doutes_sur_les_adresses(destinataires, ailleurs, connu, contacts, session, courrier, fiche_neuve)
+        phrases += await _doutes_sur_les_adresses(destinataires, ailleurs, connu, contacts, session, courrier, fiche_neuve,
+                                                  invitation=nom == "create_calendar_event")
     if nom != "generate_document" or not d_un_document:
         phrases += _doutes_sur_les_comptes(texte, connu)
     if nom in ("send_email", "create_invoice", "generate_document") or (nom == "create_calendar_event" and dehors) or connecteur:
