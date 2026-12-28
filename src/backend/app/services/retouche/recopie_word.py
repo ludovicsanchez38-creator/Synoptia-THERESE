@@ -257,7 +257,24 @@ def _en_markdown(rangs: Sequence[Sequence[str]]) -> list[str]:
     return ["", lignes[0], "|" + " --- |" * largeur, *lignes[1:], ""]
 
 
-def remettre_les_tableaux(contenu: str, anciens: Sequence[Any], bandeaux: Sequence[str], replier: _Replier) -> str:
+#: Ce qui ferme un tableau de prix : rien ne s'y ajoute dessous.
+_FERME_RE = re.compile(r"\b(?:sous-)?total\b|\bnet\b|\bttc\b|\bà payer\b|\breste\b|\bsolde\b", re.IGNORECASE)
+#: « Ajoute sous le tableau : … »
+_SOUS_LE_TABLEAU_RE = re.compile(r"\b(?:sous|dessous|après|apres|hors)\s+(?:d[ue]\s+|l[ea]s?\s+|ce\s+)*(?:tableau|grille)\b", re.IGNORECASE)
+
+
+def _va_dessous(lignes: list[_Ligne], debut: int, fin: int, siens: list[_Patron]) -> bool:
+    """« Remise fidélité  -20,00 € », entre le « Total HT » qui ferme le tableau et la « TVA 10 %  82,00 € » alignée dessous par deux espaces : elle
+    est avec la TVA, pas dans le tableau. Un poste ajouté sous le dernier poste, lui, y entre, même quand le total est écrit dessous."""
+    apres = next((x for x in lignes[fin + 1:] if x.patron is not None or x.intouchable), None)
+    if apres is None or apres.patron is None or apres.patron.tableau is not None or len(alignes := [y for x in apres.patron.cases for y in _fragments(x)]) < 2:
+        return False
+    dernier = next(x.patron for x in reversed(lignes[debut:fin + 1]) if x.patron is not None)
+    neuve = len(_fragments(lignes[fin + 1].texte))
+    return _FERME_RE.search(" ".join(dernier.cases)) is not None or (neuve == len(alignes) and neuve not in {len(x.pleines()) for x in siens})
+
+
+def remettre_les_tableaux(contenu: str, anciens: Sequence[Any], bandeaux: Sequence[str], replier: _Replier, demande: str = "") -> str:
     """Le même texte, ses lignes de tableau écrites en Markdown. Une ligne qui ne trouve pas ses colonnes arrête la retouche : le modèle la récrira."""
     patrons = _patrons(anciens)
     if not any(p.tableau is not None or len(p.cases) > 1 for p in patrons):
@@ -289,7 +306,8 @@ def remettre_les_tableaux(contenu: str, anciens: Sequence[Any], bandeaux: Sequen
             q is None or q.tableau == tableau for q in (x.patron for x in lignes[rang:r + 1])) and not any(x.intouchable for x in lignes[rang:r + 1]))
         # Une ligne ajoutée au bas du tableau : elle a des cases, et rien dans le fichier ne lui ressemble.
         while fin + 1 < len(lignes) and (suivante := lignes[fin + 1]).patron is None and not suivante.intouchable and (
-                len(_fragments(suivante.texte)) > 1 and _ENTRE_CASES_RE.search(suivante.texte)):
+                len(_fragments(suivante.texte)) > 1 and _ENTRE_CASES_RE.search(suivante.texte)) and not (
+                _SOUS_LE_TABLEAU_RE.search(demande) or _va_dessous(lignes, rang, fin, siens)):
             fin += 1
         rangs = []
         dessus: _Patron | None = None

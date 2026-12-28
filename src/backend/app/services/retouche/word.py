@@ -24,6 +24,7 @@ from app.services.retouche.commun import (
     blocs,
     cle,
     morceaux_en_gras,
+    mots,
     rendre_la_case_vide,
     ressemblance,
     sans_marques,
@@ -301,9 +302,9 @@ def _blocs_du_word(contenu: str, anciens: list[_Unite]) -> Iterator[Bloc]:
     yield from blocs("\n".join(lignes[debut:]))
 
 
-def _lignes_a_tabulations(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
+def _lignes_a_tabulations(nouveaux: list[Bloc], anciens: list[_Unite], dictes: frozenset[str] = frozenset()) -> list[Bloc]:
     """Un sommaire, « Réf. : ⇥ F-097 ⇥ Échéance : ⇥ 30/11 » : des paragraphes à tabulations, que le
-    modèle recopie en tableau. Ils redeviennent des lignes de texte."""
+    modèle recopie en tableau. Ils redeviennent des lignes de texte. `dictes` : les mots de la demande."""
     alignees = [cle(a.texte) for a in anciens if a.genre == "paragraphe" and "\t" in a.texte.strip()]
     if not alignees:
         return nouveaux
@@ -321,8 +322,9 @@ def _lignes_a_tabulations(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
         # Un fichier sans aucun tableau, dont les lignes ont autant de parties : une carte, tous les plats changés.
         meme_forme = not tableaux and lues and sum(len(x.split("\t")) == parties for x in lues) >= 0.8 * len(lues)
         if meme_forme or 2 * sum(f >= 0.7 and f >= t for f, t in zip(fidele, en_tableau, strict=True)) >= len(lues) > 0:
-            # « Article | Titre | Page » : un en-tête que le modèle ajoute au sommaire, et que le fichier n'a pas.
-            de_trop = len(lues) > 2 and not meme_forme and fidele[0] < 0.5 and min(fidele[1:3]) >= 0.7
+            # « Article | Titre | Page » : un en-tête que le modèle ajoute au sommaire, et que le fichier n'a pas. « Remise ⇥ -20,00 € », au-dessus de
+            # « TVA 10 % ⇥ 82,00 € », n'en est pas un : il porte un montant, ou la personne l'a dicté.
+            de_trop = len(lues) > 2 and not meme_forme and fidele[0] < 0.5 and min(fidele[1:3]) >= 0.7 and not re.search(r"\d", lues[0]) and not mots(lues[0]) <= dictes
             rendus += [Bloc("texte", x) for x in lues[de_trop:]]
         else:
             rendus.append(bloc)
@@ -719,13 +721,13 @@ class _Copie:
         anciens = list(_unites(self.corps))
         if not anciens:
             raise NonRetouchable("document sans texte")
-        contenu = remettre_les_tableaux(contenu, anciens, self._textes_des_bandeaux(), _replier)
+        contenu = remettre_les_tableaux(contenu, anciens, self._textes_des_bandeaux(), _replier, self.permis.message)
         nouveaux = [b for b in _blocs_du_word(contenu, anciens) if b.genre != "regle" and b.lecture().strip()]
         for bloc in nouveaux:
             while len(bloc.lignes) > 1 and not any(x.strip() for x in bloc.lignes[0]):
                 bloc.lignes = bloc.lignes[1:]  # « | | | » : un tableau sans en-tête, comme le Markdown l'exige.
         rendre_la_case_vide(nouveaux, [a.grille[0] for a in anciens if a.genre == "tableau" and a.grille])
-        nouveaux = _lignes_a_tabulations(nouveaux, anciens)
+        nouveaux = _lignes_a_tabulations(nouveaux, anciens, self.permis.mots)
         self._sans_numeros(nouveaux, anciens)
         nouveaux = _tableaux_d_une_colonne(nouveaux, anciens)
         nouveaux = _tableaux_dits_en_lignes(nouveaux, anciens)
