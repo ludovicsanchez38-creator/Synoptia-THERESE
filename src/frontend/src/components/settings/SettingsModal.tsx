@@ -978,8 +978,9 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
             {/* Sous 1024 px, la grille des rubriques passe au-dessus du panneau.
                 Elle peut défiler sur une fenêtre courte pour laisser de la place au contenu. */}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden min-[1024px]:flex-row">
-              {/* Sidebar navigation */}
-              <nav role="tablist" aria-label="Rubriques des paramètres" className="grid max-h-[45%] w-full shrink-0 grid-cols-2 gap-1 overflow-y-auto border-b border-border/30 bg-background/30 p-2 min-[480px]:grid-cols-3 [@media(max-height:550px)_and_(min-width:800px)_and_(max-width:1023px)]:max-h-[50%] min-[1024px]:block min-[1024px]:max-h-none min-[1024px]:w-60 min-[1024px]:border-b-0 min-[1024px]:border-r">
+              {/* À 150 %, le mode et les trois rangées demandent 177 px.
+                  Garder au moins 40 % du corps pour le formulaire. */}
+              <nav role="tablist" aria-label="Rubriques des paramètres" className="grid max-h-[45%] w-full shrink-0 grid-cols-2 gap-1 overflow-y-auto border-b border-border/30 bg-background/30 p-2 min-[480px]:grid-cols-3 [@media(max-height:550px)_and_(min-width:800px)_and_(max-width:1023px)]:max-h-[clamp(50%,11.25rem,60%)] min-[1024px]:block min-[1024px]:max-h-none min-[1024px]:w-60 min-[1024px]:border-b-0 min-[1024px]:border-r">
                 {/* Toggle Mode Contributeur */}
                 <div className="col-span-full shrink-0 border-border/30 px-2 py-2 min-[1024px]:mb-2 min-[1024px]:border-b min-[1024px]:px-4 min-[1024px]:py-3 [@media(max-height:550px)_and_(min-width:800px)_and_(max-width:1023px)]:flex [@media(max-height:550px)]:items-center [@media(max-height:550px)]:gap-4">
                   <label className="flex items-center gap-2 cursor-pointer group">
