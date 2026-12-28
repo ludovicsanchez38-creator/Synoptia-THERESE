@@ -636,7 +636,9 @@ la somme à recevoir sur cette première facture reste indiquée séparément.
 La confirmation prépare le brouillon de solde. Tu choisis ensuite quand l’émettre.
 
 **Corriger un brouillon de devis ou de facture.** Dans la conversation où tu viens de le créer,
-écris « Ajoute 10 % de remise ». Dans un autre fil, indique la référence de la pièce.
+écris « Ajoute 10 % de remise ». Tu peux aussi demander deux changements en une fois.
+« Mets huit vélos et retire la livraison » regroupe les deux sur une seule carte.
+Dans un autre fil, indique la référence de la pièce.
 Vérifie le client, les lignes et les totaux avant et après sur la carte. Clique sur **Confirmer**
 pour modifier le même brouillon, ou sur **Annuler** pour le garder tel quel.
 La correction ne déclenche ni émission ni envoi. Pour corriger une facture déjà émise, demande un avoir.
@@ -646,7 +648,11 @@ brouillon, puis repère le bouton **PDF** sur sa ligne. Les mentions manquantes
 s’affichent près du bouton. Complète celles de l’émetteur dans
 **Paramètres > Profil** et celles du destinataire dans le brouillon.
 
-**Envoyer le PDF par mail.** Demande « Envoie-lui le devis » ou précise la référence de la facture.
+**Envoyer le PDF par mail.** Si tu demandes de créer une facture et de l’envoyer en même temps,
+THÉRÈSE te présente deux cartes successives. La première crée le brouillon quand tu confirmes.
+Sur la seconde, vérifie le destinataire et la pièce. Si tu annules, tu gardes le brouillon.
+
+Pour une pièce qui existe déjà, demande « Envoie-lui le devis » ou précise la référence de la facture.
 Vérifie le compte d’envoi, le destinataire, le texte du mail et le montant sur la carte.
 Clique sur **Voir le PDF** pour relire la pièce. Pour un brouillon, **Émettre et envoyer**
 émet la pièce avant de tenter l’envoi. Tu peux encore cliquer sur **Annuler** tant que tu n’as pas confirmé.
