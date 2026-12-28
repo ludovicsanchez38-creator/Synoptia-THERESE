@@ -1,12 +1,22 @@
 """j-factures-026. La carte, sa reprise et le clic après la lecture d'un client importé."""
 
 import json
+from contextlib import nullcontext
 from datetime import date, timedelta
 
 import app.routers.chat as chat
 import pytest
-from app.models.entities import CalendarEvent, Contact, Conversation, Invoice, Message, Programmation, Task
-from app.services import changements, origines_documentaires as od
+from app.models.entities import (
+    CalendarEvent,
+    Contact,
+    Conversation,
+    Invoice,
+    Message,
+    Programmation,
+    Task,
+)
+from app.services import changements
+from app.services import origines_documentaires as od
 from app.services.llm import ToolCall
 from app.services.provenance_documents import provenance
 from app.services.tool_confirmations import cartes_du_fil
@@ -27,6 +37,7 @@ from tests.test_093_avoir_par_la_conversation import _avoir
 from tests.test_093_ecriture_apres_document import _sans_masque, accord  # noqa: F401
 from tests.test_094_corriger_brouillon import brouillon, lire, remise
 from tests.test_094_paiements import emettre, paiement
+from tests.test_094_pdf_au_mail import boite  # noqa: F401
 
 FICHIER = "participants.csv"
 DEVIS = "jeanne lacaze, buffet de crémaillère, 462 € ttc dont tva 10 %. un devis"
@@ -57,13 +68,14 @@ async def _demande(genre):
         "summary": "Visite", "start": jour + "T10:00:00", "end": jour + "T11:00:00"}
 
 
-async def _jouer(session, phrase, outil, arguments, *, document, courrier, lecture):
+async def _jouer(session, phrase, outil, arguments, *, document, courrier, lecture, adresse=None, client_saisi=False):
     accord()
     od.masquer(False)
     session.add(Conversation(id=FIL, title="Réception"))
     await session.commit()
-    with od.ecriture_documentaire("import", [FICHIER]):
-        session.add(Contact(id="jeanne", first_name="Jeanne", last_name="Lacaze"))
+    with nullcontext() if client_saisi else od.ecriture_documentaire("import", [FICHIER]):
+        session.add(Contact(id="jeanne", first_name="Jeanne", last_name="Lacaze",
+                            address="1 rue du Port" if adresse else None, email=adresse))
         await session.commit()
     session.add(Contact(id="autre", first_name="Alix", last_name="Lenoir"))
     await session.commit()
@@ -78,7 +90,8 @@ async def _jouer(session, phrase, outil, arguments, *, document, courrier, lectu
     etapes = [_texte("Vérifie la carte.")]
     appels = [action.tool_call]
     if lecture:
-        appels = [ToolCall(id="lire", name="read_contact", arguments={"query": "Lacaze" if document else "Lenoir"})]
+        nom = "Lacaze" if document or client_saisi else "Lenoir"
+        appels = [ToolCall(id="lire", name="read_contact", arguments={"query": nom})]
         etapes.insert(0, [action, FIN_OUTILS])
     noms = ["read_contact", outil] + (["send_email"] if courrier else [])
     modele = ModeleScenarise(etapes)
@@ -169,3 +182,23 @@ async def test_le_mail_ajoute_apres_la_lecture_ne_perime_pas_les_cases(client, d
     assert (await _confirmer(client, cartes[0], vue[od.CHAMPS])).json()["status"] == "executed"
     devis = (await db_session.execute(select(Invoice))).scalars().one()
     assert (devis.status, devis.total_ttc) == ("draft", 462)
+
+
+@pytest.mark.parametrize("document", [False, True], ids=["saisi", "importé"])
+async def test_nom_sur_le_mail_apres_lecture_du_client(client, db_session, boite, document):  # noqa: F811
+    _, outil, arguments = await _demande("devis")
+    (carte,), _ = await _jouer(
+        db_session, "Envoie à Jeanne Lacaze le devis du buffet à 462 € TTC.", outil, dict(arguments, preparer_envoi=True),
+        document=document, courrier=True, lecture=True, adresse="jeanne@exemple.test", client_saisi=not document)
+    champs = carte["arguments"].get(od.CHAMPS, [])
+    assert bool(champs) == document
+    resultat = (await _confirmer(client, carte, champs)).json()
+    assert resultat.get("confirmations"), resultat
+    mail, = resultat["confirmations"]
+    assert mail["arguments"]["body"].endswith("Bien cordialement,\nAda Fictive")
+    boite.send_message.assert_not_called()
+    reponse = await _confirmer(client, mail, [])
+    assert reponse.json()["status"] == "executed", reponse.text
+    boite.send_message.assert_awaited_once()
+    envoi = boite.send_message.await_args.args[0]
+    assert envoi.body == mail["arguments"]["body"] and envoi.to == ["jeanne@exemple.test"]

@@ -298,6 +298,7 @@ def _montants_du_premier_envoi(mail: dict[str, Any], piece: Invoice) -> None:
 
 async def preparer(
     mail: dict[str, Any], session: AsyncSession, fil: str | None, demande: str, *, brouillon_id: str | None = None,
+    signer: bool = False,
 ) -> None:
     """Remplace la référence du modèle par les seules données relues sur le poste."""
     from app.routers import invoices
@@ -349,6 +350,23 @@ async def preparer(
     if (any(not format_adresse.fullmatch(copie) for copie in copies) or copies - adresses
             or cible.casefold() not in (adresses - copies or {adresse.casefold()})):
         raise Refus("Vérifie à qui envoyer le PDF et les adresses en copie.")
+    emission = piece.status == "draft"
+    prevue = await _projection(session, piece)
+    numero = prevue.invoice_number
+    if not re.fullmatch(r"[\w.-]+", numero) or invoices._numero_provisoire(numero):
+        raise Refus("Vérifie le numéro de cette pièce avant l’envoi.")
+    dossier = await invoices._get_invoice_output_dir(session)
+    rendu = await _rendu(session, prevue, dossier, emission)
+    if signer:
+        # Seul le texte automatique se signe. La carte et le PDF partagent
+        # l’identité vérifiée de l’émetteur, même après un changement de profil.
+        profil = rendu.donnees["user_profile"]
+        nom = (profil.get("name") or "").strip() or (profil.get("company") or "").strip()
+        if not nom or len(nom.splitlines()) != 1:
+            raise Refus("Vérifie le nom ou la raison sociale dans ton profil pour signer le mail.")
+        if compte_dans_le_texte(nom):
+            raise Refus(IBAN_DU_PROFIL)
+        mail["body"] += f"\n\nBien cordialement,\n{nom}"
     if piece.status == "draft":
         _montants_du_premier_envoi(mail, piece)
     texte = f"{mail['subject']} {mail['body']}"
@@ -357,15 +375,8 @@ async def preparer(
         total = Decimal("".join(montant.split()).replace(",", "."))
         if total != Decimal(str(attendu)) or devise.upper().replace("€", "EUR") != piece.currency:
             raise Refus("Le montant TTC du mail diffère de la pièce. Vérifie le total et la devise.")
-    emission = piece.status == "draft"
-    prevue = await _projection(session, piece)
-    numero = prevue.invoice_number
-    if not re.fullmatch(r"[\w.-]+", numero) or invoices._numero_provisoire(numero):
-        raise Refus("Vérifie le numéro de cette pièce avant l’envoi.")
     if any(ref.casefold() not in {numero.casefold(), devis} for ref in _REFERENCE.findall(texte)):
         raise Refus("Le numéro dans le mail ne correspond pas à la pièce. Rappelle send_email sans numéro dans le texte.")
-    dossier = await invoices._get_invoice_output_dir(session)
-    rendu = await _rendu(session, prevue, dossier, emission)
     contenu = rendu.composer(prevue, dossier)
     pdf = PdfConfirme(fil, projet, piece.id, _version(piece, devis), rendu.empreinte(prevue),
                       dossier, numero + ".pdf", emission, contenu)
