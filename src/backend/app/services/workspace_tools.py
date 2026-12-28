@@ -1519,6 +1519,9 @@ async def _get_email_provider(session: AsyncSession, account_id: str | None = No
     )
     if account is None:
         return None, error
+    # Un message qui demande de répondre à l'une de ses propres boîtes n'attend rien là.
+    siennes = (await session.execute(select(type(account).email))).scalars()
+    adresses_du_mail.MIENNES.set(frozenset(adresse.strip().casefold() for adresse in siennes if adresse))
 
     if account.provider == "gmail":
         # ensure_valid_access_token renvoie déjà le token DÉCHIFFRÉ (str).
@@ -2426,7 +2429,7 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
 
     # Validation rapide des parametres (pas d'appel reseau)
     if douteuse := inconnu or copie_inconnue:
-        return echec(f"Erreur : « {douteuse[:80]} » n’est pas une adresse e-mail. Rien n'a été envoyé.")
+        return echec(f"Erreur : '{douteuse[:80]}' n’est pas une adresse e-mail. Rien n'a été envoyé.")
     if not to_addr:
         return echec("Erreur : le destinataire est obligatoire.")
     if not subject:

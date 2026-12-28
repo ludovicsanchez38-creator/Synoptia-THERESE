@@ -5,6 +5,7 @@ refusée par le serveur s'annonçait « envoyée ». La réponse à une demande 
 """
 
 import asyncio
+from contextvars import ContextVar
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock
 
@@ -224,6 +225,28 @@ async def test_un_message_ordinaire_ne_gagne_aucune_mention(client, boite, monke
     recu = demande_du_site(from_email=CLIENTE, from_name="Claire Vidal", reply_to_emails=[CLIENTE.upper()])
     lecture, carte = await repondre(client, monkeypatch, boite, CLIENTE, recu)
     assert "demande de répondre" not in lecture and not carte["confirmation"]["arguments"].get("a_savoir")
+
+
+@pytest.mark.parametrize("ailleurs", ["atelier@exemple.test", "contact@mon-atelier.test", "no-reply@monsite.test", "ne_pas_repondre@monsite.test"])
+async def test_jamais_a_soi_meme_ni_a_un_robot(client, boite, monkeypatch, ailleurs):
+    """« De : Clara, Répondre à : atelier@… » : la carte, juste, disait à l'artisan de s'écrire à lui-même."""
+    monkeypatch.setattr(adresses_du_mail, "MIENNES", ContextVar("essai", default=frozenset({"contact@mon-atelier.test"})))
+    recu = demande_du_site(from_email=CLIENTE, from_name="Claire Vidal", reply_to_emails=[ailleurs])
+    lecture, carte = await repondre(client, monkeypatch, boite, CLIENTE, recu)
+    assert "demande de répondre" not in lecture and not carte["confirmation"]["arguments"].get("a_savoir")
+
+
+async def test_ses_boites_se_lisent_dans_ses_comptes(client):
+    from app.models.database import get_session_context
+    from app.models.entities import EmailAccount
+    from app.services.encryption import encrypt_value
+
+    async with get_session_context() as session:
+        session.add_all([EmailAccount(id=i, email=e, provider="imap", imap_host="imap.exemple.test", imap_password=encrypt_value("essai"))
+                         for i, e in (("a", "Atelier@exemple.test"), ("b", "contact@exemple.test"))])
+        await session.commit()
+        await wt._get_email_provider(session, "a")
+    assert adresses_du_mail.MIENNES.get() == {"atelier@exemple.test", "contact@exemple.test"}
 
 
 async def test_l_ecran_mail_recoit_aussi_les_refus(client, boite, smtp, monkeypatch):
