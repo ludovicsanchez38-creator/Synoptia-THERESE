@@ -156,7 +156,7 @@ def _dits(demande: str, aujourd_hui: date) -> Iterator[date]:
         (r"aujourd.?hui|ce (?:matin|soir|midi)|cet apres midi", (0,)), (r"(?<!apres )demain(?! en huit)", (1,)), (r"apres demain", (2,)),
         (r"demain en huit", (8,)),
         (r"cette semaine", range(lundi, lundi + 7)), (r"semaine prochaine", range(lundi + 7, lundi + 14)),
-        (r"(?:week ?end|fin de semaine)", (lundi + 5, lundi + 6, lundi + 12, lundi + 13)),
+        (r"week ?end", (lundi + 5, lundi + 6, lundi + 12, lundi + 13)), (r"fin de semaine", (*range(lundi + 3, lundi + 7), *range(lundi + 10, lundi + 14))),
     ):
         if re.search(rf"\b(?:{motif})\b", texte):
             yield from dans(*jours)

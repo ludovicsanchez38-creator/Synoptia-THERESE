@@ -96,13 +96,13 @@ async def test_le_creneau_deja_pris_se_lit_avant_le_oui(agenda, monkeypatch):
     assert "a_savoir" not in libre["arguments"]
 
 
-@pytest.mark.parametrize(("ecrite", "enregistree"), [("2027-07-05T12:00:00Z", 14), ("2027-07-05T14:00:00+02:00", 14), ("2027-07-05T14:00:00+01:00", None), ("2027-07-05T14:00:00", 14)])
-async def test_la_tache_s_enregistre_a_l_heure_de_la_carte(agenda, monkeypatch, ecrite, enregistree):
-    fil, (carte,), _, _ = await demander(agenda, monkeypatch, "Note de livrer le portail", outils(("create_task", {"title": "Livrer", "due_date": ecrite})))
+@pytest.mark.parametrize("ecrite", ["2027-07-05T14:00:00Z", "2027-07-05T14:00:00+02:00", "2027-07-05T14:00:00+01:00", "2027-07-05T14:00:00", "2027-07-05T23:59:59Z", "2027-07-05T00:00:00Z", "2027-07-05"])
+async def test_la_tache_s_enregistre_a_l_heure_de_la_carte(agenda, monkeypatch, ecrite):
+    """La carte lisait le décalage, la base non : une heure ou deux d'écart, et le lendemain pour une fin de journée."""
+    fil, (carte,), _, _ = await demander(agenda, monkeypatch, "Note de livrer le portail le 5 juillet 2027", outils(("create_task", {"title": "Livrer", "due_date": ecrite})))
     (await accord(agenda, fil, carte)).json()
     tache, = await en_base(Task)
-    assert tache.due_date.isoformat() == carte["arguments"]["due_date"], "la carte et la base disent la même heure"
-    assert enregistree is None or tache.due_date.hour == enregistree
+    assert tache.due_date == datetime.fromisoformat(ecrite).replace(tzinfo=None) == datetime.fromisoformat(carte["arguments"]["due_date"])
 
 
 async def test_un_appel_par_reponse_donne_une_carte_par_rendez_vous(agenda, monkeypatch):

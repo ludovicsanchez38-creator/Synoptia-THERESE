@@ -10,13 +10,17 @@ import re
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from app.services.civil_time import _MOIS, jour_en_clair
+from app.services.civil_time import _JOURS, _MOIS, jour_en_clair
 from app.services.dates_du_mail import MARQUE, jours_dits
 from app.services.memory_cards import normaliser
 
-_SANS_AVIS = re.compile(r"\b(?:mois|ans?|annees?|trimestre|veille|lendemain|surlendemain|avant|apres(?! (?:midi|demain)))\b")
-#: « Le premier me va », en réponse à deux créneaux, n'est pas le 1er du mois.
-_LE_PREMIER = re.compile(rf"\ble premier\b(?! (?:{'|'.join(normaliser(m) for m in _MOIS)}))")
+_JOURS_DITS = "|".join(_JOURS)
+#: Ces mots déplacent la date (« la veille de mardi ») ou en nomment une autre (« le lundi de Pâques ») : rien à en conclure.
+_SANS_AVIS = re.compile(
+    r"\b(?:mois|ans?|annees?|trimestre|veille|lendemain|surlendemain|avant|apres(?! (?:midi|demain))"
+    rf"|(?:{_JOURS_DITS}) (?:gras|saint|de (?!la semaine)))\b")
+#: « Le premier me va », « au premier créneau libre » ne parlent pas du 1er du mois.
+_LE_PREMIER = re.compile(rf"\b(?:le|au|du) premier\b(?! (?:{'|'.join(normaliser(m) for m in _MOIS)}))")
 
 
 def _murale(texte: str) -> datetime:

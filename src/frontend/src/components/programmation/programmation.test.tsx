@@ -103,6 +103,8 @@ describe('Le rappel', () => {
   it('se relit, se corrige, se programme et s’annule', async () => {
     render(<CarteLocaleDuMessage carte={{ type: 'rappel', heure: '10:00', le: '2027-01-08', texte: 'Appeler Lucie' }} />);
     fireEvent.change(await screen.findByLabelText('Me rappeler de'), { target: { value: 'Appeler Lucie Garcia' } });
+    // 0.94 : le jour de la semaine se lit sous la date, et suit la correction.
+    expect(screen.getByText(/vendredi 8 janvier/)).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Programmer ce rappel' })); });
     expect(corps('/api/programmations/rappels')).toEqual({ texte: 'Appeler Lucie Garcia', le: '2027-01-08', heure: '10:00' });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Annuler ce rappel' })); });

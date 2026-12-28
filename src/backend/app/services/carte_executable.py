@@ -35,13 +35,10 @@ def mettre_en_forme(nom: str, arguments: dict[str, Any]) -> str:
     Rend ce que le modèle doit savoir de la carte, ou une chaîne vide."""
     if nom == "programmer" and isinstance(heure := arguments.get("heure"), str) and re.fullmatch(r"\d:[0-5]\d", heure.strip()):
         arguments["heure"] = "0" + heure.strip()
-    if nom == "create_task" and isinstance(echeance := arguments.get("due_date"), str) and echeance.strip():
-        # La carte et la base lisaient chacune à leur façon « 14:00:00Z » : une heure d'écart. Même lecture qu'un rendez-vous.
-        from app.services.workspace_tools import _instant_dit, a_l_heure_du_poste
-
+    if nom == "create_task" and isinstance(echeance := arguments.get("due_date"), str):
+        # « 14:00:00Z » s'enregistrait à 14 h et se lisait 15 h sur la carte. Une tâche garde l'heure écrite, la carte montre la même.
         with contextlib.suppress(ValueError):
-            if datetime.fromisoformat(echeance.strip()).tzinfo is not None:
-                lue = a_l_heure_du_poste(_instant_dit(echeance.strip(), datetime.now().astimezone()))
+            if (lue := datetime.fromisoformat(echeance.strip())).tzinfo is not None:
                 arguments["due_date"] = lue.replace(tzinfo=None).isoformat()
     if nom != "create_calendar_event":
         return ""

@@ -123,6 +123,7 @@ async def test_changer_l_heure_ne_parle_pas_du_jour(client, monkeypatch, mardi):
 
 @pytest.mark.parametrize("phrase", [
     "Le premier me va", "Rappelle-moi la veille de mardi", "dans deux mois, contrôle technique", "le lendemain du 3 janvier", "deux jours avant vendredi", "à 14 h", "oui",
+    "Fermé le lundi de Pâques", "Mets-la au premier créneau libre", "On ferme pour mardi gras",
 ])
 def test_sans_jour_clair_aucun_avis(phrase):
     arguments = {"type": "rappel", "date": (date.today() + timedelta(40)).isoformat(), "heure": "09:00"}

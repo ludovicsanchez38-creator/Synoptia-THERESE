@@ -5,6 +5,7 @@ import { Button } from '../ui/Button';
 import { FormField } from '../ui/FormField';
 import { Input } from '../ui/Input';
 import { localDateKey } from '../../lib/civilDate';
+import { jourEnClair } from '../../lib/datesDeSuivi';
 import { useProgrammations } from './usePointProgramme';
 
 /** « Rappelle-moi demain à 10 h d'appeler Mme Garcia » : relire, corriger, programmer. */
@@ -40,7 +41,8 @@ export function CarteRappel({ carte }: { carte: CarteLocale }) {
           placeholder="Appeler Mme Garcia" />
       </FormField>
       <div className="flex flex-wrap gap-4">
-        <FormField label="Jour" htmlFor="rappel-jour">
+        {/* La personne a pensé « mardi » : un champ de date ne le dit pas. */}
+        <FormField label="Jour" htmlFor="rappel-jour" description={le ? jourEnClair(le) : 'Choisis le jour.'}>
           <Input id="rappel-jour" type="date" required min={localDateKey(new Date())} value={le} disabled={operation} onChange={(event) => setLe(event.target.value)} className="w-44" />
         </FormField>
         <FormField label="Heure" htmlFor="rappel-heure">
