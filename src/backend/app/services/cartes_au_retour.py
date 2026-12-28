@@ -3,6 +3,7 @@
 import json
 import logging
 from collections.abc import Iterable
+from typing import Any
 
 from app.models.database import get_session_context
 from app.models.entities import Activity, Conversation, Message
@@ -75,6 +76,29 @@ async def relire(session: AsyncSession, fil: str, messages: list[Message]) -> tu
     ))
     traitees = set(decisions.scalars())
     return {msg for msg, cartes in sans_carte.items() if cartes - traitees}, metadonnees
+
+
+async def relier_les_avis(session: AsyncSession, fil: str, cartes: list[dict[str, Any]]) -> None:
+    """Relier la carte reprise au message qui porte son avis, sans en copier le texte."""
+    par_id = {carte["confirmation_id"]: carte for carte in cartes}
+    if not par_id:
+        return
+    messages = await session.execute(select(Message.id, Message.extra_data).where(
+        Message.conversation_id == fil, Message.role == "assistant",
+        col(Message.extra_data).contains(f'"{_CLE}"'), col(Message.extra_data).contains('"avis"'),
+    ))
+    for identifiant, brut in messages:
+        try:
+            donnees = json.loads(brut or "{}")
+        except ValueError:
+            continue
+        if not isinstance(donnees, dict) or not isinstance(donnees.get(_CLE), list):
+            continue
+        avis = donnees.get("avis")
+        if isinstance(avis, list) and any(isinstance(a, str) and a.strip() for a in avis):
+            for reference in donnees[_CLE]:
+                if isinstance(reference, str) and reference in par_id:
+                    par_id[reference]["message_id"] = identifiant
 
 
 async def deja_repondue(session: AsyncSession, execution_id: str) -> str:

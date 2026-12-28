@@ -88,6 +88,38 @@ async def test_route_des_cartes_en_attente(client):
     assert vide.json() == {"confirmations": []}
 
 
+@pytest.mark.asyncio
+async def test_recharger_une_carte_retrouve_le_message_de_son_avis(client):
+    from app.models.database import get_session_context
+    from app.models.entities import Conversation, Message
+    from app.services.cartes_au_retour import noter
+    from app.services.tool_confirmations import register_pending
+
+    fil = "fil-lecture"
+    ids = [register_pending("create_contact", {"first_name": nom}, fil) for nom in ("Zoé", "Karim", "Léa")]
+    avis = "La page 2 est une image."
+    async with get_session_context() as session:
+        session.add_all([Conversation(id=fil), Conversation(id="autre")])
+        await session.flush()
+        for nom, discussion, texte, cartes in [
+            ("m1", fil, [avis], ids[:2]),
+            ("m2", fil, [], ids[2:]),
+            ("m3", "autre", ["Autre pièce"], ids),
+        ]:
+            message = Message(id=nom, conversation_id=discussion, role="assistant", content="Voici les fiches.",
+                              extra_data=json.dumps({"avis": texte}))
+            noter(message, cartes)
+            session.add(message)
+
+    messages = (await client.get(f"/api/chat/conversations/{fil}/messages")).json()
+    assert json.loads(next(m for m in messages if m["id"] == "m1")["extra_data"]) == {"avis": [avis]}
+    reprises = (await client.get(f"/api/chat/conversations/{fil}/confirmations")).json()["confirmations"]
+    assert [c["confirmation_id"] for c in reprises] == ids
+    assert [c.get("message_id") for c in reprises] == ["m1", "m1", None]
+    assert all(set(c["arguments"]) == {"first_name"} for c in reprises)
+    assert avis not in str(reprises)
+
+
 # ---------------------------------------------------------------- 4. contact
 
 

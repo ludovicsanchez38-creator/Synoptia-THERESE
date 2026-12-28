@@ -10934,6 +10934,7 @@ async def cartes_en_attente(
             if not arguments or not await mail_aux_clients.toujours_valide(session, arguments, conversation_id):
                 continue
         visibles.append(carte)
+    await cartes_au_retour.relier_les_avis(session, conversation_id, visibles)
     return {"confirmations": visibles}
 
 

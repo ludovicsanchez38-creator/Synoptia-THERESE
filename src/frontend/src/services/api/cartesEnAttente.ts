@@ -5,8 +5,10 @@ import type { PendingConfirmation } from '../../stores/toolConfirmationStore';
 export async function lireLesCartesEnAttente(
   conversationId: string,
 ): Promise<Array<Omit<PendingConfirmation, 'conversationId'>>> {
-  const reponse = await request<{ confirmations?: Array<Omit<PendingConfirmation, 'conversationId'>> }>(
+  type CarteReprise = Omit<PendingConfirmation, 'conversationId' | 'idMessageAvis'> & { message_id?: string };
+  const reponse = await request<{ confirmations?: CarteReprise[] }>(
     `/api/chat/conversations/${encodeURIComponent(conversationId)}/confirmations`,
   );
-  return reponse.confirmations ?? [];
+  return (reponse.confirmations ?? []).map(({ message_id, ...carte }) =>
+    message_id ? { ...carte, idMessageAvis: message_id } : carte);
 }

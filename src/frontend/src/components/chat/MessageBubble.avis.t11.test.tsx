@@ -42,6 +42,24 @@ it('garde la réserve de lecture avec les choix, une seule fois, puis la rend au
   act(() => magasin.remove('avant'));
 });
 
+it('au retour, l’accord attend le message porteur de la réserve même si les cartes arrivent avant lui', () => {
+  const fil = useChatStore.getState();
+  fil.createConversation();
+  const conversationId = fil.currentConversation()!.id;
+  const magasin = useToolConfirmationStore.getState();
+  magasin.add({ confirmation_id: 'reprise', conversationId, idMessageAvis: 'reserve',
+    tool_name: 'create_contact', arguments: { first_name: 'Zoé' } });
+  render(<ToolConfirmationCard />);
+  expect(screen.getByRole('button', { name: 'Confirmer' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Annuler' })).toBeEnabled();
+  act(() => fil.setConversationMessages(conversationId, [
+    { id: 'reserve', role: 'assistant', content: 'Voici la fiche.', timestamp: new Date(), avis: [AVIS] },
+  ]));
+  expect(screen.getByText(AVIS)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Confirmer' })).toBeEnabled();
+  act(() => magasin.remove('reprise'));
+});
+
 it('relit les avis conservés à part au rechargement', () => {
   const message = formatMessageFromResponse({
     id: 'm1', conversation_id: 'c', role: 'assistant', content: 'Bonjour Paul,', created_at: '2026-10-30T10:00:00Z',

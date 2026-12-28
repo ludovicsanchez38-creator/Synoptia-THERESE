@@ -957,9 +957,13 @@ function ConfirmationItem({ confirmation, premiereDuMessage, rang, combien, pass
   const [busyLocal, setBusy] = useState<'approve' | 'cancel' | null>(null);
   // Sur un écran court la pile masque le fil. L'avis du tour accompagne
   // la première carte jusqu'à la dernière décision, puis revient au message.
-  const avis = useChatStore(s => premiereDuMessage
+  const avisDuMessage = useChatStore(s => confirmation.idMessageAvis
     ? s.currentConversation()?.messages.find(m => m.id === confirmation.idMessageAvis)?.avis
     : undefined);
+  const avis = premiereDuMessage ? avisDuMessage : undefined;
+  // Au retour, seules les cartes avec une réserve portent la référence.
+  // Les deux lectures du fil et des cartes peuvent arriver dans les deux ordres.
+  const avisManquant = confirmation.tour === undefined && !!confirmation.idMessageAvis && !avisDuMessage?.length;
   const lecture = useLectureDeCarte(JSON.stringify([confirmation.arguments, avis]), rang);
   const aSavoir = estOutilDeConnecteur(confirmation.tool_name) ? '' : value(confirmation.arguments, 'a_savoir');
   // Dite en tête, la phrase ne se répète pas dans le détail.
@@ -983,7 +987,7 @@ function ConfirmationItem({ confirmation, premiereDuMessage, rang, combien, pass
   const versement = versements?.find(option => option.id === choixVersement);
   const idBilan = versements ? `bilan-versement-${confirmation.confirmation_id}` : undefined;
   // La carte à lire jusqu'au bout compte comme un choix qui manque : aucun des boutons qui engagent ne répond avant.
-  const choixManquant = !lecture.prete || (!!serie && !portee) || (!!versements && !versement);
+  const choixManquant = avisManquant || !lecture.prete || (!!serie && !portee) || (!!versements && !versement);
   const isEmail = toolName === 'send_email';
   const sansPiece = pieceEnAttente(confirmation);
   const visibles = isEmail && !sansPiece ? adressesVisibles(confirmation.arguments) : [];
@@ -1303,6 +1307,9 @@ function ConfirmationItem({ confirmation, premiereDuMessage, rang, combien, pass
         {aSavoir && !doute && <ASavoir phrase={aSavoir} />}
       </div>
       {aVerifier.length > 0 && <AVerifier id={idAVerifier} phrases={aVerifier} />}
+      {premiereDuMessage && avisManquant && (
+        <p role="status" className="mb-2 text-xs text-text">Un avis reste à lire avant de confirmer. Si le message ne s’affiche pas, rouvre la conversation.</p>
+      )}
       {avis && avis.length > 0 && (
         <div role="note" aria-label="Avis de THÉRÈSE" className="mb-2 space-y-1 rounded-sm border border-border px-2 py-1 text-xs text-text [overflow-wrap:anywhere]">
           {[...new Set(avis)].map(texte => <p key={texte}>{texte}</p>)}
