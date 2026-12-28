@@ -62,6 +62,8 @@ export interface Invoice {
   reste_du?: number | null;
   /** Avoirs émis sur cette facture, déjà retirés de `reste_du`. */
   avoirs_deduits?: number | null;
+  /** Sur un avoir émis : ce qui revient au client ; 0 s'il a seulement diminué une facture encore due. */
+  a_rembourser?: number | null;
   en_retard?: boolean;
   versements?: { date: string; montant: number }[];
   /** P-139 : date du premier envoi ; absente sur les pièces anciennes. */

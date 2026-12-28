@@ -77,6 +77,15 @@ it('l’avoir déduit se lit, et la confirmation demande le vrai reste', async (
   await waitFor(() => expect(markInvoicePaidMock).toHaveBeenCalledWith('f-1', expect.any(String), { montant: 960, reste_attendu: 960 }));
 });
 
+it('un avoir déjà déduit n’attend aucun remboursement', () => {
+  const avoir = { ...facture, id: 'a-1', document_type: 'avoir', status: 'sent', versements: [], total_ttc: 240, avoirs_deduits: null } as Invoice;
+  expect(cellulesStatut({ ...avoir, a_rembourser: 0 }).paiement.texte).toBe('Déduit de la facture');
+  expect(cellulesStatut({ ...avoir, a_rembourser: 140 }).paiement.texte).toMatch(/^À rembourser 140,00\s€$/);
+  expect(cellulesStatut(avoir).paiement.texte).toBe('Impayé');
+  rendre({ ...avoir, a_rembourser: 0 });
+  expect(screen.queryByRole('button', { name: 'Marquer comme remboursé' })).toBeNull();
+});
+
 it('annulée par un avoir : plus rien à payer, et la liste dit pourquoi', () => {
   const annulee = { ...facture, status: 'cancelled', versements: [], montant_regle: 0, avoirs_deduits: 1200, reste_du: 0 } as Invoice;
   rendre(annulee);

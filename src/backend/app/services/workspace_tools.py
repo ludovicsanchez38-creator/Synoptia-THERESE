@@ -1181,7 +1181,9 @@ async def _search_invoices(
     # réinjectées dans la boucle LLM - mêmes délimiteurs que les emails.
     from app.services.prompt_security import get_prompt_security
 
-    if sur_paiement and (corrigees or any(p.versements for p in pieces)):
+    # Un avoir déduit d'une facture encore due n'a rien fait sortir : les totaux par pièce ne le savent pas.
+    imputes = any(reglements.a_rendre(p, corrigees[p.id]) != round(p.total_ttc * 100) for p in pieces if p.id in corrigees)
+    if sur_paiement and (imputes or any(p.versements for p in pieces)):
         return str(releve.encaissements(pieces, noms, periode, conversation_id, corrigees))
     relances = "" if sur_paiement else releve.a_relancer(pieces, noms)
     listing = get_prompt_security().sanitize_for_context(

@@ -596,7 +596,10 @@ def _paiement_du_pdf(invoice: Invoice) -> dict[str, float] | None:
     if invoice.status != "partial" and not (avoir and _facture_emise(invoice)):
         return None
     bilan = reglements.bilan(invoice)
-    return {"recu": bilan["montant_regle"], **({"avoir": avoir / 100} if avoir else {}), "reste": bilan["reste_du"]}
+    # Payée avant l'avoir : le papier dit ce qui revient au client, sans quoi ses lignes ne tombent pas juste.
+    trop = round(bilan["montant_regle"] * 100) + avoir - round(invoice.total_ttc * 100)
+    return {"recu": bilan["montant_regle"], **({"avoir": avoir / 100} if avoir else {}), "reste": bilan["reste_du"],
+            **({"trop": trop / 100} if trop > 0 else {})}
 
 
 def _donnees_edition(invoice: Invoice, archive: dict[str, Any], statut: str) -> dict[str, Any]:
@@ -1084,8 +1087,9 @@ async def list_invoices(
 
     origines = await documents_par_fiche(session, "invoice", [invoice.id for invoice in invoices])
     soldes = await solde_devis.apercus(session, invoices)
+    a_rembourser = await reglements.a_rembourser(session, invoices)
     return [_invoice_to_response(invoice).model_copy(update={"documents_d_origine": origines.get(invoice.id, []),
-                                                            "solde": soldes.get(invoice.id)})
+                                                            "solde": soldes.get(invoice.id), "a_rembourser": a_rembourser.get(invoice.id)})
             for invoice in invoices]
 
 
@@ -1104,8 +1108,9 @@ async def get_invoice(
 
     origines = await documents_par_fiche(session, "invoice", [invoice.id])
     soldes = await solde_devis.apercus(session, [invoice])
+    a_rembourser = await reglements.a_rembourser(session, [invoice])
     return _invoice_to_response(invoice).model_copy(update={"documents_d_origine": origines.get(invoice.id, []),
-                                                          "solde": soldes.get(invoice.id)})
+                                                          "solde": soldes.get(invoice.id), "a_rembourser": a_rembourser.get(invoice.id)})
 
 
 # Les statuts, par type de document. Un devis s'accepte ou se refuse ; une

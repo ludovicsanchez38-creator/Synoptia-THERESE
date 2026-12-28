@@ -230,9 +230,15 @@ function cellulesDeLaPiece(invoice: Invoice): CellulesStatut {
   }
 
   if (invoice.status === 'sent') {
+    // Un avoir sur une facture encore due n'attend aucun remboursement : il est déjà déduit de ce qu'elle réclame.
+    const paiement: CellulePaiement = avoir && invoice.a_rembourser === 0
+      ? { ton: 'neutre', texte: 'Déduit de la facture' }
+      : avoir && invoice.a_rembourser != null
+        ? { ton: 'attention', texte: `À rembourser ${montantAvecDevise(invoice.a_rembourser, invoice.currency)}` }
+        : { ton: 'attention', texte: avoir ? 'Impayé' : 'Impayée' };
     return {
       envoi: { ton: 'info', texte: envoye },
-      paiement: { ton: 'attention', texte: avoir ? 'Impayé' : 'Impayée' },
+      paiement,
       echeance: { texte: due },
     };
   }

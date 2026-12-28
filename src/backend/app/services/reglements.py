@@ -211,6 +211,13 @@ async def factures_corrigees(session: AsyncSession, pieces: Iterable[Any]) -> di
     return {avoir: factures[origine] for avoir, origine in liens.items() if origine in factures}
 
 
+async def a_rembourser(session: AsyncSession, pieces: Iterable[Any]) -> dict[str, float]:
+    """{avoir émis et pas encore remboursé: ce qui revient au client}."""
+    ouverts = [p for p in pieces if p.document_type == "avoir" and p.status in OUVERTES]
+    corrigees = await factures_corrigees(session, ouverts)
+    return {p.id: a_rendre(p, corrigees.get(p.id)) / 100 for p in ouverts}
+
+
 def pendant(
     piece: Any, du: date | None, au: date | None, corrigees: Mapping[str, Any] | None = None,
 ) -> list[Versement]:

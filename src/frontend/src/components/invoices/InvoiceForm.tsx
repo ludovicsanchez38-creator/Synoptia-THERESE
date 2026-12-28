@@ -1383,7 +1383,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
         )}
         <div className="px-6 py-4 border-t border-border flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div hidden={abandonDemande} style={abandonDemande ? { display: 'none' } : undefined} className="flex flex-wrap items-center gap-2">
-            {invoice && !invoice.anomalie && invoice.document_type !== 'devis' && invoice.status !== 'paid' && invoice.status !== 'cancelled' && invoice.status !== 'converted' && (
+            {invoice && !invoice.anomalie && invoice.document_type !== 'devis' && invoice.status !== 'paid' && invoice.status !== 'cancelled' && invoice.status !== 'converted' && !(invoice.document_type === 'avoir' && invoice.a_rembourser === 0) && (
               <div className="flex flex-wrap items-center gap-2 [&>button]:shrink-0 [&>button]:whitespace-nowrap">
                 {saisiePaiement && (
                   <label htmlFor="invoiceform-montant-recu" className="text-sm text-text-muted">

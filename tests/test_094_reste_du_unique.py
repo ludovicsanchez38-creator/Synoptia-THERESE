@@ -50,13 +50,14 @@ async def en_retard_a_l_accueil(client):
 
 
 async def test_le_meme_reste_partout(atelier):
-    facture, _ = await facture_et_avoir(atelier, 200.0)
+    facture, avoir = await facture_et_avoir(atelier, 200.0)
     vue = await lire(atelier, facture)
     assert (vue["status"], vue["reste_du"], vue["avoirs_deduits"], vue["montant_regle"]) == ("sent", 960, 240, 0)
     papier = await pdf(atelier, facture)
     assert "Avoir déduit -240,00 €" in papier and "Reste dû 960,00 €" in papier and "Total TTC 1 200,00 €" in papier
     totaux = await encours()
     assert totaux["encours_ttc"] == 960 and totaux["nombre_avoirs"] == 0
+    assert (await lire(atelier, avoir))["a_rembourser"] == 0
     assert totaux["documents"][0]["avoirs_deduits"] == 240 and totaux["par_client"][0]["reste_du_ttc"] == 960
     texte = await outil("search_invoices", query=facture["invoice_number"])
     assert "avoirs déduits : 240.00 EUR, reste dû : 960.00 EUR" in texte
@@ -121,11 +122,27 @@ async def test_avoir_apres_le_paiement_l_argent_revient_au_client(atelier):
     facture, avoir = await facture_et_avoir(atelier, 200.0, verse=1200.0)
     totaux = await encours()
     assert totaux["du_au_client_par_devise"] == {"EUR": 240} and totaux["encours_ttc"] is None
+    assert {p["id"]: p["a_rembourser"] for p in (await atelier.get(R)).json()} == {facture["id"]: None, avoir["id"]: 240}
     vue = await lire(atelier, facture)
     assert (vue["status"], vue["montant_regle"], vue["avoirs_deduits"], vue["reste_du"]) == ("paid", 1200, 240, 0)
+    papier = await pdf(atelier, facture)
+    assert "Avoir déduit -240,00 €" in papier and "Déjà réglé 1 200,00 €" in papier and "Trop réglé 240,00 €" in papier
     assert (await atelier.patch(f"{R}/{avoir['id']}/mark-paid", json={"payment_date": "2026-12-28"})).status_code == 200
     assert (await encours())["encours_ttc"] == 0
-    assert "Encaissé net : 960.00 EUR" in await outil("search_invoices", document_type="facture", date_de="paiement", du="2026-12-01", au="2026-12-31")
+    assert "960.00 EUR TTC (800.00 HT, TVA 160.00)" in await outil(
+        "search_invoices", document_type="facture", date_de="paiement", du="2026-12-01", au="2026-12-31")
+
+
+async def test_la_tva_encaissee_reste_dite_quand_l_avoir_a_ete_rembourse(atelier):
+    """Payée en une fois, puis remboursée en partie : les totaux par pièce sont justes et portent la TVA par taux."""
+    facture, avoir = await facture_et_avoir(atelier, 200.0)
+    async with get_session_context() as session:
+        piece = await session.get(Invoice, facture["id"])
+        piece.status, piece.payment_date = "paid", horloge.VRAI_DT(2026, 12, 20)
+        await session.commit()
+    assert (await atelier.patch(f"{R}/{avoir['id']}/mark-paid", json={"payment_date": "2026-12-28"})).status_code == 200
+    texte = await outil("search_invoices", document_type="facture", date_de="paiement", du="2026-12-01", au="2026-12-31")
+    assert "960.00 EUR TTC (800.00 HT, TVA 160.00)" in texte and "20 % : 160.00 sur 800.00 HT" in texte
 
 
 async def test_un_avoir_emis_entre_la_carte_et_le_clic_refait_la_carte(atelier):
