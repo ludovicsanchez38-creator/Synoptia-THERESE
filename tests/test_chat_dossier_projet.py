@@ -19,11 +19,18 @@ REPONSE_MODELE = "Voici les mesures relevées."
 @pytest.fixture
 def fournisseur_fictif(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     from app.services import llm
+    from app.services.entity_extractor import EXTRACTION_SYSTEM_PROMPT
     from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent
 
     prompts = []
 
     async def flux(self, contexte, *args, **kwargs):
+        # Après chaque réponse au fil de l'eau, THÉRÈSE cherche en arrière-plan les contacts cités. Cet appel arrive
+        # quand il veut, parfois avant la fin de l'essai : il n'est pas une demande de la conversation.
+        if EXTRACTION_SYSTEM_PROMPT in (contexte.system_prompt or ""):
+            yield StreamEvent(type="text", content='{"contacts": [], "projects": []}')
+            yield StreamEvent(type="done", stop_reason="end_turn")
+            return
         prompts.append("\n".join([
             contexte.system_prompt or "",
             *(message.content for message in contexte.messages),
