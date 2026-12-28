@@ -8,6 +8,7 @@ indépendants des tableaux et des formes.
 from __future__ import annotations
 
 import re
+from math import ceil
 from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
@@ -17,10 +18,12 @@ from app.services.retouche.commun import NonRetouchable
 from app.services.retouche.couleurs import Recoloration, empreinte, lire_xml, local, ouvrir
 from app.services.style_document import contraste, est_sombre, lisible_sur
 from lxml import etree
+from reportlab.pdfbase.pdfmetrics import stringWidth
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+_CHOIX = "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent"
 
 
 def _encre(fond: str, couleur: str) -> str:
@@ -70,9 +73,29 @@ def _tailles_word(styles: Any) -> dict[str, int]:
     return resultat
 
 
-def _word(archive: ZipFile, fond: str, grand: bool, changements: dict[str, bytes]) -> None:
+def _faute_de_place(cadres: int) -> list[str]:
+    return [f"Faute de place, {cadres} cadre garde sa taille." if cadres == 1 else f"Faute de place, {cadres} cadres gardent leur taille."] if cadres else []
+
+
+def _tient_agrandi(zone: Any, tailles: dict[str, int]) -> bool:
+    """Un encadré de Word ne grandit pas avec son texte : le téléphone d'un cabinet sortait coupé. Compté large, faute de connaître la police."""
+    forme = zone.getparent().getparent()
+    cotes = forme.find(f"{{*}}spPr/{_A}xfrm/{_A}ext")
+    if cotes is None or forme.find(f"{{*}}bodyPr/{_A}spAutoFit") is not None:
+        return True
+    utile, besoin = max(1.0, int(cotes.get("cx", "0")) / 12700 - 14.4), 7.2
+    for p in zone.iter(f"{_W}p"):
+        style = p.find(f"{_W}pPr/{_W}pStyle")
+        normale = tailles.get(style.get(f"{_W}val", ""), tailles[""]) if style is not None else tailles[""]
+        corps = max((int(x.get(f"{_W}val", normale)) for x in p.iter(f"{_W}sz")), default=normale) * 1.25 / 2
+        long = float(stringWidth("".join(x.text or "" for x in p.iter(f"{_W}t")), "Helvetica-Bold", corps)) * 1.1
+        besoin += max(1, ceil(long / utile)) * corps * 1.6 + 6
+    return besoin <= int(cotes.get("cy", "0")) / 12700
+
+
+def _word(archive: ZipFile, fond: str, grand: bool, changements: dict[str, bytes], rendu: Recoloration) -> None:
     tailles = _tailles_word(lire_xml(archive.read("word/styles.xml"))) if "word/styles.xml" in archive.namelist() else {"": 22}
-    agrandis = 0
+    agrandis = bloques = 0
     for nom in archive.namelist():
         if not re.fullmatch(r"word/(?:document|header\d*|footer\d*|settings)\.xml", nom):
             continue
@@ -85,9 +108,13 @@ def _word(archive: ZipFile, fond: str, grand: bool, changements: dict[str, bytes
             page.set(f"{_W}color", fond)
         if fond and nom == "word/settings.xml":
             _propriete(racine, f"{_W}displayBackgroundShape", debut=True).set(f"{_W}val", "1")
+        serres = {next(zone.iterancestors(_CHOIX), zone) for zone in racine.iter(f"{_W}txbxContent") if grand and not _tient_agrandi(zone, tailles)}
+        bloques += len(serres)
+        hauteurs = set()
         for p in racine.iter(f"{_W}p"):
             style = p.find(f"{_W}pPr/{_W}pStyle")
             normale = tailles.get(style.get(f"{_W}val", ""), tailles[""]) if style is not None else tailles[""]
+            grandit = grand and not any(a in serres for a in p.iterancestors())
             for run in p.iter(f"{_W}r"):
                 if run.find(f"{_W}t") is None or next(run.iterancestors(f"{_W}p"), None) is not p:
                     continue
@@ -97,7 +124,7 @@ def _word(archive: ZipFile, fond: str, grand: bool, changements: dict[str, bytes
                     teinte = _encre(_fond_word(run, fond), encre.get(f"{_W}val", ""))
                     encre.attrib.clear()
                     encre.set(f"{_W}val", teinte)
-                if grand:
+                if grandit:
                     caractere = props.find(f"{_W}rStyle")
                     heritee = tailles.get(caractere.get(f"{_W}val"), normale) if caractere is not None else normale
                     taille = _propriete(props, f"{_W}sz")
@@ -106,10 +133,16 @@ def _word(archive: ZipFile, fond: str, grand: bool, changements: dict[str, bytes
                     if apres > avant:
                         taille.set(f"{_W}val", str(apres))
                         agrandis += 1
+                        # Un interligne ou une ligne de tableau à hauteur exacte couperait les lettres.
+                        hauteurs |= {(x, f"{_W}line") for x in p.findall(f"{_W}pPr/{_W}spacing") if x.get(f"{_W}lineRule") == "exact"}
+                        hauteurs |= {(x, f"{_W}val") for r in p.iterancestors(f"{_W}tr") for x in r.findall(f"{_W}trPr/{_W}trHeight") if x.get(f"{_W}hRule") == "exact"}
+        for mesure, cle in hauteurs:
+            mesure.set(cle, str(round(float(mesure.get(cle, "0")) * 1.25)))
         if empreinte(racine) != empreinte(lire_xml(archive.read(nom))):
             changements[nom] = etree.tostring(racine, encoding="utf-8")
     if grand and not agrandis:
         raise NonRetouchable("je n'y trouve pas de texte à agrandir", 1.0)
+    rendu.avis.extend(_faute_de_place(bloques))
 
 
 def _tailles_forme(forme: Any, diapo: Any) -> int:
@@ -169,12 +202,14 @@ def _powerpoint(source: Path, fond: str, grand: bool, changements: dict[str, byt
         changements[str(diapo.part.partname).lstrip("/")] = diapo.part.blob
     if grand and not agrandis:
         raise NonRetouchable("il n'y a pas de place pour agrandir le texte sans dépasser les cadres", 1.0)
-    if bloques:
-        rendu.avis.append(f"Faute de place, {bloques} cadre garde sa taille." if bloques == 1 else f"Faute de place, {bloques} cadres gardent leur taille.")
+    rendu.avis.extend(_faute_de_place(bloques))
 
 
-def _sans_aspect(octets: bytes) -> list[tuple[Any, ...]]:
+def _sans_aspect(octets: bytes, grand: bool = False) -> list[tuple[Any, ...]]:
     racine = lire_xml(octets)
+    for mesure in racine.iter(f"{_W}trHeight", f"{_W}spacing") if grand else ():
+        if "exact" in (mesure.get(f"{_W}hRule"), mesure.get(f"{_W}lineRule")):
+            mesure.attrib.pop(f"{_W}val" if mesure.tag == f"{_W}trHeight" else f"{_W}line", None)
     for e in list(racine.iter()):
         parent = e.getparent()
         if e.tag in (f"{_W}background", f"{_W}displayBackgroundShape", f"{_P}bg") or (
@@ -198,14 +233,14 @@ def changer_aspect(fmt: str, source: Path, sortie: Path, fond: str, grand: bool)
         rendu = Recoloration(images=any("/media/" in n for n in archive.namelist()))
         changements: dict[str, bytes] = {}
         if fmt == "docx":
-            _word(archive, fond, grand, changements)
+            _word(archive, fond, grand, changements, rendu)
             if grand:
                 rendu.avis.append("Le texte agrandi peut prendre plus de lignes ou de pages.")
         else:
             _powerpoint(source, fond, grand, changements, rendu)
         if not changements or all(empreinte(lire_xml(archive.read(n))) == empreinte(lire_xml(o)) for n, o in changements.items()):
             raise NonRetouchable("le fichier a déjà cet aspect", 1.0)
-        if any(_sans_aspect(archive.read(n)) != _sans_aspect(o) for n, o in changements.items()):
+        if any(_sans_aspect(archive.read(n), grand) != _sans_aspect(o, grand) for n, o in changements.items()):
             raise NonRetouchable("la copie aurait changé autre chose que le fond ou la taille du texte", 1.0)
         with ZipFile(sortie, "w") as copie:
             for info in archive.infolist():
