@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from app.services.retouche.commun import Bloc, cle, sans_marques
+from .commun import Bloc, cle, sans_marques
 
 if TYPE_CHECKING:
     from app.services.retouche.word import _Unite
