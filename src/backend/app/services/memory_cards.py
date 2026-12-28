@@ -275,6 +275,10 @@ async def suivre_le_carnet(session: Any, contact: Contact, avant: dict[str, str 
 
     changes = {champ: (ancien, str(neuf)) for champ, ancien in avant.items()
                if ancien and (neuf := getattr(contact, champ)) and str(neuf).strip() != ancien.strip()}
+    # Une adresse citée par une fiche active compte aussi comme connue sur la carte du mail.
+    # Un retrait explicite au carnet doit donc suivre le même chemin qu'une correction.
+    if (retiree := avant.get('email')) and not (contact.email or '').strip():
+        changes['email'] = (retiree, '[adresse retirée]')
     if not changes:
         return 0
     carnet: Noms | None = None
