@@ -7,6 +7,7 @@ part avec ce qu'elle a écrit, son carnet, son profil et ses échanges, et la ca
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Iterable
@@ -15,7 +16,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import unquote
 
-from app.models.entities import Contact, EmailAccount, Message
+from app.models.entities import Contact, EmailAccount, MemoryCard, Message
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
@@ -95,6 +96,7 @@ def _liste(noms: list[str], au_plus: int = 3) -> str:
 
 
 async def _connu(session: AsyncSession, fil: str | None) -> _Connu:
+    from .llm import load_therese_md
     from .user_profile import get_user_profile
 
     messages = (await session.execute(select(Message.content).where(
@@ -110,6 +112,12 @@ async def _connu(session: AsyncSession, fil: str | None) -> _Connu:
     fiches = Contact.__table__.c  # type: ignore[attr-defined]
     connexion = await session.connection()
     connu.carnet = {str(a).strip().casefold() for a in (await connexion.execute(select(fiches.email).where(fiches.email.is_not(None)))).scalars()}
+    # Une seconde adresse se range dans les notes ; « ma comptable, c'est sylvie@… », dans une fiche mémoire ou les consignes.
+    retenus = [str(n) for n in (await connexion.execute(select(fiches.notes).where(fiches.notes.like("%@%")))).scalars()]
+    retenus += [" ".join(f) for f in (await session.execute(select(MemoryCard.title, MemoryCard.content, MemoryCard.reason).where(col(MemoryCard.state) == "active"))).all()]
+    retenus.append(await asyncio.to_thread(load_therese_md) or "")
+    connu.profil += " " + " ".join(retenus).casefold()
+    connu.carnet |= {a.casefold() for a in _ADRESSE.findall(connu.profil)}
     connu.miennes.discard("")
     return connu
 
