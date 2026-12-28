@@ -25,6 +25,7 @@ from app.services.skills.guides_de_format import GUIDE_WORD
 from app.services.skills.lettre_docx import est_une_lettre, rendre_la_lettre
 from app.services.skills.logo_office import logo_word
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
+from app.services.skills.markdown_table import page_a_coucher
 from app.services.skills.marques_document import (
     SEPARATEUR,
     meme_titre,
@@ -208,7 +209,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         doc = Document()
         self._setup_styles(doc, palette, corps=_corps_a_lire_de_loin(params.content) if (style or {}).get("grand") else None)
 
-        if (style or {}).get("paysage"):
+        if (style or {}).get("paysage") or (not affiche and page_a_coucher(params.content)):
             mettre_en_paysage(doc)
         if fond := fond_de_page(style):
             self._poser_le_fond(doc, fond)

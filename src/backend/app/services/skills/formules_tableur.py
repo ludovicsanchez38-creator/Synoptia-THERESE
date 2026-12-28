@@ -1296,8 +1296,6 @@ def _erreurs_statiques(formule: str, noms_definis: set[str] | None = None) -> li
     if danger:
         erreurs.append(f"formule refusée ({danger})")
         return erreurs
-    if mal_ecrite(formule):
-        return ["une parenthèse, un guillemet ou un opérateur manque ou est en trop"]
     if correction := correction_de_formule(formule):
         return [correction]
     for nom in _noms_inconnus(formule, noms_definis or set()):
@@ -1320,6 +1318,8 @@ def _erreurs_statiques(formule: str, noms_definis: set[str] | None = None) -> li
             erreurs.append(f"« {nom} » est le nom français de {anglais}, inconnu du fichier (#NOM?)")
         else:
             erreurs.append(f"fonction « {nom} » inconnue d'Excel (#NOM?)")
+    if not erreurs and mal_ecrite(formule):
+        erreurs.append("une parenthèse, un guillemet ou un opérateur manque ou est en trop")
     return erreurs
 
 

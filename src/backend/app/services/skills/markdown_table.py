@@ -16,6 +16,12 @@ def cellules_markdown(ligne: str) -> list[str]:
     return [_RETOUR_RE.sub("\n", cellule.strip()).strip().replace(r"\|", "|") for cellule in re.split(r"(?<!\\)\|", ligne)]
 
 
+def page_a_coucher(contenu: str) -> bool:
+    """« Le prévisionnel sur douze mois » : au-delà de huit colonnes, un tableau ne se lit plus sur une page en hauteur (0.94)."""
+    traits = (cellules_markdown(ligne) for ligne in contenu.splitlines() if "|" in ligne and "---" in ligne)
+    return max((len(t) for t in traits if all(re.fullmatch(r":?-{3,}:?", c) for c in t)), default=0) > 8
+
+
 _PIED_DE_TABLEAU_RE = re.compile(r"^[\s*_]*(?:(?:montant|prix)\s+)?(?:(?:sous-)?total|net|t\.?v\.?a|remise|acompte|solde|reste)\b", re.IGNORECASE)
 
 

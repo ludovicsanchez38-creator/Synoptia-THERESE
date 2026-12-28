@@ -38,7 +38,8 @@ from .marques_document import (
 
 # Segments inline **gras**, *italique*, `code` - tout le reste (y compris les
 # * ou ` non appariés) est ajouté tel quel, jamais jeté.
-_INLINE_PATTERN = re.compile(r"(\*\*.+?\*\*|\*[^*\n]+?\*|~~(?=\S)[^~\n]+?(?<=\S)~~|`[^`\n]+?`)")
+# « 3*4 m, soit 2*6 m² » s'écrivait « 34 m, soit 26 m² » (0.94) : l'étoile d'une multiplication n'ouvre pas un italique.
+_INLINE_PATTERN = re.compile(r"(\*\*.+?\*\*|(?<![\w*])\*(?=[^\s*])[^*\n]*?(?<=[^\s*])\*(?![\w*])|~~(?=\S)[^~\n]+?(?<=\S)~~|`[^`\n]+?`)")
 # B-195 : caracteres refuses par XML 1.0 (donc par lxml, sous python-docx).
 # Tabulation, saut de ligne et retour chariot restent licites et sont
 # volontairement absents de la classe - les neutraliser serait une perte
@@ -369,16 +370,18 @@ def _bords_de_cellule(cellule: _Cell, teinte: str, *, cases: bool = False) -> No
     cellule._tc.get_or_add_tcPr().append(bords)
 
 
-def _largeurs_de_colonnes(lignes: list[list[str]], utile: int, taille: float, nombres: list[bool] | None = None) -> list[int]:
+def _signes_insecables(lignes: list[list[str]]) -> list[int]:
+    """Par colonne, le plus long de ce qui ne se coupe pas : un mot, ou un montant entier."""
+    return [min(max([3, *(len(c) if _VALEUR_CHIFFREE.match(c) else max((len(m) for m in c.split()), default=0) for c in colonne)]), 26)
+            for colonne in zip(*lignes, strict=True)]
+
+
+def _largeurs_de_colonnes(lignes: list[list[str]], utile: int, taille: float, nombres: list[bool] | None = None, blanc: int = Cm(0.5)) -> list[int]:
     """Chaque colonne loge d'abord ce qui ne se coupe pas (un mot, un montant
     entier), puis le reste se partage selon la longueur des textes."""
     signe = taille * 0.56 * 12700
-    minimums, envies = [], []
-    for j in range(len(lignes[0])):
-        insecables = [len(c) if _VALEUR_CHIFFREE.match(c) else max((len(m) for m in c.split()), default=0)
-                      for c in (ligne[j] for ligne in lignes)]
-        minimums.append(int(min(max([*insecables, 3]), 26) * signe + Cm(0.5)))
-        envies.append(int(min(max([len(ligne[j]) for ligne in lignes] + [3]), 60) * signe + Cm(0.5)))
+    minimums = [int(n * signe + blanc) for n in _signes_insecables(lignes)]
+    envies = [int(min(max([len(ligne[j]) for ligne in lignes] + [3]), 60) * signe + blanc) for j in range(len(lignes[0]))]
     if sum(minimums) >= utile:
         return [utile * m // sum(minimums) for m in minimums]
     manques = [max(0, e - m) for e, m in zip(envies, minimums, strict=True)]
@@ -388,10 +391,12 @@ def _largeurs_de_colonnes(lignes: list[list[str]], utile: int, taille: float, no
         remplies = [any(ligne[j].strip() for ligne in lignes[1:]) for j in range(n)]
         if n > 2 and remplies[0] and not all(remplies) and max(envies) <= utile // n:
             return [utile // n] * n  # Un planning, une feuille de présence : des colonnes égales, y compris celles qui attendent.
-        # Tout tient sur une ligne : le surplus va au texte le plus long. Donné à « Prix unitaire HT », il laissait « Déménageur/s » coupé (0.94).
-        largeurs = list(envies)
-        textes = [j for j in range(len(envies)) if not (nombres and nombres[j])] or range(len(envies))
-        largeurs[max(textes, key=lambda j: envies[j])] += utile - sum(envies)
+        # Tout tient sur une ligne : un peu d'air partout (une autre police est plus large), puis le surplus au texte le plus long.
+        # Donné à « Prix unitaire HT », il laissait « Déménageur/s » coupé (0.94).
+        air = min((utile - sum(envies)) // 2, sum(envies) // 8)
+        largeurs = [e + air * e // sum(envies) for e in envies]
+        textes = [j for j in range(n) if not (nombres and nombres[j])] or range(n)
+        largeurs[max(textes, key=lambda j: envies[j])] += utile - sum(largeurs)
         return largeurs
     return [m + reste * manque // sum(manques) for m, manque in zip(minimums, manques, strict=True)]
 
@@ -426,7 +431,13 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
         and all(_VALEUR_CHIFFREE.match(ligne[j]) for ligne in corps if ligne[j].strip() not in ("", "-", "–", "—"))
         for j in range(ncols)
     ]
-    largeurs = _largeurs_de_colonnes(propres, utile, float(doc.styles["Normal"].font.size.pt if doc.styles["Normal"].font.size else 11), droite)
+    taille, blanc, serree = float(doc.styles["Normal"].font.size.pt if doc.styles["Normal"].font.size else 11), Cm(0.5), False
+    besoin = sum(_signes_insecables(propres)) * 0.64 * 12700
+    if ncols > 6 and besoin * taille + ncols * blanc > utile:
+        # Douze mois et leur total : « Septembre » ni « 17 700 € » ne se coupent, le tableau se resserre, sans passer sous six points (0.94).
+        blanc, serree = Cm(0.2), True
+        taille = max(6.0, min(taille, int((utile - ncols * blanc) / besoin * 2) / 2))
+    largeurs = _largeurs_de_colonnes(propres, utile, taille * 64 / 56 if serree else taille, droite, blanc)
     if signatures:
         largeurs = [utile // ncols] * ncols  # Chacun signe dans une case aussi large que l'autre.
     libres = [c for ligne in corps for c in ligne[1:] if ncols > 2 or not ligne[0].strip()]
@@ -440,6 +451,16 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
     table.autofit = False
     for j, largeur in enumerate(largeurs):
         table.columns[j].width = Emu(largeur)
+    if serree:
+        marges = OxmlElement("w:tblCellMar")
+        for cote in ("left", "right"):
+            marge = OxmlElement(f"w:{cote}")
+            marge.set(qn("w:w"), "45")
+            marge.set(qn("w:type"), "dxa")
+            marges.append(marge)
+        # L'ordre du schéma Word : les marges des cases juste avant « tblLook ».
+        apparence = table._tbl.tblPr.find(qn("w:tblLook"))
+        table._tbl.tblPr.append(marges) if apparence is None else apparence.addprevious(marges)
     for i, cellules in enumerate(lignes):
         rangee = table.add_row()
         proprietes = rangee._tr.get_or_add_trPr()
@@ -473,6 +494,8 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
             if droite[j]:
                 paragraphe.alignment = WD_ALIGN_PARAGRAPH.RIGHT
             for run in paragraphe.runs:
+                if serree:
+                    run.font.size = Pt(taille)
                 if entete or total:
                     run.bold = True
                 if entete:

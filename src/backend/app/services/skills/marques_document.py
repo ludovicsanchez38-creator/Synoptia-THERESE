@@ -113,8 +113,9 @@ def remettre_au_propre(contenu: str, fmt: str) -> str:
     contenu = _FILET_RE.sub("" if fmt == "pptx" else "---", contenu)
     if "<" in contenu or "&" in contenu:
         contenu = re.sub(r"<h([1-6])[^<>\n]*>(.*?)</h\1>", lambda m: "#" * int(m[1]) + " " + m[2].strip(), contenu, flags=re.IGNORECASE)
-        contenu = re.sub(r"<(/?)(?:b|strong)>", "**", contenu, flags=re.IGNORECASE)
-        contenu = re.sub(r"<(/?)(?:i|em)>", "*", contenu, flags=re.IGNORECASE)
+        if fmt != "pdf":  # P-104 : dans un PDF, « <b> » reste écrit tel quel.
+            contenu = re.sub(r"<(/?)(?:b|strong)>", "**", contenu, flags=re.IGNORECASE)
+            contenu = re.sub(r"<(/?)(?:i|em)>", "*", contenu, flags=re.IGNORECASE)
         contenu = re.sub(r"(?im)^[ \t]*<li>", "- ", re.sub(r"</li>", "", contenu, flags=re.IGNORECASE))
         contenu = _BALISE_RE.sub("", contenu)
         for entite, signe in _ENTITES.items():
@@ -127,7 +128,8 @@ def remettre_au_propre(contenu: str, fmt: str) -> str:
     else:
         contenu = _TITRE_PROFOND_RE.sub(r"\1#### ", liens_en_clair(contenu))
     contenu = re.sub(r"(?m)^([ \t]*)•[ \t]+(?=\S)", r"\1- ", contenu)
-    contenu = _GRAS_ITALIQUE_RE.sub(r"**\1**", contenu)
+    if fmt != "pdf":  # Le PDF sait écrire le gras italique.
+        contenu = _GRAS_ITALIQUE_RE.sub(r"**\1**", contenu)
     contenu = _GRAS_SOULIGNE_RE.sub(r"**\1**", contenu)
     contenu = _ITALIQUE_SOULIGNE_RE.sub(r"*\1*", contenu)
     return re.sub(r"\\([\-.#+!()\[\]])", r"\1", contenu)

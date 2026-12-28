@@ -111,7 +111,7 @@ class Composition:
 def sans_marques(texte: str) -> str:
     """Le texte sans gras, italique ni code Markdown (les liens restent)."""
     texte = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2), texte)
-    texte = re.sub(r"(?<!\*)\*(\S(?:[^*\n]*?\S)?)\*(?!\*)", r"\1", texte)
+    texte = re.sub(r"(?<![\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])", r"\1", texte)
     texte = re.sub(r"~~(\S(?:[^~\n]*?\S)?)~~", r"(\1)", texte)  # sans trait possible, l'ancien prix passe entre parenthèses
     return re.sub(r"`([^`]+)`", r"\1", texte).strip()
 
@@ -269,6 +269,17 @@ def _tableau_dans(points: list[str]) -> tuple[list[list[str]], list[str]]:
     return [rang_complet(ligne, largeur) for ligne in lignes], points[:debut] + points[fin:]
 
 
+def insecables(tableau: list[list[str]]) -> list[int]:
+    """Par colonne, le plus long de ce qui ne se coupe pas : un mot, ou un montant entier."""
+    return [max(2, *(len(v) if nombre_lu(v) is not None else max((len(m) for m in v.split()), default=0) for v in colonne))
+            for colonne in zip(*tableau, strict=True)]
+
+
+def largeur_du_tableau(tableau: list[list[str]], taille: float, marge: float) -> float:
+    """En pouces, ce qu'il faut pour que ni « Septembre » ni « 17 700 € » ne se coupent."""
+    return sum(insecables(tableau)) * taille * 0.62 / 72 + 2 * marge * len(tableau[0])
+
+
 def _genre_de_graphique(texte: str) -> str:
     plat = unicodedata.normalize("NFKD", texte).encode("ascii", "ignore").decode().lower()
     if re.search(r"secteur|camembert|circulaire|anneau|donut|pie|repartition", plat):
@@ -416,7 +427,8 @@ def composer(titre: str, points: list[str]) -> Composition:
         return graphique
     points = [p for p in points if not _GRAPHIQUE_RE.match(p.strip())] or points
     tableau, restants = _tableau_dans(points)
-    if tableau and len(tableau[0]) <= 12:
+    # 0.94 : « Janvier … Décembre, Total » s'écrivait en phrases, « Ventes · 1 200 € · 1 250 € · … ».
+    if tableau and (len(tableau[0]) <= 12 or largeur_du_tableau(tableau, 10, 0.05) <= 11.8):
         # Plus de quatre remarques, ou un second tableau : `_tenir_dans_les_diapositives` leur donne une diapositive.
         return Composition(genre="tableau", tableau=tableau, notes=_sans_barres(restants))
     if tableau:
