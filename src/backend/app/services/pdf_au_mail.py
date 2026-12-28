@@ -36,7 +36,9 @@ _AUTRE_ADRESSE = "L’adresse de la fiche client a changé depuis cette carte. V
 _MANQUE = ("Aucun mail préparé. Pour joindre le PDF d’un devis ou d’une facture locale, rappelle send_email "
            "avec piece_facturation, référence exacte de search_invoices ou ce_brouillon pour le dernier créé ou corrigé dans ce fil. "
            "Utilise to=client pour sa propre adresse. Ne propose jamais un mail sans la pièce demandée.")
+_A_QUI = "Vérifie à qui envoyer le PDF et les adresses en copie."
 _REFERENCE = re.compile(r"\b(?:FACT|DEV|PROV)-[\w-]+", re.I)
+_ADRESSE = re.compile(r"[^@,;<>\s]+@[^@,;<>\s]+\.[^@,;<>\s]+")
 
 
 @dataclass(frozen=True)
@@ -341,6 +343,15 @@ def _montants_du_premier_envoi(mail: dict[str, Any], piece: Invoice) -> None:
             raise Refus("Le montant du mail diffère de la nouvelle pièce. Vérifie le total et la devise.")
 
 
+def adresses_sans_les_copies(mail: dict[str, Any], demande: str) -> set[str]:
+    """Les adresses dictées pour le destinataire. Une copie vient toujours des mots de la personne."""
+    dictees = set(re.findall(r"[\w.+-]+@[\w.-]+\w", demande.casefold()))
+    copies = {copie.strip().casefold() for copie in str(mail.get("cc") or "").split(",") if copie.strip()}
+    if copies - dictees or not all(map(_ADRESSE.fullmatch, copies)):
+        raise Refus(_A_QUI)
+    return dictees - copies
+
+
 async def preparer(
     mail: dict[str, Any], session: AsyncSession, fil: str | None, demande: str, *, brouillon_id: str | None = None,
     signer: bool = False, piece_id: str | None = None, ailleurs: frozenset[str] = frozenset(),
@@ -390,15 +401,12 @@ async def preparer(
     if "to" not in mail or mail["to"] == "client":
         mail["to"] = adresse
     cible = mail["to"]
-    format_adresse = re.compile(r"[^@,;<>\s]+@[^@,;<>\s]+\.[^@,;<>\s]+")
-    if not isinstance(cible, str) or not format_adresse.fullmatch(cible):
+    if not isinstance(cible, str) or not _ADRESSE.fullmatch(cible):
         raise Refus("Indique l’adresse e-mail du destinataire ou complète sa fiche avant l’envoi.")
-    adresses = set(re.findall(r"[\w.+-]+@[\w.-]+\w", demande.casefold()))
-    copies = {copie.strip().casefold() for copie in mail.get("cc", "").split(",") if copie.strip()}
+    dictees = adresses_sans_les_copies(mail, demande)
     # « À Zoé et à ma comptable, cabinet@… » : l'adresse dictée sert à l'autre mail, celui-ci va au client.
-    permises = (adresses - copies) | (set() if adresses - copies - ailleurs else {adresse.casefold()})
-    if any(not format_adresse.fullmatch(copie) for copie in copies) or copies - adresses or cible.casefold() not in permises:
-        raise Refus("Vérifie à qui envoyer le PDF et les adresses en copie.")
+    if cible.casefold() not in dictees | (set() if dictees - ailleurs else {adresse.casefold()}):
+        raise Refus(_A_QUI)
     emission = piece.status == "draft"
     prevue = await _projection(session, piece)
     numero = prevue.invoice_number
@@ -439,7 +447,7 @@ async def preparer(
 
 def _dit(piece: Invoice, donnees: dict[str, Any]) -> str:
     """Ce que le papier dira, sans avoir à l'ouvrir : le total, et le jour où la facture est à régler."""
-    total = changements_factures._montant(piece.total_ttc, piece) + " TTC"
+    total: str = changements_factures._montant(piece.total_ttc, piece) + " TTC"
     if piece.document_type != "facture" or donnees["statut"] == "paid":
         return total
     return f"{total}, échéance le {_jours_imprimes(donnees)[1]:%d/%m/%Y}"

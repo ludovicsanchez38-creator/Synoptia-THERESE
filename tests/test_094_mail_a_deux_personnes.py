@@ -98,6 +98,22 @@ async def test_facture_neuve_pour_le_client_et_la_comptable(client, monkeypatch,
         assert "à jeudi" in boite.send_message.await_args_list[0].args[0].body, "le texte écrit pour elle, pas l'automatique"
 
 
+async def test_facture_neuve_avec_la_comptable_en_copie(client, monkeypatch, boite):  # noqa: F811
+    """La copie dictée suit la pièce neuve comme une pièce déjà là. Une copie que personne n'a dite revient au modèle."""
+    zoe = await client_de()
+    fil, cartes, _, appels = await demander(
+        client, monkeypatch, f"Fais la facture de Zoé Vidal, la pose, et envoie-la-lui avec ma comptable, {COMPTABLE}, en copie",
+        outils(neuve(zoe), mail_de(NEUVE, "Zoé", cc="inconnue@exemple.test")), outils(mail_de(NEUVE, "Zoé", cc=COMPTABLE)))
+    assert "les adresses en copie" in str(appels[1])
+    (mail,) = (await accord(client, fil, cartes[0])).json()["confirmations"]
+    assert (mail["arguments"]["to"], mail["arguments"]["cc"]) == (ZOE, COMPTABLE)
+    recu = (await client.post("/api/chat/confirm-tool", json={"confirmation_id": mail["confirmation_id"], "approved": True, "conversation_id": fil,
+                                                             "accord_adresses_visibles": True})).json()
+    assert f"copie à {COMPTABLE}" in recu["result"]
+    parti = boite.send_message.await_args.args[0]
+    assert (parti.to, parti.cc) == ([ZOE], [COMPTABLE]) and boite.send_message.await_count == 1
+
+
 @pytest.mark.parametrize("suite", ["envoi seul", "remise et envoi", "facture neuve"])
 async def test_l_adresse_neuve_d_un_autre_client_ne_retient_pas_le_mail(client, monkeypatch, boite, suite):  # noqa: F811
     zoe, _ = await client_de(), await client_de("Paul", "Martin", PAUL)
