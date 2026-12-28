@@ -352,7 +352,10 @@ def _extract_eml(file_path: Path) -> str:
     corps = mail.get_body(preferencelist=("plain", "html"))
     texte = ""
     if corps is not None:
-        texte = str(corps.get_content())
+        try:
+            texte = str(corps.get_content())
+        except (LookupError, UnicodeError):  # Un encodage que Python ne connaît pas : le mail se lit quand même.
+            texte = (corps.get_payload(decode=True) or b"").decode("cp1252", errors="replace")
         if corps.get_content_subtype() == "html":
             texte = texte_du_mail(texte)
     morceaux = ["\n".join(lignes), texte.strip()]

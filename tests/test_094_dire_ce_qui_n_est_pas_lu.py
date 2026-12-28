@@ -166,6 +166,15 @@ def test_un_mail_en_html_se_lit_sans_ses_balises(tmp_path):
     assert "Oui pour mardi à 14" in texte and "<b>" not in texte and "color" not in texte
 
 
+@pytest.mark.parametrize("encodage", ["windows-1252", "iso-8859-1", "x-inconnu"])
+def test_un_vieux_mail_garde_ses_accents(tmp_path, encodage):
+    chemin = tmp_path / "vieux.eml"
+    chemin.write_bytes((f"From: zoe@exemple.test\r\nSubject: =?utf-8?q?R=C3=A9ponse?=\r\nContent-Type: text/plain; charset={encodage}\r\n"
+                        "Content-Transfer-Encoding: 8bit\r\n\r\nD'accord, à bientôt.\r\n").encode("cp1252"))
+    texte = extract_text(chemin)
+    assert "Objet : Réponse" in texte and "D'accord, à bientôt." in texte
+
+
 def test_un_message_outlook_dit_comment_faire(tmp_path):
     avis = avis_sans_texte(tmp_path / "message.msg")
     assert "Enregistrer sous" in avis and "vide" not in avis
