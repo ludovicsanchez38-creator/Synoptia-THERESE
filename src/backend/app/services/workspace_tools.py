@@ -2371,6 +2371,7 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
     import asyncio
 
     from app.services import pdf_au_mail, relances_factures
+    from app.services.changements import Refus
     from app.services.email.base_provider import SendEmailRequest
     from app.services.tool_result import ResultatOutil
 
@@ -2443,6 +2444,8 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
         if relances_factures.GARDE in args:
             try:
                 await relances_factures.verifier(session, args[relances_factures.GARDE])
+            except Refus as refus:
+                return echec(f"{refus} Aucun mail envoyé.")
             except Exception:
                 return echec("Le solde de la facture a changé ou n’a pas pu être vérifié. Aucun mail envoyé. Redemande la relance.")
         if pdf is not None:
@@ -2852,8 +2855,12 @@ async def _agenda_de_la_periode(
         for _ in range(_PAGES_D_AGENDA - 1):
             if not events or not page_suivante:
                 break
-            page, page_suivante = await provider.list_events(
-                calendar_id=cal_id, time_min=time_min, time_max=time_max, max_results=50, page_token=page_suivante, **supplement)
+            try:
+                page, page_suivante = await provider.list_events(
+                    calendar_id=cal_id, time_min=time_min, time_max=time_max, max_results=50, page_token=page_suivante, **supplement)
+            except Exception:  # noqa: BLE001 - les pages déjà lues restent utiles et la suite reste signalée
+                logger.warning("Lecture interrompue en cours de calendrier", exc_info=True)
+                break
             events = [*events, *page]
         lus = len(events)
         # Un rendez-vous annulé dans l'agenda d'origine n'occupe plus la journée.
@@ -2868,7 +2875,11 @@ async def _agenda_de_la_periode(
 
         avertissements = provider.recurrence_warnings if isinstance(provider, LocalCalendarProvider) else []
         if not events and not avertissements:
-            if page_suivante and not lus:
+            if page_suivante:
+                if lus:
+                    return ResultatAgendaPourEcran(
+                        "LECTURE INCOMPLÈTE : seuls des rendez-vous annulés ont été lus. Ne dis aucun jour libre. Ouvre Agenda pour la suite."
+                    )
                 return ResultatAgendaPourEcran(
                     "La lecture de ce calendrier est incomplète. Ouvre Agenda pour consulter la suite.\n"
                     "Le calendrier a renvoyé une page vide et signale une suite. "
@@ -2991,9 +3002,9 @@ def _instant_dit(texte: str, maintenant: datetime) -> datetime:
     return heure
 
 
-def normaliser_arguments_agenda(arguments: dict[str, Any]) -> dict[str, Any]:
+def normaliser_arguments_agenda(arguments: dict[str, Any], demande: str = "") -> dict[str, Any]:
     """Fige avant confirmation les heures interprétées par le moteur."""
-    normalises = _journees_dites(dict(arguments))
+    normalises = _journees_dites(dict(arguments), demande)
     maintenant = datetime.now().astimezone()
     for champ in ("start", "end"):
         valeur = normalises.get(champ)
@@ -3007,7 +3018,7 @@ def normaliser_arguments_agenda(arguments: dict[str, Any]) -> dict[str, Any]:
     return normalises
 
 
-def _journees_dites(arguments: dict[str, Any]) -> dict[str, Any]:
+def _journees_dites(arguments: dict[str, Any], demande: str = "") -> dict[str, Any]:
     """« En congés du 11 au 15 », écrit start=2027-01-11, end=2027-01-15 ou all_day=true : le 15 est compris. Une heure donnée l'emporte."""
     debut, fin = (str(arguments.get(champ) or "").strip() for champ in ("start", "end"))
     try:
@@ -3019,6 +3030,12 @@ def _journees_dites(arguments: dict[str, Any]) -> dict[str, Any]:
         arguments.pop("timezone", None)
     journee = str(arguments.pop("all_day", "")).strip().lower() in ("true", "1")
     if premier.time() == time.min and (len(fin) == 10 and dernier.date() > premier.date() or journee and (not fin or len(fin) == 10)):
+        # Une fin sans heure peut aussi être le premier jour libre, comme dans un fichier de calendrier.
+        # Ne la reculer que si la personne a explicitement donné les deux bornes de cette période.
+        from app.services.dates_du_mail import periode_dite
+
+        if demande and dernier.date() > premier.date() and periode_dite(demande, premier.date(), dernier.date() - timedelta(days=1)):
+            dernier -= timedelta(days=1)
         arguments.update(start=f"{premier.date()}T00:00:00", end=f"{dernier.date()}T23:59:00")
     return arguments
 

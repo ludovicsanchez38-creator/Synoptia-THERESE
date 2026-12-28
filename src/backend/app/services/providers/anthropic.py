@@ -246,22 +246,17 @@ class AnthropicProvider(BaseProvider):
 
                             elif event_type == "content_block_stop":
                                 if current_tool_call_id and current_tool_name:
-                                    try:
-                                        arguments = json.loads(current_tool_input) if current_tool_input else {}
-                                    except json.JSONDecodeError:
-                                        arguments = {}
-
                                     bloc_outil = blocs_par_index.get(event.get("index", -1))
+                                    appel = ToolCall.depuis_arguments_json(
+                                        current_tool_call_id, current_tool_name,
+                                        current_tool_input or (bloc_outil or {}).get("input", {}),
+                                    )
                                     if bloc_outil is not None:
-                                        bloc_outil["input"] = arguments
+                                        bloc_outil["input"] = appel.arguments
 
                                     yield StreamEvent(
                                         type="tool_call",
-                                        tool_call=ToolCall(
-                                            id=current_tool_call_id,
-                                            name=current_tool_name,
-                                            arguments=arguments,
-                                        ),
+                                        tool_call=appel,
                                         assistant_content_brut=(
                                             blocs_du_tour if tour_avec_reflexion else None
                                         ),

@@ -25,6 +25,8 @@ _SANS_AVIS = re.compile(
     rf"|semaine (?:de |d')?(?:{_MOIS_DITS})|(?:{_JOURS_DITS}) (?:gras|saint|de (?!la semaine)))\b")
 #: « Le premier me va », « au premier créneau libre » ne parlent pas du 1er du mois.
 _LE_PREMIER = re.compile(rf"\b(?:le|au|du) premier\b(?! (?:{_MOIS_DITS}))")
+_NUMERO_DE_VOIE = re.compile(
+    r"\b(?:au|du|le)\s+\d{1,4}\s+(?:(?:bis|ter)\s+)?(?:rue|avenue|boulevard|bd|chemin|impasse|allee|route|quai|place)\b")
 
 
 def _murale(texte: str) -> datetime:
@@ -86,6 +88,21 @@ def _jour_deplace(arguments: dict[str, Any]) -> date | None:
         return None
 
 
+def annee_a_verifier(nom: str, arguments: dict[str, Any], demande: str) -> str | None:
+    """Une intervention ancienne explicitement datée peut être consignée après coup."""
+    from app.services.workspace_tools import annee_oubliee
+
+    if nom not in ("create_task", "create_calendar_event") or not (moment := moment_de_la_carte(nom, arguments)):
+        return None
+    debut, fin = moment
+    if not annee_oubliee(fin if isinstance(fin, datetime) else datetime.combine(fin, time.max)):
+        return None
+    # Sans année, jours_dits ne remonte qu'à trente jours. Ici la date a plus de soixante jours.
+    if _jour(debut) in jours_dits(demande, date.today()):
+        return None
+    return f"le {_nommer(_jour(debut))} est passé depuis longtemps : vérifie l’année."
+
+
 def date_douteuse(nom: str, arguments: dict[str, Any], demande: str) -> tuple[str, list[str]] | None:
     """(la date de la carte, ce que la personne a dit), ou None quand tout concorde ou que rien ne permet d'en juger."""
     try:
@@ -101,7 +118,7 @@ def _comparer(nom: str, arguments: dict[str, Any], demande: str) -> tuple[str, l
     if moment is None or _SANS_AVIS.search(texte):
         return None
     aujourd_hui = date.today()
-    propre = _LE_PREMIER.sub("", normaliser(demande))
+    propre = _NUMERO_DE_VOIE.sub(" ", _LE_PREMIER.sub("", normaliser(demande)))
     dits = jours_dits(propre, aujourd_hui)
     if not dits:
         return None

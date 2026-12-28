@@ -25,6 +25,7 @@ _QUALITE = (r"(?: (?:général|ht|ttc|h\.t\.|t\.t\.c\.|hors taxes?|toutes taxes 
 _TOTAL = re.compile(rf"(?:montant |prix )?(?:sous-|sous )?total{_QUALITE}(?: \([^)]*\))?|(?:montant )?net (?:ht|ttc|à payer|à régler)", re.IGNORECASE)
 _TVA = re.compile(r"(?:montant )?(?:de la )?t\.?v\.?a\.?(?: à| au taux de)? ?\(?(?P<taux>\d{1,2}(?:[.,]\d{1,2})?) ?%\)?", re.IGNORECASE)
 _AUTRE_TVA = re.compile(r"\bt\.?v\.?a\b", re.IGNORECASE)
+_DEJA_VERSE = re.compile(r"^acompte(?:\s+(?:déjà )?(?:versé|payé|reçu|réglé))?\b", re.IGNORECASE)
 _SANS_SOMME = re.compile(r"unitaire|\bpu\b|\btaux\b|moyen|%|\bparts?\b|\btarif|n°|numéro|année|\bdate|\bcode|réf|\btél|cumul|solde|\breste à|restant", re.IGNORECASE)
 _QUANTITE = re.compile(r"(?:quantités?|qtés?|nombre|nb|heures?|durée|surface|jours?)\b", re.IGNORECASE)
 _PRIX = re.compile(r"(?:prix|tarif|taux horaire|pu|p\.u\.?)\b", re.IGNORECASE)
@@ -122,10 +123,16 @@ def _colonne(rangs: list[list[str]], j: int) -> list[_Case] | None:
     return cases
 
 
+def _montant_net(case: _Case) -> Decimal:
+    valeur = case.valeur or Decimal(0)
+    return -abs(valeur) if _DEJA_VERSE.match(case.libelle) else valeur
+
+
 def _lectures(avant: list[_Case]) -> set[Decimal]:
     """Toutes les façons ordinaires d'arriver à un total : ses lignes, depuis le dernier total, les sous-totaux, le net plus la TVA."""
     valeurs = [c.valeur for c in avant if c.valeur is not None]
     lues = set(accumulate(reversed(valeurs)))
+    lues.add(sum((_montant_net(c) for c in avant if c.genre != "total"), Decimal(0)))
     lues.add(sum((c.valeur or Decimal(0) for c in avant if c.genre == "ligne"), Decimal(0)))
     lues.add(sum((c.valeur or Decimal(0) for c in avant if c.genre == "total"), Decimal(0)))
     lues.add(sum((c.valeur or Decimal(0) for c in avant if c.genre != "total"), Decimal(0)))
@@ -146,12 +153,25 @@ def _totaux(cases: list[_Case]) -> list[str]:
         avant = cases[:i]
         if case.valeur is None or not avant:
             continue
-        if case.genre == "total" and len(avant) >= 2 and all(abs(case.valeur - lue) > _CENTIME for lue in _lectures(avant)):
+        if case.genre == "total" and len(avant) >= 2:
             rang = max((k for k, c in enumerate(avant) if c.genre == "total"), default=None)
-            lignes = [c for c in avant[(rang or 0):] if c.valeur is not None] if rang is not None and any(c.genre == "tva" for c in avant[rang + 1:]) else [
-                c for c in avant[(rang + 1 if rang is not None else 0):] if c.valeur is not None] or avant
-            juste = sum((c.valeur or Decimal(0) for c in lignes), Decimal(0))
-            dits.append(f"« {case.libelle} » dit {_fr(case.valeur)}, ses lignes font {_fr(juste)}")
+            suite = avant[rang + 1:] if rang is not None else avant
+            # Un net explicite déduit les acomptes, même écrits sans signe.
+            # Un relevé de seuls acomptes en donne au contraire la somme.
+            acomptes = [c for c in suite if _DEJA_VERSE.match(c.libelle)]
+            net = re.search(r"à (?:payer|régler)$", case.libelle, re.IGNORECASE)
+            if acomptes and len(acomptes) == len(avant):
+                juste = sum((c.valeur or Decimal(0) for c in avant), Decimal(0))
+            elif net and acomptes and (rang is None or len(acomptes) == len(suite)):
+                juste = sum((_montant_net(c) for c in avant[rang or 0:]), Decimal(0))
+            elif any(abs(case.valeur - lue) <= _CENTIME for lue in _lectures(avant)):
+                continue
+            else:
+                lignes = [c for c in avant[(rang or 0):] if c.valeur is not None] if rang is not None and any(c.genre == "tva" for c in suite) else [
+                    c for c in suite if c.valeur is not None] or avant
+                juste = sum((_montant_net(c) for c in lignes), Decimal(0))
+            if abs(case.valeur - juste) > _CENTIME:
+                dits.append(f"« {case.libelle} » dit {_fr(case.valeur)}, ses lignes font {_fr(juste)}")
         elif case.genre == "tva" and case.taux is not None and taxes == 1:
             totaux = [c.valeur for c in avant if c.genre == "total" and c.valeur is not None]
             lignes_seules = sum((c.valeur or Decimal(0) for c in avant if c.genre == "ligne"), Decimal(0))

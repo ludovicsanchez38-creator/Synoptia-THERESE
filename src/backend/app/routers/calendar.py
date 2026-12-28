@@ -2371,9 +2371,10 @@ async def _importer_evenements_ics(
             await session.flush()
 
     # Importer les événements
-    imported = 0
+    imported = repris = 0
     skipped = 0
     conserves: dict[str, str] = {}
+    vus: set[str] = set()
     # Examiner la série avant ses séances, même si le fichier les présente dans l'autre ordre.
     for event_data in sorted(events, key=lambda e: bool(e.get("_serie"))):
         if event_data.get("_serie") in conserves:
@@ -2384,6 +2385,10 @@ async def _importer_evenements_ics(
         uid = event_data.get("uid", "")
         identifiant = uid or generate_uuid()
         if uid:
+            if uid in vus:
+                skipped += 1
+                continue
+            vus.add(uid)
             # B-196 : la garde anti-doublon porte sur (calendrier, UID) alors
             # que l'UID servait de CLE PRIMAIRE GLOBALE - la contrainte etait
             # donc plus large que la garde censee la proteger, et le meme
@@ -2447,7 +2452,9 @@ async def _importer_evenements_ics(
             for champ in _CHAMPS_ICS:
                 setattr(ancien, champ, getattr(event, champ))
             ancien.empreinte_ics = event.empreinte_ics
+            ancien.synced_at = datetime.now(UTC)
             event = ancien
+            repris += 1
         session.add(event)
         imported += 1
 
@@ -2455,7 +2462,7 @@ async def _importer_evenements_ics(
 
     logger.info(f"ICS import: {imported} imported, {skipped} skipped (duplicates)")
 
-    message = f"{imported} événement(s) importé(s)"
+    message = f"{imported} événement(s) importé(s)" + (f", dont {repris} mis à jour" if repris else "")
     if conserves:
         noms = ", ".join(list(conserves.values())[:3])
         message += f". À vérifier, j’ai conservé la version de cet agenda pour {len(conserves)} rendez-vous ({noms}). Les horaires peuvent différer du fichier."

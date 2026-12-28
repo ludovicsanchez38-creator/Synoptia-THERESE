@@ -87,12 +87,13 @@ async def _fiche_existante(
         return None
     # 0.94 : « Papa », « Point P ». Un seul nom ne dit pas qui c'est, le numéro si ; sans cela, le même carnet importé deux fois doublait ces fiches.
     prenom, nom, societe = (str(carte.get(champ) or "").strip() for champ in ("first_name", "last_name", "company"))
-    if prenom or nom or societe:
+    numero = re.sub(r"\D", "", str(carte.get("phone") or ""))
+    if numero and (prenom or nom or societe):
         proches = (await session.execute(select(Contact).where(
             func.coalesce(Contact.first_name, "") == prenom, func.coalesce(Contact.last_name, "") == nom,
             *([] if prenom or nom else [Contact.company == societe])))).scalars().all()
         for fiche in proches:
-            if re.sub(r"\D", "", fiche.phone or "") == re.sub(r"\D", "", str(carte.get("phone") or "")):
+            if re.sub(r"\D", "", fiche.phone or "") == numero:
                 return fiche
     return None
 

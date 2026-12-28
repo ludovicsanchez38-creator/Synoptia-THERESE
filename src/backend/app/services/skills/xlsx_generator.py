@@ -146,6 +146,18 @@ Utilise le format tableau Markdown standard :
 NE génère PAS de code Python. Écris directement les tableaux de données.
 """ + GUIDE_EXCEL
 
+    def _texte_court_voulu(self, contenu: str, metadata: dict[str, Any]) -> bool:
+        """Même sur une seule ligne, un tableau JSON se contrôle comme le tableau Markdown."""
+        if not contenu.startswith("{"):
+            return False
+        try:
+            tableau = json.loads(contenu)
+        except json.JSONDecodeError:
+            return False
+        return all(isinstance(tableau.get(cle), list) and tableau[cle] for cle in ("headers", "rows")) and all(
+            isinstance(ligne, list) for ligne in tableau["rows"]
+        )
+
     async def _fallback_execute(
         self, params: SkillParams, file_id: str, output_path: Path
     ) -> SkillResult:
@@ -2079,9 +2091,11 @@ def _citer_les_onglets(tables: list[dict[str, Any]], titres: list[str], noms: li
     à trente et un signes. Une apostrophe non doublée rendait le fichier illisible pour Excel, et il était annoncé créé (0.94)."""
     if len(noms) < 2:
         return
-    connus: dict[str, str] = {}
+    exacts: dict[str, set[str]] = {}
+    connus: dict[str, set[str]] = {}
     for texte, nom in (*zip(titres, noms, strict=True), *((n, n) for n in noms)):
-        connus.setdefault(_cle_d_onglet(texte), nom)
+        exacts.setdefault(texte.casefold(), set()).add(nom)
+        connus.setdefault(_cle_d_onglet(texte), set()).add(nom)
 
     def ecrire(nom: str) -> str:
         return nom + "!" if re.fullmatch(r"[^\W\d]\w*", nom) else "'" + nom.replace("'", "''") + "'!"
@@ -2091,9 +2105,12 @@ def _citer_les_onglets(tables: list[dict[str, Any]], titres: list[str], noms: li
         if cite in noms:
             return ecrire(cite)
         cle = _cle_d_onglet(cite)
-        proches = {n for c, n in connus.items() if len(cle) >= 4 and (c.startswith(cle) or cle.startswith(c) or c.endswith(cle))}
-        nom = connus.get(cle) or (proches.pop() if len(proches) == 1 else None)
-        return ecrire(nom) if nom else m[0]
+        # « Lot 1.2 » et « Lot 12 » ont la même clé. La casse seule ne les confond pas.
+        candidats = exacts.get(cite.casefold()) or connus.get(cle)
+        if not candidats and len(cle) >= 4:
+            candidats = {n for c, groupe in connus.items()
+                         if c.startswith(cle) or cle.startswith(c) or c.endswith(cle) for n in groupe}
+        return ecrire(next(iter(candidats))) if candidats and len(candidats) == 1 else m[0]
 
     apostrophes = {t: n for t, n in (*zip(titres, noms, strict=True), *((n, n) for n in noms)) if re.search("['’]", t)}
     for table in tables:
@@ -2101,10 +2118,15 @@ def _citer_les_onglets(tables: list[dict[str, Any]], titres: list[str], noms: li
             for j, valeur in enumerate(rang):
                 if not (isinstance(valeur, str) and valeur.startswith("=") and "!" in valeur):
                     continue
-                for titre, nom in apostrophes.items():
-                    for ecrit in {titre, titre.replace("’", "'"), titre.replace("'", "’")}:
-                        valeur = valeur.replace(f"'{ecrit}'!", ecrire(nom))
-                rang[j] = _ONGLET_CITE.sub(retrouver, valeur)
+                # Dans « =IF(Stocks!B2=0,"Rupture de stock!","OK") », seul le premier ! vise une feuille.
+                morceaux = re.split(r'("(?:[^"]|"")*")', valeur)
+                for i in range(0, len(morceaux), 2):
+                    code = morceaux[i]
+                    for titre, nom in apostrophes.items():
+                        for ecrit in {titre, titre.replace("’", "'"), titre.replace("'", "’")}:
+                            code = code.replace(f"'{ecrit}'!", ecrire(nom))
+                    morceaux[i] = _ONGLET_CITE.sub(retrouver, code)
+                rang[j] = "".join(morceaux)
 
 
 def _borne_ouvree(cellule: str) -> tuple[datetime.date, int] | None:

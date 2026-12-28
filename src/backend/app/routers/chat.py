@@ -2200,10 +2200,8 @@ async def _reponse_premier_geste(
     nom_a_placer: str | None = None, carte_locale: dict[str, Any] | None = None,
 ) -> ChatResponse | StreamingResponse:
     _marquer_deterministe(user_message)
-    if carte_locale and carte_locale.get("type") == "rappel":
-        from app.services.programmations import limite_des_rappels
-
-        if limite := await limite_des_rappels(session):
+    if carte_locale and carte_locale.get("type") == programmations.RAPPEL:
+        if limite := await programmations.limite_des_rappels(session):
             contenu, carte_locale = limite, None
     attente: dict[str, Any] = {"carte_locale": carte_locale} if carte_locale else {}
     if lieu_en_attente:
@@ -5274,7 +5272,7 @@ async def _do_stream_response(
         resultats_repli = [
             outcome for outcome in tool_outcomes if _resultat_exploitable(*outcome)
         ] if plages_limites_recherche else tool_outcomes
-        fallback = _fallback_from_tool_outcomes(resultats_repli)
+        fallback = _fallback_from_tool_outcomes(resultats_repli, cartes=len(cartes_presentees))
         if fallback:
             logger.info(
                 "Réponse vide après %d outil(s) : repli sur le résultat réel (BUG-124)",
@@ -6118,6 +6116,7 @@ def _refus_de_fiche_pour_l_ecran(message: str, modification: bool) -> str | None
 
 def _fallback_from_tool_outcomes(
     tool_outcomes: list[tuple[str, str, bool]],
+    *, cartes: int = 0,
 ) -> str | None:
     """Message de repli quand le modèle n'a produit aucun texte (BUG-124).
 
@@ -6137,6 +6136,14 @@ def _fallback_from_tool_outcomes(
     for _name, result, is_error in reversed(tool_outcomes):
         if not _resultat_exploitable(_name, result, is_error):
             continue
+        if cartes and ("__" in _name or _name in {
+            "read_emails", "search_emails", "summarize_emails", "list_calendar_events", "list_tasks",
+            "read_contact", "search_invoices", "web_search", "telecharger_donnees_web", "invoice_totals",
+            "compter_dans_un_fichier", "totaux_des_telechargements",
+        }):
+            # Même une note importée ou un résultat de recherche peut inviter à confirmer.
+            # Ne pas le recopier au-dessus de la décision quand le dernier tour reste muet.
+            return _CARTE_A_DECIDER if cartes == 1 else "Des actions attendent ta confirmation. Consulte les cartes pour décider."
         if _name == "upsert_memory_card" and not is_error:
             return "Fiche mémoire enregistrée. Tu peux la retrouver dans Mémoire."
         text = (result or "").strip()
@@ -6922,16 +6929,13 @@ async def _executer_outils_et_continuer(
                 destination_agenda = {"error": "Agenda illisible. Ouvre Agenda et vérifie la destination."}
 
         if tc.name == "programmer" and session is not None:
-            from app.services.programmations import limite_des_rappels, rappel_deja_pose
-
-            if tc.arguments.get("type") == "rappel" and (limite := await limite_des_rappels(session)):
-                tool_results.append(ToolResult(tool_call_id=tc.id, result=limite, is_error=True))
-                exec_records.append((tc.name, limite, True))
-                continue
-
-            if deja := await rappel_deja_pose(session, tc.arguments):
+            if deja := await programmations.rappel_deja_pose(session, tc.arguments):
                 tool_results.append(ToolResult(tool_call_id=tc.id, result=deja, is_error=True))
                 exec_records.append((tc.name, "rappel déjà posé", True))
+                continue
+            if tc.arguments.get("type") == programmations.RAPPEL and (limite := await programmations.limite_des_rappels(session)):
+                tool_results.append(ToolResult(tool_call_id=tc.id, result=limite, is_error=True))
+                exec_records.append((tc.name, limite, True))
                 continue
 
         if ((tc.name in ECRITURES_SANS_DOCUMENT or (tc.name == changements.OUTIL and changements_factures.texte_venu_d_ailleurs(
@@ -7247,10 +7251,11 @@ async def _executer_outils_et_continuer(
             ):
                 # Lot odoo4 : la carte d'Odoo se lit en une phrase ; le détail reste dessous.
                 pending_arguments["_resume_ecran"] = resume
+            demande_de_date = next(iter(_messages_de_la_personne(context, 1)), "")
             if tc.name == "create_calendar_event":
                 from app.services.workspace_tools import normaliser_arguments_agenda
 
-                pending_arguments = normaliser_arguments_agenda(pending_arguments)
+                pending_arguments = normaliser_arguments_agenda(pending_arguments, demande_de_date)
                 # Seuls le choix de la personne et la base déterminent la destination.
                 for cle_agenda in ("calendar_id", "_agenda_ecran", "_confirmation_destination"):
                     pending_arguments.pop(cle_agenda, None)
@@ -7611,7 +7616,8 @@ async def _executer_outils_et_continuer(
                     continue
                 logger.info("Accord de tâche : %s garde sa carte (%s)", tc.name, motif_carte)
             consigne_suite += carte_executable.mettre_en_forme(tc.name, pending_arguments)
-            if (impossible := carte_executable.motif(tc.name, pending_arguments)) is not None:
+            impossible = carte_executable.motif(tc.name, pending_arguments) or date_de_la_carte.annee_a_verifier(tc.name, pending_arguments, demande_de_date)
+            if impossible is not None:
                 logger.info("%s écarté avant la carte : le clic le refuserait", tc.name)
                 refus_impossible = f"Aucune carte posée, {impossible} Corrige et rappelle {tc.name}, ou demande la précision à la personne."
                 tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_impossible, is_error=True))
@@ -7619,7 +7625,7 @@ async def _executer_outils_et_continuer(
                 if tc.name == "create_contact":
                     fiche_en_carte, fiche_a_corriger = False, True
                 continue
-            if doute := date_de_la_carte.date_douteuse(tc.name, pending_arguments, next(iter(_messages_de_la_personne(context, 1)), "")):
+            if doute := date_de_la_carte.date_douteuse(tc.name, pending_arguments, demande_de_date):
                 # 0.94 : la personne dit mardi, la carte mercredi. Le modèle relit une fois ; s'il insiste, la carte le dit.
                 if remaining_iterations > 1 and not any(isinstance(r.result, str) and r.result.startswith(dates_du_mail.MARQUE)
                                                         for tour in prior_turns or [] for r in tour.tool_results):
@@ -7632,7 +7638,11 @@ async def _executer_outils_et_continuer(
                 consigne_suite += await carte_executable.avis(tc.name, pending_arguments, session, conversation_id)
             # 0.94 : une adresse, un compte ou un lien que la personne n'a pas donné se dit sur la carte.
             consigne_suite += await venu_d_ailleurs.poser(
-                tc.name, pending_arguments, session, conversation_id, courrier if tc.name == "send_email" and session is not None else None)
+                tc.name, pending_arguments, session, conversation_id, courrier if tc.name == "send_email" and session is not None else None,
+                apres_mail=tc.name == "modifier_ou_annuler" and any(
+                    a.name in {"read_emails", "search_emails", "summarize_emails", pieces_recues.OUTIL}
+                    and any(r.tool_call_id == a.id and not r.is_error for r in tour.tool_results)
+                    for tour in prior_turns or [] for a in tour.tool_calls))
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
                 "(NON exécuté), clés d'arguments : %s",

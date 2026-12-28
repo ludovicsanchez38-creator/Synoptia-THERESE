@@ -182,12 +182,9 @@ def _tache(arguments: dict[str, Any]) -> str | None:
     demande = CreateTaskRequest.model_validate({cle: v for cle, v in arguments.items() if cle in CHAMPS_TACHE})
     if demande.due_date:
         try:
-            echeance = datetime.fromisoformat(demande.due_date.replace("Z", "")).replace(tzinfo=None)
+            datetime.fromisoformat(demande.due_date.replace("Z", ""))
         except ValueError:
             return "l’échéance s’écrit AAAA-MM-JJ, ou AAAA-MM-JJTHH:MM avec une heure."
-        from app.services.workspace_tools import annee_oubliee
-
-        return _deja_loin(echeance) if annee_oubliee(echeance) else None
     return None
 
 
@@ -207,7 +204,6 @@ def _rendez_vous(arguments: dict[str, Any]) -> str | None:
         _instant_dit,
         _journees_entieres,
         a_l_heure_du_poste,
-        annee_oubliee,
     )
 
     en_trop = ", ".join(sorted(cle for cle, v in arguments.items() if not cle.startswith("_") and cle not in _CHAMPS_DU_RENDEZ_VOUS
@@ -226,13 +222,7 @@ def _rendez_vous(arguments: dict[str, Any]) -> str | None:
                 "et dis-lui ce qui n’est pas fait.")
     if fin <= debut and _journees_entieres(*(a_l_heure_du_poste(h).replace(tzinfo=None) for h in (debut, fin))) is None:
         return "la fin du rendez-vous doit venir après son début."
-    return _deja_loin(a_l_heure_du_poste(debut)) if annee_oubliee(fin) else None
-
-
-def _deja_loin(quand: datetime) -> str:
-    from app.services.civil_time import jour_en_clair
-
-    return f"le {jour_en_clair(quand)} {quand.year} est passé depuis longtemps : vérifie l’année."
+    return None
 
 
 def _brouillon(arguments: dict[str, Any]) -> str | None:

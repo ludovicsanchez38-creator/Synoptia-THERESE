@@ -60,6 +60,20 @@ def test_un_onglet_inconnu_se_dit_toujours(tmp_path):
     assert "n'existent pas" in verifier_classeur(_wb(tmp_path, VENTES.format(titre="Ventes", cite="Achats")))[0]
 
 
+@pytest.mark.parametrize(("cite", "montant"), [("Lot 12", 900), ("lot 1.2", 240), ("LOT 1-2", 160), ("Lot12", None)])
+def test_trois_lots_aux_noms_voisins_nechangent_pas_leurs_prix(tmp_path, cite, montant):
+    contenu = "".join(
+        f"## {lot}\n| Poste | Prix |\n|---|---|\n| Pose | {prix} |\n\n"
+        for lot, prix in [("Lot 12", 900), ("Lot 1.2", 240), ("Lot 1-2", 160)]
+    )
+    wb = _wb(tmp_path, contenu + f"## Bilan\n| Poste | Montant |\n|---|---|\n| Pose | ='{cite}'!B2 |")
+    if montant is None:
+        assert "n'existent pas" in verifier_classeur(wb)[0]
+    else:
+        assert verifier_classeur(wb) == []
+        assert valeurs_des_formules(wb)["Bilan", 4, 2] == montant
+
+
 def test_deux_annees_en_titre_ne_sont_pas_des_montants(tmp_path):
     """« Mois | 2025 | 2026 » : le total de l'année était refusé après l'accord, « oublie la ligne 3 (« Mois ») »."""
     wb = _wb(tmp_path, "| Mois | 2025 | 2026 | Évolution |\n|---|---|---|---|\n| Mai | 100 | 120 | =(C2-B2)/B2 |\n| Juin | 80 | 60 | =(C3-B3)/B3 |\n| Total | =SUM(B2:B3) | =SUM(C2:C3) | =(C4-B4)/B4 |")

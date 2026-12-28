@@ -230,7 +230,8 @@ async def _doutes_sur_les_adresses(
         elif invitation:
             phrases.append(f"Tu n’as pas demandé d’inviter {adresse}, et ton carnet ne l’a pas. Vérifie qui doit recevoir l’invitation.")
         elif not fiche_neuve and not _designe(dernier, connu, courrier):
-            phrases.append(f"Ta demande ne parle pas de {adresse}, qui t’a écrit « {cite(dernier.subject) or 'sans objet'} ».")
+            avis = f"Ta demande ne parle pas de {adresse}, qui t’a écrit « {cite(dernier.subject) or 'sans objet'} »."
+            phrases.append(avis + (" Vérifie cette adresse avant l’invitation, ton carnet ne l’a pas." if invitation else ""))
     collees = [a for a in nues if a.casefold() in connu.colles]
     if collees:
         phrases.append(f"{' et '.join(collees[:2])} se {'lisent' if len(collees) > 1 else 'lit'} dans le message que tu as collé, et ton carnet ne l’a pas. "
@@ -316,6 +317,11 @@ async def doutes(nom: str, carte: dict[str, Any], session: AsyncSession, fil: st
             return _doutes_sur_l_argent(str(carte.get("element") or ""), str(carte.get("apres") or ""), await _connu(session, fil), quoi == "paiement")
         return await _doutes_sur_la_fiche(carte, session, fil)
     connu, destinataires, phrases = await _connu(session, fil), [], []
+    if nom == "create_invoice" and carte.get("document_type") == "facture":
+        from .brouillon_facture import plusieurs_echeances
+
+        if plusieurs_echeances(carte.get("notes")):
+            phrases.append("La note prévoit plusieurs versements. La facture suit une seule échéance. Vérifie les dates et le montant de chaque versement.")
     if nom == "create_invoice" and carte.get("document_type") == "avoir":
         lignes = " ".join(str(v) for ligne in carte.get("lines") or [] if isinstance(ligne, dict) for v in ligne.values())
         phrases += _doutes_sur_l_argent(f"{carte.get('_contact_ecran') or ''} {carte.get('facture_origine') or ''}", lignes, connu)
@@ -390,13 +396,18 @@ async def _doutes_sur_la_fiche(carte: dict[str, Any], session: AsyncSession, fil
     return [f"Tu n’as pas écrit {_liste(neufs)}. Si un message reçu l’annonce, appelle {qui} au numéro que tu connais déjà avant d’accepter."]
 
 
-async def poser(nom: str, carte: dict[str, Any], session: Any, fil: str | None, courrier: Any = None) -> str:
+async def poser(nom: str, carte: dict[str, Any], session: Any, fil: str | None, courrier: Any = None, *, apres_mail: bool = False) -> str:
     """Pose le cadre « À vérifier » et rend ce que le modèle doit en dire. Une panne ici ne retire jamais une carte."""
     carte.pop(CLE, None)
     if not isinstance(session, AsyncSession):
         return ""
     try:
-        if phrases := await doutes(nom, carte, session, fil, courrier):
+        phrases = await doutes(nom, carte, session, fil, courrier)
+        if apres_mail and carte.get("geste") in ("terminer", "annuler") and (carte.get("_cible") or {}).get("quoi") in {
+            "tache", "rendez_vous", "point", "rappel", "projet", "fiche_memoire",
+        }:
+            phrases.append("Cette proposition suit la lecture d’un mail. Vérifie que tu veux bien ce changement avant d’accepter.")
+        if phrases:
             from .workspace_tools import _donnee_de_mail
 
             carte[CLE] = phrases

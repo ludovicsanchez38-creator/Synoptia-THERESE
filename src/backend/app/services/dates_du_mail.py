@@ -93,6 +93,15 @@ def _dates(texte: str) -> Iterator[_Mention]:
         yield _Mention(jour, mois, annee, lu["jour2"] if lu["debut"] else lu["jour1"])
 
 
+def periode_dite(demande: str, premier: date, dernier: date) -> bool:
+    """Les deux bornes de « du 8 au 12 mars », sans autre date concurrente."""
+    texte = " ".join(normaliser(demande).split())
+    if not re.search(rf"\bdu (?:(?:{_SEMAINE}) )?0?{premier.day}(?:er)?\b[^,;!?]{{0,26}} au (?:(?:{_SEMAINE}) )?0?{dernier.day}(?:er)?\b", texte):
+        return False
+    mentions = list(_dates(texte))
+    return len(mentions) == 2 and mentions[0].designe(premier) and mentions[1].designe(dernier)
+
+
 def dates_ecrites(texte: str, bornes: set[date]) -> set[date]:
     """Résoudre une mention sans année près de l’événement. Ne pas deviner un mois."""
     if not isinstance(texte, str) or not bornes:

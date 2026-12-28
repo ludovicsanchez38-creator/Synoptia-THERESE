@@ -121,10 +121,14 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
     projet = conversation.project_id
     client = await changements_factures._client(session, projet, fil)
     # Une référence connue doit appartenir au destinataire, même si sa fiche est la seule à cette adresse.
-    destinataire = func.lower(func.trim(func.coalesce(func.nullif(Contact.email, ""), Invoice.client_email)))
+    # Retrouver aussi une relance sans numéro à l'ancienne adresse pour pouvoir
+    # la refuser. Seule l'adresse actuelle de la fiche autorise l'envoi.
+    destinataire = func.lower(func.trim(Contact.email))
+    historique = func.lower(func.trim(Invoice.client_email))
+    correspondance = func.lower(Invoice.invoice_number).in_(references) if references else historique == adresse
     requete = select(Invoice, destinataire).outerjoin(Contact, Contact.id == Invoice.contact_id).where(
         Invoice.document_type == "facture", Invoice.status.in_((*reglements.OUVERTES, "paid")),
-        or_(destinataire == adresse, func.lower(Invoice.invoice_number).in_(references)))
+        or_(destinataire == adresse, correspondance))
     if client:
         requete = requete.where(Invoice.contact_id == client)
     lignes = (await session.execute(requete.execution_options(populate_existing=True))).all()
@@ -143,6 +147,11 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
     ouvertes = [p for p in pieces if p.status in reglements.OUVERTES and not reglements.soldee_par_avoir(p)]
     if not ouvertes or (references and len(ouvertes) < len(pieces)):
         raise Refus("Facture déjà payée. Ne réclame pas cette somme.")
+    from app.services.brouillon_facture import plusieurs_echeances
+
+    if any(plusieurs_echeances(p.notes) for p in ouvertes):
+        avis = "Paiement en plusieurs fois. Vérifie le montant à réclamer aujourd’hui, le solde inclut aussi les versements à venir."
+        mail["a_savoir"] = " ".join(filter(None, (mail.get("a_savoir"), avis)))
     if len(ouvertes) != 1:
         if not references:
             if any(p.status == "partial" or reglements.avoirs_emis(p) for p in ouvertes):
@@ -178,5 +187,5 @@ async def verifier(session: AsyncSession, garde: Any) -> None:
             or round(reglements.reste_du(piece) * 100) != garde.reste):
         raise Refus(_REVOIR)
     fiche = await session.get(Contact, piece.contact_id, populate_existing=True)
-    if ((fiche and fiche.email) or piece.client_email or "").strip().lower() != garde.adresse:
+    if ((fiche and fiche.email) or "").strip().lower() != garde.adresse:
         raise Refus(_CIBLE)

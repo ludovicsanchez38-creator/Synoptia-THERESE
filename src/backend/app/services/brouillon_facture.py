@@ -42,6 +42,13 @@ _MOTS_COURANTS = {"total", "totale", "sur", "tout", "toute", "ensemble", "commer
 REFUS = "Aucune carte préparée pour ce brouillon : {motif} Corrige et rappelle create_invoice, ou pose la question à la personne."
 
 
+def plusieurs_echeances(notes: Any) -> bool:
+    """Un paiement fractionné ne se résume pas à la date d'échéance de la pièce."""
+    return bool(re.search(
+        r"\b(?:paiement|payable|reglement|a regler)\s+en\s+(?:[2-9]|\d{2}|deux|trois|quatre|plusieurs)\s+(?:fois|echeances|versements)\b",
+        _plat(str(notes or ""))))
+
+
 def delai_dit(notes: Any) -> int | None:
     """Le délai de paiement que dit une note : 0 à réception ou comptant, 45 pour « payable à 45 jours ».
 

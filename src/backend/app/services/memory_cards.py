@@ -270,31 +270,49 @@ async def suivre_le_carnet(session: Any, contact: Contact, avant: dict[str, str 
 
     Elle restait active, protégée, et partait avec « les corrections utilisateur priment » : l'ancien numéro revenait.
     Seule l'ancienne valeur exacte est remplacée : un autre numéro de la même fiche (son fixe, sa fille) ne bouge pas."""
-    from app.services.contacts_du_message import Noms
+    from app.services.contacts_du_message import Noms, personnes_nommees
     from app.services.fiches_concernees import personne_de
 
     changes = {champ: (ancien, str(neuf)) for champ, ancien in avant.items()
                if ancien and (neuf := getattr(contact, champ)) and str(neuf).strip() != ancien.strip()}
+    # Une adresse citée par une fiche active compte aussi comme connue sur la carte du mail.
+    # Un retrait explicite au carnet doit donc suivre le même chemin qu'une correction.
+    if (retiree := avant.get('email')) and not (contact.email or '').strip():
+        changes['email'] = (retiree, '[adresse retirée]')
     if not changes:
         return 0
     carnet: Noms | None = None
     suivies = 0
     for f in (await session.execute(select(MemoryCard).where(col(MemoryCard.state) == 'active'))).scalars().all():
-        textes = {champ: getattr(f, champ) or '' for champ in ('title', 'content', 'reason')}
+        limites = {'title': 120, 'content': 1200, 'reason': 600}
+        textes = {champ: getattr(f, champ) or '' for champ in limites}
         for champ, (ancien, neuf) in changes.items():
             for nom, texte in textes.items():
                 if champ == 'phone':
                     texte = _NUMEROS_RE.sub(lambda n, a=ancien, x=neuf: x if _numero(n.group()) == _numero(a) else n.group(), texte)
+                elif champ == 'email':
+                    # « anne@… » peut aussi finir l’adresse « boutique.anne@… ».
+                    adresse = ancien.strip().casefold()
+                    remplace = ADRESSES_RE.sub(lambda m, a=adresse, x=neuf: x if m.group().casefold() == a else m.group(), texte)
+                    if len(remplace) > limites[nom]:
+                        # Conserver aussi la fin de la note quand la nouvelle adresse ne tient pas.
+                        remplace = ADRESSES_RE.sub(lambda m, a=adresse: '[…]' if m.group().casefold() == a else m.group(), texte)
+                    texte = remplace
                 else:
                     texte = re.sub(rf'(?<!\w){re.escape(ancien.strip())}(?!\w)', lambda _, x=neuf: x, texte, flags=re.IGNORECASE)
                 textes[nom] = texte
-        if all(textes[nom] == (getattr(f, nom) or '') for nom in textes) or len(textes['title']) > 120 or len(textes['content']) > 1200:
+        if all(textes[nom] == (getattr(f, nom) or '') for nom in textes) or any(len(textes[nom]) > limites[nom] for nom in textes):
             continue
         # Le carnet entier ne se lit que si une fiche cite bien l'ancienne valeur.
         carnet = carnet or Noms((await session.execute(select(Contact))).scalars().all())
         siens = personne_de(f, carnet)
         if siens is None or siens[0] is None or siens[0].id != contact.id:
-            continue
+            # Une note libre doit nommer cette seule personne sans ambiguïté.
+            if f.contact_id or siens is not None or changes.keys() != {'email'}:
+                continue
+            dit = '\n'.join((f.title, f.content, f.reason or ''))
+            if set(personnes_nommees(dit, carnet, sans_doute=True)) != {contact.id}:
+                continue
         for nom, texte in textes.items():
             setattr(f, nom, texte)
         f.search_text = normaliser(f'{f.title} {f.content}')

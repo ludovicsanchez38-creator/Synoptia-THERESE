@@ -1,12 +1,23 @@
 """Un point qui échoue retenait tous les rappels : la boucle s'arrêtait au premier, à chaque minute. Relecture du 28/12/2026."""
 from datetime import datetime
 
+import pytest
 from app.models.database import get_session_context
 from app.models.entities import Notification, Programmation
 from app.services import programmations
 from sqlmodel import select
 
 from tests.test_093_changer_depuis_la_conversation import ranger
+
+
+@pytest.mark.parametrize("genre,heure,jour", [("point", "7h30", None), ("rappel", "07:30", "2026-02-29")])
+async def test_une_ligne_illisible_ne_retient_pas_le_rappel_suivant(client, genre, heure, jour):
+    await ranger(Programmation(genre=genre, heure=heure, jours="1234567", le=jour, derniere_echeance=""),
+                 Programmation(genre="rappel", texte="Appeler Karim", heure="08:00", le="2026-12-28", derniere_echeance=""))
+    assert await programmations.passer_les_echeances(datetime(2026, 12, 28, 8, 1)) == 1
+    assert await programmations.passer_les_echeances(datetime(2026, 12, 28, 8, 2)) == 0
+    async with get_session_context() as session:
+        assert [n.message for n in (await session.execute(select(Notification))).scalars()] == ["Appeler Karim"]
 
 
 async def test_un_point_en_panne_laisse_sonner_les_rappels(client, monkeypatch):

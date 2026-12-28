@@ -65,4 +65,14 @@ describe('0.94 : la carte d’un document dit ce qui ne tombe pas juste', () => 
     expect(texte).toContain('ailleurs@exemple.test');
     expect(texte).not.toContain('invisible');
   });
+
+  it('donne le titre et prévient quand seul le début est visible', () => {
+    const texte = carte({ title: 'Portail de la cour', content: 'Traverse en chêne. '.repeat(24) });
+    expect(texte).toContain('Portail de la cour');
+    expect(texte).toContain('Début du document');
+  });
+
+  it('ne présente pas un court document comme coupé', () => {
+    expect(carte({})).not.toContain('Début du document');
+  });
 });

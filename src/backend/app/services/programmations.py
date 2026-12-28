@@ -438,8 +438,9 @@ async def passer_les_echeances(instant: datetime | None = None) -> int:
                 try:
                     if (e := echeance_a_passer(p, maintenant)) is not None:
                         dues.append((p.id, p.genre, e))
-                except (TypeError, ValueError, OverflowError):
-                    logger.warning("Horaire illisible, programmation ignorée pour ce passage")
+                except (ValueError, TypeError, OverflowError):
+                    # Une ancienne ligne illisible ne donne pas une heure à deviner.
+                    logger.warning('Horaire de programmation illisible (%s)', p.genre)
         # Les rappels d'abord : un point lit les agendas et la boîte, parfois une minute.
         for identifiant, genre, echeance in sorted(dues, key=lambda due: due[1] == POINT):
             try:

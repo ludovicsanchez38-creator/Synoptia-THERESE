@@ -4,7 +4,7 @@ import re
 
 import nh3
 from bs4 import BeautifulSoup
-from bs4.element import NavigableString, Tag
+from bs4.element import NavigableString
 
 ALLOWED_TAGS = {
     "p", "br", "a", "img", "strong", "em", "b", "i", "u", "span", "div",
@@ -38,21 +38,27 @@ def sanitize_html(html: str) -> str:
 
 _CACHE = re.compile(
     r"display\s*:\s*none|visibility\s*:\s*hidden|(?:opacity|max-height)\s*:\s*0(?:\.0+)?(?:px|em|%)?\s*(?:;|!|$)", re.IGNORECASE)
-_TAILLE = re.compile(r"font-size\s*:\s*(\d*\.?\d+)", re.IGNORECASE)
+_TAILLE = re.compile(r"font-size\s*:\s*(\d*\.?\d+)(rem|em|%|pt)?", re.IGNORECASE)
 
 
 def _sans_ce_qui_est_cache(page: BeautifulSoup) -> None:
     """0.94 : un bloc invisible à l'ouverture du mail (« display:none ») portait une consigne que seul le modèle lisait.
 
     Une grille à « font-size:0 » dont les cases reprennent une vraie taille reste : beaucoup de lettres sont construites ainsi."""
-    def taille(balise: Tag) -> float | None:
-        lue = _TAILLE.search(str(balise.get("style") or ""))
-        return float(lue[1]) if lue else None
+    # Le seuil est en pixels. « 1em » garde la taille du parent, y compris si elle est nulle.
+    tailles: dict[int, float] = {}
+    for balise in page.find_all(True):
+        parent = tailles.get(id(balise.parent), 16.0)
+        if lue := _TAILLE.search(str(balise.get("style") or "")):
+            facteur = {"rem": 16.0, "em": parent, "%": parent / 100, "pt": 4 / 3}.get((lue[2] or "").lower(), 1.0)
+            tailles[id(balise)] = float(lue[1]) * facteur
+        else:
+            tailles[id(balise)] = parent
 
     for balise in page.find_all(True):
         if balise.decomposed:
             continue
-        minuscule = (t := taille(balise)) is not None and t < 2 and not any((taille(b) or 0) >= 2 for b in balise.find_all(True))
+        minuscule = tailles[id(balise)] < 2 and not any(tailles[id(b)] >= 2 for b in balise.find_all(True))
         if balise.has_attr("hidden") or minuscule or _CACHE.search(str(balise.get("style") or "")):
             balise.decompose()
 
