@@ -20,7 +20,7 @@ from app.services import (
     relances_factures,
 )
 from app.services.changements import OUTIL, Refus
-from app.services.changements_factures import CorrectionsDuTour
+from app.services.changements_factures import MAILS, CorrectionsDuTour
 from app.services.tool_confirmations import (
     _arguments_de_la_carte,
     cartes_soeurs,
@@ -33,8 +33,6 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import col, select
 
 CLE = "_mail_apres_brouillon"
-#: Sur la carte d'une correction ou d'un versement : les mails à préparer après elle.
-MAILS = "_mails_apres_changement"
 SUITE = ("Le mail avec le PDF sera proposé après confirmation du brouillon. "
          "Il faudra un autre accord pour émettre la pièce et l’envoyer.")
 SUITE_DU_CHANGEMENT = "Le mail au client sera proposé après ce changement, avec la pièce à jour. Il aura son propre accord."

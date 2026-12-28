@@ -59,6 +59,8 @@ PROPRIETES: dict[str, Any] = {
 }
 _CHAMPS = {"description", "quantity", "unit_price_ht", "unit_price_ttc", "tva_rate"}
 _CENTIME = Decimal("0.01")
+#: Sur la carte d'un changement : les mails à préparer après elle (`mail_apres_brouillon`).
+MAILS = "_mails_apres_changement"
 
 
 _REPRISE = re.compile(
@@ -544,13 +546,17 @@ class CorrectionsDuTour:
                 if quoi == "contact" and "email" in (carte.get("_valeurs") or {})}
 
     def garder(self, carte: dict[str, Any]) -> None:
+        """La carte réunie remplace la première, avec les mails qui attendaient déjà derrière elle."""
         cible = carte["_cible"]
         if cible["quoi"] == "paiement":
-            self.paiements[cible["id"]] = carte
+            avant, self.paiements[cible["id"]] = self.paiements.get(cible["id"]), carte
         elif cible["quoi"] in ("devis", "facture") and cible["id"] != "numerotation":
-            self.cartes[cible["id"]] = carte
+            avant, self.cartes[cible["id"]] = self.cartes.get(cible["id"]), carte
         else:
-            self.autres[cible["quoi"], cible["id"], carte["geste"]] = carte
+            cle = cible["quoi"], cible["id"], carte["geste"]
+            avant, self.autres[cle] = self.autres.get(cle), carte
+        if avant is not None and avant.get(MAILS):
+            carte[MAILS] = avant[MAILS]
 
     def a_montrer(self) -> list[dict[str, Any]]:
         """Dans l'ordre où elles s'acceptent : la fiche du client, ses pièces, puis le reste."""

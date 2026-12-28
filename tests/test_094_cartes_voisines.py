@@ -428,3 +428,26 @@ async def test_le_meme_changement_redit_ne_fait_qu_une_carte(client, monkeypatch
     _, (carte,), _, appels = await demander(client, monkeypatch, "Le numéro de Zoé est 06 11 22 33 44", outils(
         fiche_de_zoe(phone="0611223344")), outils(fiche_de_zoe(phone="0611223344")))
     assert "a_savoir" not in carte["arguments"] and "attend DÉJÀ" in appels[-1]["messages"][-1]["content"]
+
+
+async def test_une_correction_de_plus_garde_le_mail_qui_attendait(client, monkeypatch, boite):  # noqa: F811
+    """« Mets 10 %, envoie-le-lui, et valable jusqu'au… » : la carte réunie remplaçait la première, et le mail avec."""
+    piece = await piece_de(await client_de(), "devis")
+    loin = date.today() + timedelta(days=50)
+    fil, (carte,), _, _ = await demander(client, monkeypatch, f"Mets 10 % sur le devis de Zoé, envoie-le-lui, valable jusqu'au {loin:%d/%m/%Y}", outils(
+        remise_sur(piece), mail_de(piece, "Zoé")), outils((OUTIL, {
+            "quoi": "devis", "geste": "modifier", "cible": piece.invoice_number, "due_date": loin.isoformat()})))
+    assert "198,00" in carte["arguments"]["apres"] and f"{loin:%d/%m/%Y}" in carte["arguments"]["apres"]
+    mail, = (await accord(client, fil, carte)).json()["confirmations"]
+    assert "E-mail envoyé" in (await accord(client, fil, mail)).json()["result"]
+    papier = texte_du_pdf(boite.send_message.await_args.args[0].attachments[0][1])
+    assert "198,00" in papier and f"{loin:%d/%m/%Y}" in papier
+
+
+async def test_une_fiche_completee_garde_le_mail_qui_attendait(client, monkeypatch, boite):  # noqa: F811
+    piece = await emettre(await piece_de(await client_de()))
+    fil, (carte,), _, _ = await demander(client, monkeypatch, "Zoé a une nouvelle adresse, je te l'ai dite, envoie-lui sa facture ; son numéro : 06 11 22 33 44", outils(
+        fiche_de_zoe(email=NEUVE), mail_de(piece, "Zoé")), outils(fiche_de_zoe(phone="0611223344")))
+    assert NEUVE in carte["arguments"]["apres"] and "0611223344" in carte["arguments"]["apres"]
+    mail, = (await accord(client, fil, carte)).json()["confirmations"]
+    assert mail["arguments"]["to"] == NEUVE
