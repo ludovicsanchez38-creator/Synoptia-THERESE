@@ -6,7 +6,9 @@ const JOUR_DIT = "(?:[\\s,]*(?:aujourd[’']hui|ce\\s+(?:soir|matin|midi)|cet\\s
   + `|(?:le\\s+)?(?:demain|apr[èe]s[- ]demain|(?:(?:${JOUR})\\s+)?\\d{1,2}(?:er)?\\s+(?:${MOIS})(?:\\s+\\d{4})?`
   + `|(?:${JOUR})(?:\\s+prochain)?|dans\\s+(?:une|deux|\\d{1,2})\\s+(?:jours?|semaines?))(?:\\s+(?:matin|midi|soir|apr[èe]s[- ]midi))?)(?![\\p{L}\\p{N}_-]))`;
 const MOMENT_DIT = "(?:\\s*(?:du\\s+(?:matin|soir)|de\\s+l['’]\\s*apr[èe]s[- ]midi)(?![\\p{L}\\p{N}_-]))";
-const NOTE = "\\s*(?:|[.?!;:].*|,?\\s*(?:de|que|pour)\\s.*|,?\\s*(?:d|qu)['’].*)";
+// Le moteur consomme le moment avant la note. Si la suite est illisible,
+// ne pas réinterpréter le « de » de « de l’après-midi » comme une note.
+const NOTE = `(?!${MOMENT_DIT})\\s*(?:|[.?!;:].*|,?\\s*(?:de|que|pour)\\s.*|,?\\s*(?:d|qu)['’].*)`;
 const HEURE_DITE = "\\s+[àa]\\s+(?:[01]?\\d|2[0-3])(?:\\s*h(?:\\s*[0-5]\\d)?|:[0-5]\\d)(?![\\p{L}\\p{N}_])";
 const DEBUT_DU_RAPPEL = '^(?:rappelle[- ]moi|(?:peux[- ]tu|tu peux) me rappeler)';
 const RAPPEL_JOUR_AVANT = new RegExp(
