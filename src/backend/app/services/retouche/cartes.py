@@ -130,7 +130,13 @@ def ajouter(arbre: Any, rangee: Rangee, apres: int, largeur_de_la_diapositive: i
         cadre = _cadre(forme)
         cadre.find(qn("a:off")).set("xy"[axe], str(round(place)))
         # En colonne, seules les distances se resserrent : le texte garde sa hauteur.
-        if axe == 0:
+        if axe == 0 and echelle < 1 and forme.tag == qn("p:grpSp"):
+            # Une simple contraction du groupe transforme les pastilles en
+            # ovales et coupe les mots. Replacer aussi ses cadres intérieurs.
+            from app.services.retouche.cartes_composees import resserrer_groupe
+
+            resserrer_groupe(forme, echelle)
+        elif axe == 0:
             cadre.find(qn("a:ext")).set("cx", str(round(taille * echelle)))
     return neuve
 
