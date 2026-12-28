@@ -119,7 +119,10 @@ export function lireLesModeles(): ModelesMemorises {
       const valeur = (lu as Record<string, unknown>)[role] as Record<string, unknown> | undefined;
       if (valeur && typeof valeur.fournisseur === 'string' && typeof valeur.modele === 'string'
         && valeur.fournisseur && valeur.modele) {
-        modeles[role] = { fournisseur: valeur.fournisseur, modele: valeur.modele };
+        // L’ancien identifiant de Large ne doit jamais retomber sur Flash.
+        const modele = valeur.fournisseur === 'mistral' && valeur.modele === 'mistral-large-4'
+          ? 'mistral-large-4-0' : valeur.modele;
+        modeles[role] = { fournisseur: valeur.fournisseur, modele };
       }
     }
     return modeles;
