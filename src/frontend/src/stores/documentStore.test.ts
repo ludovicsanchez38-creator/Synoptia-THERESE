@@ -635,11 +635,11 @@ describe('documentStore', () => {
         await streaming;
       });
 
-      it('erreur mi-stream sur une retouche : le contenu reste le PARTIEL streamé depuis ce démarrage (pas ancien+partiel)', async () => {
+      it("0.94 : erreur mi-stream sur une retouche : le texte d'origine et son statut reviennent, comme en base", async () => {
         useDocumentStore.setState({
           currentDocument: makeDetail({
             id: 'd1',
-            sections: [makeSection({ id: 's1', content: 'Ancien paragraphe complet.', status: 'brouillon' })],
+            sections: [makeSection({ id: 's1', content: 'Ancien paragraphe complet.', status: 'validee' })],
           }),
         });
 
@@ -651,7 +651,8 @@ describe('documentStore', () => {
         await useDocumentStore.getState().draftSection('s1', 'Reprends tout');
 
         const state = useDocumentStore.getState();
-        expect(state.currentDocument?.sections[0].content).toBe('Début du nouveau texte');
+        expect(state.currentDocument?.sections[0].content).toBe('Ancien paragraphe complet.');
+        expect(state.currentDocument?.sections[0].status).toBe('validee');
         expect(state.draftError).toBe('Erreur du fournisseur IA pendant la rédaction : timeout');
         expect(state.isStreaming).toBe(false);
       });
