@@ -178,6 +178,22 @@ class Registre:
         return total
 
 
+def tva_encaissee(registre: Registre, du: date, au: date, devise="EUR"):
+    """{taux: TVA en centimes} de l'argent reçu : chaque versement porte sa part de la TVA de la pièce."""
+    exact = {}
+    for p in registre.vivantes():
+        if p.devise != devise or not p.emise or p.genre == "devis" or not p.ttc:
+            continue
+        if p.genre == "avoir":
+            somme = -p.a_rendre if any(du <= j <= au for j, _ in p.versements) else 0
+        else:
+            somme = sum(c for j, c in p.versements if du <= j <= au)
+        if somme:
+            for taux, (_, tva) in p.par_taux().items():
+                exact[taux] = exact.get(taux, Fraction(0)) + Fraction(somme, p.ttc) * tva
+    return {t: arr(v) for t, v in exact.items()}
+
+
 def trimestre(jour: date):
     debut = date(jour.year, 3 * ((jour.month - 1) // 3) + 1, 1)
     suivant = date(debut.year + (debut.month == 10), 1 if debut.month == 10 else debut.month + 3, 1)

@@ -13,7 +13,8 @@ import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
+from fractions import Fraction
 from typing import Any
 
 from app.services import reglements
@@ -327,6 +328,24 @@ def a_relancer(pieces: Sequence[Any], noms: dict[str, str]) -> str:
     return texte
 
 
+def _tva_encaissee(mouvements: Sequence[tuple[Any, Any]], devise: str) -> str:
+    """La TVA comprise dans l'argent reçu : un versement de 30 % porte 30 % de la TVA de sa facture, taux par taux."""
+    recu: dict[Decimal, Fraction] = {}
+    taxes: dict[Decimal, Fraction] = {}
+    for versement, piece in mouvements:
+        if piece.currency != devise or not (ttc := round(float(piece.total_ttc) * 100)):
+            continue
+        part = Fraction(versement.centimes, ttc)
+        for taux, (base, taxe) in tva_par_taux([piece]).items():
+            recu[taux] = recu.get(taux, Fraction(0)) + part * Fraction(base + taxe)
+            taxes[taux] = taxes.get(taux, Fraction(0)) + part * Fraction(taxe)
+
+    def centime(valeur: Fraction) -> Decimal:
+        return (Decimal(valeur.numerator) / Decimal(valeur.denominator)).quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+    return " ; ".join(f"{_taux(t)} : {centime(taxes[t]):.2f} sur {centime(recu[t]) - centime(taxes[t]):.2f} HT" for t in sorted(recu))
+
+
 def encaissements(
     pieces: Sequence[Any], noms: dict[str, str], periode: tuple[date | None, date | None], fil: str | None,
     corrigees: Mapping[str, Any] | None = None,
@@ -341,7 +360,8 @@ def encaissements(
         n = -v.centimes if p.document_type == "avoir" else v.centimes
         totaux[p.currency] = totaux.get(p.currency, 0) + n
         lignes.append(f"| {v.jour:%d/%m/%Y} | {cellule_pour_classeur(numero(p))} | {cellule_pour_classeur(noms[p.id])} | {n / 100:.2f} | {p.currency} |")
-    totaux_lus = " ".join(f"Encaissé net : {n / 100:.2f} {devise}." for devise, n in totaux.items())
+    totaux_lus = " ".join(f"Encaissé net : {n / 100:.2f} {devise}. TVA comprise dans ces sommes, par taux : {_tva_encaissee(mouvements, devise)}."
+                          for devise, n in totaux.items())
     texte = f"{len(pieces)} document(s), {len(mouvements)} mouvement(s). {totaux_lus}\n"
     texte += str(get_prompt_security().sanitize_for_context("\n".join(lignes[:LISTEES + 2]), source="factures"))
     if len(mouvements) > LISTEES:

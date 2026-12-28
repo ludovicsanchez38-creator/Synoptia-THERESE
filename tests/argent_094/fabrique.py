@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from fractions import Fraction
 
 from tests.argent_094 import horloge
-from tests.argent_094.registre import F, Ligne, Piece, Registre, arr, trimestre
+from tests.argent_094.registre import F, Ligne, Piece, Registre, arr, trimestre, tva_encaissee
 
 MOIS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
 OUTIL = "modifier_ou_annuler"
@@ -714,6 +714,12 @@ class Fabrique:
             self.ecart("encaissé de la période", None, f"{debut}..{fin} : attendu {eur(voulu)}, vu {vus[0]} dans {texte[:200]}")
         if vus:
             self.faits["encaissé comparé"] += 1
+            for morceau in re.findall(r"(?:Encaissé net : -?[\d.]+ EUR\. TVA comprise dans ces sommes, par taux|TVA par taux) : (.*?)\.(?= |$)", texte)[:1]:
+                lues = {F(t.replace(",", ".")): cents(x) for t, x, _ in re.findall(r"([\d,]+) % : (-?[\d.]+) sur (-?[\d.]+) HT", morceau)}
+                voulues = tva_encaissee(self.r, debut, fin)
+                if any(abs(lues.get(t, 0) - voulues.get(t, 0)) > 1 for t in {*lues, *voulues}):
+                    self.ecart("TVA encaissée", None, f"{debut}..{fin} : attendu {voulues}, vu {lues}")
+                self.faits["TVA encaissée comparée"] += 1
 
     async def verifier_accueil(self, auj):
         rep = (await self.http("get", "/api/dashboard/today")).json()
@@ -748,7 +754,8 @@ class Fabrique:
         if p.genre != "avoir":
             voulus["échéance"] = f"{p.echeance:%d/%m/%Y}"
         if p.statut == "partial" or (p.genre == "facture" and p.emise and p.avoirs):
-            voulus |= {"reçu": fr(p.recu, p.devise), "reste": f"Reste dû {fr(p.reste, p.devise)}"}
+            trop = p.recu + p.avoirs - p.ttc
+            voulus |= {"reçu": fr(p.recu, p.devise), "reste": f"Trop réglé {fr(trop, p.devise)}" if trop > 0 else f"Reste dû {fr(p.reste, p.devise)}"}
         if p.genre == "facture" and p.emise and p.avoirs:
             voulus["avoir déduit"] = f"Avoir déduit -{fr(p.avoirs, p.devise)}"
         if p.commande:
