@@ -26,7 +26,12 @@ from app.services.skills.logo_office import logo_word
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
 from app.services.skills.marques_document import SEPARATEUR, meme_titre, montants_insecables
 from app.services.skills.prompts_de_code import PROMPTS
-from app.services.skills.une_page import agrandir_affiche, mettre_en_paysage, remplir_la_page, tenir_sur_une_page
+from app.services.skills.une_page import (
+    agrandir_affiche,
+    mettre_en_paysage,
+    remplir_la_page,
+    tenir_sur_une_page,
+)
 from app.services.style_document import (
     Palette,
     charte_enregistree,
