@@ -5745,7 +5745,7 @@ async def _reprendre_mail(
                 return None
             reprise = propositions[0]
             if reprise.name == "send_email" and not getattr(reprise, "arguments_invalides", False):
-                return mail_revu.correction(mail, reprise.arguments, mesure.cible)
+                return mail_revu.correction(mail, reprise.arguments, mesure.limite)
             return None
     return None
 
@@ -7160,12 +7160,13 @@ async def _executer_outils_et_continuer(
 
                 if not pending_arguments.get("is_html") and isinstance(pending_arguments.get("body"), str):
                     pending_arguments["body"] = texte_de_courriel(pending_arguments["body"])
+                demande_mail = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 raccourcir = pending_arguments.pop("raccourcir", None) is True
                 pending_arguments.pop("a_savoir", None)
                 ancien_mail = mail_revu.precedent(conversation_id) if len(tool_calls) == 1 else None
                 if (raccourcir and remaining_iterations > 1 and not pending_arguments.get("is_html")
-                        and (mesure := mail_revu.comparer(ancien_mail, pending_arguments))
-                        and mesure.apres > mesure.cible and not annulation_observee()):
+                        and (mesure := mail_revu.comparer(ancien_mail, pending_arguments, demande_mail))
+                        and mesure.depasse and not annulation_observee()):
                     bref = await _reprendre_mail(
                         llm_service, context, assistant_content, tc, tools, assistant_content_brut, usage_totals,
                         prior_turns, pending_arguments, mesure,
@@ -7174,7 +7175,6 @@ async def _executer_outils_et_continuer(
                         return
                     if bref and ancien_mail is mail_revu.precedent(conversation_id):
                         pending_arguments["body"] = bref
-                demande_mail = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 try:
                     cci = await mail_aux_clients.preparer(
                         pending_arguments, session, conversation_id, carnet_offert="read_contact" in noms_offerts,
@@ -7223,9 +7223,10 @@ async def _executer_outils_et_continuer(
                         pending_arguments["a_savoir"] = attend.pour_la_carte()
                         consigne_suite += f" Sur la carte : {attend.sans_le_texte()} Dis-le à l’utilisateur."
                 # Mesurer le texte effectivement proposé après la reprise de l’objet et les contrôles du mail.
-                if ancien_mail is mail_revu.precedent(conversation_id) and (comparaison := mail_revu.comparer(ancien_mail, pending_arguments)):
+                if ancien_mail is mail_revu.precedent(conversation_id) and (
+                        comparaison := mail_revu.comparer(ancien_mail, pending_arguments, demande_mail if raccourcir else "")):
                     bilan_du_mail = comparaison.bilan()
-                    if raccourcir and comparaison.apres > comparaison.cible:
+                    if raccourcir and comparaison.depasse:
                         bilan_du_mail += " Je n’ai pas réussi à le raccourcir suffisamment."
                     pending_arguments["a_savoir"] = " ".join(filter(None, (pending_arguments.get("a_savoir"), bilan_du_mail)))
                 elif raccourcir and len(tool_calls) == 1 and not cci:
