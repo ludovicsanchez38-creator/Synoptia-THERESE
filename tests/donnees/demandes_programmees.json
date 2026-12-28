@@ -52,6 +52,7 @@
     {"texte": "Rappelle-moi à 18 h le mardi 5 janvier 2027 d'appeler Karim", "le": "2027-01-05", "heure": "18:00", "note": "Appeler Karim"},
     {"texte": "Rappelle-moi à 10 h : mardi, livraison du bois", "le": "2026-12-28", "heure": "10:00", "note": "Mardi, livraison du bois"},
     {"texte": "Rappelle-moi demain à 9 h pour appeler Karim", "le": "2026-12-29", "heure": "09:00", "note": "Pour appeler Karim"},
+    {"texte": "Rappelle-moi demain à 9 h d'appeler Karim pour son rendez-vous de 14 h", "le": "2026-12-29", "heure": "09:00", "note": "Appeler Karim pour son rendez-vous de 14 h"},
     {"texte": "Rappelle-moi à 18 h mardi 4 janvier d'appeler Karim", "le": null, "heure": "18:00", "note": "Appeler Karim"},
     {"texte": "Rappelle-moi aujourd'hui à 7 h d'appeler Karim", "le": null, "heure": "07:00", "note": "Appeler Karim"}
   ],
@@ -70,6 +71,7 @@
     "Rappelle-moi à 21 h et quart d'appeler Karim",
     "Rappelle-moi à 17 h la veille de Noël d'appeler Karim",
     "Rappelle-moi à 10 h le rendez-vous de Zoé",
+    "Rappelle-moi demain à 9 h d'appeler Karim et jeudi à 9 h d'appeler Paul",
     "Rappelle-moi à 9 h vendredi d'appeler Yvan et envoie-lui le devis",
     "Programme mon briefing tous les matins sauf le dimanche",
     "Planifie mon briefing chaque semaine le vendredi à 8 h",

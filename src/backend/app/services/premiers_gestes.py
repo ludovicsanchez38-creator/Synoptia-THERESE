@@ -23,15 +23,17 @@ REPONSE_RAPPEL = (
 _AUTRE_ORDRE = re.compile(
     r"(?:[,;.!?]\s*(?:(?:et|puis|ensuite|aussi|après|au passage)\s+)*|\s(?:et|puis|ensuite)\s+(?:(?:puis|ensuite|aussi|au passage)\s+)*)"
     r"(?:réponds?|repond|écri[st]|ecris|envoi(?:e|es)|dis|préviens|previens|prépare|prepare|crée|cree|fais|ajoute|note|relance|transfère|transfere|"
-    r"cherche|résume|resume|bloque|déplace|deplace|annule|supprime|mets)[- ]"
+    r"cherche|résume|resume|bloque|déplace|deplace|annule|supprime|mets|rappelle)[- ]"
     r"(?!de frais\b)",
     re.IGNORECASE,
 )
+#: « … d'appeler Karim et jeudi à 9 h d'appeler Paul » : une seconde heure, un second rappel que le premier avalait.
+_AUTRE_HEURE = re.compile(r"(?<!\w)[àa]\s+\d{1,2}\s*(?:h|:)", re.IGNORECASE)
 
 
 def demande_de_rappel_horaire(message: str) -> bool:
     """La phrase entière est un rappel. Avec un second ordre, elle part au modèle, qui a l'outil du rappel et ceux du reste."""
-    if _RAPPEL_HORAIRE.fullmatch(message.strip()) is None or (note := note_du_rappel(message)) is None:
+    if _RAPPEL_HORAIRE.fullmatch(message.strip()) is None or (note := note_du_rappel(message)) is None or _AUTRE_HEURE.search(note):
         return False
     # « Rappelle-moi à 9 h : appelle Yvan, envoie le devis » : la note elle-même est à l'impératif.
     return re.match(r"\s*,?\s*(?:de\s|d[’']|que\s)", note) is None or _AUTRE_ORDRE.search(note) is None

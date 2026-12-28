@@ -13,7 +13,10 @@ const RAPPEL_JOUR_AVANT = new RegExp(
   `${DEBUT_DU_RAPPEL}\\s+(?:demain|aujourd[’']hui|ce soir|le \\d{1,2} [a-zéû]+(?: \\d{4})?)${HEURE_DITE}${MOMENT_DIT}?${NOTE}$`, 'iu');
 const RAPPEL_JOUR_APRES = new RegExp(
   `${DEBUT_DU_RAPPEL}${HEURE_DITE}(?:${MOMENT_DIT}?${JOUR_DIT}?|${JOUR_DIT}${MOMENT_DIT})${NOTE}$`, 'iu');
-const rappelHoraire = (message: string) => RAPPEL_JOUR_AVANT.test(message) || RAPPEL_JOUR_APRES.test(message);
+// « À 9 h d'appeler Karim et jeudi à 9 h d'appeler Paul » : deux heures, deux rappels, une demande pour le modèle.
+const UNE_HEURE = /(?<![\p{L}\p{N}_])[àa]\s+\d{1,2}\s*(?:h|:)/giu;
+const rappelHoraire = (message: string) => (RAPPEL_JOUR_AVANT.test(message) || RAPPEL_JOUR_APRES.test(message))
+  && (message.match(UNE_HEURE) ?? []).length < 2;
 
 // Même limite que _BRIEFING_RECURRENCE dans premiers_gestes.py. En JavaScript,
 // la frontière de mot ASCII couperait « journée » après « jour ».

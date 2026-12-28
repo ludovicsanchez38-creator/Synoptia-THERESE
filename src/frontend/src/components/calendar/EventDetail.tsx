@@ -138,7 +138,7 @@ export function EventDetail() {
         )}
 
         <h3 className="text-xl font-semibold text-text mb-2">{event.summary}</h3>
-        {event.recurring_event_id && <p className="text-sm text-text-muted mb-3">Occurrence d’une série récurrente. La modification et la suppression d’une occurrence ne sont pas encore proposées ici.</p>}
+        {event.recurring_event_id && <p className="text-sm text-text-muted mb-3">Occurrence d’une série récurrente. Pour la déplacer ou l’annuler, demande-le dans une conversation.</p>}
         {/* P-117 (Claire, cycle 13) : la note d'après séance ne se trouvait que
             par l'Accueil. La coque ouvre le parcours sur cette séance ;
             l'événement voyage avec la demande (une séance passée n'est pas
