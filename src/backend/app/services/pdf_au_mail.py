@@ -21,7 +21,6 @@ from app.services.invoice_status import statut_effectif_facture
 from app.services.memory_cards import normaliser
 from app.services.origines_documentaires import noter_lecture
 from app.services.releve_facturation import nom_du_client
-from app.services.tool_selection import VERBE_ENVOI_PIECE
 from fastapi import HTTPException
 from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +28,7 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import col, select
 
 CHAMP = "piece_facturation"
+GENRE = "joindre_pdf"
 PRIVE = "_pdf_confirme"
 ECRAN = "_piece_ecran"
 _A_REFAIRE = "La pièce, le client ou le numéro prévu a changé. Vérifie une nouvelle carte."
@@ -240,22 +240,26 @@ async def _projection(session: AsyncSession, piece: Invoice) -> Invoice:
     return copie
 
 
-def _demande_de_piece(demande: str, mail: dict[str, Any]) -> bool:
-    texte = normaliser(demande)
-    # « Envoie un rappel pour la facture » reste un mail simple, tout comme un transfert de mail reçu.
-    if re.search(VERBE_ENVOI_PIECE
-                 + r"(?:[- ](?:lui|leur))?\s+(?:a [\w.@+-]+(?: [\w.@+-]+){0,3} )?"
-                 r"(?:(?:le|la|un|une|mon|ma|ce|cette|son|sa) )?"
-                 r"(?:pdf (?:du |de la )?)?(?:facture|devis|(?:dev|fact)-\d)", texte):
+def _piece_annoncee(mail: dict[str, Any]) -> bool:
+    """Seul le mail proposé peut promettre une pièce à son destinataire."""
+    annonce = re.compile(r"\b(?:ci[- ]joint\w*|en piece jointe|en pj)\b")
+    if annonce.search(normaliser(str(mail.get("subject")))):
         return True
-    corps = normaliser(str(mail.get("body")))
-    if re.search(r"\b(?:me |nous |m’|m')(?:(?:les?|la) )?(?:envoyer|transmettre|joindre)\b", corps):
-        return False
-    return bool(re.search(r"\b(?:ci[- ]joint\w*|en piece jointe|en pj)\b", corps))
+    corps = str(mail.get("body") or "")
+    if mail.get("is_html"):
+        from app.services.gmail_service import _texte_depuis_html
+
+        corps = _texte_depuis_html(corps)
+    corps = " ".join(normaliser(corps).split())
+    demande_au_destinataire = re.compile(r"\b(?:me |nous |m’|m')(?:(?:les?|la) )?(?:envoyer|transmettre|joindre)\b")
+    for phrase in re.split(r"[.!?]", corps):
+        if (promesse := annonce.search(phrase)) and not demande_au_destinataire.search(phrase[:promesse.start()]):
+            return True
+    return False
 
 
 def _montants_du_premier_envoi(mail: dict[str, Any], piece: Invoice) -> None:
-    """Lire les montants du mail au regard du brouillon qui vient d’être créé."""
+    """Avant émission, le brouillon est la seule source des montants du mail."""
     corps = mail["body"]
     if mail.get("is_html"):
         corps = unescape(re.sub(r"<[^>]*>", "", corps))
@@ -279,14 +283,12 @@ async def preparer(
     """Remplace la référence du modèle par les seules données relues sur le poste."""
     from app.routers import invoices
 
-    if any(cle in mail for cle in (PRIVE, ECRAN)):
+    if any(cle in mail for cle in (PRIVE, ECRAN, "attachments", "attachment", "piece_jointe")):
         raise Refus(_MANQUE)
     if CHAMP not in mail:
-        if _demande_de_piece(demande, mail):
+        if GENRE in mail or mail.get("to") == "client" or _piece_annoncee(mail):
             raise Refus(_MANQUE)
         return
-    if any(cle in mail for cle in ("attachments", "attachment", "piece_jointe")):
-        raise Refus(_MANQUE)
     if any(not isinstance(mail.get(cle), str) or not mail[cle].strip() for cle in ("subject", "body")):
         raise Refus("Précise l’objet et le texte du mail avant de joindre la pièce.")
     if any(not isinstance(mail.get(cle, ""), str) or re.search(r"[\r\n]", mail.get(cle, "")) for cle in ("subject", "cc")):
@@ -309,6 +311,8 @@ async def preparer(
             raise Refus(_A_REFAIRE)
     else:
         piece = await _piece(session, fil, projet, reference.strip())
+    if mail.pop(GENRE, piece.document_type) != piece.document_type:
+        raise Refus("Le PDF ne correspond pas au type de pièce annoncé. Vérifie la référence avec search_invoices.")
     genres = set(re.findall(r"\b(?:devis|facture)\b", normaliser(demande)))
     references = {ref.casefold() for ref in _REFERENCE.findall(demande)}
     devis = await _devis_de_l_acompte(session, piece)
@@ -326,7 +330,7 @@ async def preparer(
     if (any(not format_adresse.fullmatch(copie) for copie in copies) or copies - adresses
             or cible.casefold() not in (adresses - copies or {adresse.casefold()})):
         raise Refus("Vérifie à qui envoyer le PDF et les adresses en copie.")
-    if brouillon_id is not None:
+    if piece.status == "draft":
         _montants_du_premier_envoi(mail, piece)
     texte = f"{mail['subject']} {mail['body']}"
     attendu = reglements.reste_du(piece) if piece.status == "partial" and relances_factures.est_une_relance(demande, mail) else piece.total_ttc

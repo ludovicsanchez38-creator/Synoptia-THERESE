@@ -333,6 +333,7 @@ const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   date: 'Date',
   texte: 'Me rappeler de',
   destinataire: 'Destinataire du mail suivi',
+  mail_suivi: 'Mail à surveiller',
   priority: 'Priorité',
   contact_id: 'Client',
   contact_name: 'Contact',

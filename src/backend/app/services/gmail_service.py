@@ -16,10 +16,10 @@ from email.mime.text import MIMEText
 from typing import Any
 
 import httpx
-from app.services.html_sanitizer import sanitize_html
 from app.services.http_client import get_http_client
-from bs4 import BeautifulSoup
 from fastapi import HTTPException
+
+from .html_sanitizer import sanitize_html, texte_du_mail
 
 logger = logging.getLogger(__name__)
 
@@ -85,8 +85,7 @@ def parse_email_body(payload: dict) -> tuple[str | None, str | None]:
 
     # Generate plain text from HTML if missing
     if body_html and not body_plain:
-        soup = BeautifulSoup(body_html, 'html.parser')
-        body_plain = soup.get_text(separator='\n').strip()
+        body_plain = texte_du_mail(body_html, separateur='\n')
 
     return body_plain, body_html
 
@@ -118,17 +117,7 @@ def parse_email_address(header_value: str) -> tuple[str, str | None]:
 
 
 def _texte_depuis_html(html: str) -> str:
-    """Version texte d'un corps HTML : sauts de ligne pour les blocs, balises
-    retirées, entités décodées, lignes vides repliées."""
-    import html as html_module
-    import re
-
-    texte = re.sub(r'(?i)<br\s*/?>', '\n', html)
-    texte = re.sub(r'(?i)</(p|div|li|h[1-6]|tr)>', '\n', texte)
-    texte = re.sub(r'<[^>]+>', '', texte)
-    texte = html_module.unescape(texte)
-    lignes = [ligne.strip() for ligne in texte.splitlines()]
-    return re.sub(r'\n{3,}', '\n\n', '\n'.join(lignes)).strip()
+    return texte_du_mail(html)
 
 
 class GmailService:

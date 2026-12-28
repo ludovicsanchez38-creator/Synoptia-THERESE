@@ -1,8 +1,8 @@
 /**
  * Jumeau de `services/demandes_programmees.py` (0.93) : « un point tous les
- * matins à 8 h » et « préviens-moi si je n'ai pas de réponse vendredi » se
- * règlent sur le poste. L'écran ne sert qu'à ne pas demander l'accord du
- * service d'IA ; il ne doit jamais reconnaître plus que le moteur (une demande
+ * matins à 8 h » reste local. Un suivi peut se régler sur le poste, ou passer
+ * par le modèle pour retrouver le mail quand la boîte est branchée.
+ * L'écran ne doit jamais reconnaître plus que le moteur (une demande
  * locale refusée finit en 422). Table d'essais commune :
  * tests/donnees/demandes_programmees.json.
  */
@@ -43,7 +43,12 @@ export function demandeProgrammee(message: string): boolean {
   const point = POINT_APRES.exec(texte);
   if (point) return Boolean(point.groups?.frequence) || /quotidien/iu.test(point.groups?.nature ?? '');
   if (POINT_AVANT.test(texte) || POINT_AVANT_HEURE_APRES.test(texte)) return true;
-  const suivi = SUIVI.exec(texte);
+  return demandeDeSuivi(texte);
+}
+
+export function demandeDeSuivi(message: string): boolean {
+  if (message.length > LONGUEUR_MAXIMALE) return false;
+  const suivi = SUIVI.exec(message.replace(/\s+/gu, ' ').trim());
   const qui = suivi?.groups?.qui1 ?? suivi?.groups?.qui2;
   return suivi !== null && (qui === undefined || NOM_PROPRE.test(qui));
 }

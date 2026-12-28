@@ -137,7 +137,7 @@ SEND_EMAIL_TOOL = {
         "name": "send_email",
         "description": (
             "Prépare le mail à confirmer depuis le compte connecté. Pour joindre un devis ou une facture locale, "
-            "donne piece_facturation. Aucun autre fichier ne peut être joint. N’annonce aucun envoi avant le reçu."
+            "donne joindre_pdf et piece_facturation. Aucun autre fichier ne peut être joint. N’annonce aucun envoi avant le reçu."
         ),
         "parameters": {
             "type": "object",
@@ -146,7 +146,7 @@ SEND_EMAIL_TOOL = {
                     "type": "string",
                     "description": (
                         "Adresse du destinataire. Plusieurs : separees par des virgules, et chacun voit les autres. "
-                        "Pour toute la clientèle, donne uniquement tous_mes_clients. Un seul mail en copie cachée, "
+                        "Pour toute la clientèle, donne tous_mes_clients et portee_clients=tous. Un seul mail en copie cachée, "
                         "aucune adresse à recopier. Ne l’utilise jamais pour une sélection."
                     ),
                 },
@@ -166,6 +166,21 @@ SEND_EMAIL_TOOL = {
                     "type": "boolean",
                     "description": "Si true, le body est du HTML (defaut: false)",
                 },
+                "relance_facture": {
+                    "type": "string",
+                    "description": (
+                        "Seulement pour réclamer un impayé local, numéro exact de la facture déjà émise, lu avec "
+                        "search_invoices. Réclame uniquement le reste dû. Omettre pour un premier envoi ou un rappel personnel."
+                    ),
+                },
+                "joindre_pdf": {
+                    "type": "string",
+                    "enum": ["devis", "facture"],
+                    "description": (
+                        "Pour envoyer une pièce locale, indique son type même si sa référence manque encore. "
+                        "Pour faire suivre le texte d’un mail reçu ou demander un document, omets les deux champs PDF."
+                    ),
+                },
                 "piece_facturation": {
                     "type": "string",
                     "description": (
@@ -176,6 +191,22 @@ SEND_EMAIL_TOOL = {
                 "prevenir_sans_reponse_le": {
                     "type": "string",
                     "description": "AAAA-MM-JJ, seulement si l'utilisateur veut etre prevenu sans reponse a cette date",
+                },
+                "portee_clients": {
+                    "type": "string",
+                    "enum": ["tous", "selection", "aucun"],
+                    "description": (
+                        "Avec tous_mes_clients, obligatoire. tous pour une annonce à toute la clientèle sans exception. "
+                        "Si la demande limite ou exclut des clients, selection avec leurs seules adresses. "
+                        "Pour une lecture ou un refus d’écrire, aucun et ne prépare pas de mail."
+                    ),
+                },
+                "raccourcir": {
+                    "type": "boolean",
+                    "description": (
+                        "Seulement pour abréger le mail en attente à la demande de la personne. "
+                        "Conserve les informations demandées. Attends la mesure avant d’annoncer une réduction."
+                    ),
                 },
             },
             "required": ["to", "subject", "body"],
@@ -541,7 +572,11 @@ async def execute_workspace_tool(
     elif tool_name == pieces_recues.OUTIL:
         return await _lire_piece_recue(arguments, session, llm_config)
     elif tool_name == "list_calendar_events":
-        return await _list_calendar_events(arguments, session, project_id=_dossier)
+        if contexte is not None and contexte.jours_agenda is None:
+            contexte.jours_agenda = set()
+        return await _list_calendar_events(
+            arguments, session, project_id=_dossier, jours_lus=contexte.jours_agenda if contexte else None,
+        )
     elif tool_name == "create_calendar_event":
         return await _create_calendar_event(arguments, session, project_id=_dossier)
     elif tool_name == "generate_document":
@@ -2297,7 +2332,7 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
         return ResultatOutil(emission + message, {'success': None if indetermine else False})
 
     pdf = args.get(pdf_au_mail.PRIVE)
-    if (any(cle in args for cle in (pdf_au_mail.CHAMP, "attachments", "attachment", "piece_jointe"))
+    if (any(cle in args for cle in (relances_factures.CHAMP, pdf_au_mail.CHAMP, pdf_au_mail.GENRE, "attachments", "attachment", "piece_jointe"))
             or ((pdf_au_mail.ECRAN in args or pdf_au_mail.PRIVE in args) and not isinstance(pdf, pdf_au_mail.PdfConfirme))):
         return echec("PDF non vérifié. Aucun mail envoyé. Demande une nouvelle carte.")
 
@@ -2610,10 +2645,12 @@ async def _lire_piece_recue(args: dict[str, Any], session: AsyncSession, config:
 
 
 async def _list_calendar_events(
-    args: dict, session: AsyncSession, project_id: str | None = None
+    args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: set[date] | None = None,
 ) -> str:
     """L'agenda, puis les rappels posés sur la même période : « j'ai quoi demain ? » les oubliait."""
-    lu = await _tous_les_agendas(args, session, project_id) or await _agenda_de_la_periode(args, session, project_id)
+    lu = await _tous_les_agendas(args, session, project_id, jours_lus=jours_lus)
+    if not lu:
+        lu = await _agenda_de_la_periode(args, session, project_id, jours_lus=jours_lus)
     if not isinstance(session, AsyncSession):
         return lu
     from app.services import programmations
@@ -2634,7 +2671,9 @@ async def _list_calendar_events(
     return str(lu + suite)
 
 
-async def _tous_les_agendas(args: dict[str, Any], session: AsyncSession, project_id: str | None) -> str:
+async def _tous_les_agendas(
+    args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: set[date] | None = None,
+) -> str:
     """0.93 (Plateau, passe 8) : « c'est quoi mon programme ? » était refusé dès qu'il y avait deux agendas, et un compte Google en a presque toujours
     plusieurs. Aucun n'est choisi à l'écran : ils se lisent tous, l'un après l'autre, chacun sous son nom. Écrire demande toujours lequel. Vide s'il n'y en a qu'un."""
     from app.models.entities import Calendar
@@ -2647,7 +2686,7 @@ async def _tous_les_agendas(args: dict[str, Any], session: AsyncSession, project
         return ""
     parties, vides = [], []
     for identifiant, nom in agendas[:_AGENDAS_LUS]:
-        lu = await _agenda_de_la_periode({**args, "calendar_id": identifiant}, session, project_id)
+        lu = await _agenda_de_la_periode({**args, "calendar_id": identifiant}, session, project_id, jours_lus=jours_lus)
         if lu.startswith("Aucun événement dans"):
             vides.append(nom)
         else:
@@ -2668,7 +2707,7 @@ def _date_et_jour(quand: date) -> str:
 
 
 async def _agenda_de_la_periode(
-    args: dict[str, Any], session: AsyncSession, project_id: str | None = None
+    args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: set[date] | None = None,
 ) -> str:
     """List upcoming calendar events.
 
@@ -2789,9 +2828,13 @@ async def _agenda_de_la_periode(
         lines.extend([
             f"**{len(events)} événement(s) dans {periode} :**\n", *avertissements,
         ])
+        bornes: set[date] = set()
         for event in events:
             premier = heure_agenda_au_poste(event.start, journee=event.all_day) if event.start else None
             dernier = heure_agenda_au_poste(event.end, journee=event.all_day) if event.end else None
+            for instant in (premier, dernier):
+                if instant:
+                    bornes.add(instant.date() if isinstance(instant, datetime) else instant)
             date_str = _date_et_jour(premier) if premier else ""
             if event.all_day:
                 time_str = "(journée)"
@@ -2819,11 +2862,11 @@ async def _agenda_de_la_periode(
         from app.services.prompt_security import get_prompt_security
 
         try:
-            return str(
-                get_prompt_security().sanitize_for_context(
-                    "\n".join(lines), source="agenda"
-                )
-            )
+            lecture = str(get_prompt_security().sanitize_for_context("\n".join(lines), source="agenda"))
+            if jours_lus is not None:
+                # Ne jamais reprendre les dates de la recherche, d’un titre ou d’un lieu écrit par un tiers.
+                jours_lus.update(bornes)
+            return lecture
         except Exception:
             logger.warning("Enveloppe de l'agenda impossible, fragment non injecte")
             return "Erreur lors de la lecture du calendrier."

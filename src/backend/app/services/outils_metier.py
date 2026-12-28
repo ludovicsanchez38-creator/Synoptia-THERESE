@@ -317,6 +317,37 @@ async def preparer_ajout_point(arguments: dict[str, Any], session: AsyncSession)
     return {'type': 'point', 'heure': reglage.heure, 'jours': jours}
 
 
+async def preparer_alerte(arguments: dict[str, Any], session: AsyncSession) -> dict[str, Any]:
+    """Montrer le dernier envoi avant accord. Seul le moteur conserve la référence du mail."""
+    from app.models.schemas import adresse_unique_valide
+    from app.routers import suivi_reponses
+    from app.services.workspace_tools import _id_compte_demande
+
+    qui = str(arguments.get('destinataire') or '').strip()
+    try:
+        jour = datetime.strptime(str(arguments.get('date')), '%Y-%m-%d').date()
+    except ValueError:
+        raise changements.Refus('Précise la date de l’alerte au format AAAA-MM-JJ.') from None
+    try:
+        suivi_reponses._echeance_a_venir(jour)
+        envoi = await suivi_reponses.dernier_envoi_a(session, qui, compte_id=_id_compte_demande(), apercu=True)
+    except HTTPException as erreur:
+        raise changements.Refus(str(erreur.detail)) from None
+    if envoi is None:
+        raise changements.Refus("Je n’ai trouvé aucun mail envoyé à cette personne ces trente derniers jours. Rien n’est surveillé.")
+    try:
+        suivi_reponses.DemandeSuivi.model_validate({**envoi, 'echeance': jour})
+    except ValidationError:
+        raise changements.Refus('La référence du mail est invalide. Rien n’est surveillé.') from None
+    if not all(adresse_unique_valide(adresse) for adresse in envoi['destinataires']):
+        raise changements.Refus('Une adresse du mail est invalide. Rien n’est surveillé.')
+    return {
+        'type': 'alerte_sans_reponse', 'date': jour.isoformat(), 'destinataire': ', '.join(envoi['destinataires']),
+        'mail_suivi': f"« {envoi['objet']} », envoyé le {envoi['quand']} depuis {envoi['compte']}",
+        '_mail_suivi': envoi, '_nom_recherche': qui,
+    }
+
+
 async def _programmer(arguments: dict[str, Any], session: AsyncSession) -> str:
     """Point, rappel ou alerte confirmés sur la carte. Le reçu dit ce qui est vraiment programmé."""
     from app.routers import programmations as routes
@@ -337,7 +368,11 @@ async def _programmer(arguments: dict[str, Any], session: AsyncSession) -> str:
         ), session)
         phrase = f"Rappel programmé {regle['prochaine_en_clair']} : {regle['texte'].rstrip(' .')}. Il s'affichera dans THÉRÈSE, sans sonner."
     elif genre == 'alerte_sans_reponse':
-        envoi = await suivi_reponses.dernier_envoi_a(session, str(arguments.get('destinataire') or ''))
+        attendu = arguments.get('_mail_suivi')
+        qui = str(arguments.get('_nom_recherche') or arguments.get('destinataire') or '')
+        envoi = await suivi_reponses.dernier_envoi_a(
+            session, qui, compte_id=attendu['account_id'] if attendu else None, attendu=attendu,
+        )
         if envoi is None:
             return json.dumps({'success': False, 'message': (
                 "Je n'ai trouvé aucun mail envoyé à cette personne ces trente derniers jours. Rien n'est surveillé."
