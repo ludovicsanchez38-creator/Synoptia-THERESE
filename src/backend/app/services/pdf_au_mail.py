@@ -173,6 +173,44 @@ async def _devis_de_l_acompte(session: AsyncSession, piece: Invoice) -> str | No
     return numero.casefold() if numero else None
 
 
+def _piece_demandee(demande: str, piece: Invoice, origine: str | None) -> bool:
+    """Une référence désigne sa pièce. Le lien en base seul ne permet pas de lui en substituer une autre."""
+    numero = piece.invoice_number.casefold()
+    references = {ref.casefold() for ref in _REFERENCE.findall(demande)}
+    if references - {numero, origine}:
+        return False
+    texte = " ".join(normaliser(demande).split())
+    devis = numero if piece.document_type == "devis" else origine
+    if devis and devis in references:
+        if len(references) == 2:
+            # La facture et son devis sont tous deux identifiés et leur lien a été relu.
+            return True
+        # Rattacher la référence à la pièce qui la porte. Dans « le devis DEV-… »,
+        # une facture évoquée après le numéro ou dans une autre proposition ne suffit pas.
+        for segment in re.split(r"[.!?;]", texte):
+            avant, ref, _ = segment.partition(devis)
+            if not ref:
+                continue
+            objet = avant.rsplit(",", 1)[-1].strip()
+            if re.search(r"\bdevis$", objet):
+                facture = bool(re.search(r"\bfacture\b", objet))
+                # L’objet peut être nommé sans le mot « facture ». Identifier le nom
+                # auquel le devis est rattaché, en conservant la référence de ce dernier.
+                lien = re.search(r"\b(\w+) (?:sur \w+|du) devis$", objet)
+                if lien:
+                    from app.services.solde_devis import est_acompte
+
+                    nom = lien[1]
+                    facture = facture or nom == "avance" or est_acompte([nom])
+            else:
+                facture = bool(re.search(r"\bfacture\b", segment))
+            if piece.document_type != ("facture" if facture else "devis"):
+                return False
+        return True
+    genres = set(re.findall(r"\b(?:devis|facture)\b", texte))
+    return len(genres) != 1 or piece.document_type in genres
+
+
 def _version(piece: Invoice, devis: str | None) -> tuple[Any, ...]:
     return (piece.acompte_sur_id, devis, piece.updated_at, piece.contact_id, piece.contact.email if piece.contact else None, piece.client_email,
             piece.invoice_number, piece.status, piece.sent_at, piece.payment_date, piece.envoi_non_confirme)
@@ -271,12 +309,8 @@ async def preparer(
             raise Refus(_A_REFAIRE)
     else:
         piece = await _piece(session, fil, projet, reference.strip())
-    genres = set(re.findall(r"\b(?:devis|facture)\b", normaliser(demande)))
-    references = {ref.casefold() for ref in _REFERENCE.findall(demande)}
     devis = await _devis_de_l_acompte(session, piece)
-    # La référence du devis situe sa facture d’acompte, même quand les deux numéros sont cités.
-    lie = bool(devis and devis in references)
-    if (not lie and len(genres) == 1 and piece.document_type not in genres) or references - {piece.invoice_number.casefold(), devis}:
+    if not _piece_demandee(demande, piece, devis):
         raise Refus("Cette pièce ne correspond pas à la demande. Vérifie le type et le numéro avec search_invoices.")
     adresse = ((piece.contact.email if piece.contact else None) or piece.client_email or "").strip()
     if "to" not in mail or mail["to"] == "client":
