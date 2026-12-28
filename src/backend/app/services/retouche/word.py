@@ -31,6 +31,7 @@ from app.services.retouche.commun import (
 )
 from app.services.retouche.couleurs import ouvrir
 from app.services.retouche.formulaire_word import Formulaire, remplir_les_formulaires
+from app.services.retouche.nombres_word import nombres_seuls
 from app.services.retouche.numerotation import Numerotation
 from app.services.retouche.texte_xml import (
     XML_ESPACE,
@@ -1477,6 +1478,11 @@ def _ecrire_case(case: Any, texte: str) -> None:
 
 def retoucher_word(chemin: Path, contenu: str, sortie: Path, *, titre: str | None = None, permis: Permis | None = None) -> Bilan:
     copie = _Copie(chemin, permis or Permis())
-    bilan = copie.reporter(contenu, titre)
+    droits = copie.permis
+    bilan = None
+    if not (droits.passages or droits.autre or droits.traduction or droits.a_retirer or droits.vide):
+        bilan = nombres_seuls(copie.document, contenu, _noeuds)
+    if bilan is None:
+        bilan = copie.reporter(contenu, titre)
     copie.enregistrer(sortie)
     return bilan

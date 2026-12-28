@@ -33,6 +33,16 @@ def pages_du_fichier(chemin: Path) -> int:
     return max(int(comptees[1]) if comptees else 1, 1 + corps.count("<w:lastRenderedPageBreak/>"))
 
 
+def resserrement_demande(chemin: Path, message: str) -> bool:
+    """Après un changement de nombres, respecter les pages délibérément séparées."""
+    from app.services.skills.une_page import une_page_demandee
+
+    if not une_page_demandee([message]) or pages_du_fichier(chemin) > 1:
+        return False
+    with ZipFile(chemin) as archive:
+        return b'w:type="page"' not in archive.read("word/document.xml")
+
+
 def tient_deja(fmt: str, chemin: Path) -> bool:
     """Ce Word tient déjà sur une page, avec de la marge : il n'y a rien à resserrer."""
     from app.services.skills.une_page import pages_estimees
