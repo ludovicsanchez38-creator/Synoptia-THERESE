@@ -446,7 +446,7 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
                     elif entier and (ws.title, cellule.row) in donnees:
                         liste = next((p for p in par_ligne.get(cellule.row, []) if cellule.column in p), None)
                         if liste and (mot.get("ligne") or (cellule.column == liste.start and not mot.get("case"))):
-                            if mot.get("colonne") and not _sous_ce_titre(ws, cellule, mot["colonne"], entetes):
+                            if mot.get("colonne") and cellule.column != liste.start and not _sous_ce_titre(ws, cellule, mot["colonne"], entetes):
                                 continue
                             cases = {(cellule.row, c) for c in liste}
                     for case in cases:
