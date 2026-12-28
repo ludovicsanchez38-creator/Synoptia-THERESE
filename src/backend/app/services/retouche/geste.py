@@ -147,7 +147,7 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
     # « Total HT », que le modèle a seulement changé de case, n'est pas « gardé, faute de demande de retrait » (passe 9).
     ecrit = " ".join(cle(sans_marques(contenu)).casefold().split())
     bilan.gardes = [g for g in bilan.gardes if len(lu := " ".join(cle(g).casefold().split())) < 4 or lu not in ecrit]
-    verifier(fmt, avant, contenu, sortie, bilan, droits)
+    verifier(fmt, avant, contenu, sortie, bilan, droits, chemin)
     if fmt == "xlsx" and (comprise or {}).get("reprise") == REFAIRE and se_rhabille(sortie):
         rhabiller(sortie, bilan, (comprise or {}).get("habit"))
     if bilan.nombres_seuls:
@@ -326,6 +326,13 @@ def _memes_mots(source: Path, contenu: str) -> bool:
         return sorted(re.findall(r"\w+", sans_marques(texte).casefold()))
 
     return lus(extract_text(source) or "") == lus(contenu)
+
+
+def _tableaux_a_plat(source: Path, contenu: str) -> bool:
+    """Le fichier a des tableaux, et le texte proposé n'en écrit aucun en Markdown."""
+    from app.services.file_parser import extract_text
+
+    return "\t" in (extract_text(source) or "") and re.search(r"(?m)^\s*\|?\s*:?-{2,}:?\s*\|", contenu) is None
 
 
 def _meme_document(source: Path, contenu: str) -> bool:
@@ -727,6 +734,12 @@ async def poser_la_retouche(
         return note
     if proche is None:
         return ""
+    if fmt == "docx" and not aspect and not refaire and await asyncio.to_thread(_tableaux_a_plat, proche.chemin, contenu):
+        # « Arrosage  2  2  2 », dans un calendrier : rien ne dit quels mois. Le modèle, qui le sait, récrit ses tableaux avant toute carte.
+        arguments[CLE_A_REVOIR] = (
+            f"{MARQUE_A_REVOIR} : ce texte ne retrouve pas ses colonnes dans « {proche.nom} », et le document serait refait sans sa mise en page. Aucune carte n'est posée. "
+            "Rappelle generate_document avec tout le contenu, chaque tableau du fichier en tableau Markdown : | entre les colonnes, une case vide pour chaque case vide, "
+            "les mêmes lignes dans le même ordre. N'en parle pas à l'utilisateur.")
     avis = (REFAIT_EN_CLASSEUR if proche.chemin.suffix.lower() in (".csv", ".tsv") else REFAIT).format(nom=proche.nom)
     arguments[ASPECT_INCHANGE] = " ".join(p for p in (arguments.get(ASPECT_INCHANGE), avis) if p)
     return f" À dire à l'utilisateur : {avis} N'écris pas que le reste est conservé tel quel."
