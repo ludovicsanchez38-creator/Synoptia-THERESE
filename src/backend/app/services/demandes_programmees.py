@@ -1,8 +1,8 @@
 """Reconnaître sur le poste « un point tous les matins à 8 h », un rappel horaire, un suivi de réponse.
 
-0.93. Ces demandes ne partent à aucun service d'IA : THÉRÈSE répond par une
-carte locale où l'heure, les jours et la date se règlent avant d'enregistrer.
-Rien n'est programmé à la lecture d'une phrase.
+THÉRÈSE règle les points et les rappels sur le poste. Avec une boîte branchée
+et le modèle disponible, l'outil programmer cherche le mail à surveiller.
+Le choix manuel reste disponible en local. Seul l'accord programme le suivi.
 
 L'écran a son jumeau, `src/frontend/src/lib/demandesProgrammees.ts` : il ne doit
 jamais reconnaître plus que le moteur (une demande locale refusée finit en 422).
@@ -182,12 +182,14 @@ def carte_du_briefing(message: str) -> dict[str, Any]:
     }
 
 
-def carte_locale(message: str, maintenant: datetime) -> tuple[str, dict[str, Any]] | None:
+def carte_locale(message: str, maintenant: datetime, *, suivi_local: bool = False) -> tuple[str, dict[str, Any]] | None:
     """La réponse et la carte d'une demande reconnue sur le poste, ou None."""
     if len(message) > LONGUEUR_MAXIMALE:
         return None
     point = lire_un_point(message)
     if point is not None:
         return REPONSE_POINT, point
+    if not suivi_local:
+        return None
     suivi = lire_un_suivi(message, maintenant.date())
     return (REPONSE_SUIVI, suivi) if suivi is not None else None

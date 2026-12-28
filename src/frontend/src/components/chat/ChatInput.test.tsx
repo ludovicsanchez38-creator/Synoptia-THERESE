@@ -13,6 +13,7 @@ import { ChatInput } from './ChatInput';
 const apiMocks = vi.hoisted(() => ({
   getLLMConfig: vi.fn(),
   getWorkingDirectory: vi.fn(),
+  getEmailAuthStatus: vi.fn(),
   setLLMConfig: vi.fn(),
   streamMessage: vi.fn(),
   streamDeepResearch: vi.fn(),
@@ -76,6 +77,46 @@ describe('ChatInput sans modèle', () => {
     });
     usePanelStore.setState({ showSettings: false, requestedSettingsTab: null });
     useAccessibilityStore.setState({ showKeyboardHints: true });
+  });
+
+  describe('Suivi de la réponse à un mail', () => {
+    const message = "Préviens-moi si Bérengère ne m'a pas répondu mardi";
+    const modele = { provider: 'mistral', model: 'factice', available_models: ['factice'], available: true };
+
+    beforeEach(() => {
+      apiMocks.getEmailAuthStatus.mockReset().mockResolvedValue({ connected: true });
+      apiMocks.streamMessage.mockImplementation(async function* () { yield { type: 'done' }; });
+    });
+
+    it('demande l’accord avant de rechercher le mail avec le modèle choisi', async () => {
+      apiMocks.getLLMConfig.mockResolvedValue(modele);
+      render(<ChatInput />);
+      const saisie = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+      fireEvent.change(saisie, { target: { value: message } });
+      fireEvent.click(screen.getByTestId('chat-send-btn'));
+      expect(await screen.findByTestId('chat-cloud-consent')).toHaveTextContent('Mistral');
+      expect(apiMocks.streamMessage).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Autoriser et envoyer' }));
+      await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1));
+      expect(apiMocks.streamMessage.mock.calls[0][0].message).toBe(message);
+      expect(apiMocks.streamMessage.mock.calls[0][0].locale_seulement).toBeUndefined();
+    });
+
+    it.each(['sans boîte', 'sans modèle', 'état inconnu'])('garde le choix local du mail, %s', async (cas) => {
+      if (cas !== 'sans modèle') apiMocks.getLLMConfig.mockResolvedValue(modele);
+      if (cas === 'sans boîte') apiMocks.getEmailAuthStatus.mockResolvedValue({ connected: false });
+      if (cas === 'état inconnu') apiMocks.getEmailAuthStatus.mockRejectedValue(new Error('Indisponible'));
+      render(<ChatInput />);
+      if (cas === 'sans modèle') await screen.findByTestId('chat-model-unavailable');
+      else await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+      fireEvent.change(screen.getByTestId('chat-message-input'), { target: { value: message } });
+      fireEvent.click(screen.getByTestId('chat-send-btn'));
+      await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ message, locale_seulement: true }), expect.any(AbortSignal),
+      ));
+      expect(screen.queryByTestId('chat-cloud-consent')).toBeNull();
+      if (cas === 'sans modèle') expect(apiMocks.getEmailAuthStatus).not.toHaveBeenCalled();
+    });
   });
 
   it('explique l’absence de modèle, bloque l’envoi au modèle et ouvre les réglages IA', async () => {
