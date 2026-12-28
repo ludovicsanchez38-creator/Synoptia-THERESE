@@ -106,7 +106,8 @@ CLIENT = "client actif"
 _MOTS_DE_CLIENT = ("nouveau", "nouvelle", "nouveaux", "nouvelles", "client", "clients", "cliente", "clientes", "dans", "mes", "prospect", "prospects", "futur", "pas", "encore")
 
 
-_CIVILITE = r"(?i:\b(?:m|mr|mme|mlle|monsieur|madame|mademoiselle|dr|docteur|me|maître)\b\.?\s+)"
+#: « Me Roy » est un avocat ; « tu peux me la mettre » ne nomme personne.
+_CIVILITE = r"(?:\b(?:(?i:mr|mme|mlle|monsieur|madame|mademoiselle|dr|docteur|maître)\b\.?|M\b\.?|m\.|Me)\s+)"
 _NOM_PROPRE_RE = re.compile(rf"(?:{_CIVILITE}\w[\w'’-]*|\b[A-ZÀ-Ý][\w'’-]+)(?:\s+[A-ZÀ-Ý][\w'’-]+)*")
 #: Ce qui peut séparer « une fiche client » du nom de la personne à qui elle est destinée.
 _JUSQU_AU_NOM_RE = re.compile(r"[\s,:«\"]*(?:(?:de|du|des|la|le|les|pour|à|au|aux|c['’]est|l['’]|d['’])[\s:]*)*", re.IGNORECASE)

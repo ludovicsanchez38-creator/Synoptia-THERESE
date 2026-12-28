@@ -92,7 +92,7 @@ def test_la_fiche_client_d_une_autre_personne(demande):
 @pytest.mark.parametrize("demande", [
     "Fais la fiche client de Mme Durand", "Fiche client : Mme Durand", "Mme Durand, mets-la dans mes clients",
     "Ajoute Mme Durand et Paul Roy dans mes clients", "Une fiche client pour Paul Roy, Mme Durand et Léa Blanc",
-    "Mes nouveaux clients : Roy, Blanc et Durand", "Enregistre la cliente Anne Durand", "ajoute durand à mon fichier clients",
+    "Mme Durand, tu peux me la mettre dans mes clients ?", "Mes nouveaux clients : Roy, Blanc et Durand", "Enregistre la cliente Anne Durand", "ajoute durand à mon fichier clients",
 ])
 def test_la_cliente_nommee_le_reste(demande):
     assert noter_l_etape(DURAND, demande) == {**DURAND, "etape": CLIENT}
