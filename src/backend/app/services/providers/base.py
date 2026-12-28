@@ -562,7 +562,9 @@ def message_fournisseur_pour_ecran(texte: str) -> str:
     """B-1147 : le code nu « API error: NNN » est gardé dans les événements pour
     que le disjoncteur (`_is_provider_outage`) compte les pannes. Il ne doit
     jamais atteindre l'écran : on le traduit au moment de lever l'erreur, une
-    fois la panne comptée. Tout autre texte passe tel quel."""
+    fois la panne comptée. La classe de l’erreur de connexion reste aussi interne."""
+    if texte == "Erreur réseau vers le service d'IA (ConnectError)":
+        return "Le service d’IA est injoignable. Vérifie ta connexion Internet, puis réessaie."
     correspondance = _CODE_HTTP_NU.match(texte or "")
     if not correspondance:
         return texte

@@ -349,7 +349,7 @@ async def _passer_un_point(session: AsyncSession, prog: Programmation, echeance:
     identifiant = prog.id
     contenu = await composer_le_point(session, maintenant, patient=True)
     if retard:
-        contenu = f'Préparé à l’ouverture : THÉRÈSE était fermée {quand_du_retard(echeance, maintenant)}.\n\n{contenu}'
+        contenu = f'Point prévu {quand_du_retard(echeance, maintenant)}, préparé à {heure_en_clair(maintenant)}.\n\n{contenu}'
     await session.rollback()
     await session.execute(text('BEGIN IMMEDIATE'))
     # Relu sous le verrou : la personne a pu arrêter ou régler le point pendant sa préparation.
@@ -376,7 +376,7 @@ def quand_du_retard(echeance: datetime, maintenant: datetime) -> str:
 async def _passer_un_rappel(session: AsyncSession, prog: Programmation, echeance: datetime, maintenant: datetime) -> bool:
     texte = prog.texte or 'Tu m’avais demandé un rappel.'
     if maintenant - echeance > RETARD_TOLERE:
-        texte += f' (Prévu {quand_du_retard(echeance, maintenant)}, THÉRÈSE était fermée.)'
+        texte += f' (Prévu {quand_du_retard(echeance, maintenant)}, repris à {heure_en_clair(maintenant)}.)'
     prog.actif = False
     prog.derniere_echeance = echeance.strftime(_FORMAT)
     prog.dernier_passage = datetime.now(UTC)
