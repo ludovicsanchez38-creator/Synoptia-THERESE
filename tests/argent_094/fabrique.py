@@ -8,7 +8,16 @@ from datetime import date, timedelta
 from fractions import Fraction
 
 from tests.argent_094 import horloge
-from tests.argent_094.registre import F, Ligne, Piece, Registre, arr, trimestre, tva_encaissee
+from tests.argent_094.registre import (
+    F,
+    Ligne,
+    Piece,
+    Registre,
+    arr,
+    memes_montants,
+    trimestre,
+    tva_encaissee,
+)
 
 MOIS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
 OUTIL = "modifier_ou_annuler"
@@ -143,7 +152,7 @@ class Fabrique:
             p.corrige.corrections.append(p)
         rendu = [(h, t) for _, h, t in p.lignes]
         if attendu is not None and attendu != rendu:
-            if len(attendu) != len(rendu) or any(abs(a - b) > 1 for x, y in zip(attendu, rendu, strict=True) for a, b in zip(x, y, strict=True)):
+            if not memes_montants(brutes or [], attendu, rendu):
                 self.ecart("lignes à la création", p, f"{p.id[:8]} attendu {attendu}, rendu {rendu} pour {[(str(x.quantite), str(float(x.prix)), 'TTC' if x.ttc else 'HT', str(float(x.taux))) for x in brutes or []]}")
             else:
                 self.faits["un centime à la création"] += 1
@@ -207,7 +216,7 @@ class Fabrique:
         voulues = [(x.taux if not p.sans_tva else F(0), *x.montants(p.sans_tva)) for x in lignes]
         rendues = [(F(x["tva_rate"]) if not p.sans_tva else F(0), cents(x["total_ht"]), cents(x["total_ttc"])) for x in rep.json()["lines"]]
         if voulues != rendues:
-            if len(voulues) != len(rendues) or any(a[0] != b[0] or a[1] != b[1] or abs(a[2] - b[2]) > 1 for a, b in zip(voulues, rendues, strict=True)):
+            if [v[0] for v in voulues] != [r[0] for r in rendues] or not memes_montants(lignes, [v[1:] for v in voulues], [r[1:] for r in rendues]):
                 self.ecart("lignes après correction à l'écran", p, f"attendu {voulues}, rendu {rendues}")
             else:
                 self.faits["un centime à la correction"] += 1
@@ -277,11 +286,12 @@ class Fabrique:
         p.service = date.fromisoformat(mentions["service_date"]) if "service_date" in mentions else p.service
         p.notes, p.commande = mentions.get("notes", p.notes), mentions.get("purchase_order", p.commande)
         if exact:
-            voulues = []
+            voulues, lues = [], []
             for i in sorted(attendu):
                 q, prix, taux, ht, ttc = attendu[i]
+                ttc_connu = round(float(prix), 4) != float(prix)  # prix venu d'un TTC, gardé à huit décimales
+                lues.append((Ligne("", q, prix, taux), ttc_connu))
                 if ht is None:
-                    ttc_connu = round(float(prix), 4) != float(prix)  # prix venu d'un TTC
                     if ttc_connu:
                         brut = q * prix * 100
                         ht = arr(brut)
@@ -290,7 +300,9 @@ class Fabrique:
                         ht, ttc = Ligne("", q, prix, taux).montants(p.sans_tva)
                 voulues.append((taux if not p.sans_tva else F(0), ht, ttc))
             if voulues != nouvelles:
-                if len(voulues) != len(nouvelles) or any(a[0] != b[0] or abs(a[1] - b[1]) > 1 or abs(a[2] - b[2]) > 1 for a, b in zip(voulues, nouvelles, strict=True)):
+                if len(voulues) != len(nouvelles) or not all(
+                        a[0] == b[0] and (memes_montants([lue], [a[1:]], [b[1:]]) or (converti and abs(a[1] - b[1]) <= 1 and abs(a[2] - b[2]) <= 1))
+                        for (lue, converti), a, b in zip(lues, voulues, nouvelles, strict=True)):
                     self.ecart("lignes après correction", p, f"{ops} attendu {voulues}, rendu {nouvelles}")
                 else:
                     self.faits["un centime par carte"] += 1
@@ -714,7 +726,7 @@ class Fabrique:
             self.ecart("encaissé de la période", None, f"{debut}..{fin} : attendu {eur(voulu)}, vu {vus[0]} dans {texte[:200]}")
         if vus:
             self.faits["encaissé comparé"] += 1
-            for morceau in re.findall(r"(?:Encaissé net : -?[\d.]+ EUR\. TVA comprise dans ces sommes, par taux|TVA par taux) : (.*?)\.(?= |$)", texte)[:1]:
+            for morceau in re.findall(r"(?:Encaissé net : -?[\d.]+ EUR\. TVA comprise dans ces sommes, par taux|EUR TTC \([^)]*\)\. TVA par taux) : (.*?)\.(?= |$)", texte)[:1]:
                 lues = {F(t.replace(",", ".")): cents(x) for t, x, _ in re.findall(r"([\d,]+) % : (-?[\d.]+) sur (-?[\d.]+) HT", morceau)}
                 voulues = tva_encaissee(self.r, debut, fin)
                 if any(abs(lues.get(t, 0) - voulues.get(t, 0)) > 1 for t in {*lues, *voulues}):

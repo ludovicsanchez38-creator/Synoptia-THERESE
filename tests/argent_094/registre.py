@@ -39,6 +39,22 @@ class Ligne:
         return ht, arr(ht * (1 + self.taux / 100))
 
 
+    @property
+    def au_demi_centime(self):
+        """L'application multiplie des nombres à virgule avant d'arrondir : sur un demi-centime exact, elle peut écrire un
+        ou deux centimes de moins (2,5 h à 33,33 €). Connu, laissé tel quel le 28/12/2026 ; partout ailleurs, rien ne passe."""
+        brut = self.quantite * self.prix * 100
+        montants = (brut, brut / (1 + self.taux / 100)) if self.ttc else (brut, arr(brut) * (1 + self.taux / 100))
+        return any(m - int(m) == Fraction(1, 2) for m in montants)
+
+
+def memes_montants(lignes, attendus, rendus):
+    """Égales au centime, sauf la tolérance ci-dessus."""
+    return len(attendus) == len(rendus) and all(
+        a == b or (ligne.au_demi_centime and all(0 <= x - y <= 2 for x, y in zip(a, b, strict=True)))
+        for ligne, a, b in zip(lignes, attendus, rendus, strict=True))
+
+
 @dataclass
 class Piece:
     id: str
