@@ -197,6 +197,9 @@ def bloc_fiches(fiches: list[dict[str, Any]]) -> str:
     marque = (" Une fiche marquée ecrite_a_ce_tour vient d'être écrite ou corrigée pendant cette réponse : "
               "son contenu est le nouvel état, pas ce qui était retenu avant ce message."
               if any(f.get('ecrite_a_ce_tour') for f in fiches) else '')
+    if len(fiches) > 1 and any(f.get('notee_le') for f in fiches):
+        # 0.94 : « mon tarif est de 45 € », puis « de 50 € » sous un autre sujet : deux fiches actives, et rien ne disait laquelle suit l'autre.
+        marque += " Si deux fiches se contredisent sur la même chose, la plus récente (notee_le) vaut : sers-toi d'elle et dis en une phrase que l'autre est à effacer."
     if any(f.get('personne') for f in fiches):
         marque += " personne dit de qui parle la fiche : elle ne vaut pour aucun autre client."
     if any(f.get('au_carnet_aujourd_hui') for f in fiches):

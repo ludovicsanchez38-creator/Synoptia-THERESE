@@ -173,6 +173,7 @@ from app.services.providers.base import (
     message_fournisseur_pour_ecran,
 )
 from app.services.qdrant import get_qdrant_service
+from app.services.reprise_du_fil import dater_le_fil
 from app.services.skills.base import SkillExecuteRequest
 from app.services.skills.demande_de_document import note_sur_l_aspect, poser_la_demande
 from app.services.skills.guides_de_format import guide_pour
@@ -894,7 +895,7 @@ async def _pieces_jointes_autorisees(
     from app.services.memory_card_context import documents_autorises
 
     pieces, manquants = await _pieces_jointes_recentes(conversation_id, session, deja_fournis)
-    if (pieces or manquants) and not documents_autorises(config, None):
+    if (pieces or manquants or getattr(pieces, "images", None)) and not documents_autorises(config, None):
         return [], [], AVIS_HISTORIQUE
     erreurs = [
         f"Je ne retrouve plus « {nom} » à son ancien emplacement. "
@@ -3099,6 +3100,7 @@ async def send_message(
         file_contexts or any(m.images for m in messages) or documents_recuperes or documents_averes
     )
     context.memory_cards_enabled = request.include_memory
+    await dater_le_fil(context, session, conversation.id)
     if dossier:
         dossier.joindre(context)
     # Avant le filtre : un historique retiré faute d'accord reste un historique.
@@ -3108,7 +3110,7 @@ async def send_message(
         attacher_relecture(context, messages_avant_coupe, memory_context,
             scope=_perimetre_conv or "global", scope_id=_perimetre_conv_id,
             conversation_id=conversation.id,
-            query=" ".join([m.content for m in messages_avant_coupe if m.role == "user"][-3:]),
+            query="\n".join([m.content for m in messages_avant_coupe if m.role == "user"][-3:]),
             grants=request.memory_card_grants, purpose=request.memory_card_purpose)
     context.system_prompt = (context.system_prompt or "") + (
         "\nAucun outil de messagerie n'est disponible dans ce tour sans flux. "
@@ -4244,6 +4246,7 @@ async def _do_stream_response(
         file_contexts or any(m.images for m in messages) or documents_recuperes or documents_averes
     )
     context.memory_cards_enabled = include_memory
+    await dater_le_fil(context, session, conversation_id)
     if dossier:
         dossier.joindre(context)
     # Tour 10 : l'avis des anciennes préférences ne paraît qu'au premier message.
@@ -4253,7 +4256,7 @@ async def _do_stream_response(
         attacher_relecture(context, messages_avant_coupe, memory_context,
             scope=_perimetre_conv or "global", scope_id=_perimetre_conv_id,
             conversation_id=conversation_id,
-            query=" ".join([m.content for m in messages_avant_coupe if m.role == "user"][-3:]),
+            query="\n".join([m.content for m in messages_avant_coupe if m.role == "user"][-3:]),
             grants=memory_card_grants or [], purpose=memory_card_purpose)
     bilan_contexte = bilan_depuis_fenetre(
         _passes_que_le_fournisseur_garde(messages), context
