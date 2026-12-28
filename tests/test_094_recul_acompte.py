@@ -7,6 +7,19 @@ from tests.test_093_changer_depuis_la_conversation import outils
 from tests.test_094_cartes_voisines import demander
 
 
+@pytest.mark.parametrize(("lignes", "attendu"), [
+    ("Acompte reçu : 100 €\nAcompte versé : 80 €\nTotal : 190 €", 180),
+    ("Bois : 200 €\nPose : 300 €\nAcompte versé : 80 €\nNet à payer : 580 €", 420),
+    ("Total TTC : 500 €\nAcompte reçu : 80 €\nNet à payer : 500 €", 420),
+])
+def test_le_net_deduit_le_versement_et_le_total_des_acomptes_les_additionne(lignes, attendu):
+    from app.services.skills.additions import additions_fausses
+
+    [alerte] = additions_fausses(lignes)
+    assert alerte.endswith(f"font {attendu}")
+    assert not additions_fausses(lignes.rsplit(":", 1)[0] + f": {attendu} €")
+
+
 @pytest.mark.parametrize(("verse", "net"), [(100, 400), (80, 420)])
 async def test_le_net_a_payer_tient_compte_de_l_acompte(client, monkeypatch, verse, net):
     await init_skills()

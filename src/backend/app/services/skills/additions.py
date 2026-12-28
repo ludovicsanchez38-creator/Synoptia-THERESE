@@ -153,12 +153,25 @@ def _totaux(cases: list[_Case]) -> list[str]:
         avant = cases[:i]
         if case.valeur is None or not avant:
             continue
-        if case.genre == "total" and len(avant) >= 2 and all(abs(case.valeur - lue) > _CENTIME for lue in _lectures(avant)):
+        if case.genre == "total" and len(avant) >= 2:
             rang = max((k for k, c in enumerate(avant) if c.genre == "total"), default=None)
-            lignes = [c for c in avant[(rang or 0):] if c.valeur is not None] if rang is not None and any(c.genre == "tva" for c in avant[rang + 1:]) else [
-                c for c in avant[(rang + 1 if rang is not None else 0):] if c.valeur is not None] or avant
-            juste = sum((_montant_net(c) for c in lignes), Decimal(0))
-            dits.append(f"« {case.libelle} » dit {_fr(case.valeur)}, ses lignes font {_fr(juste)}")
+            suite = avant[rang + 1:] if rang is not None else avant
+            # Un net explicite déduit les acomptes, même écrits sans signe.
+            # Un relevé de seuls acomptes en donne au contraire la somme.
+            acomptes = [c for c in suite if _DEJA_VERSE.match(c.libelle)]
+            net = re.search(r"à (?:payer|régler)$", case.libelle, re.IGNORECASE)
+            if acomptes and len(acomptes) == len(avant):
+                juste = sum((c.valeur or Decimal(0) for c in avant), Decimal(0))
+            elif net and acomptes and (rang is None or len(acomptes) == len(suite)):
+                juste = sum((_montant_net(c) for c in avant[rang or 0:]), Decimal(0))
+            elif any(abs(case.valeur - lue) <= _CENTIME for lue in _lectures(avant)):
+                continue
+            else:
+                lignes = [c for c in avant[(rang or 0):] if c.valeur is not None] if rang is not None and any(c.genre == "tva" for c in suite) else [
+                    c for c in suite if c.valeur is not None] or avant
+                juste = sum((_montant_net(c) for c in lignes), Decimal(0))
+            if abs(case.valeur - juste) > _CENTIME:
+                dits.append(f"« {case.libelle} » dit {_fr(case.valeur)}, ses lignes font {_fr(juste)}")
         elif case.genre == "tva" and case.taux is not None and taxes == 1:
             totaux = [c.valeur for c in avant if c.genre == "total" and c.valeur is not None]
             lignes_seules = sum((c.valeur or Decimal(0) for c in avant if c.genre == "ligne"), Decimal(0))
