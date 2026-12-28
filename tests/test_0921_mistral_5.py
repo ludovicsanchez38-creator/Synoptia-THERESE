@@ -43,7 +43,7 @@ def test_les_deux_modeles_entrent_sous_leurs_deux_identifiants_en_tete():
 def test_mistral_5_flash_est_le_defaut_et_large_4_0_reste_propose():
     assert frontier("mistral") == "mistral-5-0-flash"
     assert "mistral-large-4-0" in modeles_ordonnes("mistral")
-    assert "mistral-large-4" in modeles_ordonnes("mistral")
+    assert "mistral-large-4" not in modeles_ordonnes("mistral")
 
 
 @pytest.mark.parametrize("modele", MISTRAL_5)
@@ -175,9 +175,10 @@ class TestLaPreferenceEnregistreeNeBougePas:
         self._poser_preference("llm_provider", "mistral")
         self._poser_preference("llm_model", modele)
         monkeypatch.setenv("MISTRAL_API_KEY", "m-test")
-        assert LLMService()._default_config().model == modele
+        attendu = "mistral-large-4-0" if modele == "mistral-large-4" else modele
+        assert LLMService()._default_config().model == attendu
         service = get_llm_service_for_provider("mistral")
-        assert service is not None and service.config.model == modele
+        assert service is not None and service.config.model == attendu
 
     def test_le_demarrage_ne_reecrit_pas_une_preference_large_4_0(self, tmp_path):
         import sqlite3

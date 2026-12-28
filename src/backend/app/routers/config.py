@@ -1725,6 +1725,12 @@ async def set_llm_config(
             detail=f"Invalid provider: {request.provider}",
         )
 
+    # Un ancien profil ou une fenêtre déjà ouverte peut encore poster l’alias.
+    if provider == LLMProvider.MISTRAL:
+        from app.services.modeles_catalogue import modele_en_service
+
+        request.model = modele_en_service(request.model, request.provider) or request.model
+
     # Get the API key for the provider
     api_key = None
     base_url = None

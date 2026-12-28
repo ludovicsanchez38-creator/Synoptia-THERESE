@@ -1,5 +1,5 @@
 /**
- * Lot M1 : la puce du modèle dit « Préversion » pour Mistral Large 4,
+ * Lot M1 : la puce du modèle dit « Préversion » pour Mistral 5.0 Flash,
  * et continue d'afficher l'effort choisi.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -57,11 +57,11 @@ describe('puce du modèle, lot M1', () => {
     useAccessibilityStore.setState({ showKeyboardHints: true });
   });
 
-  it('Mistral Large 4 se voit en préversion, et le réglage d’effort n’est pas appliqué', async () => {
+  it('Mistral 5.0 Flash se voit en préversion, et le réglage d’effort n’est pas appliqué', async () => {
     apiMocks.getLLMConfig.mockResolvedValue({
       provider: 'mistral',
-      model: 'mistral-large-4',
-      available_models: ['mistral-medium-3-5', 'mistral-large-4'],
+      model: 'mistral-5-0-flash',
+      available_models: ['mistral-medium-3-5', 'mistral-5-0-flash'],
       available: true,
       effort: 'high',
       effort_resolu: null,
@@ -69,8 +69,8 @@ describe('puce du modèle, lot M1', () => {
     render(<ChatInput />);
     const bouton = await screen.findByRole('button', { name: 'Modèle de conversation' });
     fireEvent.click(bouton);
-    const option = await screen.findByRole('option', { name: 'Mistral Large 4 (préversion)' });
-    expect(option).toHaveTextContent('Mistral Large 4 (préversion)');
+    const option = await screen.findByRole('option', { name: 'Mistral 5.0 Flash (préversion)' });
+    expect(option).toHaveTextContent('Mistral 5.0 Flash (préversion)');
     const select = bouton;
     const badge = screen.getByText('Préversion');
     expect(select).toHaveAttribute('aria-describedby', badge.id);

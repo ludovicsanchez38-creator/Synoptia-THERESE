@@ -62,7 +62,7 @@ class TestLesGenerationsCourantesSontProposees:
             ("gemini", "gemini-3.7-flash"),
             ("gemini", "gemini-3.8-flash"),
             ("mistral", "mistral-medium-latest"),
-            ("mistral", "mistral-large-4"),
+            ("mistral", "mistral-large-4-0"),
             ("deepseek", "deepseek-v4-pro"),
         ],
     )

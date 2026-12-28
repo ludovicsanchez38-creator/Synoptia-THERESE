@@ -20,7 +20,7 @@ const NOMS = {
   'claude-haiku-5-5': { name: 'Claude Haiku 5.5', badge: 'Rapide' },
   'grok-4.7': { name: 'Grok 4.7', badge: 'Recommandé' },
   'gemini-3.8-flash': { name: 'Gemini 3.8 Flash', badge: 'Recommandé' },
-  'mistral-large-4': { name: 'Mistral Large 4', badge: 'Préversion' },
+  'mistral-large-4-0': { name: 'Mistral Large 4.0' },
 } as const;
 
 describe('repli et décoration des modèles du 9 octobre', () => {

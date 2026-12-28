@@ -370,7 +370,6 @@ CATALOGUE: dict[str, FicheFournisseur] = {
             "mistral-5-nano",         # Préversion publique, même fiche
             "mistral-large-4-0",      # Version épinglée, défaut jusqu'à la 0.92
             "mistral-medium-3-5",     # Déprécié, conservé pour les préférences
-            "mistral-large-4",        # Préversion publique, 09/10/2026
             "mistral-medium-latest",  # Pointeur perpétuel (choix utilisateur)
             "mistral-large-latest",   # Grand modèle, pointeur à jour
             "mistral-large-2512",     # Déprécié par Mistral, retrait le 30/04/2027
@@ -609,10 +608,14 @@ MODELES_RETIRES: dict[str, str] = {
 }
 
 
-def modele_en_service(modele: str | None) -> str | None:
+def modele_en_service(modele: str | None, fournisseur: str | None = None) -> str | None:
     """Le modèle à utiliser : son remplaçant s'il est retiré, sinon lui-même."""
     if modele is None:
         return None
+    # Deux noms chez Mistral pour la même version définitive. Ne pas
+    # renommer un modèle local homonyme ni réécrire les profils sur disque.
+    if modele == "mistral-large-4" and fournisseur in (None, "mistral"):
+        return "mistral-large-4-0"
     return MODELES_RETIRES.get(modele, modele)
 
 

@@ -1,6 +1,5 @@
 /**
- * Lot M1 : le sélecteur des réglages nomme Mistral Large 4 et dit
- * « Préversion ». La liste servie échoue : on retombe sur le repli.
+ * Lot M1 : le sélecteur des réglages nomme Mistral Large 4.0 une seule fois. La liste servie échoue : on retombe sur le repli.
  */
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -44,6 +43,6 @@ describe('sélecteur des réglages, lot M1', () => {
     expect(libelles[0]).toBe('Mistral 5.0 Flash (Préversion)');
     expect(libelles).toContain('Mistral Large 4.0');
     expect(libelles).toContain('Mistral Medium 3.5 (Génération précédente)');
-    expect(libelles).toContain('Mistral Large 4 (Préversion)');
+    expect(libelles.filter((l) => l?.startsWith('Mistral Large 4'))).toEqual(['Mistral Large 4.0']);
   });
 });
