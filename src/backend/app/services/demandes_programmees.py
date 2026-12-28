@@ -63,6 +63,13 @@ _RAPPEL = re.compile(
     r"\s+[àa]\s+(?P<h>[01]?\d|2[0-3])(?:\s*h(?:\s*(?P<m>[0-5]\d))?|:(?P<m2>[0-5]\d))\b(?P<reste>[ .?!,;].*)?$",
     re.IGNORECASE | re.DOTALL,
 )
+#: « Rappelle-moi à 10 h vendredi d'appeler Karim » : le jour dit après l'heure reste le jour.
+_JOUR_APRES = re.compile(
+    rf"^[\s,]*(?:(?P<meme>aujourd[’']hui|ce\s+(?:soir|matin|midi)|cet\s+apr[èe]s[- ]midi)"
+    rf"|(?:le\s+)?(?P<date>demain|apr[èe]s[- ]demain|(?:{_NOM_DE_JOUR})(?:\s+prochain)?|dans\s+(?:une|deux|\d{{1,2}})\s+(?:jours?|semaines?)"
+    rf"|\d{{1,2}}(?:er)?\s+(?:{'|'.join(_MOIS)})(?:\s+\d{{4}})?)(?:\s+(?P<moment>matin|midi|soir|apr[èe]s[- ]midi))?)(?![\w-])",
+    re.IGNORECASE,
+)
 
 
 #: Ces demandes tiennent en une phrase. Au-delà, le modèle lit le message.
@@ -155,9 +162,18 @@ def lire_un_rappel(message: str, maintenant: datetime) -> dict[str, Any] | None:
     trouve = _RAPPEL.match(_propre(message))
     if trouve is None:
         return None
-    heure, jour_dit = _heure(trouve, ""), (trouve["jour"] or "").lower()
+    heure, jour_dit, reste = _heure(trouve, ""), (trouve["jour"] or "").lower(), trouve["reste"] or ""
     jour: str | None = maintenant.date().isoformat()
-    if jour_dit == "demain":
+    apres = _JOUR_APRES.match(reste) if not jour_dit else None
+    if apres:
+        reste = reste[apres.end():]
+        jour_dit = (apres["meme"] or "").lower()
+    # « Ce soir à 8 h », c'est 20 h.
+    if ("soir" in jour_dit or (apres and "soir" in (apres["moment"] or "").lower())) and heure < "12:00":
+        heure = f"{int(heure[:2]) + 12:02d}{heure[2:]}"
+    if apres and apres["date"]:
+        jour = _date(apres["date"], maintenant.date())
+    elif jour_dit == "demain":
         jour = (maintenant.date() + timedelta(days=1)).isoformat()
     elif jour_dit.startswith("le "):
         jour = _jour_du_mois(int(trouve["q"]), trouve["mois"], int(trouve["annee"]) if trouve["annee"] else None,
@@ -165,7 +181,7 @@ def lire_un_rappel(message: str, maintenant: datetime) -> dict[str, Any] | None:
     elif heure <= maintenant.strftime("%H:%M"):
         # « à 10 h » dit à 22 h : demain matin.
         jour = (maintenant.date() + timedelta(days=1)).isoformat()
-    reste = re.sub(r"^[\s,;:.]+|[\s.?!]+$", "", trouve["reste"] or "")
+    reste = re.sub(r"^[\s,;:.]+|[\s.?!]+$", "", reste)
     reste = re.sub(r"^(?:de\s+|d['’]\s*|que\s+)", "", reste, flags=re.IGNORECASE)
     return {"type": "rappel", "heure": heure, "le": jour, "texte": reste[:1].upper() + reste[1:500]}
 
