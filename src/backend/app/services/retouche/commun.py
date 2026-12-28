@@ -473,8 +473,8 @@ def permis(message: str, passages: Sequence[dict[str, Any]] = (), comprise: dict
     ancien = not (reprise or dit.get("a_retirer") or dit.get("a_colorer") or passages)
     return Permis(
         retrait=reprise == "raccourcir" or (ancien and bool(_RETRAIT_RE.search(lu))),
-        reecriture=bool(_REECRITURE_RE.search(lu)) or reprise in ("reecrire", "raccourcir"),
-        traduction=bool(_TRADUCTION_RE.search(lu)) or reprise == "traduire",
+        reecriture=reprise in ("reecrire", "raccourcir") if reprise else bool(_REECRITURE_RE.search(lu)),
+        traduction=reprise == "traduire" if reprise else bool(_TRADUCTION_RE.search(lu)),
         feuille=bool(_FEUILLE_DE_PLUS_RE.search(lu)) or reprise == UN_ONGLET,
         vide=reprise == "vider" or (ancien and bool(_VIDE_RE.search(lu))),
         message=lu, mots=mots(lu), passages=tuple(passages),
