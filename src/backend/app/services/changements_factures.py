@@ -35,7 +35,7 @@ _OPERATION: dict[str, Any] = {
 }
 PROPRIETES: dict[str, Any] = {
     "premier_numero": {"type": "integer", "description": (
-        "Avec quoi=facture et cible=numerotation, premier rang demandé en chiffres pour cette année, avant toute émission.")},
+        "Avec quoi=facture et cible=numerotation, premier rang demandé en chiffres pour cette année, avant sa première émission.")},
     "remise_pourcent": _OPERATION["remise_pourcent"],
     "ligne": _OPERATION["ligne"],
     "operations": {
@@ -64,15 +64,23 @@ def verifier_numero_demande(arguments: dict[str, Any], message: str) -> None:
     """Le dernier message fixe le départ. Ni un montant ni une ancienne référence ne le fixent."""
     from app.services.changements import Refus
     from app.services.civil_time import date_civile_paris
+    from app.services.reglements import MONTANTS
 
     texte = " ".join(normaliser(message).split())
     rang = arguments.get("premier_numero")
+    # Le choix est porté par la cible de l’outil. Vérifier la provenance du
+    # rang sans imposer une tournure ni confondre le prix avec le numéro.
     if (arguments.get("quoi") != "facture" or arguments.get("cible") != "numerotation"
-            or not _REPRISE.search(texte) or re.search(r"\b(?:pas|jamais|dernier|derniere)\b|[€$%]|\beuros?\b", texte)):
+            or MONTANTS.search(texte) or re.search(r"[€$%]|\bfacture\s+\d+\s*\?", texte)):
         raise Refus("Indique le premier numéro voulu pour tes factures, par exemple « Commence mes factures au numéro 42 ».")
+    if re.search(r"\b(?:pas|jamais|dernier|derniere)\b[^.!?;]*?\d", texte):
+        raise Refus("Le numéro refusé ou déjà utilisé ne peut pas servir de départ. Précise le prochain numéro.")
     annee = date_civile_paris().year
     texte = texte.replace(f"fact-{annee}-", "")
     nombres = re.findall(r"[0-9]+", texte)
+    # Le rang et l’année peuvent être donnés dans les deux ordres.
+    if len(nombres) == 2 and str(annee) in nombres and not re.search(r"\d[.,/]\d", texte):
+        nombres.remove(str(annee))
     if (type(rang) is not int or len(nombres) != 1 or len(nombres[0]) > 9 or int(nombres[0]) != rang
             or re.search(r"[-+]\s*\d", texte)):
         raise Refus("Précise un seul numéro de départ en chiffres pour cette année, sans le numéro précédent.")
@@ -84,7 +92,7 @@ def refus_de_double(message: str, arguments: dict[str, Any]) -> str | None:
         return None
     plat = normaliser(message).strip()
     if "premier_numero" in arguments or "invoice_number" in arguments or _REPRISE.search(plat):
-        return ("Le premier numéro se choisit avant la première émission. Aucune pièce créée. Pour un choix explicite, "
+        return ("Le premier numéro se choisit avant la première émission de chaque année. Aucune pièce créée. Pour un choix explicite, "
                 "utilise modifier_ou_annuler, geste=modifier, quoi=facture, cible=numerotation, premier_numero en chiffres.")
     return None
 
@@ -467,7 +475,7 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
         return _Carte(
             "Premier numéro de facture", {"id": "numerotation", "fil": perimetre.conversation_id},
             avant=serie["prochain"], apres=numero, valeurs=choix.model_dump(),
-            a_savoir=["Choix définitif pour la série de cette année. Aucune facture ne sera émise.",
+            a_savoir=[f"Choix définitif pour {choix.annee}. Aucune facture ne sera émise.",
                       "Les avoirs suivent la même série. Les devis gardent la leur."],
         )
 

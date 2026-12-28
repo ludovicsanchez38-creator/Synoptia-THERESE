@@ -170,7 +170,7 @@ def capacites_outils(
             "Donne date (AAAA-MM-JJ, aujourd’hui par défaut) et montant du seul versement déjà reçu, même si le total ou le reste promis sont cités. "
             "Pour un règlement intégral sans chiffre, reglement_integral=true. "
             "Si plusieurs factures, demande laquelle. Jamais de nouvelle facture pour un paiement.\n"
-            "  Premier numéro de facture explicite avant toute émission : geste=modifier, quoi=facture, "
+            "  Premier numéro de facture explicite avant la première émission de chaque année : geste=modifier, quoi=facture, "
             "cible=numerotation, premier_numero=42 pour commencer à 042. Choix définitif après accord.\n"
             + _CHANGER_UN_BROUILLON
         )
@@ -178,7 +178,7 @@ def capacites_outils(
         capabilities += ("  Un brouillon existant se modifie dans Devis et factures. Ne crée jamais de double. "
                          "Ne fais jamais saisir une ligne à prix négatif.\n")
     if "create_invoice" in tool_names:
-        capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et le premier numéro se choisit une seule fois dans Devis et factures. Jamais en mémoire ni dans les notes. Le PDF est toujours en français, même pour un client étranger : dis-le.\n"
+        capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et le premier numéro se choisit une fois par année dans Devis et factures. Jamais en mémoire ni dans les notes. Le PDF est toujours en français, même pour un client étranger : dis-le.\n"
         capabilities += (
             "  Devis au forfait : un prix « tout compris » est un TTC. Prépare le devis avec unit_price_ttc sans demander les dates "
             "si elles ne changent pas le prix. Garde la durée annoncée dans le libellé et laisse la date de prestation vide si elle manque.\n"

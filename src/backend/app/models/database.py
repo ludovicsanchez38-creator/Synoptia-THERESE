@@ -442,6 +442,18 @@ def completer_le_schema_094(conn: Any) -> None:
             CHECK (id = 1 AND rang BETWEEN 1 AND 999999999)
         )
     """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS series_facturation (
+            annee INTEGER NOT NULL PRIMARY KEY, rang INTEGER NOT NULL,
+            CHECK (rang BETWEEN 1 AND 999999999)
+        )
+    """)
+    conn.execute("""
+        INSERT INTO series_facturation (annee, rang)
+        SELECT annee, rang FROM debut_facturation
+        WHERE annee NOT IN (SELECT annee FROM series_facturation)
+    """)
+    conn.commit()
     fiches = {row[1] for row in conn.execute("PRAGMA table_info(memory_cards)")}
     if fiches and "relecture" not in fiches:
         conn.execute("ALTER TABLE memory_cards ADD COLUMN relecture TEXT")
@@ -881,7 +893,7 @@ def apply_adhoc_migrations(db_path) -> None:
 # Le test tests/test_alembic_stamp.py vérifie que cette constante suit la
 # vraie tête de src/backend/alembic/versions (épinglée en dur pour que
 # l'app PACKAGÉE puisse estampiller sans embarquer le dossier alembic/).
-ALEMBIC_HEAD_REVISION = "c094relecture"
+ALEMBIC_HEAD_REVISION = "c094annee"
 
 
 def tables_de_synchronisation() -> tuple[str, ...]:
@@ -1028,7 +1040,7 @@ def ensure_alembic_stamp(db_path) -> None:
                     and set(_SQLModel.metadata.tables[name].columns.keys()) <= _colonnes(name)
                     for name in (
                         "memory_cards", "memory_card_uses", "activities", "cloud_consents", "ai_generations",
-                        "bot_receipts", "email_local_drafts", "debut_facturation",
+                        "bot_receipts", "email_local_drafts", "debut_facturation", "series_facturation",
                     )
                 )
                 # Une table de mails existante doit aussi porter le lien

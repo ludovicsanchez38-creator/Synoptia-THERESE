@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from app.models.database import get_session
-from app.models.entities import Contact, DebutFacturation, Invoice, InvoiceLine, Preference
+from app.models.entities import Contact, Invoice, InvoiceLine, Preference, SerieFacturation
 from app.models.schemas import (
     ConvertDevisRequest,
     CreateInvoiceRequest,
@@ -132,8 +132,8 @@ async def _get_invoice_with_lines(session: AsyncSession, invoice_id: str) -> Inv
 
 
 async def _debut_de_serie(session: AsyncSession, annee: int) -> int:
-    choix = await session.get(DebutFacturation, 1)
-    return choix.rang if choix and choix.annee == annee else 1
+    choix = await session.get(SerieFacturation, annee)
+    return choix.rang if choix else 1
 
 
 async def _generate_invoice_number(
@@ -1800,19 +1800,23 @@ async def convert_invoice(
 
 
 async def numerotation(session: AsyncSession) -> dict[str, Any]:
-    """Indépendante des filtres de la liste, même pour les pièces des années antérieures."""
+    """Série de l’année civile de Paris, indépendante du filtre de la liste."""
     instant = datetime.now(UTC)
     annee = date_civile_paris(instant).year
     prochain = await _generate_invoice_number(session, emission=instant)
     rang = int(prochain.rsplit("-", 1)[1])
-    choix = await session.get(DebutFacturation, 1)
-    # Même règle que _facture_emise, y compris pour un avoir annulé avant la 0.93.
+    choix = await session.get(SerieFacturation, annee)
+    # La date imprimée fait foi même pour un import sans numéro standard.
+    # Une référence déjà émise dans cette série la verrouille aussi si ses dates divergent.
     emise = (await session.execute(select(Invoice.id).where(
+        or_(and_(Invoice.issue_date >= datetime(annee, 1, 1), Invoice.issue_date < datetime(annee + 1, 1, 1)),
+            col(Invoice.invoice_number).startswith(f"FACT-{annee}-"),
+            col(Invoice.invoice_number).startswith(f"AV-{annee}-")),
         col(Invoice.document_type).in_(("facture", "avoir")),
         or_(col(Invoice.sent_at).is_not(None), col(Invoice.status).in_(_STATUTS_QUI_EMETTENT),
             and_(Invoice.status == "cancelled", ~col(Invoice.invoice_number).startswith("PROV-"))),
     ).limit(1))).first()
-    premier = choix.rang if choix and choix.annee == annee else 1
+    premier = choix.rang if choix else 1
     return {
         "annee": annee, "prochain": prochain, "premiere_emission": emise is None,
         "choix_possible": choix is None and emise is None,
@@ -1822,7 +1826,7 @@ async def numerotation(session: AsyncSession) -> dict[str, Any]:
 
 def verifier_premier_numero(choix: PremierNumero, serie: dict[str, Any]) -> str:
     if not serie["choix_possible"]:
-        raise HTTPException(409, "La numérotation est déjà fixée. Les factures et les avoirs se suivent automatiquement.")
+        raise HTTPException(409, "La numérotation est déjà fixée pour cette année. Les factures et les avoirs se suivent automatiquement.")
     if choix.annee != serie["annee"]:
         raise HTTPException(409, "L’année a changé. Vérifie le numéro de départ de la nouvelle année.")
     if choix.rang < int(serie["prochain"].rsplit("-", 1)[1]):
@@ -1842,7 +1846,7 @@ async def _fixer_premier_numero(choix: PremierNumero, session: AsyncSession) -> 
     session.expire_all()
     serie = await numerotation(session)
     numero = verifier_premier_numero(choix, serie)
-    session.add(DebutFacturation(annee=choix.annee, rang=choix.rang))
+    session.add(SerieFacturation(annee=choix.annee, rang=choix.rang))
     await session.commit()
     return {**serie, "choix_possible": False, "prochain": numero, "dernier_conservable": None}
 
