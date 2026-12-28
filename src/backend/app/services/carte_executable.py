@@ -55,8 +55,8 @@ def mettre_en_forme(nom: str, arguments: dict[str, Any]) -> str:
     if nom == "create_task" and isinstance(echeance := arguments.get("due_date"), str):
         # « 14:00:00Z » s'enregistrait à 14 h et se lisait 15 h sur la carte. Une tâche garde l'heure écrite, la carte montre la même.
         with contextlib.suppress(ValueError):
-            if (lue := datetime.fromisoformat(echeance.strip())).tzinfo is not None:
-                arguments["due_date"] = lue.replace(tzinfo=None).isoformat()
+            if (limite := datetime.fromisoformat(echeance.strip())).tzinfo is not None:
+                arguments["due_date"] = limite.replace(tzinfo=None).isoformat()
     if nom != "create_calendar_event":
         return ""
     if isinstance(participants := arguments.get("attendees"), list):
