@@ -128,6 +128,10 @@ class FiltreTarifs:
         self._simples = _prix_sans_heure(messages)
         self._ligne = ""
 
+    @property
+    def recu_repris(self) -> bool:
+        return bool(self._notes.recu_repris)
+
     def pousser(self, morceau: str) -> str:
         contenu: str = self._notes.pousser(morceau)
         if not self._simples:

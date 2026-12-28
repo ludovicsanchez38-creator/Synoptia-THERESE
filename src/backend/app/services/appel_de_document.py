@@ -58,6 +58,10 @@ class FiltreAppelDeDocument:
         self._amorce = ""
         self._suite: list[str] = []
 
+    @property
+    def recu_repris(self) -> bool:
+        return bool(self._filtre.recu_repris)
+
     def pousser(self, morceau: str) -> str:
         if self._suite:
             self._suite.append(morceau)

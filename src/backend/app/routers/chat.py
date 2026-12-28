@@ -5029,6 +5029,17 @@ async def _do_stream_response(
         elif (tools and dossier is None and "generate_document" in noms_offerts and not en_attente_du_fil(conversation_id)
               and _OUTIL_DE_FICHIER_DIT_ABSENT.search(contenu_modele.replace("’", "'"))):
             outils_relance, consigne_relance = tools, _RELANCE_OUTIL_DIT_ABSENT
+        elif (tools and dossier is None and filtre_notes.recu_repris and "generate_document" in noms_offerts
+              and not en_attente_du_fil(conversation_id)
+              and await _documents_crees_dans_la_conversation(session, conversation_id)):
+            # Le reçu recopié n’est pas une nouvelle carte. Ne jamais exécuter
+            # le texte affiché. Redemander une proposition au seul outil de document.
+            outils_relance = [outil for outil in tools if _nom_d_outil(outil) == "generate_document"]
+            consigne_relance = (
+                "\nTu as recopié un reçu de fichier sans préparer de carte. Si la personne demande une nouvelle "
+                "version, appelle generate_document avec cette version complète, sans les notes du logiciel. "
+                "N’annonce pas de fichier créé avant son accord."
+            )
         elif tools and dossier is None and _annonce_sans_outil(contenu_modele):
             outils_relance = _outils_pour_relancer_l_annonce(
                 tools, en_attente_du_fil(conversation_id), contenu_modele, user_message,

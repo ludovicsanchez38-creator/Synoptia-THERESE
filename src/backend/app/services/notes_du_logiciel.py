@@ -22,7 +22,9 @@ from __future__ import annotations
 import re
 
 #: Débuts de note, en minuscules. Le crochet ouvrant en fait partie.
-DEBUTS_DE_NOTE = ("[trace du logiciel", "[note du logiciel")
+_EMPLACEMENT = ("[où l'utilisateur retrouve ce fichier :", "[où l’utilisateur retrouve ce fichier :")
+_CONTENU_RELU = ("[contenu transmis pour cette version :", "[contenu que tu as transmis pour créer ce fichier, tel quel :")
+DEBUTS_DE_NOTE = ("[trace du logiciel", "[note du logiciel", *_EMPLACEMENT, *_CONTENU_RELU)
 
 #: Au-delà, une note sans crochet fermant ni saut de paragraphe est close là.
 LONGUEUR_MAX_NOTE = 1200
@@ -41,6 +43,8 @@ class FiltreNotesDuLogiciel:
     """Filtre de flux : `pousser` chaque morceau, `vider` à la fin du texte."""
 
     def __init__(self) -> None:
+        self._emplacement = False
+        self.recu_repris = False
         self._remettre_a_zero()
 
     def _remettre_a_zero(self) -> None:
@@ -99,6 +103,11 @@ class FiltreNotesDuLogiciel:
             bas = reste.lower()
             debut = next((d for d in DEBUTS_DE_NOTE if bas.startswith(d)), None)
             if debut is not None:
+                if debut in _EMPLACEMENT:
+                    self._emplacement = True
+                elif self._emplacement and debut in _CONTENU_RELU:
+                    # La paire appartient au reçu de fichier que le modèle relit.
+                    self.recu_repris = True
                 self._dans_note = True
                 self._profondeur = 1
                 self._longueur_note = len(debut)
