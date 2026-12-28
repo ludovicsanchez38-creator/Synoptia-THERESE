@@ -66,10 +66,16 @@ _RAPPEL = re.compile(
 #: « Rappelle-moi à 10 h vendredi d'appeler Karim » : le jour dit après l'heure reste le jour.
 _JOUR_APRES = re.compile(
     rf"^[\s,]*(?:(?P<meme>aujourd[’']hui|ce\s+(?:soir|matin|midi)|cet\s+apr[èe]s[- ]midi)"
-    rf"|(?:le\s+)?(?P<date>demain|apr[èe]s[- ]demain|(?:{_NOM_DE_JOUR})(?:\s+prochain)?|dans\s+(?:une|deux|\d{{1,2}})\s+(?:jours?|semaines?)"
-    rf"|\d{{1,2}}(?:er)?\s+(?:{'|'.join(_MOIS)})(?:\s+\d{{4}})?)(?:\s+(?P<moment>matin|midi|soir|apr[èe]s[- ]midi))?)(?![\w-])",
+    rf"|(?:le\s+)?(?P<date>demain|apr[èe]s[- ]demain|(?:(?:{_NOM_DE_JOUR})\s+)?\d{{1,2}}(?:er)?\s+(?:{'|'.join(_MOIS)})(?:\s+\d{{4}})?"
+    rf"|(?:{_NOM_DE_JOUR})(?:\s+prochain)?|dans\s+(?:une|deux|\d{{1,2}})\s+(?:jours?|semaines?))"
+    rf"(?:\s+(?P<moment>matin|midi|soir|apr[èe]s[- ]midi))?)(?![\w-])",
     re.IGNORECASE,
 )
+#: « À 8 h du matin », « à 3 h de l'après-midi ».
+_MOMENT_APRES = re.compile(r"^\s*(?:du\s+(?:matin|soir)|de\s+l['’]\s*apr[èe]s[- ]midi)(?![\w-])", re.IGNORECASE)
+#: Ce qui introduit la note. Tout autre mot après l'heure (« en huit », « tous les jours », « le premier lundi de mars ») dit
+#: encore quand : le poste ne le devine pas, le modèle lit la phrase.
+_DEBUT_DE_NOTE = re.compile(r"^\s*(?:$|[.?!;:]|,?\s*(?:(?:de|que|pour)\s|(?:d|qu)['’]))", re.IGNORECASE)
 
 
 #: Ces demandes tiennent en une phrase. Au-delà, le modèle lit le message.
@@ -112,6 +118,9 @@ def _date(texte: str | None, aujourdhui: date) -> str | None:
         return (aujourdhui + timedelta(days=1)).isoformat()
     if mots[0] in ("après", "apres"):
         return (aujourdhui + timedelta(days=2)).isoformat()
+    if mots[0] in _JOURS and len(mots) > 2:
+        lue = _date(" ".join(mots[1:]), aujourdhui)
+        return lue if lue and date.fromisoformat(lue).isoweekday() == _JOURS[mots[0]] else None
     if mots[0] in _JOURS:
         # Toujours à venir : « vendredi » dit un vendredi parle du suivant.
         ecart = (_JOURS[mots[0]] - aujourdhui.isoweekday() - 1) % 7 + 1
@@ -126,13 +135,15 @@ def _jour_du_mois(quantieme: int, mois: str, annee: int | None, aujourdhui: date
     numero = _MOIS.get(mois.lower())
     if numero is None:
         return None
-    try:
-        jour = date(annee or aujourdhui.year, numero, quantieme)
-        if annee is None and jour < aujourdhui:
-            jour = date(aujourdhui.year + 1, numero, quantieme)
-    except ValueError:
-        return None
-    return jour.isoformat()
+    # « Le 29 février », dit en septembre 2027 : celui de 2028, 2027 n'en a pas.
+    for an in (annee,) if annee else (aujourdhui.year, aujourdhui.year + 1):
+        try:
+            jour = date(an, numero, quantieme)
+        except ValueError:
+            continue
+        if annee or jour >= aujourdhui:
+            return jour.isoformat()
+    return None
 
 
 def lire_un_point(message: str) -> dict[str, Any] | None:
@@ -157,30 +168,49 @@ def lire_un_suivi(message: str, aujourdhui: date) -> dict[str, Any] | None:
     return {"type": "suivi", "destinataire": trouve["qui1"] or trouve["qui2"], "echeance": echeance}
 
 
-def lire_un_rappel(message: str, maintenant: datetime) -> dict[str, Any] | None:
-    """La carte d'un rappel horaire ; `demande_de_rappel_horaire` a déjà reconnu la phrase."""
+def _decouper_un_rappel(message: str) -> tuple[re.Match[str], str, str | None, str] | None:
+    """(la phrase lue, les mots du jour même ou du moment, la date dite, la note), ou None si un mot reste sans explication."""
     trouve = _RAPPEL.match(_propre(message))
     if trouve is None:
         return None
-    heure, jour_dit, reste = _heure(trouve, ""), (trouve["jour"] or "").lower(), trouve["reste"] or ""
-    jour: str | None = maintenant.date().isoformat()
-    apres = _JOUR_APRES.match(reste) if not jour_dit else None
-    if apres:
-        reste = reste[apres.end():]
-        jour_dit = (apres["meme"] or "").lower()
-    # « Ce soir à 8 h », c'est 20 h.
-    if ("soir" in jour_dit or (apres and "soir" in (apres["moment"] or "").lower())) and heure < "12:00":
+    mots, jour, note = (trouve["jour"] or "").lower(), None, trouve["reste"] or ""
+    # Dans les deux ordres : « à 8 h du matin demain », « à 8 h demain matin ».
+    for _ in range(2):
+        if moment := _MOMENT_APRES.match(note):
+            mots, note = f"{mots} {moment.group().lower()}", note[moment.end():]
+        if not trouve["jour"] and jour is None and (apres := _JOUR_APRES.match(note)):
+            jour, note = apres["date"], note[apres.end():]
+            mots = f"{mots} {(apres['meme'] or apres['moment'] or '').lower()}"
+    return (trouve, mots.strip(), jour, note) if _DEBUT_DE_NOTE.match(note) else None
+
+
+def note_du_rappel(message: str) -> str | None:
+    """Ce qu'il faut rappeler, tel que dit. None quand la phrase dit le moment autrement que le poste ne le lit."""
+    lu = _decouper_un_rappel(message)
+    return None if lu is None else lu[3]
+
+
+def lire_un_rappel(message: str, maintenant: datetime) -> dict[str, Any] | None:
+    """La carte d'un rappel horaire ; `demande_de_rappel_horaire` a déjà reconnu la phrase."""
+    lu = _decouper_un_rappel(message)
+    if lu is None:
+        return None
+    trouve, mots, date_dite, reste = lu
+    heure = _heure(trouve, "")
+    # « Ce soir à 8 h », c'est 20 h ; « à 3 h de l'après-midi », 15 h.
+    if re.search(r"soir|apr[èe]s[- ]midi", mots) and heure < "12:00":
         heure = f"{int(heure[:2]) + 12:02d}{heure[2:]}"
-    if apres and apres["date"]:
-        jour = _date(apres["date"], maintenant.date())
-    elif jour_dit == "demain":
+    jour: str | None = maintenant.date().isoformat()
+    if date_dite:
+        jour = _date(date_dite, maintenant.date())
+    elif mots.startswith("demain"):
         jour = (maintenant.date() + timedelta(days=1)).isoformat()
-    elif jour_dit.startswith("le "):
+    elif mots.startswith("le "):
         jour = _jour_du_mois(int(trouve["q"]), trouve["mois"], int(trouve["annee"]) if trouve["annee"] else None,
                              maintenant.date())
     elif heure <= maintenant.strftime("%H:%M"):
-        # « à 10 h » dit à 22 h : demain matin.
-        jour = (maintenant.date() + timedelta(days=1)).isoformat()
+        # « à 10 h » dit à 22 h : demain matin. « Ce soir à 8 h » dit à 21 h : la carte demande le jour.
+        jour = None if re.search(r"aujourd|\bce(?:t)?\b", mots) else (maintenant.date() + timedelta(days=1)).isoformat()
     reste = re.sub(r"^[\s,;:.]+|[\s.?!]+$", "", reste)
     reste = re.sub(r"^(?:de\s+|d['’]\s*|que\s+)", "", reste, flags=re.IGNORECASE)
     return {"type": "rappel", "heure": heure, "le": jour, "texte": reste[:1].upper() + reste[1:500]}

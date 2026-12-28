@@ -37,5 +37,42 @@
     "Préviens-moi si je n’ai pas de réponse vendredi et relance-la",
     "Que faire si je n’ai pas de réponse vendredi ?",
     "Préviens-moi si je n’ai pas de réponse au sujet du chantier de la rue des Lilas vendredi"
+  ],
+  "rappels_note": "Dits le lundi 28 décembre 2026 à 8 h. Sans date : la carte demande le jour.",
+  "rappels": [
+    {"texte": "Rappelle-moi à 10 h d'appeler Karim", "le": "2026-12-28", "heure": "10:00", "note": "Appeler Karim"},
+    {"texte": "Rappelle-moi demain à 8 h du matin d'appeler Karim", "le": "2026-12-29", "heure": "08:00", "note": "Appeler Karim"},
+    {"texte": "Rappelle-moi à 9 h du matin de sortir la benne", "le": "2026-12-28", "heure": "09:00", "note": "Sortir la benne"},
+    {"texte": "Rappelle-moi demain à 7 h du soir d'appeler Karim", "le": "2026-12-29", "heure": "19:00", "note": "Appeler Karim"},
+    {"texte": "Rappelle-moi à 3 h de l'après-midi d'appeler Karim", "le": "2026-12-28", "heure": "15:00", "note": "Appeler Karim"},
+    {"texte": "Rappelle-moi à 3 h 30 cet après-midi que Coralie passe", "le": "2026-12-28", "heure": "15:30", "note": "Coralie passe"},
+    {"texte": "Rappelle-moi à 2 h vendredi après-midi d'appeler Karim", "le": "2027-01-01", "heure": "14:00", "note": "Appeler Karim"},
+    {"texte": "Rappelle-moi à 8 h du matin demain d'appeler Karim", "le": "2026-12-29", "heure": "08:00", "note": "Appeler Karim"},
+    {"texte": "Rappelle-moi à 18 h lundi 4 janvier d'appeler Karim", "le": "2027-01-04", "heure": "18:00", "note": "Appeler Karim"},
+    {"texte": "Rappelle-moi à 18 h le mardi 5 janvier 2027 d'appeler Karim", "le": "2027-01-05", "heure": "18:00", "note": "Appeler Karim"},
+    {"texte": "Rappelle-moi à 10 h : mardi, livraison du bois", "le": "2026-12-28", "heure": "10:00", "note": "Mardi, livraison du bois"},
+    {"texte": "Rappelle-moi demain à 9 h pour appeler Karim", "le": "2026-12-29", "heure": "09:00", "note": "Pour appeler Karim"},
+    {"texte": "Rappelle-moi à 18 h mardi 4 janvier d'appeler Karim", "le": null, "heure": "18:00", "note": "Appeler Karim"},
+    {"texte": "Rappelle-moi aujourd'hui à 7 h d'appeler Karim", "le": null, "heure": "07:00", "note": "Appeler Karim"}
+  ],
+  "moments_au_modele": [
+    "Rappelle-moi à 18 h mardi en huit d'appeler Karim",
+    "Rappelle-moi à 11 h vendredi en quinze d'appeler Karim",
+    "Rappelle-moi à 8 h dans quinze jours d'appeler Karim",
+    "Rappelle-moi à 10 h dans un mois d'appeler Karim",
+    "Rappelle-moi à 9 h le premier lundi de mars d'appeler Karim",
+    "Rappelle-moi à 10 h tous les jours de sortir la benne",
+    "Rappelle-moi à 7 h chaque vendredi d'appeler Karim",
+    "Rappelle-moi demain à 15 h et à 18 h d'appeler Karim",
+    "Rappelle-moi à 14 h la semaine prochaine d'appeler Karim",
+    "Rappelle-moi à 8 h fin janvier d'appeler Karim",
+    "Rappelle-moi à 10 h, une heure avant, d'appeler Karim",
+    "Rappelle-moi à 21 h et quart d'appeler Karim",
+    "Rappelle-moi à 17 h la veille de Noël d'appeler Karim",
+    "Rappelle-moi à 10 h le rendez-vous de Zoé",
+    "Rappelle-moi à 9 h vendredi d'appeler Yvan et envoie-lui le devis",
+    "Programme mon briefing tous les matins sauf le dimanche",
+    "Planifie mon briefing chaque semaine le vendredi à 8 h",
+    "Programme ce briefing tous les jours du lundi au vendredi à 7 h"
   ]
 }

@@ -2,6 +2,8 @@
 
 import re
 
+from app.services.demandes_programmees import note_du_rappel
+
 _RAPPEL_HORAIRE = re.compile(
     r"^(?:rappelle[- ]moi|(?:peux[- ]tu|tu peux) me rappeler)"
     r"(?:\s+(?:demain|aujourd[’']hui|ce soir|le \d{1,2} [a-zéû]+(?: \d{4})?))?"
@@ -29,19 +31,20 @@ _AUTRE_ORDRE = re.compile(
 
 def demande_de_rappel_horaire(message: str) -> bool:
     """La phrase entière est un rappel. Avec un second ordre, elle part au modèle, qui a l'outil du rappel et ceux du reste."""
-    trouve = _RAPPEL_HORAIRE.fullmatch(message.strip())
-    if trouve is None:
+    if _RAPPEL_HORAIRE.fullmatch(message.strip()) is None or (note := note_du_rappel(message)) is None:
         return False
-    reste = message.strip()[trouve.end("heure"):]
     # « Rappelle-moi à 9 h : appelle Yvan, envoie le devis » : la note elle-même est à l'impératif.
-    return re.match(r"\s*,?\s*(?:de\s|d[’']|que\s)", reste) is None or _AUTRE_ORDRE.search(reste) is None
+    return re.match(r"\s*,?\s*(?:de\s|d[’']|que\s)", note) is None or _AUTRE_ORDRE.search(note) is None
 
 
 _BRIEFING_RECURRENCE = re.compile(
     r"^(?:(?:peux[- ]tu|tu peux)\s+)?(?:programm\w*|planifi\w*|automatis\w*)"
     r"\s+(?:ce|mon|un|le)\s+briefing\s+"
     r"(?:tous les (?:matins|soirs|jours)|chaque (?:matin|soir|jour|semaine)|"
-    r"quotidiennement|hebdomadairement)\b[^.!?\n]*[.!?]?$",
+    r"quotidiennement|hebdomadairement)\b"
+    # « Sauf le week-end », « du lundi au vendredi » : lu par le point ou par le modèle, jamais avalé.
+    r"(?:\s+(?:[àa]|vers)\s+(?:[01]?\d|2[0-3])(?:\s*(?:heures?|h)(?:\s*[0-5]\d)?|:[0-5]\d))?"
+    r"(?:\s*,?\s*(?:stp|svp|s['’]il\s+te\s+pla[iî]t|merci))?\s*[.!?]?$",
     re.IGNORECASE,
 )
 

@@ -1,10 +1,26 @@
-import { demandeProgrammee } from './demandesProgrammees';
+import { demandeProgrammee, HEURE, JOUR, MOIS, POLITESSE } from './demandesProgrammees';
 
-const RAPPEL_HORAIRE = /^(?:rappelle[- ]moi|(?:peux[- ]tu|tu peux) me rappeler)(?:\s+(?:demain|aujourd[’']hui|ce soir|le \d{1,2} [a-zéû]+(?: \d{4})?))?\s+[àa]\s+(?:[01]?\d|2[0-3])(?:\s*h(?:\s*[0-5]\d)?|:[0-5]\d)\b(?:[ .?!,;].*)?$/iu;
+// Jumeau de _RAPPEL_HORAIRE et de note_du_rappel (premiers_gestes.py, demandes_programmees.py). Après l'heure ne viennent que
+// le jour, le moment de la journée, puis la note : « en huit » ou « tous les jours » se lisent avec le modèle.
+const JOUR_DIT = "(?:[\\s,]*(?:aujourd[’']hui|ce\\s+(?:soir|matin|midi)|cet\\s+apr[èe]s[- ]midi"
+  + `|(?:le\\s+)?(?:demain|apr[èe]s[- ]demain|(?:(?:${JOUR})\\s+)?\\d{1,2}(?:er)?\\s+(?:${MOIS})(?:\\s+\\d{4})?`
+  + `|(?:${JOUR})(?:\\s+prochain)?|dans\\s+(?:une|deux|\\d{1,2})\\s+(?:jours?|semaines?))(?:\\s+(?:matin|midi|soir|apr[èe]s[- ]midi))?)(?![\\p{L}\\p{N}_-]))`;
+const MOMENT_DIT = "(?:\\s*(?:du\\s+(?:matin|soir)|de\\s+l['’]\\s*apr[èe]s[- ]midi)(?![\\p{L}\\p{N}_-]))";
+const NOTE = "\\s*(?:|[.?!;:].*|,?\\s*(?:de|que|pour)\\s.*|,?\\s*(?:d|qu)['’].*)";
+const HEURE_DITE = "\\s+[àa]\\s+(?:[01]?\\d|2[0-3])(?:\\s*h(?:\\s*[0-5]\\d)?|:[0-5]\\d)(?![\\p{L}\\p{N}_])";
+const DEBUT_DU_RAPPEL = '^(?:rappelle[- ]moi|(?:peux[- ]tu|tu peux) me rappeler)';
+const RAPPEL_JOUR_AVANT = new RegExp(
+  `${DEBUT_DU_RAPPEL}\\s+(?:demain|aujourd[’']hui|ce soir|le \\d{1,2} [a-zéû]+(?: \\d{4})?)${HEURE_DITE}${MOMENT_DIT}?${NOTE}$`, 'iu');
+const RAPPEL_JOUR_APRES = new RegExp(
+  `${DEBUT_DU_RAPPEL}${HEURE_DITE}(?:${MOMENT_DIT}?${JOUR_DIT}?|${JOUR_DIT}${MOMENT_DIT})${NOTE}$`, 'iu');
+const rappelHoraire = (message: string) => RAPPEL_JOUR_AVANT.test(message) || RAPPEL_JOUR_APRES.test(message);
 
 // Même limite que _BRIEFING_RECURRENCE dans premiers_gestes.py. En JavaScript,
 // la frontière de mot ASCII couperait « journée » après « jour ».
-const BRIEFING_RECURRENT = /^(?:(?:peux[- ]tu|tu peux)\s+)?(?:programm|planifi|automatis)[\p{L}\p{N}_]*\s+(?:ce|mon|un|le)\s+briefing\s+(?:tous les (?:matins|soirs|jours)|chaque (?:matin|soir|jour|semaine)|quotidiennement|hebdomadairement)(?![\p{L}\p{N}_])[^.!?\n]*[.!?]?$/iu;
+const BRIEFING_RECURRENT = new RegExp(
+  '^(?:(?:peux[- ]tu|tu peux)\\s+)?(?:programm|planifi|automatis)[\\p{L}\\p{N}_]*\\s+(?:ce|mon|un|le)\\s+briefing\\s+'
+  + '(?:tous les (?:matins|soirs|jours)|chaque (?:matin|soir|jour|semaine)|quotidiennement|hebdomadairement)(?![\\p{L}\\p{N}_])'
+  + `(?:\\s+${HEURE})?${POLITESSE}\\s*[.!?]?$`, 'iu');
 
 // Sous-ensemble de _DESTINATION_EXPLICITE dans dossiers_du_chat.py.
 // En cas de doute (suite de la demande, chemin relatif…), garder l’accord.
@@ -112,7 +128,7 @@ function cheminDuReglage(texte: string): boolean {
 
 export function demandeLocale(texte: string, dossierÀNommer = false, dossierÀPlacer = false): boolean {
   const message = texte.trim();
-  return cheminDuReglage(message) || RAPPEL_HORAIRE.test(message) || BRIEFING_RECURRENT.test(message) || demandeProgrammee(message) || demandeDeDossier(message)
+  return cheminDuReglage(message) || rappelHoraire(message) || BRIEFING_RECURRENT.test(message) || demandeProgrammee(message) || demandeDeDossier(message)
     || (dossierÀNommer && nomEnReponse(message))
     || (dossierÀPlacer && LIEU_EN_REPONSE.test(message));
 }

@@ -6,12 +6,12 @@
  * locale refusée finit en 422). Table d'essais commune :
  * tests/donnees/demandes_programmees.json.
  */
-const JOUR = 'lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche';
-const MOIS = 'janvier|février|fevrier|mars|avril|mai|juin|juillet|août|aout|septembre|octobre|novembre|décembre|decembre';
-const HEURE = '(?:[àa]|vers)\\s+(?:[01]?\\d|2[0-3])(?:\\s*(?:heures?|h)(?:\\s*[0-5]\\d)?|:[0-5]\\d)';
+export const JOUR = 'lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche';
+export const MOIS = 'janvier|février|fevrier|mars|avril|mai|juin|juillet|août|aout|septembre|octobre|novembre|décembre|decembre';
+export const HEURE = '(?:[àa]|vers)\\s+(?:[01]?\\d|2[0-3])(?:\\s*(?:heures?|h)(?:\\s*[0-5]\\d)?|:[0-5]\\d)';
 const FREQUENCE = '(?:tous\\s+les\\s+(?:matins|soirs|jours(?:\\s+(?:ouvr[ée]s|ouvrables|de\\s+la\\s+semaine))?|'
   + `(?:${JOUR})s)|chaque\\s+(?:matin|soir|jour|${JOUR})|du\\s+lundi\\s+au\\s+vendredi|quotidiennement)`;
-const POLITESSE = "(?:\\s*,?\\s*(?:stp|svp|s['’]il\\s+te\\s+pla[iî]t|merci))?";
+export const POLITESSE = "(?:\\s*,?\\s*(?:stp|svp|s['’]il\\s+te\\s+pla[iî]t|merci))?";
 const OBJET = '(?:un(?:\\s+autre)?|le|mon)\\s+(?:petit\\s+)?(?:point|briefing|brief|r[ée]cap(?:itulatif)?)'
   + '(?<nature>\\s+(?:du\\s+matin|du\\s+soir|du\\s+jour|quotidien|de\\s+(?:la|ma)\\s+journ[ée]e))?';
 const VERBE = '(?:(?:pr[ée]pare|fais|donne|envoie|programme|ajoute)(?:[- ]moi)?|(?:peux[- ]tu|tu\\s+peux|pourrais[- ]tu)\\s+me\\s+'
