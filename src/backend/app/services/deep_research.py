@@ -167,7 +167,11 @@ def format_search_results_for_synthesis(
         )
         sources_list_parts.append(f"[{i}] {source.title} - {source.url}")
 
-    return "\n".join(search_results_parts), "\n".join(sources_list_parts)
+    from app.services.prompt_security import get_prompt_security
+
+    securite = get_prompt_security()
+    return (securite.sanitize_for_context("\n".join(search_results_parts), source="web"),
+            securite.sanitize_for_context("\n".join(sources_list_parts), source="web"))
 
 
 async def deep_research(
