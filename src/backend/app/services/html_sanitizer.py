@@ -37,7 +37,7 @@ def sanitize_html(html: str) -> str:
 
 
 _CACHE = re.compile(
-    r"display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all|(?:opacity|max-height)\s*:\s*0(?:\.0+)?(?:px|em|%)?\s*(?:;|!|$)", re.IGNORECASE)
+    r"display\s*:\s*none|visibility\s*:\s*hidden|(?:opacity|max-height)\s*:\s*0(?:\.0+)?(?:px|em|%)?\s*(?:;|!|$)", re.IGNORECASE)
 _TAILLE = re.compile(r"font-size\s*:\s*(\d*\.?\d+)", re.IGNORECASE)
 
 

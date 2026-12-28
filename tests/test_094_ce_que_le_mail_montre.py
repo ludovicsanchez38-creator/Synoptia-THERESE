@@ -29,6 +29,8 @@ def test_un_bloc_invisible_ne_se_lit_pas(cache):
 @pytest.mark.parametrize("html", [
     '<table><tr><td style="font-size:0px;padding:20px 0"><div style="font-size:14px">Votre commande est prête</div></td></tr></table>',
     '<div style="max-height:600px;opacity:0.9">Votre commande est prête</div>', '<p style="font-size:11px">Votre commande est prête</p>',
+    # « mso-hide » ne cache un bouton que dans Outlook : partout ailleurs, la personne le lit.
+    '<p>Votre commande <a href="https://exemple.test" style="background:#234;mso-hide:all">est prête</a></p>',
     '<div style="display:block">Votre commande <span style="font-size:0.9em"></span>est prête</div>',
 ])
 def test_une_lettre_ordinaire_garde_son_texte(html):
