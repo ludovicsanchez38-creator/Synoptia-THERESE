@@ -2852,8 +2852,12 @@ async def _agenda_de_la_periode(
         for _ in range(_PAGES_D_AGENDA - 1):
             if not events or not page_suivante:
                 break
-            page, page_suivante = await provider.list_events(
-                calendar_id=cal_id, time_min=time_min, time_max=time_max, max_results=50, page_token=page_suivante, **supplement)
+            try:
+                page, page_suivante = await provider.list_events(
+                    calendar_id=cal_id, time_min=time_min, time_max=time_max, max_results=50, page_token=page_suivante, **supplement)
+            except Exception:  # noqa: BLE001 - les pages déjà lues restent utiles et la suite reste signalée
+                logger.warning("Lecture interrompue en cours de calendrier", exc_info=True)
+                break
             events = [*events, *page]
         lus = len(events)
         # Un rendez-vous annulé dans l'agenda d'origine n'occupe plus la journée.
@@ -2868,7 +2872,11 @@ async def _agenda_de_la_periode(
 
         avertissements = provider.recurrence_warnings if isinstance(provider, LocalCalendarProvider) else []
         if not events and not avertissements:
-            if page_suivante and not lus:
+            if page_suivante:
+                if lus:
+                    return ResultatAgendaPourEcran(
+                        "LECTURE INCOMPLÈTE : seuls des rendez-vous annulés ont été lus. Ne dis aucun jour libre. Ouvre Agenda pour la suite."
+                    )
                 return ResultatAgendaPourEcran(
                     "La lecture de ce calendrier est incomplète. Ouvre Agenda pour consulter la suite.\n"
                     "Le calendrier a renvoyé une page vide et signale une suite. "
