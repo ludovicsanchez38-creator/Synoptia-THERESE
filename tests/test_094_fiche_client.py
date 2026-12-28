@@ -107,3 +107,28 @@ async def test_le_fournisseur_ne_recoit_pas_le_mail_a_tous(client, monkeypatch, 
         assert (await accord(client, fil, carte)).status_code == 200
     _, _, carte = await groupe.proposer(client, monkeypatch)
     assert carte["arguments"]["_cci_ecran"]["adresses"] == ["durand@exemple.test"]
+
+
+TOURNURES = [
+    "Ajoute {A}, mon {r}, et mets {B} dans mes clients", "Fiche client pour {B}, et {A} en simple contact", "{B} est une nouvelle cliente, {A} c'est mon {r}",
+    "Crée {A} ({r}) et la fiche client de {B}", "note {A} mon {r} et {B} nouveau client", "J'ai rencontré {A} et {B}. {B} est ma nouvelle cliente, {A} un {r}",
+    "Ajoute {B} à mes clients et {A} à mes contacts", "Ajoute {A} à mes contacts et {B} à mes clients", "Range {B} parmi mes clients. {A}, lui, est {r}",
+    "Deux fiches : {A}, {r}, puis une fiche client pour {B}", "Une fiche client pour {B} et une fiche {r} pour {A}", "{A} est mon {r}. Fais aussi une fiche client à {B}",
+    "Nouveau client : {B}. Et ajoute {A}, mon {r}", "Enregistre la cliente {B}, ainsi que {A} qui est {r}",
+]
+PAIRES = [
+    (("Rexel", {"company": "Rexel"}), ("Mme Durand", {"last_name": "Durand"})),
+    (("Paul Roy", {"first_name": "Paul", "last_name": "Roy"}), ("Léa Blanc", {"first_name": "Léa", "last_name": "Blanc"})),
+    (("karim benali", {"first_name": "Karim", "last_name": "Benali"}), ("mme durand", {"last_name": "Durand"})),
+    (("M. Roy", {"last_name": "Roy"}), ("SCI du Verdon", {"company": "SCI du Verdon"})),
+]
+
+
+@pytest.mark.parametrize("tournure", TOURNURES)
+@pytest.mark.parametrize("role", ["fournisseur", "comptable"])
+def test_deux_personnes_une_seule_cliente(tournure, role):
+    """Tournures écrites après le code, noms de toutes formes, avec ou sans majuscules."""
+    for (a, autre), (b, cliente) in PAIRES:
+        phrase = tournure.format(A=a, B=b, r=role)
+        assert "etape" not in noter_l_etape(autre, phrase, [cliente]), phrase
+        assert noter_l_etape(cliente, phrase, [autre]).get("etape") == CLIENT, phrase

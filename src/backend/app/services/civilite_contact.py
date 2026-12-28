@@ -112,6 +112,10 @@ _NOM_PROPRE_RE = re.compile(rf"(?:{_CIVILITE}\w[\w'’-]*|\b[A-ZÀ-Ý][\w'’-]+
 _JUSQU_AU_NOM_RE = re.compile(r"[\s,:«\"]*(?:(?:de|du|des|la|le|les|pour|à|au|aux|c['’]est|l['’]|d['’])[\s:]*)*", re.IGNORECASE)
 
 
+#: « Rexel en simple contact », « Rexel, mon fournisseur », « Rexel (grossiste) », « Rexel qui est… » : ce nom a déjà sa qualité.
+_SA_PROPRE_SUITE_RE = re.compile(r"\s*,?\s*(?:\(|(?:en|comme|est|sera|c['’]est|lui|elle|qui|mon|ma|notre|un|une|le|la)\b)", re.IGNORECASE)
+
+
 def _mots_du_nom(fiche: dict[str, Any]) -> set[str]:
     noms = " ".join(str(fiche.get(champ) or "") for champ in ("first_name", "last_name", "company"))
     return {_replier(mot) for mot in re.findall(r"[^\W\d_]{3,}", noms)}
@@ -132,17 +136,24 @@ def _parle_de_lui(mention: re.Match[str], fiche: dict[str, Any], autres: Iterabl
         return True
 
     def designe(proches: list[tuple[int, int, set[str]]]) -> bool:
-        """Le nom le plus proche, et ceux qu'une virgule ou « et » lui attache : « Mme Durand et Paul Roy »."""
+        """Le nom le plus proche, et ceux qu'une virgule ou « et » lui attache : « Mme Durand et Paul Roy ».
+        Pas « …, et Rexel en simple contact », qui a sa propre suite."""
         dernier = proches[0]
         for nom in proches:
-            entre = texte[min(dernier[1], nom[1]):max(dernier[0], nom[0])]
-            if nom[2] & siens or not re.fullmatch(r"[\s,]*(?:et|puis|&)?\s*", entre):
-                return bool(nom[2] & siens and re.fullmatch(r"[\s,]*(?:et|puis|&)?\s*", entre))
+            if not re.fullmatch(r"[\s,]*(?:et|puis|&)?\s*", texte[min(dernier[1], nom[1]):max(dernier[0], nom[0])]):
+                return False
+            if nom[2] & siens:
+                fin = nom[1]
+                while (mot := re.match(r"\s+([^\W\d_]{2,})", texte[fin:])) and _replier(mot[1]) in siens:
+                    fin += mot.end()  # « karim benali », lu mot à mot.
+                return nom[1] <= proches[0][1] or not _SA_PROPRE_SUITE_RE.match(texte, fin)
             dernier = nom
         return False
 
     apres = sorted(n for n in noms if n[0] >= mention.end())
-    if apres and _JUSQU_AU_NOM_RE.fullmatch(texte[mention.end():apres[0][0]]):
+    # « Mme Durand est une nouvelle cliente, Rexel mon fournisseur » : le verbe rattache la mention à ce qui précède.
+    attribut = re.search(r"\b(?:est|sont|c['’]est|devient|deviennent|était|reste)\s+(?:\w+\s+){0,2}$", texte[:mention.start()], re.IGNORECASE)
+    if apres and not attribut and _JUSQU_AU_NOM_RE.fullmatch(texte[mention.end():apres[0][0]]):
         return designe(apres)
     if mention.re is _TYPE_FICHE_RE and re.search(r"\b(?:la|ma|ta|cette)\s+$", texte[:mention.start()], re.IGNORECASE):
         return False  # « comme ma fiche client » : une autre fiche, déjà là.
