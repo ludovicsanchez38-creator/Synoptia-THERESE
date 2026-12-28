@@ -93,7 +93,14 @@ _EN_CLIENT_RE = re.compile(
     r"|\b(?:nouveau|nouvelle|nouveaux|nouvelles)\s+client(?:e|s|es)?\b"
     r"|\b(?:ajout|enregistr|cré|not|rentr|import)\w*\s+(?:(?:un|une|ce|cette|ces|le|la|les|\w{1,2}['’])\s*)?(?:\w+\s+)?client(?:e|s|es)?\b(?!\s+potentiel)",
     re.IGNORECASE)
-_PAS_ENCORE_RE = re.compile(r"\bprospects?\b|\bclient(?:e|s|es)?\s+potentiel|\bfutur(?:e|s|es)?\s+client|\bpas\s+(?:encore\s+)?(?:un\s+|une\s+)?client", re.IGNORECASE)
+_FICHE_CLIENT = r"fiches?[\s-]+cli[ae]nte?s?\b"
+_TYPE_FICHE_RE = re.compile(rf"\b{_FICHE_CLIENT}", re.IGNORECASE)
+_PAS_ENCORE_RE = re.compile(
+    r"\bprospects?\b|\bcli[ae]nte?s?\s+(?:potentiel|à\s+prospecter)|\bfuture?s?\s+cli[ae]nt"
+    r"|\bpas\s+(?:encore\s+)?(?:une?\s+)?cli[ae]nt"
+    rf"|\b(?:pas|sans|aucune?|ni)\s+(?:encore\s+)?(?:(?:de|des|une?|la|les)\s+)?{_FICHE_CLIENT}",
+    re.IGNORECASE,
+)
 CLIENT = "client actif"
 _MOTS_DE_CLIENT = ("nouveau", "nouvelle", "nouveaux", "nouvelles", "client", "clients", "cliente", "clientes", "dans", "mes", "prospect", "prospects", "futur", "pas", "encore")
 
@@ -106,7 +113,10 @@ def noter_l_etape(arguments: dict[str, Any], message: str) -> dict[str, Any]:
     ranges = {k: v for k, v in arguments.items() if k not in ("stage", "etape", "deja_client")}
     compris = str(arguments.get("deja_client")).strip().lower() == "true"
     # « Sé dé nouvo clien de la foire, met lé dan mon carné » : la même phrase, entendue (passe 11). La carte montre l'étape.
-    if (compris or entendu(_EN_CLIENT_RE, message or "", _MOTS_DE_CLIENT)) and not entendu(_PAS_ENCORE_RE, message or "", _MOTS_DE_CLIENT):
+    # Le type de fiche suffit, même sans verbe. Un nom de pièce jointe ne donne pas le statut.
+    texte = re.sub(r"\[Fichiers joints\s*:[^\]]*\]", "", message or "", flags=re.IGNORECASE)
+    type_client = entendu(_TYPE_FICHE_RE, texte, _MOTS_DE_CLIENT)
+    if (compris or type_client or entendu(_EN_CLIENT_RE, texte, _MOTS_DE_CLIENT)) and not entendu(_PAS_ENCORE_RE, texte, _MOTS_DE_CLIENT):
         ranges["etape"] = CLIENT
     return ranges
 
