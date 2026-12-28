@@ -10,7 +10,7 @@ from app.models.schemas import adresse_unique_valide
 
 #: Ce que le modèle écrit à la place d'une adresse, et que le moteur lit dans le carnet.
 DESIGNES = ("client", "tous_mes_clients")
-DE_LA_PIECE = ("piece_facturation", "joindre_pdf", "relance_facture")
+DE_LA_PIECE = ("piece_facturation", "joindre_pdf", "relance_facture", "attachments")
 #: Les boîtes de la personne, posées quand le courrier s'ouvre.
 MIENNES: ContextVar[frozenset[str]] = ContextVar("mes_adresses", default=frozenset())
 #: L'apostrophe est permise dans une adresse : la couper enverrait « o'connor@… » à « connor@… ».
