@@ -28,6 +28,7 @@ from app.services.retouche.commun import (
     NonRetouchable,
     blocs,
     cle,
+    demande_un_retrait,
     permis,
     sans_marques,
 )
@@ -666,6 +667,12 @@ async def poser_la_retouche(
             arguments[CLE_A_REVOIR] = (f"{MARQUE_A_REVOIR} : dans « {source.nom} », {' ; '.join(bilan.introuvables[:3])}. Aucune carte n'est posée. "
                                        "Rappelle generate_document avec, dans a_colorer, le titre de la colonne et la valeur tels que le fichier les écrit.")
             bilan.avis += [x[0].upper() + x[1:] + "." for x in bilan.introuvables[:2]]
+        elif bilan.gardes and comprise.get("reprise") and not comprise.get("a_retirer") and (not bilan.change() or demande_un_retrait(message)):
+            # « Enlève la dernière diapo » : le modèle l'a ôtée de son texte sans la citer. La copie sortait identique, et il lisait « ce contenu est identique ».
+            oublies = " ni ".join(f"« {' '.join(x.split())[:80]} »" for x in bilan.gardes[:3])
+            arguments[CLE_A_REVOIR] = (
+                f"{MARQUE_A_REVOIR} : ton texte n'a plus {oublies}, mais a_retirer est vide : ce passage resterait dans « {source.nom} ». Aucune carte n'est posée. "
+                "Si l'utilisateur veut l'enlever, rappelle generate_document avec le même contenu et ce passage recopié dans a_retirer. Sinon, remets-le dans content.")
         elif revoir := a_revoir(absents, bilan, source.nom):
             arguments[CLE_A_REVOIR] = revoir
         arguments[CLE_RETOUCHE] = {

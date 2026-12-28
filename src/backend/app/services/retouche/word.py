@@ -33,6 +33,7 @@ from app.services.retouche.couleurs import ouvrir
 from app.services.retouche.formulaire_word import Formulaire, remplir_les_formulaires
 from app.services.retouche.nombres_word import nombres_seuls
 from app.services.retouche.numerotation import Numerotation
+from app.services.retouche.pages_word import pages_pleines, refermer_les_pages
 from app.services.retouche.texte_xml import (
     XML_ESPACE,
     cases_du_rang,
@@ -722,8 +723,11 @@ class _Copie:
         inverses = {j: i for i, j in couples}
         self._modifier(anciens, nouveaux, connus)
         self._inserer(anciens, nouveaux, inverses, titre)
+        pages = pages_pleines(self.corps)
         self._retirer(anciens, connus, self._remplaces_par_rien(anciens, nouveaux, inverses) | self._d_un_autre_destinataire(
             anciens, nouveaux, inverses))
+        if self.bilan.retires:
+            refermer_les_pages(self.corps, pages)
         self._mettre_en_valeur(contenu)
         return self.bilan
 
@@ -1061,7 +1065,7 @@ class _Copie:
             # « Le même pour Mme X : plaquettes et disques » : les travaux du premier client laissent la place aux siens.
             d_un_autre = self.permis.autre and (len(connues) < len(neuve) or any(
                 r and cle(neuve[k][0] if neuve[k] else "") != cle(grille[r][0]) for k, r in connues.items() if grille[r]))
-            if d_un_autre or self.permis.retire(" ".join(grille[a])) or _sortie_du_total(preuve_avant, preuve_apres, a):
+            if d_un_autre or self.permis.retire(" | ".join(x for x in grille[a] if x)) or _sortie_du_total(preuve_avant, preuve_apres, a):
                 self.bilan.retires.append(dite)
                 rang.element.getparent().remove(rang.element)
             elif dite:

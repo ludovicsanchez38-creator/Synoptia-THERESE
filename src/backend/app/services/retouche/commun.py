@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -422,10 +423,27 @@ class Permis:
         return bool(racines) and bool(racines & {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(passage).casefold())})
 
     def _cite(self, passage: str) -> bool:
-        """Ce passage est l'un de ceux que l'outil nomme, à une barre de tableau ou une puce près."""
+        """Ce passage est l'un de ceux que l'outil nomme : à une barre de tableau ou une puce près, par son intitulé, ou morceau par morceau.
+
+        Le modèle l'a laissé hors de son texte et l'a cité. « Dépose du ballon | 145,00 € » pour une case qui contient 145, une diapositive citée
+        d'un trait, un calendrier cité ligne à ligne : rien ne se retirait, et la copie sortait sans aucun changement."""
         lu = _pour_citer(passage)
-        return bool(lu) and any(lu == cite or (len(cite) >= 6 and cite in lu and len(cite) >= 0.5 * len(lu)) or (len(lu) >= 6 and lu in cite)
-                                for cite in map(_pour_citer, self.a_retirer) if cite)
+        cites = [cite for cite in map(_pour_citer, self.a_retirer) if cite]
+        if not lu or not cites:
+            return False
+        nom = _pour_citer(re.split(r"\s\|(?:\s|$)|\n", passage.strip(" |\n"))[0])
+        if any(lu == cite or (len(cite) >= 6 and cite in lu and len(cite) >= 0.5 * len(lu)) or (len(lu) >= 6 and lu in cite) or (
+                len(nom) >= 3 and cite == nom) for cite in cites):
+            return True
+        # Les nombres ne comptent pas : le même s'écrit 145, 145,00 € ou 10 %.
+        siens, couverts = _mots_ecrits(lu), Counter[str]()
+        if len(nom) >= 3 and any(cite.startswith(f"{nom} ") and _mots_ecrits(cite) <= siens for cite in cites):
+            return True  # « Dimanche Ida », pour la ligne « Dimanche | Ida | 3 | Acompte versé ».
+        for cite in cites:
+            communs = (dits := _mots_ecrits(cite)) & siens
+            if communs.total() >= 0.8 * min(dits.total(), siens.total()):
+                couverts = (couverts + communs) & siens
+        return siens.total() >= 2 and couverts.total() >= 0.8 * siens.total()
 
     def sans(self, titre: str) -> bool:
         """« Sans les récoltes ni les remplissages » : ces colonnes-là, laissées vides par le modèle, se vident."""
@@ -453,12 +471,21 @@ class Permis:
         return bool(neufs) and neufs <= self.mots
 
 
+def demande_un_retrait(message: str) -> bool:
+    """La phrase parle d'enlever quelque chose : de quoi reposer la question au modèle, jamais de quoi retirer."""
+    return _RETRAIT_RE.search(message or "") is not None
+
+
 def mots(texte: str) -> frozenset[str]:
     return frozenset(re.findall(r"\w+", cle(texte).casefold()))
 
 
 def _pour_citer(texte: str) -> str:
     return " ".join(re.findall(r"[\w%€]+", cle(texte).casefold()))
+
+
+def _mots_ecrits(texte: str) -> Counter[str]:
+    return Counter(re.findall(r"[^\W\d_]{3,}", texte))
 
 
 #: « Fais la même lettre pour… », « remplis cette fiche pour… » : un document repris pour quelqu'un d'autre.

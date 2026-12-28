@@ -850,7 +850,7 @@ class _Copie:
                 continue
             element = ids[id(diapo)]
             nom = lues[i][0].texte if lues[i] else f"diapositive {i + 1}"
-            if self.permis.retrait and lues[i]:
+            if lues[i] and self.permis.retire("\n".join(x.texte for x in lues[i])):
                 self.presentation.part.drop_rel(element.rId)
                 liste.remove(element)
                 self.bilan.retires.append(f"diapositive « {nom} »")

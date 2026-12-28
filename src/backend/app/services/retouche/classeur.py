@@ -1263,8 +1263,9 @@ class _Copie:
             texte = " | ".join(t for c in zone.colonnes[:4] if (t := self.avant.get(id(zone.feuille.cell(ligne, c)), "")))
             if not texte:
                 continue  # Une ligne prête à remplir, dont les formules ne montrent encore rien.
-            if self.permis.retire(f"{texte} {blocs_.get(ligne, '')}"):
-                self._decaler(zone.feuille, "ligne", ligne, zones, -1)
+            # Le nom de la famille d'abord seul, puis avec elle : « Pains | Baguette », ou « Baguette ».
+            if self.permis.retire(texte) or self.permis.retire(f"{texte} {blocs_.get(ligne, '')}"):
+                self._decaler(zone.feuille, "ligne", ligne, zones, -1, colonnes=self._bande_libre(zone, ligne))
                 self.bilan.retires.append(f"ligne « {texte} »")
             else:
                 self.bilan.gardes.append(f"ligne « {texte} »")
@@ -1275,7 +1276,7 @@ class _Copie:
                 continue  # « 20 % », à côté des en-têtes : une valeur, pas une colonne.
             if zone.feuille.column_dimensions[get_column_letter(colonne)].hidden:
                 continue  # Masquée : le modèle n'a pas à la recopier, et elle reste où elle est.
-            if self.permis.retrait:
+            if self.permis.retire(texte):
                 self._decaler(zone.feuille, "colonne", colonne, zones, -1)
                 self.bilan.retires.append(f"colonne « {texte} »")
             else:
