@@ -1514,7 +1514,9 @@ class CodeGenSkill(BaseSkill):
         # script (fence orpheline, revue 30/08) produisait un livrable faux
         # au lieu d'un échec franc.
         contenu_repli = retirer_code_python(params.content)
-        if not _contenu_repli_exploitable(contenu_repli):
+        # 0.94 : « FERMÉ », seul en grand, est une affiche. Elle était refusée après l'accord.
+        affiche = params.metadata.get("_affiche") is True and bool(contenu_repli.strip()) and not contenu_ressemble_a_du_python(contenu_repli)
+        if not affiche and not _contenu_repli_exploitable(contenu_repli):
             if erreurs_du_code:
                 raise LivrableFaux(erreurs_du_code)
             raise LivrableInexploitable(
@@ -1537,7 +1539,7 @@ class CodeGenSkill(BaseSkill):
             or not _validate_document_content(
                 str(result.file_path),
                 self.output_format.value,
-                minimum=self._minimum_du_repli(params.content),
+                minimum=1 if affiche else self._minimum_du_repli(params.content),
             )
         ):
             raise LivrableInexploitable(

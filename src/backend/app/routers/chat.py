@@ -5152,6 +5152,11 @@ async def _do_stream_response(
             full_content += phrase_vraie
             yield f"data: {json.dumps(StreamChunk(type='text', content=phrase_vraie, conversation_id=conversation_id).model_dump())}\n\n"
 
+    if sans_fichier := carte_executable.document_sans_carte(tool_outcomes, full_content):
+        # 0.94 : « Ton classeur est prêt », alors que chaque essai a été rendu au modèle.
+        full_content += sans_fichier
+        yield f"data: {json.dumps(StreamChunk(type='text', content=sans_fichier, conversation_id=conversation_id).model_dump())}\n\n"
+
     # Les heures d'un rappel ou d'un rendez-vous qu'une carte vient de poser ne prétendent pas venir de l'agenda (passe 9).
     if not any(nom in ("list_calendar_events", "programmer", "create_calendar_event", changements.OUTIL) for nom, _, _ in tool_outcomes):
         mention = _mention_agenda_sans_lecture(user_message, contenu_modele)

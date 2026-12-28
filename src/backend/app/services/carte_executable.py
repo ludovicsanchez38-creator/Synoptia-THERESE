@@ -74,6 +74,16 @@ def meme_creation(nom: str, arguments: dict[str, Any]) -> str | None:
     return json.dumps([nom, {cle: v for cle, v in arguments.items() if not cle.startswith("_")}], sort_keys=True, ensure_ascii=False, default=str)
 
 
+def document_sans_carte(resultats: list[tuple[str, str, bool]], reponse: str) -> str:
+    """La phrase vraie quand chaque document de la réponse a été rendu au modèle et qu'il n'a rien demandé à la personne."""
+    documents = [(retour, erreur) for nom, retour, erreur in resultats if nom == "generate_document"]
+    if not documents or not all(erreur for _, erreur in documents) or "?" in reponse:
+        return ""
+    calculs = "serait faux" in documents[-1][0]
+    return "\n\nAucun fichier n’est préparé et aucune carte n’attend." + (
+        " Les calculs du classeur ne tombaient pas juste. Redemande-le en disant ce que chaque total additionne." if calculs else " Redemande-le moi.")
+
+
 def _rappel(arguments: dict[str, Any]) -> str | None:
     from app.routers.programmations import DemandeRappel
 
@@ -141,7 +151,13 @@ def _brouillon(arguments: dict[str, Any]) -> str | None:
     return None
 
 
+def _document(arguments: dict[str, Any]) -> str | None:
+    from app.services.skills.essai_avant_carte import refus_du_clic
+
+    return refus_du_clic(arguments)
+
+
 _CONTROLES: dict[str, Callable[[dict[str, Any]], str | None]] = {
-    "programmer": _rappel, "create_task": _tache, "create_contact": _contact,
+    "generate_document": _document, "programmer": _rappel, "create_task": _tache, "create_contact": _contact,
     "create_calendar_event": _rendez_vous, "create_invoice": _brouillon,
 }
