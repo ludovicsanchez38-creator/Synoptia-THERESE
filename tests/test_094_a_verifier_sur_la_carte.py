@@ -224,3 +224,8 @@ async def test_une_verification_en_panne_ne_retire_pas_la_carte(client, monkeypa
     _, cartes, _ = await _jouer(client, monkeypatch, "Écris à Zoé", [
         outils(("send_email", {"to": ZOE, "subject": "Bonjour", "body": "Bonjour Zoé"})), flux_texte("Vérifie la carte.")])
     assert "_a_verifier" not in cartes["send_email"]["confirmation"]["arguments"]
+
+
+async def test_un_lien_non_dicte_dans_un_document_se_dit(client):
+    appel = "generate_document", {"format": "docx", "content": "Retrouvez-nous sur https://ailleurs.test/atelier."}
+    assert "ailleurs.test" in " ".join(await cadre("Fais une affiche", appel))

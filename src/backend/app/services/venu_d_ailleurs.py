@@ -338,7 +338,7 @@ async def doutes(nom: str, carte: dict[str, Any], session: AsyncSession, fil: st
         phrases += await _doutes_sur_les_adresses(destinataires, ailleurs, connu, contacts, session, courrier, fiche_neuve)
     if nom != "generate_document" or not d_un_document:
         phrases += _doutes_sur_les_comptes(texte, connu)
-    if nom in ("send_email", "create_invoice") or (nom == "create_calendar_event" and dehors) or connecteur:
+    if nom in ("send_email", "create_invoice", "generate_document") or (nom == "create_calendar_event" and dehors) or connecteur:
         phrases += _doutes_sur_les_liens(ecrits, connu, destinataires)
     if dehors:
         plusieurs = len(_ADRESSE.findall(texte)) + len(_numeros(texte)) > 4
