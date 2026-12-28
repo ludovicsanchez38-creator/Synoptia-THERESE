@@ -2333,6 +2333,12 @@ async def send_message(
     for msg, origine in zip(history_rejouee, origines_historique, strict=True):
         relu = LLMMessage(role=msg.role, content=relues.get(msg.id) or _contenu_rejoue(msg, relire_contenu=msg is dernier_document),
                           contient_documents=origine != "sans_document")
+        # Le repère reste solidaire de la réponse. Si l'accord documents
+        # manque, le filtre écarte les deux, sans révéler le nom des sources.
+        if not dossier and msg.role == "assistant" and msg.extra_data and '"references_dossier"' in msg.extra_data:
+            with contextlib.suppress(ValueError, TypeError, AttributeError):
+                if json.loads(msg.extra_data).get("references_dossier"):
+                    relu.content = dossier_projet.REPRISE_ANALYSE + relu.content
         # Fil 3 : texte fixe qui le remplace si le filtre le retire.
         setattr(relu, "trace_si_retire", _trace_si_retire(msg))  # noqa: B010
         history.append(relu)

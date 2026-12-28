@@ -1400,3 +1400,36 @@ def test_relecture_page_accepte_les_fins_de_ligne_windows_sans_masquer_une_modif
     for autre in (contenu.rstrip(), contenu.replace("  ", ""), contenu.replace("Décidé", "Proposé")):
         page.write_text(autre, encoding="utf-8", newline="\r\n")
         assert not dossier_projet.page_relue(page, projet, contenu)
+
+
+@pytest.mark.parametrize("stream", [True, False])
+@pytest.mark.parametrize("relance", [
+    "C’est bon. Crée maintenant le classeur Excel avec ces lignes.",
+    "Fais-moi le récapitulatif pour la réunion.",
+    "Reprends tes conclusions dans un tableau.",
+    "Le passage sur la pression, tu le gardes bien ?",
+])
+async def test_suite_de_l_analyse_sans_relecture_des_notes(
+    client, conversation, fournisseur_fictif, stream, monkeypatch, relance,
+):
+    import sys
+
+    extrait = "Le rapport indique 4 bar [terrain/rapport.txt]."
+    monkeypatch.setattr(sys.modules[__name__], "REPONSE_MODELE", extrait)
+    apercu = await demander_apercu(client, conversation)
+    initiale = await client.post("/api/chat/send", json=demande(
+        conversation, stream, dossier_apercu_id=apercu["id"], dossier_confirme=True,
+    ))
+    assert initiale.status_code == 200
+    suite = await client.post("/api/chat/send", json=demande(conversation, stream, message=relance))
+    assert suite.status_code == 200
+    premier, second = fournisseur_fictif
+    assert RAPPORT_TERRAIN in premier
+    assert extrait in second and relance in second
+    assert "BUREAU-POMPE-731" not in second and "TERRAIN-POMPE-842" not in second
+    assert "bureau/rapport.txt" not in second
+    assert "sans relire" in second and "absent des notes" in second
+    assert "Analyser le dossier du projet" in second
+    historique = (await client.get(f"/api/chat/conversations/{conversation}/messages")).json()
+    assert historique[1]["content"] == extrait
+    assert not json.loads(historique[-1]["extra_data"] or "{}").get("references_dossier")

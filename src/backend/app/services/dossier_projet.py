@@ -33,6 +33,14 @@ MAX_ENTREES = 250
 DUREE_APERCU = 600
 MAX_APERCUS = 32
 
+REPRISE_ANALYSE = (
+    "[Cette réponse venait d’une analyse du dossier. Tu la reprends sans relire les notes sources. "
+    "Conserve ses faits, réserves et lignes de tableau, sauf correction demandée ou preuve nouvelle. "
+    "Une source non retransmise ne prouve pas qu’un fait est absent des notes. Pour vérifier le texte "
+    "original, propose « Analyser le dossier du projet ».]\n"
+)
+
+
 STATUT_DES_FAITS_SOURCES = (
     "Pour une synthèse ou un tableau de suivi, conserve le statut explicite de chaque fait dans sa source. "
     "« Emplacement réservé. » confirme la réservation. Quand la note ne donne pas l’adresse, "
