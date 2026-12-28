@@ -156,7 +156,7 @@ SEND_EMAIL_TOOL = {
                 },
                 "body": {
                     "type": "string",
-                    "description": "Corps de l'email (texte brut ou HTML)",
+                    "description": "Texte brut ou HTML. Aucun blanc entre crochets, même dans la signature.",
                 },
                 "cc": {
                     "type": "string",
@@ -2351,8 +2351,11 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
             or ((pdf_au_mail.ECRAN in args or pdf_au_mail.PRIVE in args) and not isinstance(pdf, pdf_au_mail.PdfConfirme))):
         return echec("PDF non vérifié. Aucun mail envoyé. Demande une nouvelle carte.")
 
-    from . import mail_aux_clients
+    from . import blancs, mail_aux_clients
     from .email.base_provider import EnvoiPartiel
+
+    if blancs.mail_incomplet(args):
+        return echec(blancs.REFUS)
 
     cci = args.get(mail_aux_clients.PRIVE)
     if mail_aux_clients.PRIVE in args or mail_aux_clients.ECRAN in args:
