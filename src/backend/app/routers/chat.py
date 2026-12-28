@@ -240,7 +240,7 @@ from sqlmodel import col, select
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
-from ..services import blancs, mail_revu
+from ..services import adresses_du_mail, blancs, mail_revu
 
 logger = logging.getLogger(__name__)
 
@@ -3198,6 +3198,10 @@ async def send_message(
 
 _ALERTE_PREMIER_JETON_S = 30.0
 
+#: Une annonce qui précède une carte tient en deux phrases : elle attend le mail qu'elle décrit pour être vérifiée.
+#: Au-delà, c'est une réponse. Elle s'écrit au fil de l'eau, et « Arrêter la réponse » garde ce qui est lu.
+_ANNONCE_AU_PLUS = 400
+
 
 @dataclass
 class _AttenteReponse:
@@ -4544,7 +4548,8 @@ async def _do_stream_response(
         context.system_prompt = (context.system_prompt or "") + "\nLa messagerie est en lecture seule : ne propose pas d'envoyer des mails.\n"
 
     mail_precedent = mail_revu.precedent(conversation_id) if "send_email" in noms_offerts else None
-    verifier_le_mail = "send_email" in noms_offerts
+    # Seulement quand un mail attend déjà : retenir le texte de tous les tours d'une boîte branchée le perdait à l'arrêt.
+    verifier_le_mail = mail_precedent is not None
     introduction_du_mail = ""
     if mail_precedent:
         context.system_prompt += (
@@ -4664,13 +4669,17 @@ async def _do_stream_response(
                     first_token_recorded = True
 
                 texte_montre = filtre_notes.pousser(event.content)
+                if texte_montre.strip():
+                    # Le modèle écrit, même si son annonce n'est pas encore à l'écran.
+                    attente.etape = ""
                 # Le modèle peut annoncer une réduction dès le premier jeton,
                 # avant même de proposer le texte qui permettra de la vérifier.
                 if verifier_le_mail:
                     introduction_du_mail += texte_montre
-                elif texte_montre:
-                    if texte_montre.strip():
-                        attente.etape = ""
+                    texte_montre = ""
+                    if len(introduction_du_mail) > _ANNONCE_AU_PLUS:
+                        verifier_le_mail, texte_montre, introduction_du_mail = False, introduction_du_mail, ""
+                if texte_montre:
                     full_content += texte_montre
                     contenu_modele += texte_montre
                     data = StreamChunk(
@@ -4695,9 +4704,8 @@ async def _do_stream_response(
             if event.type == "done" or ((tableur_demande or verifier_le_mail) and event.type == "error"):
                 retenu = filtre_notes.vider()
                 if verifier_le_mail:
-                    remplacement = mail_precedent and len(tool_calls_collected) == 1 and tool_calls_collected[0].name == "send_email"
-                    incomplet = any(a.name == "send_email" and blancs.mail_incomplet(a.arguments) for a in tool_calls_collected)
-                    retenu = "" if remplacement or incomplet else introduction_du_mail + retenu
+                    remplacement = len(tool_calls_collected) == 1 and tool_calls_collected[0].name == "send_email"
+                    retenu, introduction_du_mail = "" if remplacement else introduction_du_mail + retenu, ""
                 if retenu:
                     if retenu.strip():
                         attente.etape = ""
@@ -4937,6 +4945,9 @@ async def _do_stream_response(
         cartes_outils, fichiers_outils = _cartes_des_fichiers_outils()
         for carte in cartes_outils:
             yield carte
+        if introduction_du_mail.strip():
+            full_content += introduction_du_mail
+            yield f"data: {json.dumps(StreamChunk(type='text', content=introduction_du_mail, conversation_id=conversation_id).model_dump())}\n\n"
         error_data = StreamChunk(
             type="error",
             content=message_erreur,
@@ -5748,7 +5759,7 @@ async def _reprendre_mail(
                 return None
             reprise = propositions[0]
             if reprise.name == "send_email" and not getattr(reprise, "arguments_invalides", False):
-                return mail_revu.correction(mail, reprise.arguments, mesure.limite)
+                return mail_revu.correction(mail, reprise.arguments, mesure)
             return None
     return None
 
@@ -6448,6 +6459,19 @@ def _messages_de_la_personne(context: ContextWindow, nombre: int = 4) -> list[st
     return [m.content for m in reversed(context.messages) if m.role == "user" and isinstance(m.content, str)][:nombre]
 
 
+def _sources_de_l_annonce(context: ContextWindow, conversation_id: str | None) -> list[str]:
+    """Ce que la personne a dit dans ce fil, et l'annonce déjà en carte : « plus court » n'en change pas les dates."""
+    from app.services import mail_aux_clients
+
+    avant = [m for _, outil, m in cartes_soeurs(conversation_id, tour_du_fil(conversation_id) - 1)
+             if outil == "send_email" and mail_aux_clients.PRIVE in m and not m.get("a_savoir")]
+    return [*_messages_de_la_personne(context, 6), *(f"{m.get('subject')}\n{m.get('body')}" for m in avant)]
+
+
+def _objets_du_courrier(courrier: Any) -> list[str]:
+    return [m.subject for m in (*courrier.recus, *courrier.envoyes) if m.subject] if courrier is not None else []
+
+
 def _filtre_de_reponse(context: ContextWindow, tableur_demande: bool) -> FiltreTexteDuClasseur | FiltreTarifs:
     if tableur_demande:
         return FiltreTexteDuClasseur()
@@ -6980,7 +7004,9 @@ async def _executer_outils_et_continuer(
                 demande_du_contact = next(
                     (m.content for m in reversed(context.messages)
                      if m.role == "user" and isinstance(m.content, str)), "")
-                arguments_appel = noter_l_etape(ranger_civilite(tc.arguments, demande_du_contact), demande_du_contact)
+                arguments_appel = noter_l_etape(
+                    ranger_civilite(tc.arguments, demande_du_contact), demande_du_contact,
+                    [a.arguments for a in allowed_calls if a.name == tc.name and a is not tc])
             # 0.91 (lot cartes, persona Hélène) : pas de carte pour un contact
             # qui existe déjà (créé au tour précédent) ; le modèle le dit.
             if tc.name == "create_contact" and (
@@ -7202,19 +7228,30 @@ async def _executer_outils_et_continuer(
                 from app.services.workspace_tools import (
                     MAIL_A_REVOIR,
                     lire_le_courrier,
+                    mail_a_completer,
                     message_laisse_sans_reponse,
+                    repondre_ailleurs,
                     reprendre_l_objet,
                 )
 
                 if not pending_arguments.get("is_html") and isinstance(pending_arguments.get("body"), str):
                     pending_arguments["body"] = texte_de_courriel(pending_arguments["body"])
                 demande_mail = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                pending_arguments.pop(blancs.REPRIS, None)
+                # Un crochet déjà dans la demande ou dans l’objet auquel on répond n’est pas un blanc.
+                objets_connus = [*_messages_de_la_personne(context, 6), *(
+                    r.result for tour in prior_turns or [] for r in tour.tool_results if isinstance(r.result, str) and any(
+                        a.id == r.tool_call_id and a.name in ("read_emails", "search_emails") for a in tour.tool_calls))]
+                sources_de_l_annonce = _sources_de_l_annonce(context, conversation_id)
+                courrier = None
+                # Les adresses de la carte sont celles qui partiront : rien à refuser au clic.
+                adresse_a_corriger = adresses_du_mail.ranger(pending_arguments)
                 raccourcir = pending_arguments.pop("raccourcir", None) is True
                 pending_arguments.pop("a_savoir", None)
                 ancien_mail = mail_revu.precedent(conversation_id) if len(tool_calls) == 1 else None
                 if (raccourcir and remaining_iterations > 1 and not pending_arguments.get("is_html")
-                        and (mesure := mail_revu.comparer(ancien_mail, pending_arguments, demande_mail))
-                        and mesure.depasse and not annulation_observee()):
+                        and (mesure := mail_revu.comparer(ancien_mail, pending_arguments))
+                        and not mesure.raccourci and not annulation_observee()):
                     bref = await _reprendre_mail(
                         llm_service, context, assistant_content, tc, tools, assistant_content_brut, usage_totals,
                         prior_turns, pending_arguments, mesure,
@@ -7224,18 +7261,29 @@ async def _executer_outils_et_continuer(
                     if bref and ancien_mail is mail_revu.precedent(conversation_id):
                         pending_arguments["body"] = bref
                 try:
-                    if blancs.mail_incomplet(pending_arguments):
-                        raise changements.Refus(blancs.REPRENDRE)
+                    if blancs.mail_incomplet(pending_arguments, objets_connus):
+                        courrier = await lire_le_courrier(pending_arguments, session)
+                        objets_connus += _objets_du_courrier(courrier)
+                        if blancs.mail_incomplet(pending_arguments, objets_connus):
+                            raise changements.Refus(blancs.REPRENDRE)
+                    if a_corriger := adresse_a_corriger or mail_a_completer(pending_arguments):
+                        raise changements.Refus(a_corriger)
                     cci = await mail_aux_clients.preparer(
                         pending_arguments, session, conversation_id, carnet_offert="read_contact" in noms_offerts,
                         autres=[a.arguments for a in allowed_calls if a.name == "send_email" and a is not tc],
                     )
                     if cci:
                         jours_lus = contexte.jours_agenda if contexte else None
-                        if (dates_du_mail.sans_source(pending_arguments["subject"], jours_lus, demande_mail)
-                                or dates_du_mail.sans_source(pending_arguments["body"], jours_lus, demande_mail,
-                                                             html=bool(pending_arguments.get("is_html")))):
-                            raise changements.Refus(dates_du_mail.REPRENDRE)
+                        doutes = [d for texte_du_mail, en_html in (
+                            (pending_arguments["subject"], False), (pending_arguments["body"], bool(pending_arguments.get("is_html"))))
+                            for d in dates_du_mail.a_verifier(texte_du_mail, jours_lus, sources_de_l_annonce, html=en_html)]
+                        if doutes and remaining_iterations > 1 and not any(
+                                isinstance(r.result, str) and r.result.startswith(dates_du_mail.MARQUE)
+                                for tour in prior_turns or [] for r in tour.tool_results):
+                            raise changements.Refus(dates_du_mail.pour_le_modele(list(dict.fromkeys(doutes))))
+                        if doutes:
+                            # Rendue une fois au modèle, qui la garde : la personne tranche sur la carte.
+                            pending_arguments["a_savoir"] = dates_du_mail.pour_la_carte(list(dict.fromkeys(doutes)))
                         if any(mail_aux_clients.PRIVE in autre for _, outil, autre in
                                cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
                             raise changements.Refus("Le mail à tous attend déjà ton accord sur une seule carte.")
@@ -7261,9 +7309,16 @@ async def _executer_outils_et_continuer(
                     continue
                 if pdf_au_mail.PRIVE in pending_arguments:
                     consigne_suite += " Le PDF sera joint. Une seule carte, le brouillon éventuel sera émis avant l’envoi."
-                courrier = await lire_le_courrier(pending_arguments, session)
+                if courrier is None:
+                    courrier = await lire_le_courrier(pending_arguments, session)
+                    objets_connus += _objets_du_courrier(courrier)
                 if courrier is not None:
                     pending_arguments.update(await reprendre_l_objet(pending_arguments, demande_mail, session, courrier))
+                for avis_du_mail in filter(None, (repondre_ailleurs(pending_arguments, courrier), pdf_au_mail.piece_restee_au_mail_d_origine(pending_arguments))):
+                    pending_arguments["a_savoir"] = " ".join(filter(None, (pending_arguments.get("a_savoir"), avis_du_mail)))
+                    consigne_suite += f" Sur la carte : {avis_du_mail} Dis-le à l’utilisateur."
+                if repris := blancs.crochets_repris(pending_arguments, objets_connus):
+                    pending_arguments[blancs.REPRIS] = repris
                 if blancs.mail_incomplet(pending_arguments):
                     # La reprise de l’objet peut elle-même avoir réintroduit un champ.
                     tool_results.append(ToolResult(tool_call_id=tc.id, result=blancs.REPRENDRE, is_error=True))
@@ -7282,14 +7337,13 @@ async def _executer_outils_et_continuer(
                         exec_records.append((tc.name, "mail à revoir", True))
                         continue
                     if attend.ecrit_depuis is None and not attend.meme_fil:
-                        pending_arguments["a_savoir"] = attend.pour_la_carte()
+                        pending_arguments["a_savoir"] = " ".join(filter(None, (pending_arguments.get("a_savoir"), attend.pour_la_carte())))
                         consigne_suite += f" Sur la carte : {attend.sans_le_texte()} Dis-le à l’utilisateur."
                 # Mesurer le texte effectivement proposé après la reprise de l’objet et les contrôles du mail.
-                if ancien_mail is mail_revu.precedent(conversation_id) and (
-                        comparaison := mail_revu.comparer(ancien_mail, pending_arguments, demande_mail if raccourcir else "")):
+                if ancien_mail is mail_revu.precedent(conversation_id) and (comparaison := mail_revu.comparer(ancien_mail, pending_arguments)):
                     bilan_du_mail = comparaison.bilan()
-                    if raccourcir and comparaison.depasse:
-                        bilan_du_mail += " Je n’ai pas réussi à le raccourcir suffisamment."
+                    if raccourcir and not comparaison.raccourci:
+                        bilan_du_mail += " Je n’ai pas réussi à le raccourcir."
                     pending_arguments["a_savoir"] = " ".join(filter(None, (pending_arguments.get("a_savoir"), bilan_du_mail)))
                 elif raccourcir and len(tool_calls) == 1 and not cci:
                     bilan_du_mail = "Je n’ai pas de version précédente comparable. Vérifie le message sur la carte."
@@ -8112,7 +8166,10 @@ async def _executer_outils_et_continuer(
     # La nouvelle version peut aussi arriver après une recherche dans la boîte.
     mail_en_attente = "send_email" in noms_offerts and mail_revu.precedent(conversation_id) is not None
     blanc_refuse = any(nom == "send_email" and retour == blancs.REPRENDRE for nom, retour, _ in exec_records)
-    verifier_annonce = "send_email" in noms_offerts or annonce_en_cours
+    # La carte de l'annonce ou le refus d'un blanc se commentent en une phrase : elle attend la fin pour être vraie.
+    # Ailleurs, l'attente s'arrête dès que le texte est plus long qu'une annonce.
+    jusqu_a_la_fin = annonce_en_cours or blanc_refuse
+    verifier_annonce = jusqu_a_la_fin or mail_en_attente or (jours_du_tour is not None and "send_email" in noms_offerts)
 
     async for event in llm_service.continue_with_tool_results(
         context,
@@ -8137,6 +8194,8 @@ async def _executer_outils_et_continuer(
             texte = texte_en_attente[:-retenus] if retenus else texte_en_attente
             texte_en_attente = texte_en_attente[-retenus:] if retenus else ""
             continued_content += texte
+            if verifier_annonce and not jusqu_a_la_fin and len(continued_content) > _ANNONCE_AU_PLUS:
+                verifier_annonce, texte = False, continued_content
             if texte and not verifier_annonce:
                 data = StreamChunk(type="text", content=texte, conversation_id=conversation_id)
                 yield f"data: {json.dumps(data.model_dump())}\n\n"
@@ -8213,16 +8272,12 @@ async def _executer_outils_et_continuer(
                 a_montrer = ""
             if verifier_annonce and (annonce_en_cours or any(
                     a.name == "send_email" and a.arguments.get("to") == mail_aux_clients.GROUPE for a in new_tool_calls)):
-                demande_annonce = next(iter(_messages_de_la_personne(context, 1)), "")
-                if dates_du_mail.sans_source(a_montrer, jours_du_tour, demande_annonce):
-                    if any(nom == "send_email" and _ATTENTE_CONFIRMATION in retour for nom, retour, _ in exec_records):
-                        a_montrer = "Vérifie les dates et les destinataires sur la carte avant l’envoi."
-                    else:
-                        a_montrer = "" if new_tool_calls else "Je ne peux pas confirmer ces dates avec ton agenda."
-            if any(a.name == "send_email" and blancs.mail_incomplet(a.arguments) for a in new_tool_calls):
-                a_montrer = ""
+                carte_posee = any(nom == "send_email" and _ATTENTE_CONFIRMATION in retour for nom, retour, _ in exec_records)
+                if (carte_posee or new_tool_calls) and dates_du_mail.sans_source(
+                        a_montrer, jours_du_tour, _sources_de_l_annonce(context, conversation_id)):
+                    a_montrer = "Vérifie les dates et les destinataires sur la carte avant l’envoi." if carte_posee else ""
             if blanc_refuse:
-                a_montrer = "" if new_tool_calls else blancs.REFUS
+                a_montrer = "" if new_tool_calls else blancs.reponse_apres_refus(a_montrer)
             if a_montrer:
                 data = StreamChunk(type="text", content=a_montrer, conversation_id=conversation_id)
                 yield f"data: {json.dumps(data.model_dump())}\n\n"
@@ -8400,6 +8455,9 @@ async def _executer_outils_et_continuer(
             if contact_differe is not None and not annulation_observee():
                 yield evenement_confirmation("create_contact", contact_differe)
                 contact_differe = None
+            if verifier_annonce and not jusqu_a_la_fin and continued_content.strip():
+                # Le début retenu se lit avant l’erreur, comme au premier tour.
+                yield f"data: {json.dumps(StreamChunk(type='text', content=continued_content, conversation_id=conversation_id).model_dump())}\n\n"
             # B-1181 : même traduction qu'au premier tour (B-1155).
             error_data = StreamChunk(
                 type="error",

@@ -28,6 +28,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from . import adresses_du_mail
 from .calendar import agenda_par_defaut
 from .email import pieces_recues
 
@@ -1813,7 +1814,10 @@ def _heure_du_mail(instant: datetime | None) -> str:
 def _nom_et_adresse(message: Any) -> str:
     """« Mme Rolland, c.rolland@… » : le nom pour en parler, l'adresse pour lui répondre."""
     nom, adresse = str(message.from_name or "").strip(), str(message.from_email or "").strip()
-    return f"{nom}, {adresse}" if nom and adresse and nom.casefold() != adresse.casefold() else nom or adresse or "?"
+    lu = f"{nom}, {adresse}" if nom and adresse and nom.casefold() != adresse.casefold() else nom or adresse or "?"
+    # Une demande arrivée par le formulaire du site : « De » porte le site, la cliente attend à une autre adresse.
+    ailleurs = [a for a in adresses_du_mail.pour_repondre(message) if a.casefold() != adresse.casefold()]
+    return f"{lu}, qui demande de répondre à {', '.join(ailleurs)}" if ailleurs else lu
 
 
 async def _reponses_deja_faites(provider: Any, messages: list[Any]) -> dict[str, str]:
@@ -1842,15 +1846,15 @@ def _reponses_parmi(envoyes: list[Any], messages: list[Any]) -> dict[str, str]:
     faites: dict[str, str] = {}
     for recu in messages:
         identifiants = set(re.findall(r"<[^<>\s]{1,900}>", getattr(recu, "message_id", None) or ""))
-        adresse = (getattr(recu, "from_email", None) or "").strip().casefold()
-        if not adresse or not getattr(recu, "date", None):
+        attendues = {a.casefold() for a in adresses_du_mail.pour_repondre(recu)} | {(getattr(recu, "from_email", None) or "").strip().casefold()} - {""}
+        if not attendues or not getattr(recu, "date", None):
             continue
         # Une réponse rangée dans un autre fil, sur un autre sujet, ne répond pas à ce message :
         # « d'accord pour la salle de bain, quand commencez-vous ? » passait pour traité après
         # un mot à la même cliente sur sa panne.
         suites = [e for e in envoyes if e.date and (
             identifiants & (parents := set(re.findall(r"<[^<>\s]{1,900}>", f"{e.in_reply_to or ''} {e.references or ''}")))
-            or (_instant(e.date) >= _instant(recu.date) and adresse in (a.strip().casefold() for a in e.to_emails)
+            or (_instant(e.date) >= _instant(recu.date) and attendues & {a.strip().casefold() for a in e.to_emails}
                 and (not parents or _meme_echange(e.subject or "", recu.subject or "") > 0)))]
         if suites:
             derniere = max(suites, key=lambda e: _instant(e.date))
@@ -2227,7 +2231,7 @@ async def message_laisse_sans_reponse(arguments: dict[str, Any], courrier: _Cour
     conversation neuve à côté de sa question."""
     if courrier is None or str(arguments.get("to") or "").count("@") > 1:
         return None  # un mail à plusieurs n'est la réponse de personne en particulier
-    siens = [m for m in courrier.recus if (m.from_email or "").strip().casefold() == courrier.adresse and m.date]
+    siens = [m for m in courrier.recus if adresses_du_mail.vient_de(m, courrier.adresse) and m.date]
     if not siens:
         return None
     dernier = max(siens, key=lambda m: _instant(m.date))
@@ -2274,7 +2278,7 @@ async def reprendre_l_objet(
     def proche(message: Any) -> tuple[int, float]:
         return _meme_echange(objet, message.subject), _instant(message.date)
 
-    siens = [m for m in recus if (m.from_email or "").strip().casefold() == adresse and m.message_id and (m.subject or "").strip()]
+    siens = [m for m in recus if adresses_du_mail.vient_de(m, adresse) and m.message_id and (m.subject or "").strip()]
     nommee = trouve is not None and (trouve["pronom"] or any(
         mot in re.findall(r"\w+", plat(trouve["qui"])) for m in siens for mot in re.findall(r"\w{3,}", plat(f"{m.from_name or ''} {adresse}"))))
     if not nommee or not siens:
@@ -2284,6 +2288,44 @@ async def reprendre_l_objet(
         return arguments
     origine = max(siens, key=proche)
     return {**arguments, "subject": f"Re: {_PREFIXE_DE_REPONSE_RE.sub('', origine.subject).strip()}"}
+
+
+def mail_a_completer(arguments: dict[str, Any]) -> str | None:
+    """Ce que le clic refuserait ou laisserait de côté, dit avant la carte. Range la date de surveillance au bon format."""
+    for champ, nom in (("subject", "l’objet"), ("body", "le texte")):
+        if not str(arguments.get(champ) or "").strip():
+            return f"Il manque {nom} du mail. Aucune carte. Rappelle send_email avec un mail complet."
+    voulue = arguments.get("prevenir_sans_reponse_le")
+    if voulue in (None, ""):
+        arguments.pop("prevenir_sans_reponse_le", None)
+        return None
+    from app.services.courrier_en_attente import HORIZON_JOURS
+
+    aujourd_hui = date.today()
+    for forme in ("%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            jour = datetime.strptime(str(voulue).strip()[:10], forme).date()
+        except ValueError:
+            continue
+        if aujourd_hui < jour <= aujourd_hui + timedelta(days=HORIZON_JOURS):
+            arguments["prevenir_sans_reponse_le"] = jour.isoformat()
+            return None
+    return (f"« {voulue} » ne peut pas servir à surveiller la réponse. Aucune carte. Donne prevenir_sans_reponse_le au format AAAA-MM-JJ, "
+            f"à partir de demain et dans les {HORIZON_JOURS} jours, ou omets-le.")
+
+
+def repondre_ailleurs(arguments: dict[str, Any], courrier: _Courrier | None) -> str:
+    """La carte répond à l'adresse d'un robot : elle le dit, avec celle où la personne attend la réponse."""
+    if courrier is None:
+        return ""
+    objet = str(arguments.get("subject") or "")
+    siens = [m for m in courrier.recus if (m.from_email or "").strip().casefold() == courrier.adresse and _meme_echange(objet, m.subject or "")]
+    if not siens:
+        return ""
+    voulues = adresses_du_mail.pour_repondre(max(siens, key=lambda m: _instant(m.date)))
+    if courrier.adresse in {a.casefold() for a in voulues}:
+        return ""
+    return f"Ce message demande de répondre à {', '.join(voulues)}, pas à {courrier.adresse}."
 
 
 async def _message_auquel_repondre(provider: Any, destinataire: str, objet: str) -> tuple[str, str, str] | None:
@@ -2301,7 +2343,7 @@ async def _message_auquel_repondre(provider: Any, destinataire: str, objet: str)
     try:
         async with asyncio.timeout(12):
             recus, envoyes, _ = await provider.lire_en_tetes_suivi(100, datetime.now(UTC) - timedelta(days=90))
-        candidats = [(proche, m) for m in recus if (m.from_email or "").strip().casefold() == destinataire.casefold()
+        candidats = [(proche, m) for m in recus if adresses_du_mail.vient_de(m, destinataire)
                      and m.message_id and (proche := _meme_echange(objet, m.subject or ""))]
         # Une relance suit le mail resté sans réponse, dans le même fil.
         candidats = candidats or [
@@ -2349,7 +2391,6 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
     de tenter l'envoi, pour eviter un spinner long suivi d'une erreur.
     """
     import asyncio
-    import re
 
     from app.services import pdf_au_mail, relances_factures
     from app.services.email.base_provider import SendEmailRequest
@@ -2377,16 +2418,15 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
             return echec("Aucun mail envoyé. Vérifie les destinataires sur une nouvelle carte.")
 
     # 0.93 : « un mail à Mme Delorme et à Paolo Rossi » était refusé après l'accord, adresse « non valide ».
-    demandes = args.get("to") or ""
-    demandes = ", ".join(map(str, demandes)) if isinstance(demandes, list) else str(demandes).strip()
-    destinataires = [a.strip() for a in re.split(r"[,;]", demandes) if a.strip()]
+    (destinataires, inconnu), (cc, copie_inconnue) = adresses_du_mail.lire(args.get("to")), adresses_du_mail.lire(args.get("cc"))
     to_addr = cci.destinataires() if cci else ", ".join(destinataires)
     subject = args.get("subject", "").strip()
     body = args.get("body", "")
-    cc = [addr.strip() for addr in args.get("cc", "").split(",") if addr.strip()] if args.get("cc") else []
     is_html = args.get("is_html", False)
 
     # Validation rapide des parametres (pas d'appel reseau)
+    if douteuse := inconnu or copie_inconnue:
+        return echec(f"Erreur : « {douteuse[:80]} » n’est pas une adresse e-mail. Rien n'a été envoyé.")
     if not to_addr:
         return echec("Erreur : le destinataire est obligatoire.")
     if not subject:
@@ -2394,11 +2434,6 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
     # Cycle 6 : un corps vide partait après confirmation (forme du défaut D1 du 27/08).
     if not str(body).strip():
         return echec("Erreur : le corps du message est vide.")
-
-    # Validation basique du format email
-    email_pattern = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-    if douteuse := next((a for a in destinataires if not email_pattern.match(a)), None):
-        return echec(f"Erreur : l'adresse '{douteuse}' ne semble pas etre un email valide. Rien n'a été envoyé.")
 
     # Recuperer le provider (verifie la config, le token, etc.)
     cible = _id_compte_demande(args=args)
@@ -2438,37 +2473,47 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
         if cci and not await mail_aux_clients.toujours_valide(session, args, conversation_id):
             return echec("Aucun mail envoyé. Vérifie la liste de clients et l’expéditeur sur une nouvelle carte.")
         depuis = datetime.now(UTC)
-        # BUG-085 : timeout de 30s pour l'envoi (evite les spinners infinis)
-        recu = await asyncio.wait_for(provider.send_message(request), timeout=30.0)
+        # BUG-085 : un délai pour l'envoi (evite les spinners infinis), au-delà de ceux du fournisseur.
+        recu = await asyncio.wait_for(provider.send_message(request), timeout=DELAI_D_ENVOI_S)
         if not recu:
             return echec("Envoi demandé ; accusé non reçu. Vérifie avant de réessayer.", indetermine=True)
+        refusees = recu.refusees if isinstance(recu, EnvoiPartiel) else ()
         avertissement = ""
-        if pdf is not None:
+        if pdf is not None and not set(destinataires) & set(refusees):
             try:
                 await pdf_au_mail.noter_recu(session, pdf)
             except Exception:
                 logger.exception("Accusé reçu mais date d'envoi non enregistrée")
                 await session.rollback()
                 avertissement = " Le fournisseur a accepté le mail. Date d’envoi non enregistrée, ne renvoie pas le mail."
-        if cci and isinstance(recu, EnvoiPartiel):
+        if cci and refusees:
             total = len(cci.adresses)
-            acceptees = total - len(recu.refusees)
+            acceptees = total - len(refusees)
             return echec(
                 f"Le serveur a accepté {acceptees} adresse{'s' if acceptees != 1 else ''} sur {total} "
-                f"et refusé {', '.join(recu.refusees)}. Ne renvoie pas le mail à tout le monde. "
+                f"et refusé {', '.join(refusees)}. Ne renvoie pas le mail à tout le monde. "
                 "Vérifie les adresses refusées dans Clients.", indetermine=True,
             )
         constat = await _constater_l_envoi(
             session, provider, "" if cci else to_addr, subject, recu, depuis, args.get("prevenir_sans_reponse_le"),
         )
         joint = f" avec {pdf.nom}, {args[pdf_au_mail.ECRAN]['montant']}" if pdf is not None else ""
-        return ResultatOutil(f"E-mail envoyé à {to_addr}{joint} (objet : {subject}){constat}{avertissement}",
+        copies = f", copie à {', '.join(cc)}" if cc else ""
+        if refusees:
+            # Le serveur a pris le mail pour les uns et refusé les autres : « envoyé à karim et paul » serait faux.
+            servis = [a for a in (*destinataires, *cc) if a not in refusees]
+            seul = len(refusees) == 1
+            return echec(
+                f"E-mail envoyé à {', '.join(servis)}{joint} (objet : {subject}), mais le serveur a refusé {', '.join(refusees)} : "
+                f"{'cette personne n’a rien reçu' if seul else 'ces personnes n’ont rien reçu'}. Vérifie {'son adresse' if seul else 'leurs adresses'}, "
+                f"et ne renvoie pas le mail aux autres{constat}.{avertissement}", indetermine=True)
+        return ResultatOutil(f"E-mail envoyé à {to_addr}{copies}{joint} (objet : {subject}){constat}{avertissement}",
                              {"success": True, "message_id": recu})
     except asyncio.TimeoutError:
         logger.error("Timeout envoi email a %s", to_addr)
         return echec(
-            f"Erreur : l'envoi de l'email a {to_addr} a expiré après 30 secondes. "
-            "Vérifie la configuration de ton compte email (serveur SMTP, identifiants).", indetermine=True
+            f"Le serveur n’a pas confirmé l’envoi à {to_addr} à temps. Le mail est peut-être parti : "
+            "vérifie dans tes messages envoyés avant de le renvoyer.", indetermine=True
         )
     except Exception as e:
         logger.exception("Erreur envoi email")
@@ -2492,6 +2537,8 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
 
 
 ATTENTES_DE_LA_COPIE_S = (2, 4)
+#: Trente secondes pour la remise, quinze au plus pour ranger la copie (imap_smtp_provider.py), et un peu de marge.
+DELAI_D_ENVOI_S = 50.0
 
 
 async def _constater_l_envoi(

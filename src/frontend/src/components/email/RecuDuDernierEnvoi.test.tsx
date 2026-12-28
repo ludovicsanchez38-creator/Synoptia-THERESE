@@ -67,3 +67,14 @@ it('se ferme d’un geste', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Fermer le reçu de l’envoi' }));
   await waitFor(() => expect(useEmailStore.getState().dernierEnvoi).toBeNull());
 });
+
+it.each([
+  { destinataires: ['karim@example.test', 'paul@example.inconnu'], titre: 'Mail envoyé à karim@example.test' },
+  { destinataires: ['paul@example.inconnu'], titre: 'Mail envoyé en copie seulement' },
+])('nomme l’adresse que le serveur a refusée ($titre)', async ({ destinataires, titre }) => {
+  vi.mocked(request).mockResolvedValue({ etat: 'retrouve', message });
+  render(<RecuDuDernierEnvoi envoi={{ ...envoi, destinataires, refusees: ['paul@example.inconnu'] }} />);
+  expect(await screen.findByText(titre)).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent('Refusé par le serveur : paul@example.inconnu. Cette personne n’a rien reçu.');
+  expect(screen.queryByRole('button', { name: 'Vérifier de nouveau' })).toBeNull();
+});

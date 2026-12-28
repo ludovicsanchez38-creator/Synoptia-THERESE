@@ -249,22 +249,55 @@ async def _projection(session: AsyncSession, piece: Invoice) -> Invoice:
     return copie
 
 
-def _piece_annoncee(mail: dict[str, Any]) -> bool:
-    """Seul le mail proposé peut promettre une pièce à son destinataire."""
-    annonce = re.compile(r"\b(?:ci[- ]joint\w*|en piece jointe|en pj)\b")
-    if annonce.search(normaliser(str(mail.get("subject")))):
-        return True
+_ANNONCE = re.compile(r"\b(?:ci[- ]joint\w*|en piece jointe|en pj)\b")
+#: Demandée au destinataire.
+_PIECE_DEMANDEE = re.compile(
+    r"\b(?:me |nous |m[’'])(?:(?:les?|la|en) )?(?:r?envo[iy]|retourn|transme|(?:re)?joind|adress|fai(?:re|tes) parvenir|remett|fourni|donn)\w*")
+#: Reçue de lui, ou absente de son message. Dans la même proposition : « n'ayant pas reçu votre règlement, vous trouverez ci-joint… » promet.
+_PIECE_RECUE = re.compile(r"\b(?:recu|recue|recus|recues|avez oublie|rien|aucune?|sans)\b[^,;:]*$")
+_SUITE_DE_SON_MESSAGE = re.compile(r"\s*(?:de|a|dans|sur) (?:votre|ton|vos|tes) (?:mail|e-?mail|message|courriel|envoi)\b")
+#: Le texte d'un autre, rapporté : entre guillemets, ou à la suite d'un message transféré.
+_CITATION = re.compile(r"«[^»]*»|“[^”]*”|^\s*>.*$", re.MULTILINE)
+_DEBUT_DU_TRANSFERT = re.compile(
+    r"-{3,}\s*(?:message|debut)|\bmessage (?:transfere|d[’']origine|original|initial)\b.*:?\s*$|\b(?:a|m[’']a) ecrit\s*:|\bm[’']ecrit\s*:|^de\s*:\s*\S.*$",
+    re.MULTILINE)
+
+
+def _corps_et_citation(mail: dict[str, Any]) -> tuple[str, str]:
+    """Ce que la personne écrit, et ce qu'elle rapporte d'un autre message."""
     corps = str(mail.get("body") or "")
     if mail.get("is_html"):
         from app.services.gmail_service import _texte_depuis_html
 
         corps = _texte_depuis_html(corps)
-    corps = " ".join(normaliser(corps).split())
-    demande_au_destinataire = re.compile(r"\b(?:me |nous |m’|m')(?:(?:les?|la) )?(?:envoyer|transmettre|joindre)\b")
-    for phrase in re.split(r"[.!?]", corps):
-        if (promesse := annonce.search(phrase)) and not demande_au_destinataire.search(phrase[:promesse.start()]):
+    corps = normaliser(corps)
+    if transfert := _DEBUT_DU_TRANSFERT.search(corps):
+        corps, cite = corps[:transfert.start()], corps[transfert.start():]
+    else:
+        cite = ""
+    return _CITATION.sub(" ", corps), " ".join([*_CITATION.findall(corps), cite])
+
+
+def _piece_annoncee(mail: dict[str, Any]) -> bool:
+    """Seul le mail proposé peut promettre une pièce à son destinataire. « J'ai bien reçu votre plan en pièce
+    jointe », « merci de me le renvoyer en pièce jointe » et le texte d'un mail transféré n'en promettent aucune."""
+    if _ANNONCE.search(normaliser(str(mail.get("subject")))):
+        return True
+    for phrase in re.split(r"[.!?]", " ".join(_corps_et_citation(mail)[0].split())):
+        promesse = _ANNONCE.search(phrase)
+        if promesse is None or _SUITE_DE_SON_MESSAGE.match(phrase, promesse.end()):
+            continue
+        avant = phrase[:promesse.start()]
+        if not _PIECE_DEMANDEE.search(avant) and not _PIECE_RECUE.search(avant):
             return True
     return False
+
+
+def piece_restee_au_mail_d_origine(mail: dict[str, Any]) -> str:
+    """Transférer un mail n'emporte que son texte : la carte le dit quand ce texte annonçait une pièce."""
+    if PRIVE in mail or not _ANNONCE.search(_corps_et_citation(mail)[1]):
+        return ""
+    return "Le message d’origine avait une pièce jointe : elle ne part pas avec ce mail."
 
 
 def noms_en_attente(mail: dict[str, Any]) -> bool:

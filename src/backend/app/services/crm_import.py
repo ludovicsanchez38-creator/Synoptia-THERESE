@@ -31,8 +31,8 @@ from app.services.import_clients import (
     champ_de_la_fiche,
     champ_de_passage,
     completer,
-    meme_client,
     rang_de_l_entete,
+    rapprocher,
 )
 from app.services.scoring import calculate_base_score
 from openpyxl import load_workbook
@@ -518,6 +518,16 @@ def _lire_un_client(row: dict[str, Any], mapping: dict[str, str]) -> dict[str, A
     return {champ: _sanitize_field(valeur, champ) for champ, valeur in completer(fiche, passages).items()}
 
 
+def _ligne_a_rapprocher(row: dict[str, Any], mapping: dict[str, str]) -> dict[str, Any]:
+    """La ligne telle qu'elle sera enregistrée. Illisible, elle se dit à son tour, sans arrêter les autres."""
+    try:
+        fiche = _lire_un_client(row, mapping)
+        _ecarter_adresse_douteuse(fiche)
+    except Exception:  # noqa: BLE001 - la même ligne échoue et se signale dans la boucle d'import
+        return {}
+    return fiche
+
+
 def _champs_clients(lignes: list[dict[str, Any]], mapping: dict[str, str]) -> dict[str, str | None]:
     """Conserver l’ordre du tableau. Une valeur None désigne une colonne de métier."""
     colonnes = dict.fromkeys(nom for ligne in lignes for nom in ligne if nom.strip())
@@ -870,6 +880,8 @@ class CRMImportService:
         libres = {nom for nom, champ in _champs_clients(raw_data, mapping).items() if champ is None}
         # 0.93 : les fiches d'avant l'import ; deux homonymes du même fichier restent deux clients.
         deja_la = list((await self.session.execute(select(Contact))).scalars().all())
+        # Toutes les lignes d'abord : une fiche revient à celle qui la nomme, pas à la première qui partage son adresse.
+        rapproches = rapprocher([_ligne_a_rapprocher(row, mapping) for row in raw_data], deja_la)
 
         for idx, row in enumerate(raw_data):
             try:
@@ -899,7 +911,7 @@ class CRMImportService:
                     db_result = await self.session.execute(stmt)
                     existing = db_result.scalar_one_or_none()
 
-                elif trouvees := meme_client(mapped, deja_la):
+                elif trouvees := rapproches[idx][0]:
                     if len(trouvees) > 1:
                         result.errors.append(ImportError(
                             row=idx + 1, column=None, data=mapped,
@@ -933,6 +945,8 @@ class CRMImportService:
                 )
 
                 if existing and update_existing:
+                    if not contact_id and rapproches[idx][1]:
+                        result.errors.append(ImportError(row=idx + 1, column=None, message=rapproches[idx][1], data=mapped))
                     # Un champ présent dans l'export fait foi, y compris une
                     # valeur vide ou un score nul : sinon l'aller-retour
                     # invente silencieusement un autre état.
@@ -1088,6 +1102,8 @@ class CRMImportService:
                         contact.score = calculate_base_score(contact)
                     self.session.add(contact)
                     result.created += 1
+                    if not contact_id and rapproches[idx][1]:
+                        result.errors.append(ImportError(row=idx + 1, column=None, message=rapproches[idx][1], data=mapped))
                     if etape_ecartee:
                         result.errors.append(etape_ecartee)
                     if signalement_tags:
