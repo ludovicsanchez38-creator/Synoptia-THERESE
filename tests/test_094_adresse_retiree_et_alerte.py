@@ -12,6 +12,23 @@ ANCIENNE = "anne@atelier.test"
 BOUTIQUE = "boutique.anne@atelier.test"
 
 
+@pytest.mark.parametrize("liee", [False, True])
+async def test_une_adresse_retiree_dans_une_note_libre_ou_pleine(client, liee):
+    ancienne = "a@b.fr"
+    personne, = await ranger(Contact(first_name="Anne", last_name="Martin", email=ancienne))
+    titre = "Livraisons" if not liee else "A" * 113 + " " + ancienne
+    note = await memory_cards.ecrire({
+        "kind": "fait", "subject": "Livraisons", "title": titre, "contact_id": personne if liee else None,
+        "content": f"Pour les devis d’Anne Martin écrire à {ancienne}. Livraison au magasin.",
+    })
+    rep = await client.patch(f"/api/memory/contacts/{personne}", json={"email": None})
+    assert rep.status_code == 200 and not rep.json()["email"]
+    fiches = (await client.get("/api/memory/cards")).json()["items"]
+    lue = next(f for f in fiches if f["id"] == note["id"])
+    assert ancienne not in lue["title"] + lue["content"]
+    assert len(lue["title"]) <= 120 and lue["content"].endswith("Livraison au magasin.")
+
+
 @pytest.mark.parametrize("nouvelle", [None, "accueil@atelier.test"])
 async def test_le_courriel_perime_ne_rassure_plus_la_carte(client, monkeypatch, boite, nouvelle):  # noqa: F811
     personne, = await ranger(Contact(first_name="Anne", last_name="Martin", email=ANCIENNE))
