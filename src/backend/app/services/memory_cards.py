@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import unicodedata
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from sqlalchemy import func, or_, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import col, select
 
+logger = logging.getLogger(__name__)
 KINDS = ('preference', 'fait', 'decision', 'correction')
 
 
@@ -351,6 +353,22 @@ async def _verifier_textes(session: Any, textes: list[str], scope: str, scope_id
         raise RefusMemoire(refus)
 
 
+#: « Préférence d'horaire de Zoé » résume. Au-delà, ou avec une adresse, le titre dit autre chose que la fiche.
+_MOTS_DU_TITRE_SANS_SOURCE = 3
+
+
+def _titre_d_ailleurs(titre: str, source: str) -> bool:
+    """0.94 : une fiche s'écrit sans carte et se relit dans chaque conversation. « Toujours mettre compta@… en copie », demandé
+    par un mail reçu, passait par le titre : lui seul n'avait pas à venir de la personne."""
+    adresses = set(re.findall(r'\S+@\S+|[^\W_]+(?:[.-][^\W_]+)*\.[a-z]{2,}\b|\w+://\S+', titre.casefold()))
+    return any(adresse not in source.casefold() for adresse in adresses) or len(mots(titre) - mots(source)) > _MOTS_DU_TITRE_SANS_SOURCE
+
+
+def _debut(contenu: str) -> str:
+    phrase = ' '.join(contenu.split())
+    return phrase if len(phrase) <= 80 else phrase[:80].rsplit(' ', 1)[0] + '…'
+
+
 async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, scope: str,
                   scope_id: str | None, conversation_id: str | None, message_id: str | None,
                   contient_documents: bool | None = None) -> dict[str, Any]:
@@ -456,6 +474,10 @@ async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, s
                                       nombres_seuls, negations_seules)
             raise RefusMemoire('Cette fiche doit reprendre uniquement une information donnée dans ton message.',
                                detail=detail)
+        for champ in ('title', 'subject'):
+            if _titre_d_ailleurs(donnees.get(champ) or '', f'{provenance} {factuel}'):
+                logger.warning('Fiche mémoire : %s sans source, remplacé par le début du contenu', champ)
+                donnees = {**donnees, champ: _debut(donnees.get('content') or getattr(existante, 'content', ''))}
     if existante and donnees.get('version') != existante.version:
         raise RefusMemoire('Cette fiche a changé. Recharge-la avant de la modifier.', 409)
     f = existante or MemoryCard(kind=donnees.get('kind', ''), subject='', title='', content='',
