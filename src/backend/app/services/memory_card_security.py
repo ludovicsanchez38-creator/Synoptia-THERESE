@@ -116,12 +116,37 @@ _ETABLISSEMENT = re.compile(
     r"\b(?:syndicats?\s+(?:mixtes?|intercommunal|intercommunaux|d['’]initiative|de\s+copropriete)"
     r"|syndics?\s+de\s+copropriete)\b"
 )
-_EAU = re.compile(r"\b(?:(?:traitement|politique)\s+de\s+l['’]eau|diagnostic\s+du\s+reseau)\b")
+
+# Le nom ambigu doit désigner lui-même un ouvrage ou avoir un objet technique.
+# Un thème général (le bassin, la commune, le projet) ne suffit jamais.
+_EAU = r"(?:de[ \t]+l['’]|d['’])eau\b|des[ \t]+eaux[ \t]+(?:usees|pluviales|potables|brutes)\b"
+_TRAITEMENT_EAU = re.compile(rf"\b(?:traitements?|politiques?)[ \t]+(?:{_EAU})")
+_DETERMINANT = r"(?:ces?|chaque|[mts]on|[mts]es|[nv]otre|[nv]os|leurs?|un)"
+# Ne pas avaler une précision inconnue (« réseau veineux », « traitement
+# hormonal »). Une ponctuation, la reprise par un verbe ou un complément
+# de temps permettent de situer la fin de l'objet, sans lire le reste du récit.
+_FIN_OBJET = (
+    r"$|[.,:;!?()\n]|(?:et|ou|puis|avant|apres|demain|"
+    r"a[ \t]+[a-z]+(?:er|ir|re)|est|sont|sera|seront|aura|auront|"
+    rf"[a-z]+e(?:nt)?[ \t]+(?:les?|la|une?|{_DETERMINANT})|"
+    r"de[ \t]+la[ \t]+commune|communa(?:le?|ux|les))\b"
+)
+_STATION = re.compile(
+    r"\bstations?[ \t]+de[ \t]+traitement\b"
+    rf"(?=[ \t]*(?:{_FIN_OBJET}|(?:des[ \t]+eaux|[a-z]+ent|ferme|depend)\b))"
+)
+_DIAGNOSTIC_RESEAU = re.compile(
+    rf"\bdiagnostics?[ \t]+(?:du|des|de[ \t]+{_DETERMINANT})[ \t]+reseaux?\b"
+    rf"(?=[ \t]*(?:{_FIN_OBJET}|(?:d['’](?:eau|assainissement)|electriques?|"
+    r"hydrauliques?|de[ \t]+(?:distribution|collecte))\b))"
+)
 
 
 def _contexte_professionnel(texte: str) -> str:
     """Seule l'expression reconnue est neutre. Le reste de la phrase garde ses motifs."""
-    contexte = _EAU.sub(' ', texte)
+    contexte = _TRAITEMENT_EAU.sub(' ', texte)
+    contexte = _STATION.sub(' ', contexte)
+    contexte = _DIAGNOSTIC_RESEAU.sub(' ', contexte)
     contexte, nombre = _ETABLISSEMENT.subn(' ', contexte)
     if nombre and not _APPARTENANCE.search(texte) and not _SYNDICAT.search(texte):
         contexte = re.sub(r'\ble\s+syndicat\b', ' ', contexte)
