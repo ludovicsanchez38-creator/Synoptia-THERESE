@@ -87,8 +87,10 @@ async def test_la_taille_relue_dans_les_deux_affiches(db_session, taille):
     assert avant.read_bytes() == original and avant != apres
     depart, arrivee = _points(avant), _points(apres)
     if taille is None:
-        assert depart == arrivee
-        attendu = f"Le titre de l’affiche reste à {depart}."
+        # Demande 23, cycle 2. Sur cette affiche, la mesure laisse de la place.
+        assert float(arrivee.split()[0].replace(",", ".")) > float(depart.split()[0].replace(",", "."))
+        assert "Toutes les lignes" in a["_avis_affiche"]
+        attendu = f"Le titre de l’affiche passe de {depart} à {arrivee}."
     else:
         assert depart != arrivee
         attendu = f"Le titre de l’affiche passe de {depart} à {arrivee}."
@@ -135,3 +137,12 @@ async def test_ne_pas_redire_la_taille_au_tour_suivant(db_session):
     a = {"format": "docx", "title": "Vitrine", "content": TEXTE.replace("11 janvier", "12 janvier")}
     await poser_la_demande_du_fil(a, ["Le 12 janvier", DEMANDE], db_session, "vitrine")
     assert a["_affiche"] and "_titre_affiche_avant" not in a
+
+
+async def test_feuille_deja_pleine_avant_accord(db_session):
+    avant, a = await _suite(db_session, taille=38.5)
+    note = note_sur_l_aspect(a, DEMANDE)
+    assert _points(avant) in note
+    assert "La feuille est pleine" in a["_avis_affiche"]
+    assert a["_avis_affiche"] in note and "raccourcis" in note
+    assert "Les commandes seront prêtes" in note

@@ -21,6 +21,7 @@ def _rouges(feuille):
             if (c.font.color and c.font.color.rgb == "00" + ROUGE) or c.fill.fgColor.rgb == "00" + ROUGE}
 
 
+@pytest.mark.parametrize("dernier", ["Prix", "Forfait"])
 @pytest.mark.parametrize("separation", [[], [None], [None, None]])
 @pytest.mark.parametrize("message", [
     "ceux qui n'ont pas réglé, en rouge",
@@ -28,13 +29,13 @@ def _rouges(feuille):
     "Les deux listes, ce qui reste à encaisser, je veux le repérer en rouge.",
     "J’ai besoin de rappeler les gens en retard. Fais-les ressortir en rouge.",
 ])
-async def test_carte_et_copie_portent_tous_les_noms(db_session, tmp_path, monkeypatch, separation, message):
+async def test_carte_et_copie_portent_tous_les_noms(db_session, tmp_path, monkeypatch, separation, message, dernier):
     monkeypatch.setattr("app.services.path_security.validate_file_path", lambda x: Path(x))
     chemin = tmp_path / "sorties.xlsx"
     livre = Workbook()
     f = livre.active
     titres = ["Nom", "Réglé", "Prix"]
-    f.append([*titres, *separation, *titres])
+    f.append([*titres, *separation, "Nom", "Réglé", dernier])
     noms = []
     cases = set()
     for i in range(10):

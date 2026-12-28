@@ -124,6 +124,8 @@ class _Zone:
     #: Les lignes gardées, dont les valeurs s'effacent (« la même, vide »).
     a_vider: set[int] = field(default_factory=set)
     colonnes_neuves: set[int] = field(default_factory=set)
+    #: Les catégories sont en colonnes, avec une unité par ligne.
+    categories: set[int] = field(default_factory=set)
 
 
 def _formules_lisibles(lus: list[Bloc]) -> list[Bloc]:
@@ -741,9 +743,12 @@ class _Copie:
         for mot in self.permis.mises_en_valeur(contenu):
             dites: list[str] = []
             vues: set[str] = set()
-            if retoucher_l_aspect(self.classeur, poses, {"mots": [mot]}, dites=dites, vues=vues):
+            avis: list[str] = []
+            trouve = retoucher_l_aspect(self.classeur, poses, {"mots": [mot]}, dites=dites, vues=vues, avis=avis)
+            self.bilan.avis.extend(avis)
+            if trouve:
                 self.bilan.aspects += dites or [mot["texte"]]
-            elif "critere" in mot:
+            elif "critere" in mot and not avis:
                 # « Payé : impayé », quand la colonne dit « non » : rien ne se colore, et il faut le dire, au modèle d'abord.
                 self.bilan.introuvables.append(f"aucune ligne où « {mot['colonne']} » est « {mot['critere'] or 'vide'} »" + (
                     f" ; cette colonne contient : {', '.join(sorted(vues)[:8])}" if vues else " ; aucune colonne ne porte ce titre"))
@@ -805,7 +810,17 @@ class _Copie:
             apres = max((zone.colonnes_de[c] for c in zone.colonnes_de if c < b), default=0)
             if apres == 0:
                 raise NonRetouchable("colonne à ajouter avant la première")
-            self._decaler(feuille, "colonne", apres + 1, zones)
+            # Le calcul vertical se répète, ou la colonne suivante totalise
+            # la série. La nouvelle catégorie reprend le format de chaque ligne.
+            if apres > 1 and any(
+                (self._comme_a_cote(zone, feuille.cell(r, apres)) == feuille.cell(r, apres).value
+                 and _texte_de_formule(feuille.cell(r, apres).value))
+                or any(x.feuille is None and x.ligne == x.ligne_fin == r and x.colonne < x.colonne_fin == apres
+                       for x in adresses(_texte_de_formule(feuille.cell(r, apres + 1).value)))
+                for r in zone.lignes
+            ):
+                zone.categories.add(b)
+            self._decaler(feuille, "colonne", apres + 1, zones, lignes_etendues=frozenset(zone.lignes) if b in zone.categories else frozenset())
             modele = _colonne_a_imiter(feuille, zone.lignes, zone.colonnes, apres)
             for ligne in range(1, feuille.max_row + 1):
                 if zone.entete <= ligne <= max([zone.entete, *zone.lignes]):
@@ -849,6 +864,15 @@ class _Copie:
                                 isinstance(zone.feuille.cell(zone.entete, c).value, int) for c in zone.colonnes):
                             cellule.value = int(cellule.value)  # « 2028 », à côté de 2026 et 2027 qui sont des nombres.
                     continue
+                if b in zone.categories and rang not in zone.neuves:
+                    gauche = zone.feuille.cell(ligne, colonne - 1)
+                    cellule.number_format = gauche.number_format
+                    # Un taux affiché avec un signe % reste un nombre calculé.
+                    # La formule répétée des colonnes précédentes en donne le calcul.
+                    if (not propose or "%" in gauche.number_format) and (formule := self._comme_a_cote(zone, cellule)):
+                        cellule.value = formule
+                        self.imitees[id(cellule)] = (cellule, "", "")
+                        continue
                 if not propose and rang in zone.neuves and b not in zone.colonnes_neuves and (suite := self._comme_au_dessus(zone, cellule, seule=True)):
                     self.imitees[id(cellule)] = (cellule, "", "")  # « À commander », laissée vide : elle se calcule aussi ici.
                     cellule.value = suite
@@ -1086,7 +1110,7 @@ class _Copie:
         else:
             _poser(cellule, propose)
             self.mots_ecrits.append(cellule)
-        if b in zone.colonnes_neuves:
+        if b in zone.colonnes_neuves and b not in zone.categories:
             voisines = [zone.propose.grille[r][b] for r in range(zone.propose.tete + 1, zone.propose.fin)]
             cellule.number_format = _format_de(zone.propose.grille[zone.propose.tete][b], voisines, zone)
 
@@ -1628,7 +1652,8 @@ class _Copie:
 
     # -- décaler une feuille entière
 
-    def _decaler(self, feuille: Any, axe: str, place: int, zones: list[_Zone], sens: int = 1) -> None:
+    def _decaler(self, feuille: Any, axe: str, place: int, zones: list[_Zone], sens: int = 1,
+                 *, lignes_etendues: frozenset[int] = frozenset()) -> None:
         """Insère (ou retire) une ligne ou une colonne, et tout ce qui s'y réfère suit."""
         ligne = axe == "ligne"
         if sens < 0:
@@ -1646,7 +1671,7 @@ class _Copie:
         else:
             (feuille.delete_rows if ligne else feuille.delete_cols)(place)
 
-        d = Decalage(feuille.title, ligne, place, sens)
+        d = Decalage(feuille.title, ligne, place, sens, lignes_etendues)
         self.decalages.append(d)
         bouger, zone_de = d.bouger, d.zone
 

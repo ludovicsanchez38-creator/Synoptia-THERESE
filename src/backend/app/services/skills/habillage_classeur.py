@@ -28,12 +28,12 @@ from app.services.skills.apercu_classeur import (
     colonne_de_mois,
     valeur_affichee,
 )
-from app.services.skills.couleur_d_etat import colorer_l_etat
+from app.services.skills.couleur_d_etat import colorer_l_etat, etat_vise
 from app.services.skills.formules_tableur import references_de, valeurs_des_formules
 from app.services.style_document import Palette, contraste, lisible_sur, melange, portions_colorees
 from openpyxl.formatting.rule import CellIsRule, FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import get_column_letter, range_boundaries
 
 logger = logging.getLogger(__name__)
 
@@ -331,7 +331,38 @@ def _dit(cellule: Any) -> str:
     return f"{round(float(re.sub(r'[^0-9.-]', '', nombre[1].replace(',', '.'))), 2):g}" if nombre and nombre[1].count(".") <= 1 else texte
 
 
-def _listes(ws: Any, titre: int, lignes: list[int]) -> list[range]:
+def _listes_accolees(titres: list[str], debut: int, criteres: set[str]) -> list[range]:
+    """Deux intitulés communs ancrent les listes, même si les achats diffèrent.
+
+    Le retour du premier intitulé délimite aussi les listes de largeurs
+    différentes. À défaut, le critère commun en fin de liste ou un motif
+    périodique permettent de retrouver les limites.
+    """
+    largeur = len(titres)
+    departs = [i for i, t in enumerate(titres) if t and t == titres[0]]
+    if len(departs) > 1:
+        bornes = [*departs, largeur]
+        blocs = [range(i, j) for i, j in zip(bornes, bornes[1:], strict=False)]
+        communs = set.intersection(*({titres[i] for i in bloc if titres[i]} for bloc in blocs))
+        if len(communs) >= 2:
+            return [range(debut + b.start, debut + b.stop) for b in blocs]
+    # Le même critère clôt chaque tableau. L’un peut comporter un prix
+    # ou une description de plus. Il faut au moins une colonne avant l’état.
+    if titres[-1] in criteres:
+        fins = [i + 1 for i, t in enumerate(titres) if t == titres[-1]]
+        bornes = [0, *fins]
+        if len(fins) > 1 and all(b - a >= 2 for a, b in zip(bornes, fins, strict=False)):
+            return [range(debut + a, debut + b) for a, b in zip(bornes, fins, strict=False)]
+    for pas in range(2, largeur // 2 + 1):
+        if largeur % pas:
+            continue
+        stables = {t for i, t in enumerate(titres[:pas]) if t and all(x == t for x in titres[i::pas])}
+        if len(stables) >= 2:
+            return [range(c, c + pas) for c in range(debut, debut + largeur, pas)]
+    return [range(debut, debut + largeur)]
+
+
+def _listes(ws: Any, titre: int, lignes: list[int], criteres: set[str]) -> list[range]:
     """Une colonne entièrement vide sépare deux listes. Sans gouttière,
     la répétition de la suite des titres marque le début de la suivante."""
     titres = [_plat(c.value) for c in ws[titre]]
@@ -343,28 +374,28 @@ def _listes(ws: Any, titre: int, lignes: list[int]) -> list[range]:
         pleines = {c for c in libres if ws.cell(r, c).value not in (None, "")}
         occupees.update(pleines)
         libres -= pleines
+    # Les bornes fournies par Excel priment sur les ressemblances des titres.
+    tableaux = {a: b + 1 for table in ws.tables.values()
+                for a, r, b, _ in [range_boundaries(table.ref)] if r == titre}
     listes: list[range] = []
     debut = 1
     for fin in range(1, len(titres) + 2):
-        if fin in occupees:
+        if fin < debut or (fin in occupees and fin not in tableaux):
             continue
         if debut < fin:
-            en_tete = titres[debut - 1:fin - 1]
-            largeur = len(en_tete)
-            for pas in range(2, largeur // 2 + 1):
-                if (largeur % pas == 0 and sum(bool(x) for x in en_tete[:pas]) >= 2
-                        and en_tete == en_tete[:pas] * (largeur // pas)):
-                    largeur = pas
-                    break
-            listes.extend(range(c, c + largeur) for c in range(debut, fin, largeur))
-        debut = fin + 1
+            listes.extend(_listes_accolees(titres[debut - 1:fin - 1], debut, criteres))
+        if fin in tableaux:
+            debut = tableaux[fin]
+            listes.append(range(fin, debut))
+        else:
+            debut = fin + 1
     return listes
 
 
-def _colonne_du_critere(ws: Any, titre: int, colonnes: range, nom: str) -> int | None:
+def _colonnes_du_critere(ws: Any, titre: int, colonnes: range, nom: str) -> list[int]:
     titres = {c: _plat(ws.cell(titre, c).value) for c in colonnes}
-    return next((c for c, t in titres.items() if t == nom), None) or next(
-        (c for c, t in titres.items() if t and nom and (t in nom or nom in t)), None)
+    return [c for c, t in titres.items() if t == nom] or [
+        c for c, t in titres.items() if t and nom and (t in nom or nom in t)]
 
 
 def _nom_de_ligne(ws: Any, ligne: int, colonnes: range) -> str:
@@ -380,7 +411,7 @@ def _sous_ce_titre(ws: Any, cellule: Any, titre: str, entetes: set[tuple[str, in
     return titre.casefold() not in titres or titres[cellule.column - 1] == titre.casefold()
 
 
-def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | None, *, dites: list[str] | None = None, vues: set[str] | None = None) -> bool:
+def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | None, *, dites: list[str] | None = None, vues: set[str] | None = None, avis: list[str] | None = None) -> bool:
     """Les passages colorés et les gros caractères demandés. Un libellé de
     ligne colore sa ligne, un en-tête les valeurs de sa colonne : « mets le
     total en rouge » vise le montant autant que le mot. L'en-tête garde son
@@ -404,11 +435,29 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
             fin = titres[i + 1] if i + 1 < len(titres) else math.inf
             suivantes = sorted({p.ligne for p in poses if p.feuille == ws.title and p.genre in ("donnee", "vide")
                                 and titre < p.ligne < fin})
-            listes = _listes(ws, titre, [r for r in suivantes if (ws.title, r) in donnees])
+            colonnes = {_plat(m["colonne"]) for m in tous if m.get("colonne")}
+            entete = [str(c.value or "") for c in ws[titre]]
+            for mot in demande["mots"]:
+                if not mot.get("colonne") and (etat := etat_vise(mot["texte"], entete)):
+                    colonnes.add(_plat(entete[etat[0]]))
+            candidates = _listes(ws, titre, [r for r in suivantes if (ws.title, r) in donnees], colonnes)
+            listes = []
+            for plage in candidates:
+                # Si les bornes restent incertaines, ne jamais désigner le
+                # voisin comme impayé en prenant le premier état de la ligne.
+                doublon = next((cs for nom in sorted(colonnes)
+                                if len(cs := _colonnes_du_critere(ws, titre, plage, nom)) > 1), None)
+                if doublon:
+                    if avis is not None:
+                        nom = entete[doublon[0] - 1]
+                        avis.append(f"Dans « {ws.title} », « {nom} » figure plusieurs fois. Je ne peux pas séparer les listes. "
+                                    "Ces lignes gardent leurs couleurs. Laisse une colonne vide entre les listes.")
+                    continue
+                listes.append(plage)
             groupes.extend((titre, suivantes, plage) for plage in listes)
             filtres = [(plage, mot, col, _dit(SimpleNamespace(value=mot["critere"])))
                        for plage in listes for mot in criteres
-                       if (col := _colonne_du_critere(ws, titre, plage, _plat(mot["colonne"]))) is not None]
+                       for col in _colonnes_du_critere(ws, titre, plage, _plat(mot["colonne"]))]
             for ligne in suivantes:
                 if (ws.title, ligne) not in donnees:
                     continue
@@ -445,6 +494,8 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
                             rang += 1
                     elif entier and (ws.title, cellule.row) in donnees:
                         liste = next((p for p in par_ligne.get(cellule.row, []) if cellule.column in p), None)
+                        if liste is None and mot.get("ligne"):
+                            continue
                         if liste and (mot.get("ligne") or (cellule.column == liste.start and not mot.get("case"))):
                             if mot.get("colonne") and cellule.column != liste.start and not _sous_ce_titre(ws, cellule, mot["colonne"], entetes):
                                 continue

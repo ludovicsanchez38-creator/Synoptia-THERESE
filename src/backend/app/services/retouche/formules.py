@@ -99,6 +99,8 @@ class Decalage:
     ligne: bool
     place: int
     sens: int = 1
+    #: Une catégorie ajoutée à droite entre dans les sommes des lignes de ce tableau.
+    lignes_etendues: frozenset[int] = frozenset()
 
     def bouger(self, n: int, fin: bool = False) -> int:
         if self.sens > 0:
@@ -115,7 +117,10 @@ class Decalage:
             if not visee(nom):
                 return colonne, rang
             # « =SUM(B13:M13) », le total d'une ligne, ne prend pas la ligne ajoutée dessous.
-            return (colonne, self.bouger(rang, fin == 1 or (fin == 2 and self.sens < 0))) if self.ligne else (self.bouger(colonne, bool(fin) and self.sens < 0), rang)
+            if self.ligne:
+                return colonne, self.bouger(rang, fin == 1 or (fin == 2 and self.sens < 0))
+            etendre = fin == 2 and rang in self.lignes_etendues
+            return self.bouger(colonne, etendre or (bool(fin) and self.sens < 0)), rang
 
         def entiere(trouve: re.Match[str]) -> str:
             genre = trouve["la"] is not None

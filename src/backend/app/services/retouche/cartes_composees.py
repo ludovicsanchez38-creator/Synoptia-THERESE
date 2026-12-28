@@ -308,8 +308,8 @@ def _recadrer(photo: Any, part: float) -> None:
     coupe.set("r", str(droite + ote))
 
 
-def _resserrer(forme: Any, x: float, y: float, ex: float, ey: float, large: float) -> None:
-    """Le cadre à sa nouvelle place, réduit de `ex` et `ey` : un rond reste rond, un texte garde sa hauteur."""
+def _resserrer(forme: Any, x: float, y: float, ex: float, ey: float, large: float, haut: float) -> None:
+    """Le cadre à sa nouvelle place, réduit de `ex` et `ey` : un rond reste rond, le texte reste centré dans sa bande."""
     cadre, mesure = _cadre(forme), _mesures(forme)
     if cadre is None or mesure is None:
         return
@@ -328,15 +328,28 @@ def _resserrer(forme: Any, x: float, y: float, ex: float, ey: float, large: floa
                 ox, oy = int(place.get("x")), int(place.get("y"))
                 for enfant in forme.iterchildren(*(qn(c) for c in _CADRES)):
                     if (m := _mesures(enfant)) is not None:
-                        _resserrer(enfant, ox + (m[0] - ox) * ex, oy + (m[1] - oy) * ey, ex, ey, large)
+                        _resserrer(enfant, ox + (m[0] - ox) * ex, oy + (m[1] - oy) * ey, ex, ey, large, haut)
                 etendue.set("cx", str(round(int(etendue.get("cx")) * ex)))
                 etendue.set("cy", str(round(int(etendue.get("cy")) * ey)))
-        elif _texte(forme):
+        elif _texte(forme) and mesure[3] < 0.75 * haut:
+            # Un petit cadre garde son corps et son centre. Le cadre qui
+            # occupe la bande entière suit au contraire ses deux bords.
+            y += (h - mesure[3]) / 2
             h = mesure[3]
     cadre.find(qn("a:off")).set("x", str(round(x)))
     cadre.find(qn("a:off")).set("y", str(round(y)))
     cadre.find(qn("a:ext")).set("cx", str(round(large_neuve)))
     cadre.find(qn("a:ext")).set("cy", str(round(h)))
+
+
+def resserrer_groupe(forme: Any, echelle: float) -> None:
+    """Resserrer les cadres du groupe, en conservant les proportions de ses prix et de ses titres."""
+    if mesure := _mesures(forme):
+        _resserrer(forme, mesure[0], mesure[1], echelle, 1.0, mesure[2], mesure[3])
+        for r in forme.iter(qn("a:rPr"), qn("a:defRPr"), qn("a:endParaRPr")):
+            if (r.get("sz") or "").isdigit():
+                taille = int(r.get("sz"))
+                r.set("sz", str(min(taille, max(900, round(taille * echelle)))))
 
 
 def _replacer(grille: Grille, cadres: list[tuple[Any, int, int]], colonnes: int, echelle: tuple[float, float], recul: tuple[float, float] = (0.0, 0.0)) -> None:
@@ -348,7 +361,7 @@ def _replacer(grille: Grille, cadres: list[tuple[Any, int, int]], colonnes: int,
             continue
         ancienne, neuve = grille.case(avant, grille.colonnes), grille.case(apres, colonnes)
         _resserrer(forme, ox + recul[0] + (neuve[0] + mesure[0] - ox - ancienne[0]) * echelle[0],
-                   oy + recul[1] + (neuve[1] + mesure[1] - oy - ancienne[1]) * echelle[1], *echelle, grille.taille[0])
+                   oy + recul[1] + (neuve[1] + mesure[1] - oy - ancienne[1]) * echelle[1], *echelle, *grille.taille)
     ox, oy = ox + recul[0], oy + recul[1]
     grille.origine, grille.colonnes = (ox, oy), colonnes
     grille.pas = (grille.pas[0] * echelle[0], grille.pas[1] * echelle[1])
@@ -433,6 +446,13 @@ def _genre(texte: str) -> bool:
 
 
 _PRIX_RE = re.compile(r"\d\s*(?:€|euros?\b)", re.IGNORECASE)
+
+
+def carte_courte(lignes: list[str], modele: list[str]) -> list[str] | None:
+    """Un titre seul ne fait pas une carte. Un prix repère son cadre dans la série."""
+    if len(lignes) < 2 or (any(map(_PRIX_RE.search, modele)) and not any(map(_PRIX_RE.search, lignes))):
+        return None
+    return repartir(lignes, modele)
 
 
 def _prix_a_sa_place(lignes: list[str], modele: list[str]) -> list[str]:

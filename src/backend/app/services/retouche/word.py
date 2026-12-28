@@ -30,6 +30,7 @@ from app.services.retouche.commun import (
     une_case,
 )
 from app.services.retouche.couleurs import ouvrir
+from app.services.retouche.formulaire_word import Formulaire, remplir_les_formulaires
 from app.services.retouche.numerotation import Numerotation
 from app.services.retouche.texte_xml import (
     XML_ESPACE,
@@ -455,7 +456,8 @@ def _rentrer_les_totaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Blo
 
 def _separer_les_tableaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
     """Deux tableaux qui se suivent dans le fichier se lisent d'un trait, et se recopient en un seul."""
-    connus = [[_ligne_lue(x) for x in a.grille] for a in anciens if a.genre == "tableau"]
+    tableaux = [a.grille for a in anciens if a.genre == "tableau"]
+    connus = [[_ligne_lue(x) for x in grille] for grille in tableaux]
     rendus: list[Bloc] = []
     for bloc in nouveaux:
         if bloc.genre != "tableau" or len(connus) < 2:
@@ -472,10 +474,10 @@ def _separer_les_tableaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
                 continue
             if voisin > actuel >= 0:
                 coupe = _debut_du_tableau(bloc.lignes, r, debut, connus[voisin])
-                rendus.append(_sans_colonnes_vides(bloc.lignes[debut:coupe]))
+                rendus.append(_sans_colonnes_vides(bloc.lignes[debut:coupe], tableaux[actuel]))
                 debut = coupe
             actuel = max(actuel, voisin)
-        rendus.append(_sans_colonnes_vides(bloc.lignes[debut:]) if debut else bloc)
+        rendus.append(_sans_colonnes_vides(bloc.lignes[debut:], tableaux[actuel]) if debut else bloc)
     return rendus
 
 
@@ -488,9 +490,14 @@ def _debut_du_tableau(lignes: list[list[str]], rang: int, debut: int, connu: lis
     return rang
 
 
-def _sans_colonnes_vides(lignes: list[list[str]]) -> Bloc:
+def _sans_colonnes_vides(lignes: list[list[str]], origine: list[list[str]]) -> Bloc:
     """La fin des lignes les plus courtes, complétée pour suivre celles de l'autre tableau."""
     largeur = max((1 + r for x in lignes for r, texte in enumerate(x) if texte.strip()), default=1)
+    # Un tableau de totaux lu dans la largeur du précédent : seules les
+    # colonnes de remplissage entièrement vides peuvent en sortir.
+    pleines = sorted({c for x in lignes for c, valeur in enumerate(x) if valeur.strip()})
+    if largeur > len(pleines) == 2 and all(len(x) == 2 for x in origine):
+        return Bloc("tableau", lignes=[[x[c] if c < len(x) else "" for c in pleines] for x in lignes])
     return Bloc("tableau", lignes=[x[:largeur] for x in lignes])
 
 
@@ -533,6 +540,8 @@ def _recoller_les_tableaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[
 def _score(ancien: _Unite, nouveau: Bloc) -> float:
     if (ancien.genre == "tableau") != (nouveau.genre == "tableau"):
         return 0.0
+    if isinstance(nouveau, Formulaire):
+        return 1.0 if nouveau.source is ancien else 0.0
     note: float = ressemblance(cle(ancien.lecture()), cle(nouveau.lecture()))
     if ancien.genre == "tableau" and nouveau.lignes:
         # Le même en-tête, ou les mêmes intitulés : le même tableau, si court et si changé soit-il.
@@ -644,7 +653,7 @@ def _sortie_du_total(avant: list[list[str]], apres: list[list[str]], rang: int) 
         a, b = somme(avant, c), somme(apres, c)
         if a and b and rang in a[2] and b[2]:
             restes = {cle(sans_marques(avant[r][0])) for r in a[2]} & {cle(sans_marques(apres[r][0])) for r in b[2]}
-            return not restes and abs(a[0] - a[1]) < 0.011 and abs(b[0] - b[1]) < 0.011 and abs(a[0] - b[0]) > 0.011
+            return not restes and abs(a[0] - a[1]) < 0.005 and abs(b[0] - b[1]) < 0.005 and abs(a[0] - b[0]) >= 0.005
     return False
 
 
@@ -703,6 +712,7 @@ class _Copie:
         if self.permis.traduction:
             nouveaux = self._bandeaux_traduits(nouveaux, anciens)
         nouveaux = _tableaux_d_une_ligne(nouveaux, anciens)
+        nouveaux = remplir_les_formulaires(anciens, nouveaux)
         couples = self._rapprocher(anciens, nouveaux)
         self._verifier(anciens, couples)
         connus = dict(couples)
@@ -946,7 +956,11 @@ class _Copie:
         for i, j in connus.items():
             ancien, nouveau = anciens[i], nouveaux[j]
             if ancien.genre == "tableau":
-                self._tableau(ancien, nouveau)
+                suite = connus.get(i + 1)
+                totaux = None
+                if suite == j + 1 and anciens[i + 1].grille and nouveaux[suite].lignes:
+                    totaux = (anciens[i + 1].grille[0], nouveaux[suite].lignes[0])
+                self._tableau(ancien, nouveau, totaux)
             elif _sans_marques_tapees(ancien.texte) == _sans_marques_tapees(nouveau.texte):
                 continue  # « > Installation », « # Ajouter dans… », tapés à la main : ces signes restent, le Markdown du modèle les avait avalés (passe 11).
             elif cle(ancien.texte) != cle(ecrit := _comme_a_l_origine(ancien.texte, nouveau.texte)):
@@ -960,7 +974,12 @@ class _Copie:
             if poser_le_texte(_noeuds(paragraphe), "\n".join(lignes)):
                 self.bilan.modifies += [(avant[rang], lignes[rang]) for rang, _ in changes]
 
-    def _tableau(self, ancien: _Unite, nouveau: Bloc) -> None:
+    def _tableau(self, ancien: _Unite, nouveau: Bloc, totaux: tuple[list[str], list[str]] | None) -> None:
+        if isinstance(nouveau, Formulaire) and nouveau.source is ancien:
+            self.bilan.gardes.extend(nouveau.gardes)
+            for rang, ligne in zip(ancien.rangs, nouveau.lignes, strict=True):
+                self._cases(rang, dict(enumerate(ligne)))
+            return
         tableau, rangs, grille = ancien.element, ancien.rangs, ancien.grille
         neuve = _regrouper(grille, nouveau.lignes)
         if not grille or not neuve:
@@ -1026,6 +1045,12 @@ class _Copie:
             _teindre(posees.cases, [(None, "") for _ in posees.cases], teintes)
             dernier = copie
             self.bilan.ajoutes.append(" | ".join(ligne))
+        # Les montants HT peuvent être dans un petit tableau indépendant.
+        # Les rapprocher uniquement pour vérifier le calcul, sans les déplacer.
+        preuve_avant, preuve_apres = grille, neuve
+        if totaux and largeur > 1 and all(len(x) == 2 and _LIGNE_DE_TOTAL_RE.match(cle(x[0])) for x in totaux):
+            preuve_avant = [*grille, [totaux[0][0], *([""] * (largeur - 2)), totaux[0][1]]]
+            preuve_apres = [*neuve, [totaux[1][0], *([""] * (largeur - 2)), totaux[1][1]]]
         for a, rang in enumerate(rangs):
             if a in {x for x, _ in paires}:
                 continue
@@ -1033,7 +1058,7 @@ class _Copie:
             # « Le même pour Mme X : plaquettes et disques » : les travaux du premier client laissent la place aux siens.
             d_un_autre = self.permis.autre and (len(connues) < len(neuve) or any(
                 r and cle(neuve[k][0] if neuve[k] else "") != cle(grille[r][0]) for k, r in connues.items() if grille[r]))
-            if d_un_autre or self.permis.retire(" ".join(grille[a])) or _sortie_du_total(grille, neuve, a):
+            if d_un_autre or self.permis.retire(" ".join(grille[a])) or _sortie_du_total(preuve_avant, preuve_apres, a):
                 self.bilan.retires.append(dite)
                 rang.element.getparent().remove(rang.element)
             elif dite:
