@@ -86,11 +86,13 @@ async def test_notes_export_effacement_anonymisation_et_purge(client, db_session
 
 
 @pytest.mark.asyncio
-async def test_note_sensible_refusee_sans_trace(client, db_session):
+async def test_note_sensible_refusee_sans_trace(client, db_session, caplog):
     _, _, event = await rendez_vous(db_session)
     rep = await client.post('/api/crm/meeting-notes', json={'calendar_event_id': event.id,
         'calendar_id': event.calendar_id, 'description': 'Il souffre de diabète'})
-    assert rep.status_code == 422 and 'diabète' not in rep.text
+    # 0.94 : le refus nomme le mot à la personne qui vient de l'écrire. Ni la base ni le journal ne le gardent.
+    assert rep.status_code == 422 and 'diabète' in rep.json()['message']
+    assert 'diabète' not in caplog.text
     assert not (await client.get('/api/crm/activities?meeting_notes=true')).json()
 
 

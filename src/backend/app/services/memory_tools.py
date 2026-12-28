@@ -39,6 +39,7 @@ from app.services.notes_crm import jour_chronologique_activite, metadonnees_note
 from app.services.origines_documentaires import noter_lecture
 from app.services.qdrant import get_qdrant_service
 from app.services.suivi_client import CONSIGNE_DU_SUIVI, realisations
+from fastapi import HTTPException
 from sqlalchemy import case, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -1582,11 +1583,13 @@ _gestes_en_cours: set["asyncio.Task[str]"] = set()
 
 def _consommer_issue_geste(geste: "asyncio.Task[str]") -> None:
     _gestes_en_cours.discard(geste)
-    if not geste.cancelled() and geste.exception() is not None:
-        logger.warning(
-            "Geste de création détaché terminé en échec",
-            exc_info=geste.exception(),
-        )
+    if geste.cancelled() or (erreur := geste.exception()) is None:
+        return
+    if isinstance(erreur, HTTPException):
+        # Un refus se dit à la personne. Il peut citer son mot (« diabète ») : le journal n'en garde que le numéro.
+        logger.info("Geste de création refusé (%s)", erreur.status_code)
+        return
+    logger.warning("Geste de création détaché terminé en échec", exc_info=erreur)
 
 
 # B-1276 : nombre de purges en cours ; tant qu'il est positif, le chat ne crée rien.
