@@ -303,7 +303,7 @@ async def preparer_dans_le_fil(
     """La référence désigne le devis. Les montants du solde viennent exclusivement de la base."""
     from app.models.entities import Conversation
     from app.services.changements import Refus
-    from app.services.changements_factures import _client, refus_de_double
+    from app.services.changements_factures import _client, refus_de_double, verifier_brouillon_distinct
     from app.services.origines_documentaires import noter_lecture
 
     arguments = {k: v for k, v in bruts.items() if not k.startswith("_") and k != "converted_from_id"}
@@ -367,11 +367,14 @@ async def preparer_dans_le_fil(
                 }, None
             if client:
                 arguments["contact_id"] = client
+        distincte = arguments.pop("piece_distincte", False)
         prets, refus = preparer(arguments)
         if refus or not session:
             return prets, refus
         if not prets.get("lines"):
             raise Refus("Il manque les lignes du brouillon.")
+        if distincte is not True:
+            await verifier_brouillon_distinct(session, prets)
         rattacher = rattacher_l_avoir if prets.get("document_type") == "avoir" else rattacher_le_devis
         return prets, await rattacher(prets, session)
     except (HTTPException, Refus) as erreur:

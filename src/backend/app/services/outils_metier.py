@@ -60,6 +60,10 @@ OUTILS_METIER = [
             'Vrai si le client n’a pas de fiche et que create_contact est demandé dans ce tour : omets alors contact_id.'
         )},
         'document_type': {'type': 'string', 'enum': ['facture', 'devis', 'avoir']},
+        'piece_distincte': {'type': 'boolean', 'description': (
+            'Vrai uniquement si la personne demande expressément un autre brouillon pour les mêmes prestations du même client. '
+            'Pour une correction ou une remise sur un brouillon existant, utilise modifier_ou_annuler.'
+        )},
         'preparer_envoi': {'type': 'boolean', 'description': (
             'Vrai si la personne demande aussi le mail au client. Après création du brouillon, une autre carte propose le mail avec le PDF. '
             'Le logo du profil figure automatiquement sur les devis et factures, son IBAN seulement sur les factures.'
