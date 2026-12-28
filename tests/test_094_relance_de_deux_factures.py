@@ -65,6 +65,16 @@ async def test_une_facture_soldee_ne_retient_pas_la_relance_de_l_autre(client, m
     assert boite.send_message.await_count == 1 and (await lire(pose.id)).status == "paid"
 
 
+async def test_une_remise_sur_son_devis_ne_retient_pas_la_relance_de_sa_facture(client, monkeypatch, boite):  # noqa: F811
+    zoe = await client_de()
+    devis, facture = await piece_de(zoe, "devis"), await emettre(await piece_de(zoe))
+    fil, cartes, _, _ = await demander(client, monkeypatch, "Mets 10 % de remise sur le devis de Zoé Vidal et relance-la pour sa facture impayée", outils(
+        (OUTIL, {"quoi": "devis", "geste": "modifier", "cible": devis.invoice_number, "remise_pourcent": 10}), relance("Il reste 220,00 € à régler sur votre facture.")))
+    assert [c["tool_name"] for c in cartes] == [OUTIL, "send_email"], facture.invoice_number
+    await tout_accepter(client, fil, cartes)
+    assert boite.send_message.await_count == 1
+
+
 async def test_sans_numero_le_modele_choisit_avant_la_carte(client, monkeypatch, boite):  # noqa: F811
     """Deux factures ouvertes, un mail sans numéro : après le oui, il était trop tard pour demander laquelle."""
     pose, depose = await deux_factures()

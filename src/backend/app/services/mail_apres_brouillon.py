@@ -265,8 +265,8 @@ async def rattacher_au_changement(
         vers = str(mail.get("to") or "").strip().casefold()
         # « Zoé a réglé la pose, note-le et relance-la pour la dépose » : ce mail parle de l'autre facture, il n'attend rien.
         citees = relances_factures.citees(mail)
-        siennes = [p for p in pieces if p.id in changements and vers and vers == pdf_au_mail._adresse_du_client(p).casefold()
-                   and (not citees or p.invoice_number.casefold() in citees)]
+        siennes = [p for p in pieces if p.id in changements and p.document_type == "facture" and vers
+                   and vers == pdf_au_mail._adresse_du_client(p).casefold() and (not citees or p.invoice_number.casefold() in citees)]
     else:
         siennes = []
     if len(siennes) != 1:
