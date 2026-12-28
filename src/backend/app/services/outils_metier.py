@@ -60,6 +60,10 @@ OUTILS_METIER = [
             'Vrai si le client n’a pas de fiche et que create_contact est demandé dans ce tour : omets alors contact_id.'
         )},
         'document_type': {'type': 'string', 'enum': ['facture', 'devis', 'avoir']},
+        'preparer_envoi': {'type': 'boolean', 'description': (
+            'Vrai si la personne demande aussi le mail au client. Après création du brouillon, une autre carte propose le mail avec le PDF. '
+            'Le logo du profil figure automatiquement sur les devis et factures, son IBAN seulement sur les factures.'
+        )},
         'facture_origine': {'type': 'string', 'description': (
             'Avoir seulement : référence de la facture émise qu’il corrige ou annule. Ses lignes portent le montant rendu, en positif.'
         )},
@@ -189,6 +193,7 @@ async def executer_outil_metier(
     nom: str, arguments: dict[str, Any], session: AsyncSession, project_id: str | None, conversation_id: str | None = None,
 ) -> str:
     from app.routers import invoices, tasks
+    from app.services import mail_apres_brouillon
     from app.services.workspace_tools import _client_du_dossier
 
     try:
@@ -243,7 +248,7 @@ async def executer_outil_metier(
         suite = '' if motif_ecrit else await _mention_de_tva_a_declarer(facture.tva_applicable, session)
         if isinstance(devis_id, str):
             suite = f" Le devis {arguments['devis_origine']} est marqué « Converti »." + suite
-        if facture.document_type != 'devis':
+        if facture.document_type != 'devis' and not isinstance(arguments.get(mail_apres_brouillon.CLE), mail_apres_brouillon.Envoi):
             # Le PDF d'un brouillon n'a pas de numéro : la personne le remettait avant de l'émettre.
             suite += (" Elle prend son numéro quand tu la passes à « Envoyée »" if facture.document_type == 'facture'
                       else " Il prend son numéro quand tu le passes à « Envoyé »") + " ; télécharge le PDF ensuite."

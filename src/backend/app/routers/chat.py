@@ -46,6 +46,7 @@ from app.services import (
     devis_du_contact,
     dossier_projet,
     dossiers_du_chat,
+    mail_apres_brouillon,
     mcp_odoo,
     origines_documentaires,
     pdf_au_mail,
@@ -4404,6 +4405,8 @@ async def _do_stream_response(
         }
         context.system_prompt += capacites_outils(
             tool_names, dossier=dossier is not None, lectures_locales=lectures_fichiers.keys(), fil_vide=context.fil_vide)
+        if "create_invoice" in tool_names:
+            context.system_prompt += mail_apres_brouillon.etat_du_profil()
         if lectures_fichiers:
             context.system_prompt += (
                 "\nAprès confirmation d’une lecture locale par Fichiers, le résultat est affiché à la personne "
@@ -6340,6 +6343,8 @@ async def _executer_outils_et_continuer(
     accord: AccordDeTache | None = None,
     resultats_deja_obtenus: bool = False,
     apres_une_carte: bool = False,
+    corrections: changements_factures.CorrectionsDuTour | None = None,
+    brouillons: mail_apres_brouillon.BrouillonsDuTour | None = None,
 ) -> AsyncGenerator[str, None]:
     """
     Execute MCP tools and continue the conversation.
@@ -6373,12 +6378,19 @@ async def _executer_outils_et_continuer(
     déjà faites (prior_turns) qui ont rapporté des données ; elles comptent
     comme les résultats exploitables de cette réponse (D-15).
     """
+    from app.services import dates_du_mail, mail_aux_clients
+
     if remaining_iterations <= 0:
         logger.warning("Max tool iterations reached, stopping")
         if echec_suite is not None:
             echec_suite["limite_outils"] = True
         return
 
+    premier_tour = corrections is None
+    if corrections is None:
+        corrections = changements_factures.CorrectionsDuTour()
+    if brouillons is None:
+        brouillons = mail_apres_brouillon.BrouillonsDuTour()
     if tool_outcomes is None:
         tool_outcomes = []
 
@@ -6486,6 +6498,8 @@ async def _executer_outils_et_continuer(
         # Comme à la réouverture du fil, les données de réécriture restent côté moteur.
         pour_l_ecran = (_arguments_de_la_carte(nom, arguments) if nom in (changements.OUTIL, "send_email")
                         else arguments_de_page_pour_l_ecran(arguments) or arguments)
+        if nom == "create_invoice":
+            pour_l_ecran = {k: v for k, v in pour_l_ecran.items() if k != mail_apres_brouillon.CLE}
         carte = StreamChunk(type="confirmation_required", conversation_id=conversation_id, tool_name=nom,
                             confirmation={"confirmation_id": identifiant, "tool_name": nom, "arguments": pour_l_ecran}
                             | proposition_d_accord_de_tache(nom))
@@ -6497,6 +6511,10 @@ async def _executer_outils_et_continuer(
     result: _ResultatOutil
     refus_du_brouillon: str | None = None
     lignes_ecrites: list[tuple[ToolCall, dict[str, Any]]] = []
+    if "create_invoice" in tool_names:
+        brouillons.creation_demandee = True
+        # Ces appels ont besoin du nouveau brouillon, même si le modèle a nommé le mail en premier.
+        allowed_calls = sorted(allowed_calls, key=lambda a: a.name == "send_email" and a.arguments.get(pdf_au_mail.CHAMP) == "ce_brouillon")
     for tc in allowed_calls:
         tc.arguments = redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name))
         lecture = tc.arguments.pop(CLE_LECTURE, None)
@@ -6618,7 +6636,7 @@ async def _executer_outils_et_continuer(
                 exec_records.append((tc.name, "rappel déjà posé", True))
                 continue
 
-        if ((tc.name in ECRITURES_SANS_DOCUMENT or (tc.name == changements.OUTIL and changements.texte_venu_d_ailleurs(
+        if ((tc.name in ECRITURES_SANS_DOCUMENT or (tc.name == changements.OUTIL and changements_factures.texte_venu_d_ailleurs(
                 tc.arguments, "\n".join(_messages_de_la_personne(context, 2)))))
                 and (origine_ecriture := origine_contexte(context)) != "sans_document"
                 and not (origine_ecriture == "documents" and _origine_conservable(
@@ -6757,7 +6775,10 @@ async def _executer_outils_et_continuer(
                         changements_factures.verifier_numero_demande(tc.arguments, next(iter(_messages_de_la_personne(context, 1)), ""))
                     if tc.arguments.get("quoi") == "paiement":
                         changements_paiements.verifier_demande(tc.arguments, next(iter(_messages_de_la_personne(context, 1)), ""))
-                    arguments_appel = await changements.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
+                    if changements_factures.est_correction(tc.arguments):
+                        arguments_appel = await corrections.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
+                    else:
+                        arguments_appel = await changements.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
                     if any(changements.meme_cible(arguments_appel, deja_posee) for _, outil, deja_posee in
                            cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
                         raise changements.Refus("Ce changement attend DÉJÀ la validation de l'utilisateur sur sa carte. Ne le redemande pas.")
@@ -6979,17 +7000,32 @@ async def _executer_outils_et_continuer(
                 if contact_carte is not None:
                     pending_arguments["_contact_ecran"] = contact_carte.display_name
                 if tc.name == "create_invoice":
-                    consigne_suite += brouillon_facture.note_pour_le_modele(lignes_ecrites[-1][1], tc.arguments)
-            if tc.name == "create_task" and any(
+                    ecrits = lignes_ecrites[-1][1]
+                    pending_arguments.pop("preparer_envoi", None)
+                    pending_arguments.pop("a_savoir", None)
+                    pending_arguments.pop(mail_apres_brouillon.CLE, None)
+                    consigne_suite += brouillon_facture.note_pour_le_modele(ecrits, tc.arguments)
+                    genre = str(pending_arguments.get("document_type"))
+                    if mentions := await mail_apres_brouillon.mentions_du_pdf(session, pending_arguments):
+                        consigne_suite += " " + mentions
+                    if ecrits.get("preparer_envoi") is True and genre in ("facture", "devis") and "send_email" in noms_offerts:
+                        from app.services.marquage_ia import provenance_ia
+
+                        effective = context.config_effective or llm_service.config
+                        await mail_apres_brouillon.prevoir(
+                            pending_arguments, session, conversation_id, next(iter(_messages_de_la_personne(context, 1)), ""),
+                            provenance_ia(effective.provider.value, effective.model),
+                        )
+                        consigne_suite += " " + mail_apres_brouillon.SUITE
+            if tc.name == "create_task" and (brouillons.cartes or any(
                 carte["tool_name"] == "create_invoice" for carte in en_attente_du_fil(conversation_id)
-            ):
+            )):
                 consigne_suite = (
                     " Cette tâche ne crée aucun lien avec un devis ou une facture. "
                     "Le texte peut en préciser le sujet. Le brouillon en attente n’a pas été validé. "
                     "Présente seulement la tâche à confirmer et le contact si sa fiche est indiquée."
                 )
             if tc.name == "send_email" and session is not None:
-                from app.services import mail_aux_clients
                 from app.services.email_response_generator import texte_de_courriel
                 from app.services.workspace_tools import (
                     MAIL_A_REVOIR,
@@ -7003,13 +7039,23 @@ async def _executer_outils_et_continuer(
                 demande_mail = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 try:
                     cci = await mail_aux_clients.preparer(
-                        pending_arguments, session, conversation_id, demande_mail, carnet_offert="read_contact" in noms_offerts,
+                        pending_arguments, session, conversation_id, carnet_offert="read_contact" in noms_offerts,
+                        autres=[a.arguments for a in allowed_calls if a.name == "send_email" and a is not tc],
                     )
                     if cci:
+                        jours_lus = contexte.jours_agenda if contexte else None
+                        if (dates_du_mail.sans_source(pending_arguments["subject"], jours_lus, demande_mail)
+                                or dates_du_mail.sans_source(pending_arguments["body"], jours_lus, demande_mail,
+                                                             html=bool(pending_arguments.get("is_html")))):
+                            raise changements.Refus(dates_du_mail.REPRENDRE)
                         if any(mail_aux_clients.PRIVE in autre for _, outil, autre in
                                cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
                             raise changements.Refus("Le mail à tous attend déjà ton accord sur une seule carte.")
                         consigne_suite += f" Une seule carte pour {cci.destinataires()}. La liste est vérifiable sur la carte."
+                    if brouillons.rattacher(pending_arguments, conversation_id, demande_mail):
+                        tool_results.append(ToolResult(tool_call_id=tc.id, result=mail_apres_brouillon.SUITE))
+                        exec_records.append((tc.name, mail_apres_brouillon.SUITE, False))
+                        continue
                     await pdf_au_mail.preparer(pending_arguments, session, conversation_id, demande_mail)
                     await relances_factures.preparer(pending_arguments, session, conversation_id, demande_mail)
                 except Exception as erreur:
@@ -7204,6 +7250,10 @@ async def _executer_outils_et_continuer(
                         "avec lier_au_contact_en_attente=true et sans contact_id. "
                         "Ne demande pas à nouveau la création du contact."
                     )
+            elif tc.name == "create_invoice" and "send_email" in noms_offerts:
+                brouillons.cartes.append(pending_arguments)
+            elif tc.name == changements.OUTIL and changements_factures.est_correction(tc.arguments):
+                corrections.cartes[pending_arguments["_cible"]["id"]] = pending_arguments
             elif tc.name == "web_search":
                 # 0.91 (17 duodecies, cartes empilées) : les recherches d'un
                 # même tour forment un seul lot, une carte et une reprise.
@@ -7798,6 +7848,11 @@ async def _executer_outils_et_continuer(
     # 0.92 (défauts du 14/12, point 5) : le paragraphe d'avant l'outil, redit
     # mot pour mot en tête de la suite, ne s'affiche ni ne s'enregistre deux fois.
     filtre_redite = FiltreRediteDeJonction(assistant_content)
+    # Après lecture de l’agenda, le modèle peut annoncer une date avant de
+    # proposer son envoi. Attendre la cible de l’outil pour contrôler ce texte.
+    jours_du_tour = contexte.jours_agenda if contexte else None
+    annonce_en_cours = any(a.name == "send_email" and a.arguments.get("to") == mail_aux_clients.GROUPE for a in tool_calls)
+    verifier_annonce = annonce_en_cours or (jours_du_tour is not None and "send_email" in noms_offerts)
 
     async for event in llm_service.continue_with_tool_results(
         context,
@@ -7822,7 +7877,7 @@ async def _executer_outils_et_continuer(
             texte = texte_en_attente[:-retenus] if retenus else texte_en_attente
             texte_en_attente = texte_en_attente[-retenus:] if retenus else ""
             continued_content += texte
-            if texte:
+            if texte and not verifier_annonce:
                 data = StreamChunk(type="text", content=texte, conversation_id=conversation_id)
                 yield f"data: {json.dumps(data.model_dump())}\n\n"
 
@@ -7890,11 +7945,20 @@ async def _executer_outils_et_continuer(
                     phrases_moteur.append(devis_du_contact.phrase(devis_tardif))
                 fiche_en_carte = False
             texte_en_attente += filtre_redite.pousser(filtre_notes.vider()) + filtre_redite.vider()
-            if texte_en_attente:
-                continued_content += texte_en_attente
-                data = StreamChunk(type="text", content=texte_en_attente, conversation_id=conversation_id)
+            continued_content += texte_en_attente
+            a_montrer = continued_content if verifier_annonce else texte_en_attente
+            if verifier_annonce and (annonce_en_cours or any(
+                    a.name == "send_email" and a.arguments.get("to") == mail_aux_clients.GROUPE for a in new_tool_calls)):
+                demande_annonce = next(iter(_messages_de_la_personne(context, 1)), "")
+                if dates_du_mail.sans_source(a_montrer, jours_du_tour, demande_annonce):
+                    if any(nom == "send_email" and _ATTENTE_CONFIRMATION in retour for nom, retour, _ in exec_records):
+                        a_montrer = "Vérifie les dates et les destinataires sur la carte avant l’envoi."
+                    else:
+                        a_montrer = "" if new_tool_calls else "Je ne peux pas confirmer ces dates avec ton agenda."
+            if a_montrer:
+                data = StreamChunk(type="text", content=a_montrer, conversation_id=conversation_id)
                 yield f"data: {json.dumps(data.model_dump())}\n\n"
-                texte_en_attente = ""
+            texte_en_attente = ""
             if usage_totals is not None:
                 _noter_usage_d_appel(usage_totals, event)
 
@@ -8008,6 +8072,7 @@ async def _executer_outils_et_continuer(
                     accord=accord,
                     resultats_deja_obtenus=resultats_deja_obtenus,
                     apres_une_carte=apres_une_carte or tache_a_presenter,
+                    corrections=corrections, brouillons=brouillons,
                     # Le tour qui vient de se jouer rejoint l'historique :
                     # le prochain continue_with_tool_results rejouera TOUS
                     # les tours dans l'ordre avant le nouveau.
@@ -8090,6 +8155,12 @@ async def _executer_outils_et_continuer(
 
     if contact_differe is not None and not annulation_observee():
         yield evenement_confirmation("create_contact", contact_differe)
+
+    if premier_tour and not annulation_observee():
+        for creation in brouillons.propositions():
+            yield evenement_confirmation("create_invoice", creation)
+        for correction in corrections.cartes.values():
+            yield evenement_confirmation(changements.OUTIL, correction)
 
     for phrase in phrases_moteur:
         if annulation_observee():
@@ -9363,6 +9434,10 @@ def _recu_a_garder(tool_name: str, arguments: dict[str, Any], resultat: Any) -> 
         except (ValueError, TypeError):
             issue = None
     echec = isinstance(issue, dict) and (issue.get("success") is False or bool(issue.get("error")))
+    if tool_name == changements.OUTIL and isinstance(issue, dict) and issue.get("success") is True and not echec:
+        cible = arguments.get("_cible") or {}
+        if cible.get("quoi") in ("devis", "facture") and "lines" in (arguments.get("_valeurs") or {}):
+            return {"brouillon_id": cible["id"]}
     return {"echec_apres_accord": True} if echec else {}
 
 
@@ -9614,6 +9689,11 @@ async def _executer_action_confirmee(
         payload["confirmations"] = cartes_suivantes
     if accord is not None:
         payload["tache"] = accord.compte.pour_l_ecran() | {"arretee": accord.arretee()}
+    if tool_name == "create_invoice" and conversation_id and mail_apres_brouillon.CLE in arguments:
+        carte_mail, message_mail = await mail_apres_brouillon.apres_creation(arguments, result, conversation_id, session)
+        payload["result"] += message_mail
+        if carte_mail:
+            payload.setdefault("confirmations", []).append(carte_mail)
     if conversation_id is not None and (texte_recu := _recu_de_creation(tool_name, result, arguments, payload["result"])):
         # 0.91 (lot phrases, Nadia) : le reçu d'une création confirmée n'était
         # que dans l'interface. Au tour suivant, le modèle relisait sa

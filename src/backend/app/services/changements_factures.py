@@ -21,12 +21,10 @@ from sqlmodel import col, select
 if TYPE_CHECKING:
     from app.services.changements import _Carte
 
-PROPRIETES: dict[str, Any] = {
-    "premier_numero": {"type": "integer", "description": (
-        "Avec quoi=facture et cible=numerotation, premier rang demandé en chiffres pour cette année, avant toute émission.")},
+_OPERATION: dict[str, Any] = {
     "remise_pourcent": {"type": "number", "description": (
         "Brouillon de devis ou facture : 10 pour 10 % sur le tout, ou sur la seule ligne désignée. "
-        "Ne recalcule aucun prix. Pour le brouillon qui vient d’être créé dans ce fil, cible=ce_brouillon.")},
+        "Ne recalcule aucun prix. Pour le dernier brouillon créé ou corrigé dans ce fil, cible=ce_brouillon.")},
     "ligne": {"type": "string", "description": "Libellé actuel de la ligne à changer, ou son rang à partir de 1."},
     "operation_ligne": {"type": "string", "enum": ["modifier", "ajouter", "retirer"]},
     "description": {"type": "string", "description": "Nouveau libellé de la ligne du brouillon."},
@@ -34,6 +32,19 @@ PROPRIETES: dict[str, Any] = {
     "unit_price_ht": {"type": "number"},
     "unit_price_ttc": {"type": "number", "description": "Au lieu du prix HT quand le prix est donné TTC."},
     "tva_rate": {"type": "number", "description": "Taux en pourcentage. Indispensable sur une ligne ajoutée avec TVA."},
+}
+PROPRIETES: dict[str, Any] = {
+    "premier_numero": {"type": "integer", "description": (
+        "Avec quoi=facture et cible=numerotation, premier rang demandé en chiffres pour cette année, avant toute émission.")},
+    "remise_pourcent": _OPERATION["remise_pourcent"],
+    "ligne": _OPERATION["ligne"],
+    "operations": {
+        "type": "array", "minItems": 1,
+        "description": (
+            "Tous les changements du même brouillon en un appel. Une entrée par ligne. "
+            "Utilise les rangs ou libellés AVANT modification. Pour un retrait, seulement ligne et operation_ligne=retirer."),
+        "items": {"type": "object", "properties": _OPERATION, "additionalProperties": False},
+    },
 }
 _CHAMPS = {"description", "quantity", "unit_price_ht", "unit_price_ttc", "tva_rate"}
 _CENTIME = Decimal("0.01")
@@ -110,7 +121,7 @@ async def _piece_du_fil(session: AsyncSession, fil: str | None) -> str:
                 continue
             if isinstance(donnees, dict) and isinstance(donnees.get("brouillon_id"), str):
                 return str(donnees["brouillon_id"])
-    raise Refus("Aucun brouillon créé dans ce fil. Retrouve la pièce avec search_invoices ou demande sa référence.")
+    raise Refus("Aucun brouillon créé ou corrigé dans ce fil. Retrouve la pièce avec search_invoices ou demande sa référence.")
 
 
 def _verifier_brouillon(piece: Invoice) -> None:
@@ -240,10 +251,11 @@ def _remiser(piece: Invoice, lignes: list[InvoiceLineRequest], rangs: list[int],
     texte = str(brut).strip().removesuffix("%").strip().replace(",", ".")
     if not re.fullmatch(r"\d{1,3}(?:\.\d{1,6})?", texte) or not 0 < (taux := Decimal(texte)) <= 100:
         raise Refus("La remise doit être un pourcentage positif de 100 % au maximum.")
-    visees = [i for i in rangs if piece.lines[i].total_ttc > 0]
+    montants = {i: _montants_de_ligne(lignes[i], piece.tva_applicable) for i in rangs}
+    visees = [i for i in rangs if montants[i][1] > 0]
     # Les prix convertis d'un TTC gardent plus de quatre décimales (même règle que le formulaire).
     ttc = piece.tva_applicable and all(round(lignes[i].unit_price_ht, DECIMALES_D_UN_PRIX_SAISI) != lignes[i].unit_price_ht for i in visees)
-    bases = [Decimal(str(piece.lines[i].total_ttc if ttc else piece.lines[i].total_ht)) for i in visees]
+    bases = [Decimal(str(montants[i][int(ttc)])) for i in visees]
     montant = (sum(bases, Decimal(0)) * taux / 100).quantize(_CENTIME, ROUND_HALF_UP)
     if not montant:
         raise Refus("Cette remise est inférieure à un centime. Le brouillon reste inchangé.")
@@ -261,42 +273,26 @@ def _remiser(piece: Invoice, lignes: list[InvoiceLineRequest], rangs: list[int],
         ligne.description += f" ({_montant(avant, piece)}{nature}, remise {_nombre(taux)} % : -{_montant(part, piece)})"
 
 
-def _corriger(piece: Invoice, arguments: dict[str, Any]) -> list[InvoiceLineRequest]:
+def operations(arguments: dict[str, Any]) -> list[dict[str, Any]]:
+    """Accepte aussi les anciens appels qui ne désignaient qu'une ligne."""
+    from app.services.changements import Refus
+
+    simple = {k: v for k, v in arguments.items() if k in _OPERATION}
+    lot = arguments.get("operations", [simple])
+    if ("operations" in arguments and simple) or not isinstance(lot, list) or not lot or any(
+        not isinstance(op, dict) or not op or op.keys() - _OPERATION.keys()
+        or any(v is None or isinstance(v, bool) for k, v in op.items() if k != "remise_pourcent") for op in lot
+    ):
+        raise Refus("Regroupe tous les changements du brouillon dans operations, avec une entrée par ligne.")
+    return lot
+
+
+def _nouvelle_ligne(piece: Invoice, ligne: dict[str, Any], valeurs: dict[str, Any]) -> InvoiceLineRequest:
     from app.services.brouillon_facture import _lire_les_lignes, _prix_marque
     from app.services.changements import Refus
 
-    lignes = [InvoiceLineRequest.model_validate(ligne, from_attributes=True) for ligne in piece.lines]
-    rangs = _rangs(piece.lines, arguments.get("ligne"))
-    operation = arguments.get("operation_ligne", "modifier")
-    valeurs = {cle: arguments[cle] for cle in _CHAMPS if arguments.get(cle) is not None}
     if "description" in valeurs and not isinstance(valeurs["description"], str):
         raise Refus("Indique le nouveau libellé de la ligne en toutes lettres.")
-    if operation == "modifier" and any(re.search(r"\b(?:remise|rabais|ristourne|reduction)\b.*: *-",
-                                                 normaliser(lignes[i].description)) for i in rangs):
-        # La remise déjà imprimée fait partie du libellé, sans prix d’origine structuré.
-        # Ni cumul implicite ni nouvelle quantité sous l'ancien montant de remise.
-        raise Refus("Une ligne porte déjà une remise. Pour la remplacer, ouvre le brouillon dans Devis et factures "
-                    "et corrige ensemble son libellé et son prix. Aucun changement.")
-    if "remise_pourcent" in arguments:
-        if valeurs or operation != "modifier":
-            raise Refus("Pour une remise, indique seulement remise_pourcent et éventuellement la ligne, sans recalculer les prix.")
-        _remiser(piece, lignes, rangs, arguments["remise_pourcent"])
-        return lignes
-    if operation == "ajouter":
-        if "ligne" in arguments or ("tva_rate" not in valeurs and piece.tva_applicable):
-            raise Refus("Pour ajouter, donne le libellé, la quantité, le prix et le taux de TVA sans désigner une ligne existante.")
-        ligne: dict[str, Any] = {}
-    elif len(rangs) != 1:
-        raise Refus("Indique la ligne à changer par son libellé ou son rang.")
-    elif operation == "retirer":
-        if len(lignes) < 2 or valeurs:
-            raise Refus("Pour retirer une ligne, donne seulement son rang ou son libellé. Il doit rester au moins une ligne.")
-        lignes.pop(rangs[0])
-        return lignes
-    elif operation == "modifier":
-        ligne = lignes[rangs[0]].model_dump()
-    else:
-        raise Refus("Une ligne peut être ajoutée, modifiée ou retirée.")
     if "unit_price_ttc" in valeurs:
         if "unit_price_ht" in valeurs:
             raise Refus("Indique un seul prix, HT ou TTC.")
@@ -310,12 +306,116 @@ def _corriger(piece: Invoice, arguments: dict[str, Any]) -> list[InvoiceLineRequ
     lues, motif = _lire_les_lignes([ligne | valeurs])
     if motif:
         raise Refus(motif)
-    nouvelle = InvoiceLineRequest.model_validate({**lues[0], "unit_price_ht": _prix_marque(lues[0])})
-    if operation == "ajouter":
-        lignes.append(nouvelle)
-    else:
-        lignes[rangs[0]] = nouvelle
-    return lignes
+    return InvoiceLineRequest.model_validate({**lues[0], "unit_price_ht": _prix_marque(lues[0])})
+
+
+def _corriger(piece: Invoice, arguments: dict[str, Any]) -> list[InvoiceLineRequest]:
+    """Les rangs sont toujours ceux de la pièce initiale. La remise vient en dernier."""
+    from app.services.changements import Refus
+
+    lignes = [InvoiceLineRequest.model_validate(ligne, from_attributes=True) for ligne in piece.lines]
+    retraits: set[int] = set()
+    modifications: dict[int, dict[str, Any]] = {}
+    remises: dict[int | None, Any] = {}
+    conflit = "Deux changements se contredisent sur la même ligne. Vérifie le brouillon et regroupe les corrections."
+    for op in operations(arguments):
+        action = op.get("operation_ligne", "modifier")
+        valeurs = {cle: op[cle] for cle in _CHAMPS if op.get(cle) is not None}
+        if "remise_pourcent" in op:
+            if valeurs or action != "modifier":
+                raise Refus("Pour une remise, indique seulement remise_pourcent et éventuellement la ligne, sans recalculer les prix.")
+            cible = _rangs(piece.lines, op["ligne"])[0] if op.get("ligne") is not None else None
+            if cible in remises or (remises and (cible is None or None in remises)):
+                raise Refus("Deux remises sur la même ligne. Précise une seule remise.")
+            remises[cible] = op["remise_pourcent"]
+            continue
+        if action == "ajouter":
+            if "ligne" in op or ("tva_rate" not in valeurs and piece.tva_applicable):
+                raise Refus("Pour ajouter, donne le libellé, la quantité, le prix et le taux de TVA sans désigner une ligne existante.")
+            lignes.append(_nouvelle_ligne(piece, {}, valeurs))
+            continue
+        rangs = _rangs(piece.lines, op.get("ligne"))
+        if len(rangs) != 1:
+            raise Refus("Indique la ligne à changer par son libellé ou son rang.")
+        rang = rangs[0]
+        if action == "retirer":
+            if valeurs or rang in modifications:
+                raise Refus(conflit)
+            retraits.add(rang)
+        elif action == "modifier" and valeurs:
+            changements = modifications.setdefault(rang, {})
+            if rang in retraits or any(cle in changements and changements[cle] != v for cle, v in valeurs.items()):
+                raise Refus(conflit)
+            changements.update(valeurs)
+        else:
+            raise Refus("Indique la ligne à ajouter, à modifier ou à retirer et ce qui change.")
+
+    if len(retraits) == len(lignes):
+        raise Refus("Il doit rester au moins une ligne.")
+    if retraits.intersection(remises):
+        raise Refus(conflit)
+    for i, ligne in enumerate(lignes):
+        if i not in retraits and (i in modifications or i in remises or None in remises):
+            if re.search(r"\b(?:remise|rabais|ristourne|reduction)\b.*: *-", normaliser(ligne.description)):
+                raise Refus("Une ligne porte déjà une remise. Pour la remplacer, ouvre le brouillon dans Devis et factures "
+                            "et corrige ensemble son libellé et son prix. Aucun changement.")
+    for i, valeurs in modifications.items():
+        lignes[i] = _nouvelle_ligne(piece, lignes[i].model_dump(), valeurs)
+    gardees = [i for i in range(len(lignes)) if i not in retraits]
+    for cible, taux in remises.items():
+        _remiser(piece, lignes, gardees if cible is None else [cible], taux)
+    return [lignes[i] for i in gardees]
+
+
+def est_correction(arguments: dict[str, Any]) -> bool:
+    return arguments.get("quoi") in ("devis", "facture") and "premier_numero" not in arguments
+
+
+def texte_venu_d_ailleurs(arguments: dict[str, Any], message: str) -> bool:
+    """Une description imbriquée garde la même protection documentaire qu'une ligne seule."""
+    from app.services import changements
+
+    if changements.texte_venu_d_ailleurs(arguments, message):
+        return True
+    lot = arguments.get("operations")
+    return est_correction(arguments) and isinstance(lot, list) and any(
+        changements.texte_venu_d_ailleurs({"geste": "modifier", "description": op.get("description")}, message)
+        for op in lot if isinstance(op, dict)
+    )
+
+
+class CorrectionsDuTour:
+    """Une seule carte par pièce, publiée une fois la réponse finie, jamais entre deux appels."""
+
+    def __init__(self) -> None:
+        self.cartes: dict[str, dict[str, Any]] = {}
+        self._lots: dict[str, list[dict[str, Any]]] = {}
+
+    async def preparer(
+        self, arguments: dict[str, Any], session: AsyncSession, fil: str, scope: str | None, projet: str | None,
+    ) -> dict[str, Any]:
+        from app.services import changements
+
+        precedent = None
+        if self.cartes:
+            if scope == "project" and not projet:
+                raise changements.Refus("Dossier introuvable. Aucune pièce accessible.")
+            # La référence, le nom du client et ce_brouillon peuvent désigner la même pièce.
+            client = await _client(session, projet if scope == "project" else None, fil)
+            piece = await _retrouver(arguments, session, client, fil)
+            # Une seconde correction impossible ne doit pas laisser valider la première seule.
+            precedent = self.cartes.pop(piece.id, None)
+        lot = operations(arguments)
+        if precedent:
+            identifiant = precedent["_cible"]["id"]
+            ancien = self._lots[identifiant]
+            lot = [*ancien, *(op for op in lot if op not in ancien)]
+            arguments = {"geste": arguments.get("geste"), "quoi": arguments["quoi"], "cible": identifiant, "operations": lot}
+        carte: dict[str, Any] = await changements.preparer(arguments, session, fil, scope, projet)
+        if precedent and (precedent["_cible"] != carte["_cible"] or precedent["avant"] != carte["avant"]):
+            raise changements.Refus("Le brouillon a changé entre les deux corrections. Vérifie ses lignes avant de reprendre.")
+        self._lots[carte["_cible"]["id"]] = lot
+        return carte
 
 
 async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
