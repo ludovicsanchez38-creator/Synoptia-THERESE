@@ -202,6 +202,7 @@ from app.services.tool_confirmations import (
     fichiers_a_refaire,
     heriter_du_tour,
     nouveau_tour,
+    plusieurs_adresses_visibles,
     pop_pending,
     proposition_d_accord_de_tache,
     rattacher_la_tache_au_contact,
@@ -229,7 +230,7 @@ from app.services.workspace_tools import (
 )
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 from sqlalchemy import func
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8801,6 +8802,7 @@ class ConfirmToolRequest(BaseModel):
     #: 0.93 : les champs cochés un à un, sur la carte d'une écriture née d'un document.
     champs_valides: list[str] | None = None
     portee_rendez_vous: str | None = None
+    accord_adresses_visibles: StrictBool = False
 
 
 def _confirmation_tache_apres_contact(
@@ -8883,6 +8885,10 @@ async def confirm_tool(
     if request.approved and origines_documentaires.CHAMPS in en_attente and not champs_verifies:
         # 0.93 : la carte reste là, rien n'est consommé ni enregistré.
         raise HTTPException(status_code=422, detail=origines_documentaires.REFUS_CHAMPS_NON_VALIDES)
+    if request.approved and not request.accord_adresses_visibles and plusieurs_adresses_visibles(
+        request.confirmation_id, fil=request.conversation_id,
+    ):
+        raise HTTPException(422, "Vérifie sur la carte que chaque destinataire peut voir les autres adresses.")
     choix_serie = en_attente.get("_choix_serie")
     if request.approved and choix_serie:
         if request.portee_rendez_vous != "jour" and not (request.portee_rendez_vous == "serie" and choix_serie.get("ensemble")):

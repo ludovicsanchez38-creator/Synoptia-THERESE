@@ -258,6 +258,14 @@ function pieceEnAttente(carte: PendingConfirmation) {
   return carte.tool_name === 'send_email' && 'attachments' in carte.arguments;
 }
 
+// Même périmètre que plusieurs_adresses_visibles au moment de la décision.
+function adressesVisibles(args: Record<string, unknown>): string[] {
+  const adresses = [args.to, args.cc].flatMap(champ => Array.isArray(champ) ? champ : [champ])
+    .flatMap(ligne => typeof ligne === 'string' ? ligne.split(/[,;]/u) : [])
+    .map(adresse => adresse.trim()).filter(Boolean);
+  return [...new Set(adresses)];
+}
+
 function EmailDetails({ confirmation }: { confirmation: PendingConfirmation }) {
   const args = confirmation.arguments;
   const destination = (args._confirmation_destination || {}) as Record<string, unknown>;
@@ -876,6 +884,10 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   const porteeManquante = !!serie && !portee;
   const isEmail = toolName === 'send_email';
   const sansPiece = pieceEnAttente(confirmation);
+  const visibles = isEmail && !sansPiece ? adressesVisibles(confirmation.arguments) : [];
+  const listeVisible = visibles.length > 1 ? JSON.stringify(visibles) : null;
+  const [listeAcceptee, accepterListe] = useState<string | null>(null);
+  const accordManquant = listeVisible !== null && listeAcceptee !== listeVisible;
   const piece = pieceDuMail(confirmation);
   const isDocument = toolName === 'generate_document';
   const relatif = confirmation.arguments._chemin_page_projet;
@@ -971,7 +983,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
 
   async function handle(approved: boolean, bouton: HTMLButtonElement, toutLaTache = false, valides = coches) {
     const magasin = useToolConfirmationStore.getState();
-    if (approved && porteeManquante) return;
+    if (approved && (sansPiece || porteeManquante || accordManquant)) return;
     if (confirmation.retiree || busy !== null || magasin.enCours[confirmation.confirmation_id]) return;
     let composeur = bouton === document.activeElement ? document.getElementById('chat-input') : null;
     setBusy(approved ? 'approve' : 'cancel');
@@ -1001,6 +1013,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         dossier_choisi: dossierChoisi,
         ...(approved && toutLaTache && tachePossible ? { accord_tache: true } : {}),
         ...(approved && champs ? { champs_valides: valides } : {}),
+        ...(approved && listeVisible ? { accord_adresses_visibles: true } : {}),
         ...(approved && serie && portee ? { portee_rendez_vous: portee } : {}),
       });
       if (!approved && gesteLocal) {
@@ -1128,7 +1141,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
             cocherLesChamps(champs);
             void handle(true, event.currentTarget, false, champs);
           }}
-          disabled={busy !== null || lignesPasVues > 0 || porteeManquante}
+          disabled={busy !== null || lignesPasVues > 0 || porteeManquante || accordManquant}
           aria-describedby={lignesPasVues > 0 ? idLignesARelire : undefined}
         >
           {dUnSeulGeste ? <Spinner taille="bouton" className="mr-1" /> : <Check className="mr-1 h-4 w-4" />}
@@ -1140,7 +1153,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         variant={champs && (champsIncomplets || dUnSeulGeste) ? 'secondary' : 'primary'}
         size="sm"
         onClick={(event) => void handle(true, event.currentTarget)}
-        disabled={(busy !== null && !choixEnCours) || champsIncomplets || porteeManquante}
+        disabled={(busy !== null && !choixEnCours) || champsIncomplets || porteeManquante || accordManquant}
         aria-disabled={choixEnCours || undefined}
         aria-describedby={idEcriture ?? idListe}
         className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
@@ -1199,6 +1212,13 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           cocherLesChamps(coches.includes(champ) ? coches.filter((c) => c !== champ) : [...coches, champ]);
         }} />
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
+      {listeVisible && (
+        <label className="mb-3 flex cursor-pointer items-start gap-2 rounded-md border border-border p-2 text-sm text-text">
+          <input type="checkbox" className="mt-1" checked={!accordManquant} disabled={busy !== null}
+            onChange={event => accepterListe(event.target.checked ? listeVisible : null)} />
+          <span>J’accepte que chaque destinataire voie les {visibles.length} adresses.</span>
+        </label>
+      )}
       {serie && (
         <fieldset disabled={busy !== null} className="my-2 space-y-1 text-sm text-text">
           <legend className="font-medium">Quels rendez-vous modifier ?</legend>

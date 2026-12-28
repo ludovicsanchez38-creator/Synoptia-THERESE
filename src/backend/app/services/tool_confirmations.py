@@ -414,6 +414,20 @@ def cartes_soeurs(conversation_id: str | None, tour: int | None) -> list[tuple[s
             if fil == conversation_id and _tour_des_cartes.get(ident, 0) == tour]
 
 
+def plusieurs_adresses_visibles(confirmation_id: str, *, fil: str | None) -> bool:
+    """Lire À et Cc sur la carte en attente, sans consommer le choix ni exposer la copie cachée."""
+    action = _pending.get(confirmation_id)
+    if action is None or action[2] != fil or _base_tool_name(action[0]) != "send_email":
+        return False
+    adresses: set[str] = set()
+    for champ in ("to", "cc"):
+        valeur = action[1].get(champ)
+        for ligne in valeur if isinstance(valeur, (list, tuple)) else [valeur]:
+            if isinstance(ligne, str):
+                adresses.update(a.strip() for a in re.split("[,;]", ligne) if a.strip())
+    return len(adresses) > 1
+
+
 def arguments_en_attente(confirmation_id: str, *, fil: str | None) -> dict[str, Any] | None:
     """Ce que porte une carte, sans la consommer. Même contrôle du fil."""
     action = _pending.get(confirmation_id)
