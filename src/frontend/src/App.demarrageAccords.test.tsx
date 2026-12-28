@@ -52,6 +52,7 @@ vi.mock('./services/api', async (importOriginal) => ({
   initializeAuth: vi.fn(),
   getStats: vi.fn(),
   getOnboardingStatus: vi.fn(),
+  setLLMConfig: vi.fn(),
   setPreference: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -249,4 +250,54 @@ describe('Relecture unique de l’accord de mise en route', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(api.setPreference).not.toHaveBeenCalled();
     });
+});
+
+describe('Préversion de Mistral à la mise à jour', () => {
+  const flash = 'mistral-5-0-flash';
+  beforeEach(() => {
+    installLocalStorageStub();
+    vi.clearAllMocks();
+    vi.mocked(api.getStats).mockResolvedValue({ data_dir: '/profils/test' } as Awaited<ReturnType<typeof api.getStats>>);
+    isolation.mockReturnValue('unchanged');
+    synchro.mockResolvedValue([]);
+    statut.mockResolvedValue({ completed: true, completed_at: null, preversion_mistral: flash });
+  });
+
+  it('attend la fermeture de l’ancien accord et ne choisit rien sur Échap', async () => {
+    synchro.mockResolvedValue(['mistral']);
+    render(<StrictMode><App /></StrictMode>);
+    await screen.findByRole('dialog', { name: 'Ton accord pour les services d’IA' });
+    expect(screen.queryByText('Garder 5 Flash')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer' }));
+    await screen.findByRole('button', { name: 'Garder 5 Flash' });
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/même si tu as refusé/);
+    expect(screen.getByRole('heading', { name: 'Ton modèle Mistral' })).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.setLLMConfig).not.toHaveBeenCalled();
+  });
+
+  it.each(['Garder 5 Flash', 'Passer à Mistral Large 4.0'])('enregistre seulement le clic sur %s', async libelle => {
+    const cible = libelle.startsWith('Garder') ? flash : 'mistral-large-4-0';
+    vi.mocked(api.setLLMConfig).mockResolvedValue({
+      provider: 'mistral', model: cible, choix_mistral_fait: true, available_models: [flash, 'mistral-large-4-0'],
+    });
+    render(<App />);
+    const bouton = await screen.findByRole('button', { name: libelle });
+    expect(api.setLLMConfig).not.toHaveBeenCalled();
+    fireEvent.click(bouton);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.setLLMConfig).toHaveBeenCalledTimes(1);
+    expect(api.setLLMConfig).toHaveBeenCalledWith('mistral', cible, undefined, undefined, undefined, flash);
+    expect(api.setPreference).not.toHaveBeenCalled();
+  });
+
+  it('aucun avis de mise à jour pendant ou juste après la mise en route', async () => {
+    statut.mockResolvedValue({ completed: false, completed_at: null, preversion_mistral: flash });
+    render(<App />);
+    fireEvent.click(await screen.findByText('Terminer la configuration'));
+    await screen.findByTestId('canevas-double');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 });

@@ -7,12 +7,13 @@ import { TexteAccord } from './TexteAccord';
 const TITRE = 'Ton accord pour les services d’IA';
 
 /** Après synchronisation du profil, montrer le texte sans réécrire l’accord. */
-export function RelireAccord({ services }: { services: string[] }) {
+export function RelireAccord({ services, onFermer }: { services: string[]; onFermer?: () => void }) {
   const [ferme, setFerme] = useState(false);
   if (ferme) return null;
 
   function fermer() {
     setFerme(true);
+    onFermer?.();
     void setPreference('accord_messages_4_lu', true, 'onboarding').catch(() => {
       console.warn('Lecture du texte non enregistrée. Il sera proposé au prochain démarrage.');
     });

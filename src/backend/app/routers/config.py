@@ -1598,6 +1598,27 @@ async def get_capacites_manifeste() -> dict:
     }
 
 
+# Un repère de lecture par profil, indépendant des autorisations de transfert.
+_CHOIX_MISTRAL = "choix_preversion_mistral_1"
+
+
+def _preversion_enregistree(etapes: dict[str, Preference]) -> str | None:
+    from app.services.modeles_catalogue import PREVERSIONS_MISTRAL, frontier
+
+    fournisseur = etapes.get("llm_provider")
+    if fournisseur is None or fournisseur.value != "mistral":
+        return None
+    modele = etapes.get("llm_model")
+    actif = (modele.value if modele else None) or frontier("mistral")
+    return actif if actif in PREVERSIONS_MISTRAL else None
+
+
+async def _choix_mistral_fait(session: AsyncSession) -> bool:
+    resultat = await session.execute(select(Preference).where(Preference.key == _CHOIX_MISTRAL))
+    choix = resultat.scalar_one_or_none()
+    return choix is not None and choix.value == "true"
+
+
 @router.get("/llm", response_model=LLMConfigResponse)
 async def get_llm_config(session: AsyncSession = Depends(get_session)):
     """Get current LLM configuration."""
@@ -1638,6 +1659,7 @@ async def get_llm_config(session: AsyncSession = Depends(get_session)):
         consent_label=libelle_destination(config),
         provider=config.provider.value,
         model=config.model,
+        choix_mistral_fait=config.provider == LLMProvider.MISTRAL and await _choix_mistral_fait(session),
         available_models=available_models,
         available=config_available,
         effort=config.effort,
@@ -1688,6 +1710,25 @@ async def set_llm_config(
     """
     import app.services.llm as llm_module
     from app.services.llm import LLMConfig, LLMProvider, LLMService
+    from app.services.modeles_catalogue import PREVERSIONS_MISTRAL
+
+    montre = request.preversion_mistral
+    if montre is not None:
+        # À l’ouverture, même un profil dont la clé manque peut choisir.
+        # Ne pas initialiser le service pour lire une préférence.
+        service = llm_module._llm_service
+        if service is None:
+            prefs = await session.execute(select(Preference).where(
+                (Preference.key == "llm_provider") | (Preference.key == "llm_model")
+            ))
+            actif = _preversion_enregistree({p.key: p for p in prefs.scalars()})
+        else:
+            actif = service.config.model if service.config.provider == LLMProvider.MISTRAL else None
+        if (
+            request.provider != "mistral" or montre not in PREVERSIONS_MISTRAL or actif != montre
+            or request.model not in (montre, "mistral-large-4-0")
+        ):
+            raise HTTPException(409, "Le modèle a changé. Vérifie ton choix avant de réessayer.")
 
     if request.provider == "chatgpt":
         from ..services import chatgpt
@@ -1821,8 +1862,13 @@ async def set_llm_config(
         effort=effective_effort,
     )
 
-    # Create new service with this config
-    llm_module._llm_service = LLMService(config)
+    nouveau_service = LLMService(config)
+    choix_fait = provider == LLMProvider.MISTRAL and await _choix_mistral_fait(session)
+    if montre is not None and not choix_fait:
+        # Même transaction que le modèle. En cas d’échec, ni le choix ni
+        # le service actif ne changent, et le texte reste dans le champ.
+        session.add(Preference(key=_CHOIX_MISTRAL, value="true", category="onboarding"))
+        choix_fait = True
 
     # Save to preferences
     result = await session.execute(
@@ -1859,6 +1905,7 @@ async def set_llm_config(
         session.add(pref)
 
     await session.commit()
+    llm_module._llm_service = nouveau_service
 
     # Liste des modèles disponibles : même source que le GET (symétrie GET/POST,
     # sinon le selecteur frontend tombait a 1 seul modele apres bascule cloud).
@@ -1880,6 +1927,7 @@ async def set_llm_config(
         consent_label=libelle_destination(config),
         provider=request.provider,
         model=request.model,
+        choix_mistral_fait=choix_fait,
         available_models=post_available_models,
         available=config_available,
         effort=effective_effort,
@@ -2018,19 +2066,21 @@ async def get_onboarding_status(session: AsyncSession = Depends(get_session)):
     from sqlalchemy import func
     from sqlmodel import col
 
-    # Le repère de lecture reste dans ce profil, indépendant des accords et de leurs retraits.
-    result = await session.execute(
-        select(Preference).where(col(Preference.key).in_(("onboarding_completed", "accord_messages_4_lu")))
-    )
+    # Lire seulement les préférences enregistrées, sans lancer un service d’IA.
+    cles = ("onboarding_completed", "accord_messages_4_lu", "llm_provider", "llm_model", _CHOIX_MISTRAL)
+    result = await session.execute(select(Preference).where(col(Preference.key).in_(cles)))
     etapes = {p.key: p for p in result.scalars()}
     pref = etapes.get("onboarding_completed")
     lecture = etapes.get("accord_messages_4_lu")
     deja_lu = lecture is not None and lecture.value == "true"
+    choix = etapes.get(_CHOIX_MISTRAL)
+    preversion = None if choix and choix.value == "true" else _preversion_enregistree(etapes)
 
     if pref and pref.value == "true":
         return {
             "completed": True,
             "accord_messages_4_lu": deja_lu,
+            "preversion_mistral": preversion,
             "completed_at": pref.updated_at.isoformat() if pref.updated_at else None,
         }
 
@@ -2054,6 +2104,7 @@ async def get_onboarding_status(session: AsyncSession = Depends(get_session)):
         return {
             "completed": True,
             "accord_messages_4_lu": deja_lu,
+            "preversion_mistral": preversion,
             "completed_at": repaired_pref.updated_at.isoformat()
             if repaired_pref.updated_at
             else None,

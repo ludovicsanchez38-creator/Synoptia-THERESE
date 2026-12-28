@@ -151,6 +151,7 @@ def _sortie_recommandee_synthetic(contexte: int) -> int:
 # plusieurs étapes, 59 réponses) : à 4 096 jetons, 12 finissaient en
 # « length », dont 8 avec 4 095 jetons de réflexion et aucun texte. Le
 # plafond par défaut suit celui des autres modèles qui raisonnent d'office.
+PREVERSIONS_MISTRAL = ("mistral-5-0-flash", "mistral-5-flash", "mistral-5-0-nano", "mistral-5-nano")
 _MISTRAL_5 = FicheModele(
     max_tokens_recommande=65_536,
     context_window=1_000_000,
@@ -381,7 +382,7 @@ CATALOGUE: dict[str, FicheFournisseur] = {
         fiches={
             **{
                 modele: _MISTRAL_5
-                for modele in ("mistral-5-0-flash", "mistral-5-flash", "mistral-5-0-nano", "mistral-5-nano")
+                for modele in PREVERSIONS_MISTRAL
             },
             "mistral-large-4-0": FicheModele(
                 effort={"low": "low", "medium": "medium", "high": "high", "max": "high"},

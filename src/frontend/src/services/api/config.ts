@@ -256,6 +256,7 @@ export type LLMProvider = 'chatgpt' | 'anthropic' | 'openai' | 'gemini' | 'mistr
   | 'synthetic';
 
 export interface LLMConfig {
+  choix_mistral_fait?: boolean;
   /** Destination effective, classée par la garde du moteur. null = local. */
   consent_provider?: string | null;
   compte_chatgpt?: string | null;
@@ -312,11 +313,13 @@ export async function setLLMConfig(
   effort?: LLMEffort,
   baseUrl?: string,
   compteChatGPT?: string,
+  preversionMistral?: string,
 ): Promise<LLMConfig> {
   // effort omis = conserver le reglage existant cote backend ; meme contrat
   // pour base_url (dette 0.43.4 : adresse d'espace de travail Qwen). Chaine
   // vide = effacer l'adresse enregistree.
   const corps: Record<string, string> = { provider, model };
+  if (preversionMistral) corps.preversion_mistral = preversionMistral;
   if (effort) corps.effort = effort;
   if (compteChatGPT) corps.compte_chatgpt = compteChatGPT;
   if (baseUrl !== undefined) corps.base_url = baseUrl;
@@ -349,6 +352,7 @@ export async function getSystemResources(): Promise<SystemResources> {
 
 // Onboarding
 export interface OnboardingStatus {
+  preversion_mistral?: string | null;
   accord_messages_4_lu?: boolean;
   completed: boolean;
   completed_at: string | null;
