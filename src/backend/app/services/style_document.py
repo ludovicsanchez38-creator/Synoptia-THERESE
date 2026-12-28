@@ -91,6 +91,8 @@ _DOCUMENTS = (
 )
 
 _FOND_RE = re.compile(rf"\bfonds?{_ARTICLE}(?P<c>{_COULEUR})")
+#: « Fond blanc et vert sauge », « fond crème, bordeaux » : ce qui suit le fond est l'accent, pas un détail à taire.
+_APRES_LE_FOND_RE = re.compile(rf"\bfonds?{_ARTICLE}{_COULEUR}(?P<c>(?:{_LIEN}{_COULEUR})+)")
 _FOND_CLAIR_RE = re.compile(r"\b(?:fonds?|theme|mode|version)\s+(?:bien\s+|plutot\s+)?(?P<t>clairs?|sombres?|fonces?|noirs?)\b")
 _ACCENT_RE = re.compile(
     rf"\baccents?{_ARTICLE}(?P<c>{_SUITE_DE_COULEURS})"
@@ -525,6 +527,8 @@ def style_dans(message: str) -> dict[str, Any] | None:
             lu["accents"] = couleurs
         elif (ecrit := _trouver(_TEXTE_RE, texte)) and not _familles(ecrit) <= _NEUTRES and (vive := _couleur_lue(ecrit)):
             lu["accents"] = [vive]
+        elif lu.get("fond") and (suite := _trouver(_APRES_LE_FOND_RE, texte)):
+            lu["accents"] = [c for c in _couleurs_lues(suite) if contraste(c, lu["fond"]) >= 1.9]
     if police := _trouver(_POLICE_RE, texte):
         lu["police"] = {"trebuchet": "Trebuchet MS", "times": "Times New Roman", "segoe ui": "Segoe UI",
                         "gill sans": "Gill Sans MT", "palatino": "Palatino Linotype",
@@ -592,8 +596,9 @@ def aspects_hors_de_portee(message: str, fmt: str = "") -> list[str]:
 def mise_en_valeur_demandee(message: str) -> bool:
     """« Mets les prix en rouge », « souligne le total » : une retouche, pas un sujet."""
     plat = _plat(message or "")
-    return bool(_MISE_EN_VALEUR_RE.search(plat)) or bool(
-        re.search(rf"\ben\s+(?:{_COULEUR}|gras\b)", plat) and re.search(r"\bmet(?:s|tre|tez)\b", plat))
+    # « Logo validé en bleu. Mets qui fait quoi dans un tableau » : la couleur est celle du logo.
+    return bool(_MISE_EN_VALEUR_RE.search(plat)) or bool(re.search(
+        rf"\bmet(?:s|tre|tez)\b[^.;:!?\n]{{0,90}}\ben\s+(?:{_COULEUR}|gras\b)|\ben\s+(?:{_COULEUR}|gras\b)\s*,?\s+(?:tu |vous )?met(?:s|tre|tez)\b", plat))
 
 
 def parle_d_aspect(message: str) -> bool:
@@ -696,6 +701,15 @@ def _teinte(couleur: str) -> float:
     return colorsys.rgb_to_hls(*_rvb(couleur))[0]
 
 
+def _completer(lu: dict[str, Any], proposition: str | None, siennes: set[str]) -> dict[str, Any]:
+    """« Fond blanc, avec du vert sauge par endroits » : le moteur n'a lu que le fond. L'accent que le modèle en tire vaut, s'il
+    est d'une couleur que la personne a écrite."""
+    if not proposition or lu.get("accents"):
+        return lu
+    vives = [c for c in _style_propose(proposition).get("accents") or [] if c not in (lu.get("fond"), lu.get("titres"))]
+    return {**lu, "accents": vives} if vives and _familles(proposition) - _NEUTRES <= siennes else lu
+
+
 def style_demande(messages: Iterable[str], proposition_du_modele: str | None = None) -> dict[str, Any] | None:
     """Le style demandé dans la conversation, le message le plus récent d'abord.
 
@@ -732,7 +746,7 @@ def style_demande(messages: Iterable[str], proposition_du_modele: str | None = N
             mots = [*partiel.get("mots", []), *(m for m in lu.get("mots", []) if m["texte"] not in deja)]
             partiel = {**lu, **partiel, **({"mots": mots} if mots else {})}
             if any(cle in lu for cle in ("fond", "accents", "titres", "theme")):
-                return partiel
+                return _completer(partiel, proposition_du_modele, siennes | _familles(message or ""))
         plat = _plat(message or "")
         if _RETOUR_CHARTE_RE.search(plat):
             return partiel or None
@@ -867,6 +881,11 @@ class Palette:
     def sombre(self) -> bool:
         return est_sombre(self.fond)
 
+    @property
+    def seconde(self) -> str | None:
+        """« Rose poudré et doré » : la seconde couleur que la personne a dite, à faire voir aussi."""
+        return self.accent2 if self.deux_couleurs and self.origine == "demande" else None
+
     def suite(self, nombre: int) -> list[str]:
         """Couleurs distinctes des séries ou des parts d'un graphique.
 
@@ -987,6 +1006,12 @@ def _porte_des_couleurs(demande: dict[str, Any] | None, charte: ExportProfile | 
     if not demande or (charte and demande.get("discret")):
         return False
     return any(demande.get(cle) for cle in ("fond", "accents", "titres", "theme"))
+
+
+def fond_de_page(demande: dict[str, Any] | None) -> str | None:
+    """Le fond clair d'un Word, « crème », « rose pâle ». Un fond sombre reste aux titres : la page s'imprime sur du blanc."""
+    fond = (demande or {}).get("fond")
+    return str(fond) if fond and fond != "FFFFFF" and not est_sombre(str(fond)) else None
 
 
 def palette_des_diapositives(demande: dict[str, Any] | None) -> Palette:

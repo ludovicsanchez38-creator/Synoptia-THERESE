@@ -14,6 +14,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import (
     Flowable,
     HRFlowable,
+    KeepTogether,
     PageBreak,
     Paragraph,
     Preformatted,
@@ -24,6 +25,7 @@ from reportlab.platypus import (
 )
 
 from .base import BaseSkill, FileFormat, SkillParams, SkillResult
+from .lettre_docx import est_une_lettre, lire_la_lettre
 from .markdown_docx import _place_des_signatures
 from .markdown_table import cellules_markdown
 from .marques_document import (
@@ -47,6 +49,8 @@ def _texte(texte: str) -> str:
         + "</font>",
         texte,
     )
+    # L'ancien prix, barré ; jamais à cheval sur une autre emphase.
+    texte = re.sub(r"~~(?=\S)([^~*<>\n]+?)(?<=\S)~~", r"<strike>\1</strike>", texte)
     balises = {1: "i", 2: "b"}
     ouvertures = {1: [1], 2: [2], 3: [2, 1]}
     pile: list[int] = []
@@ -103,6 +107,27 @@ def _largeurs(rangs: list[list[Paragraph]], largeur: float) -> list[float]:
         textes.append(max(float(c.getActualLineWidths0()[0]) if c.getActualLineWidths0() else 0.0 for c in colonne))
     reste, poids = largeur - sum(mots), sum(max(t - m, 1) for t, m in zip(textes, mots, strict=True))
     return [mot + reste * max(texte - mot, 1) / poids for mot, texte in zip(mots, textes, strict=True)]
+
+
+def _lettre(contenu: str, corps: ParagraphStyle, liste: ParagraphStyle, serre: float) -> list[Flowable]:
+    """Expéditeur à gauche, destinataire et date à droite, objet en gras, signature à droite."""
+    lettre = lire_la_lettre(contenu)
+    serres = ParagraphStyle("LettreBloc", parent=corps, spaceAfter=0)
+    a_droite = ParagraphStyle("LettreDroite", parent=serres, leftIndent=90 * mm)
+    elements: list[Flowable] = [Paragraph(_texte(x), serres) for x in lettre.expediteur]
+    for bloc in (lettre.destinataire, lettre.dates):
+        if bloc:
+            elements += [Spacer(1, 14 * serre), *(Paragraph(_texte(x), a_droite) for x in bloc)]
+    elements.append(Spacer(1, 18 * serre))
+    elements += [Paragraph(_texte(x if "**" in x else re.sub(r"^([^:]+:)", r"**\1**", x)), serres) for x in lettre.objets]
+    elements.append(Spacer(1, 14 * serre))
+    for x in lettre.corps[: lettre.politesse + 1]:
+        puce = re.match(r"^[-*]\s+(.*)$", x)
+        elements.append(Paragraph(_texte(puce[1]), liste, bulletText="•") if puce else Paragraph(_texte(x), corps))
+    if signature := lettre.corps[lettre.politesse + 1:]:
+        # La place d'une signature à la main, jamais seule à la page suivante.
+        elements.append(KeepTogether([Spacer(1, 40 * serre), *(Paragraph(_texte(x), a_droite) for x in signature)]))
+    return elements
 
 
 class PdfSkill(BaseSkill):
@@ -192,13 +217,24 @@ class PdfSkill(BaseSkill):
             leftMargin=theme.margin_left * mm, rightMargin=theme.margin_right * mm,
             topMargin=20 * serre**2 * mm, bottomMargin=28 * serre * mm,
         )
-        lignes = unicodedata.normalize("NFC", rendre_les_lignes_a_remplir(params.content)).strip().splitlines()
+        contenu = unicodedata.normalize("NFC", rendre_les_lignes_a_remplir(params.content)).strip()
+
+        def pied_de_page(canvas: Any, doc: Any) -> None:
+            _draw_footer(canvas, doc, theme, ["Rédigé avec l’IA de THÉRÈSE"])
+
+        if est_une_lettre(contenu):
+            # 0.94 : la même lettre que dans un Word. « Courrier Durance Habitat », le nom du fichier, s'imprimait en grand au-dessus.
+            document.build(_lettre(contenu, corps, liste, serre), onFirstPage=pied_de_page, onLaterPages=pied_de_page)
+            return tampon.getvalue()
+        lignes = contenu.splitlines()
         # Le premier titre du contenu est souvent celui du document, à un nom près : il s'imprimait deux fois, l'un sous l'autre (passe 10).
         sien = re.match(r"^\s*#\s+(.+?)\s*$", lignes[0]) if lignes else None
         repete = sien is not None and meme_titre(sien[1], params.title)
         elements: list[Flowable] = [Paragraph(_texte(sien[1] if sien and repete else params.title), titre_du_document)]
         sauts = positions_des_sauts(lignes)
         paragraphe: list[str] = []
+        sous_liste = ParagraphStyle("DocumentSousListe", parent=liste, leftIndent=28, bulletIndent=14)
+        sous_une_puce = False
 
         def terminer_paragraphe() -> None:
             if paragraphe:
@@ -245,9 +281,11 @@ class PdfSkill(BaseSkill):
                     elements.append(Paragraph(_texte(titre[2]), titres[min(len(titre[1]), 3)]))
             elif puce:
                 terminer_paragraphe()
+                retrait = len(lignes[i].expandtabs(4)) - len(lignes[i].expandtabs(4).lstrip())
                 elements.append(Paragraph(
-                    _texte(puce[3]), liste, bulletText=f"{puce[2]}." if puce[2] else "•",
+                    _texte(puce[3]), sous_liste if retrait >= 2 and sous_une_puce else liste, bulletText=f"{puce[2]}." if puce[2] else "•",
                 ))
+                sous_une_puce = True
             elif (
                 "|" in ligne and i + 1 < len(lignes)
                 and 1 <= len(entete := cellules_markdown(ligne)) <= 12
@@ -305,9 +343,5 @@ class PdfSkill(BaseSkill):
                 paragraphe.append(ligne)
             i += 1
         terminer_paragraphe()
-
-        def pied_de_page(canvas: Any, doc: Any) -> None:
-            _draw_footer(canvas, doc, theme, ["Rédigé avec l’IA de THÉRÈSE"])
-
         document.build(elements, onFirstPage=pied_de_page, onLaterPages=pied_de_page)
         return tampon.getvalue()

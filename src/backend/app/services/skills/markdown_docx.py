@@ -38,7 +38,7 @@ from .marques_document import (
 
 # Segments inline **gras**, *italique*, `code` - tout le reste (y compris les
 # * ou ` non appariés) est ajouté tel quel, jamais jeté.
-_INLINE_PATTERN = re.compile(r"(\*\*.+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`)")
+_INLINE_PATTERN = re.compile(r"(\*\*.+?\*\*|\*[^*\n]+?\*|~~(?=\S)[^~\n]+?(?<=\S)~~|`[^`\n]+?`)")
 # B-195 : caracteres refuses par XML 1.0 (donc par lxml, sous python-docx).
 # Tabulation, saut de ligne et retour chariot restent licites et sont
 # volontairement absents de la classe - les neutraliser serait une perte
@@ -345,12 +345,14 @@ _LIGNE_A_SIGNER = re.compile(r"^\W*(?:date et )?(?:signatures?|cachet|paraphe|bo
 _LIGNE_DE_TOTAL = re.compile(r"^\s*(?:\*\*)?(?:(?:montant|prix)\s+)?(?:total|net à payer|reste à payer|solde à payer|à payer)\b", re.IGNORECASE)
 
 
-def _bords_de_cellule(cellule: _Cell, teinte: str) -> None:
+def _bords_de_cellule(cellule: _Cell, teinte: str, *, cases: bool = False) -> None:
+    """Des filets entre les lignes ; des cases entières (`cases`) quand on y écrit à la main, comme une feuille de présence."""
     bords = OxmlElement("w:tcBorders")
     for cote in ("top", "left", "bottom", "right"):
         bord = OxmlElement(f"w:{cote}")
-        bord.set(qn("w:val"), "single" if cote in ("top", "bottom") else "nil")
-        if cote in ("top", "bottom"):
+        trace = cases or cote in ("top", "bottom")
+        bord.set(qn("w:val"), "single" if trace else "nil")
+        if trace:
             bord.set(qn("w:sz"), "4")
             bord.set(qn("w:color"), teinte)
         bords.append(bord)
@@ -411,6 +413,8 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
         and all(_VALEUR_CHIFFREE.match(ligne[j]) for ligne in corps if ligne[j].strip() not in ("", "-", "–", "—"))
         for j in range(ncols)
     ]
+    libres = [c for ligne in corps for c in ligne[1:] if ncols > 2 or not ligne[0].strip()]
+    cases = not signatures and len(libres) > 1 and sum(not c.strip() for c in libres) * 2 >= len(libres)
     entete_clair = contraste("FFFFFF", palette.accent) >= 4.5
     fond_entete = palette.accent if entete_clair or contraste("111111", palette.accent) >= 7 else palette.accent_texte
     encre_entete = "FFFFFF" if contraste("FFFFFF", fond_entete) >= 4.5 else "111111"
@@ -440,7 +444,7 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
             cellule = rangee.cells[j]
             cellule.width = Emu(largeurs[j])
             # L'ordre du schéma Word : bordures, fond, alignement vertical.
-            _bords_de_cellule(cellule, palette.filet)
+            _bords_de_cellule(cellule, palette.filet, cases=cases)
             if entete or total:
                 _ombrage(cellule._tc.get_or_add_tcPr(), fond_entete if entete else melange(palette.surface, palette.accent, 0.06))
             cellule.vertical_alignment = WD_ALIGN_VERTICAL.TOP if a_signer else WD_ALIGN_VERTICAL.CENTER
@@ -532,6 +536,9 @@ def _add_formatted_text(para: Paragraph, text: str) -> None:
         elif part.startswith("*"):
             run = para.add_run(part[1:-1])
             run.italic = True
+        elif part.startswith("~~"):
+            run = para.add_run(part[2:-2])
+            run.font.strike = True  # « ~~45 €~~ 35 € » : l'ancien prix, barré
         else:
             run = para.add_run(part[1:-1])
             run.font.name = "Consolas"

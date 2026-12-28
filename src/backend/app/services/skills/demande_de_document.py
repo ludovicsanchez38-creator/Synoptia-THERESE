@@ -23,6 +23,8 @@ from app.services.skills.couleur_d_etat import entetes_du_contenu, etat_vise
 from app.services.skills.une_page import une_page_demandee
 from app.services.style_document import (
     aspects_hors_de_portee,
+    est_sombre,
+    fond_de_page,
     mise_en_valeur_demandee,
     mots_a_colorer,
     parle_d_aspect,
@@ -170,6 +172,14 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
     appliques, absents = [], []
     if any(style.get(cle) for cle in ("fond", "accents", "titres", "theme")):
         appliques.append("les couleurs demandées")
+    if fmt in ("docx", "xlsx") and (fond := style.get("fond")) and fond != "FFFFFF":
+        # « Fond crème » était annoncé, et la page restait blanche.
+        if fmt == "docx" and fond_de_page(style):
+            absents.append("le fond de page se voit à l'écran ; Word ne l'imprime que si « Imprimer les couleurs et images "
+                           "d'arrière-plan » est coché dans ses options")
+        else:
+            absents.append(f"la {'page' if fmt == 'docx' else 'feuille'} reste blanche"
+                           + (", la couleur du fond va aux titres et aux bandeaux" if est_sombre(fond) else ""))
     if style.get("police"):
         appliques.append(f"la police {style['police']}")
     if style.get("grand") or avant:

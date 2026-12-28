@@ -138,6 +138,9 @@ def _ligne_de_synthese(ws: Any, ligne: int) -> bool:
     ))
 
 
+_MOTS_VIDES = {"de", "des", "du", "d", "la", "le", "les", "l", "en", "par", "et"}
+
+
 def _trouver_colonne(entetes: dict[int, str], nom: str) -> int | None:
     cible = _norme(nom)
     if not cible:
@@ -148,7 +151,10 @@ def _trouver_colonne(entetes: dict[int, str], nom: str) -> int | None:
     for colonne, entete in entetes.items():
         if _norme(entete).startswith(cible) or cible.startswith(_norme(entete)):
             return colonne
-    return None
+    # « Courses » pour « Nombre de courses », « CA » pour « Chiffre d'affaires (€) » : une seule colonne le dit.
+    mots = set(re.sub(r"\bca\b", "chiffre affaires", cible).split()) - _MOTS_VIDES
+    proches = [c for c, e in entetes.items() if mots and mots <= set(_norme(e).split())]
+    return proches[0] if len(proches) == 1 else None
 
 
 def _noms_de_colonnes(entetes: dict[int, str], noms: list[str]) -> list[str]:
@@ -175,6 +181,32 @@ def _noms_de_colonnes(entetes: dict[int, str], noms: list[str]) -> list[str]:
         else:
             rendus.append(nom)
     return rendus
+
+
+def _tableau_couche(
+    wb: Any, tableaux: list[tuple[str, int | None, list[int]]], consigne: ConsigneGraphique,
+) -> tuple[Any, dict[int, str], int, list[int], list[int]] | None:
+    """Les mois en colonnes, « Ventes » et « Résultat » en lignes : (feuille, titres, ligne des titres, colonnes, séries en ligne)."""
+    voulues = [_norme(n) for n in consigne.y]
+    for nom, entete, lignes in tableaux:
+        if entete is None or nom not in wb.sheetnames or not lignes:
+            continue
+        ws = wb[nom]
+        titres = {c.column: str(c.value).strip() for c in ws[entete] if c.value is not None and str(c.value).strip()}
+        colonnes = [c for c in sorted(titres) if c > 1 and not re.match(r"^\s*(?:sous-)?total\b|^\s*moyenne\b", titres[c], re.IGNORECASE)]
+        if len(colonnes) < 3 or colonnes != list(range(colonnes[0], colonnes[-1] + 1)):
+            continue
+
+        def chiffree(ligne: int, ws: Any = ws, colonnes: list[int] = colonnes) -> bool:
+            pleines = sum(_nombre(v := ws.cell(row=ligne, column=c).value) or _formule(v) for c in colonnes)
+            return pleines * 2 >= len(colonnes)
+        noms = {ligne: _norme(str(ws.cell(row=ligne, column=1).value or "")) for ligne in lignes if chiffree(ligne)}
+        series = [next((r for r, n in noms.items() if n and (n == v or n.startswith(v) or v.startswith(n))), None) for v in voulues]
+        if voulues and all(series):
+            return ws, titres, entete, colonnes, [r for r in dict.fromkeys(series) if r is not None]
+        if not consigne.x and not voulues and len(noms) == len(lignes) == 1:
+            return ws, titres, entete, colonnes, list(noms)
+    return None
 
 
 @dataclass
@@ -354,10 +386,28 @@ def poser_graphiques(
             _poser(camembert, ws_total, tableau_total.entetes, tableau_total.entete, poses_par_feuille, palette,
                    parts=len(colonnes_du_total))
             continue
+        if tableau is None and consigne.genre != "secteurs" and (couche := _tableau_couche(wb, tableaux, consigne)):
+            ws_couche, titres, rang_des_titres, colonnes_couchees, series = couche
+            trace: Any = LineChart() if consigne.genre == "courbe" else BarChart()
+            for ligne in series[:_SERIES_MAX]:
+                trace.add_data(Reference(ws_couche, min_col=1, max_col=colonnes_couchees[-1], min_row=ligne), from_rows=True, titles_from_data=True)
+            for serie in trace.series if consigne.genre == "courbe" else ():
+                serie.smooth = False
+            trace.set_categories(Reference(ws_couche, min_col=colonnes_couchees[0], max_col=colonnes_couchees[-1], min_row=rang_des_titres))
+            trace.title = consigne.titre or ", ".join(str(ws_couche.cell(row=r, column=1).value) for r in series[:_SERIES_MAX])
+            trace.x_axis.delete = trace.y_axis.delete = False
+            _poser(trace, ws_couche, titres, rang_des_titres, poses_par_feuille, palette)
+            continue
+        if tableau is None and [n for n in [consigne.x, *consigne.y] if n]:
+            # Les titres ne correspondent pas, et un seul tableau n'a qu'une colonne de nombres : c'est elle.
+            seuls = [t for t in lus if sum(_colonne_de_nombres(t, c) for c in t.entetes if c != min(t.entetes)) == 1]
+            if len(seuls) == len(lus) == 1:
+                tableau, consigne = seuls[0], ConsigneGraphique(genre=consigne.genre, titre=consigne.titre)
         if tableau is not None and (noms_traces := [n for n in [consigne.x, *consigne.y] if n]):
             deja.add((tableau.feuille.title, tableau.entete, tuple(_norme(n) for n in noms_traces)))
         if tableau is None:
-            noms = ", ".join(f"« {n} »" for n in [consigne.x, *consigne.y] if n)
+            absents = [n for n in [consigne.x, *consigne.y] if n and all(_trouver_colonne(t.entetes, n) is None for t in lus)]
+            noms = ", ".join(f"« {n} »" for n in absents or [consigne.x, *consigne.y] if n)
             constats.append(
                 f"graphique non créé : aucune colonne {noms} dans les tableaux" if noms
                 else "graphique non créé : aucun tableau d'au moins deux lignes de données"

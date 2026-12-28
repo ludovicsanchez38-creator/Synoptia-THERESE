@@ -1514,9 +1514,8 @@ class CodeGenSkill(BaseSkill):
         # script (fence orpheline, revue 30/08) produisait un livrable faux
         # au lieu d'un échec franc.
         contenu_repli = retirer_code_python(params.content)
-        # 0.94 : « FERMÉ », seul en grand, est une affiche. Elle était refusée après l'accord.
-        affiche = params.metadata.get("_affiche") is True and bool(contenu_repli.strip()) and not contenu_ressemble_a_du_python(contenu_repli)
-        if not affiche and not _contenu_repli_exploitable(contenu_repli):
+        court = self._texte_court_voulu(contenu_repli, params.metadata)
+        if not court and not _contenu_repli_exploitable(contenu_repli):
             if erreurs_du_code:
                 raise LivrableFaux(erreurs_du_code)
             raise LivrableInexploitable(
@@ -1539,7 +1538,7 @@ class CodeGenSkill(BaseSkill):
             or not _validate_document_content(
                 str(result.file_path),
                 self.output_format.value,
-                minimum=1 if affiche else self._minimum_du_repli(params.content),
+                minimum=1 if court else self._minimum_du_repli(params.content),
             )
         ):
             raise LivrableInexploitable(
@@ -1600,6 +1599,10 @@ class CodeGenSkill(BaseSkill):
         except Exception as e:  # noqa: BLE001 - le contrôle ne doit pas tout casser
             logger.warning(f"[{self.skill_id}] Contrôle du livrable impossible : {e}")
             return []
+
+    def _texte_court_voulu(self, contenu: str, metadata: dict[str, Any]) -> bool:
+        """Un contenu très court que la personne a pourtant demandé tel quel (Word)."""
+        return False
 
     def _minimum_du_repli(self, contenu: str) -> int | None:
         """Seuil « quasi vide » du fichier de repli ; None = celui du format."""
