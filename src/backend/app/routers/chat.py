@@ -6038,8 +6038,12 @@ async def _reprendre_rappel_annonce(
     outils: list[dict[str, Any]], brut: Any, usage: dict[str, Any] | None,
 ) -> tuple[ToolCall, Any] | None:
     """Rejouer une seule fois la suite de la lecture, sans rouvrir le carnet."""
+    from app.services.prompt_security import get_prompt_security
+
+    # 0.94 : la fiche arrive dans l'enveloppe des contenus venus d'ailleurs. Sans la retirer, la tâche annoncée restait sans carte.
+    lue = str(lecture.result or "")
     try:
-        resultat = json.loads(lecture.result)
+        resultat = json.loads(lue[lue.index("{"):lue.rindex("}") + 1])
     except (ValueError, TypeError):
         return None
     contacts = resultat.get("contacts") if isinstance(resultat, dict) else None
@@ -6048,11 +6052,11 @@ async def _reprendre_rappel_annonce(
     identifiant = contacts[0].get("contact_id")
     if not identifiant:
         return None
-    resultat["consigne_rappel"] = (
-        "Seule la fiche a été lue. Aucune carte de tâche n’existe. "
-        "Si cette fiche correspond à la demande, appelle create_task avec son contact_id et l’échéance demandée."
-    )
-    reprise = ToolResult(tool_call_id=lecture.tool_call_id, result=json.dumps(resultat, ensure_ascii=False))
+    # La consigne est du moteur : elle suit l'enveloppe, dont le contenu ne commande rien.
+    reprise = ToolResult(tool_call_id=lecture.tool_call_id, result=get_prompt_security().sanitize_for_context(
+        json.dumps(resultat, ensure_ascii=False), source="contact") + (
+        "\n\nSeule la fiche a été lue. Aucune carte de tâche n’existe. "
+        "Si cette fiche correspond à la demande, appelle create_task avec son contact_id et l’échéance demandée."))
     jetons = _jetons_de_continuation(context, contenu, appels, [reprise], None)
     if not _controle_du_prompt(llm, context, jetons)["allowed"]:
         return None

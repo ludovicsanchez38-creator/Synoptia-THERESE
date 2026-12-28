@@ -7,6 +7,8 @@ n'existait pas. Filet : une relance, une seule, sur détection étroite ;
 sinon une phrase vraie.
 """
 import json
+import re
+from datetime import date, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -19,6 +21,14 @@ from app.services.tool_confirmations import (
     register_pending,
 )
 from sqlmodel import select
+
+#: « Lundi à 10 heures », dit aujourd'hui : le lundi qui vient.
+LUNDI = f"{date.today() + timedelta(days=7 - date.today().weekday())}T10:00:00"
+
+
+def _contacts_lus(resultat: str) -> list[dict]:
+    """Une fiche lue arrive au modèle dans l'enveloppe des contenus venus d'ailleurs (0.94)."""
+    return json.loads(re.search(r"\{.*\}", resultat, re.S)[0])["contacts"]
 
 # Réponses réelles de Mistral au banc, sans appel d'outil.
 FANTOMES = [
@@ -399,7 +409,7 @@ async def test_la_tache_annoncee_est_proposee_meme_si_un_devis_attend(db_session
                 id="rappel-martin", name="create_task", arguments={
                     "title": "Rappeler M. et Mme Martin",
                     "contact_id": martin.id,
-                    "due_date": "2026-12-14T10:00:00",
+                    "due_date": LUNDI,
                 },
             ))
             yield StreamEvent(type="done", stop_reason="tool_calls")
@@ -433,7 +443,7 @@ async def test_le_rappel_cherche_la_fiche_avant_de_proposer_la_carte(db_session)
     await db_session.commit()
     arguments = {
         "title": "Rappeler les Martin",
-        "due_date": "2026-12-14T10:00:00",
+        "due_date": LUNDI,
         "contact_id": "identifiant-inventé",
     }
 
@@ -450,7 +460,7 @@ async def test_le_rappel_cherche_la_fiche_avant_de_proposer_la_carte(db_session)
                 assert resultat.is_error and "read_contact" in resultat.result
                 suite = ToolCall(id="fiche-martin", name="read_contact", arguments={"query": "Martin"})
             elif appel.id == "fiche-martin":
-                [fiche] = json.loads(resultat.result)["contacts"]
+                [fiche] = _contacts_lus(resultat.result)
                 suite = ToolCall(
                     id="rappel-corrige", name="create_task",
                     arguments={**arguments, "contact_id": fiche["contact_id"]},
@@ -674,7 +684,7 @@ async def test_la_carte_de_tache_ne_cree_pas_de_lien_avec_le_devis_en_attente(db
             yield StreamEvent(type="tool_call", tool_call=ToolCall(
                 id="rappel", name="create_task", arguments={
                     "title": "Rappeler les Martin au sujet du devis",
-                    "due_date": "2026-12-14T10:00:00", "contact_id": martin.id,
+                    "due_date": LUNDI, "contact_id": martin.id,
                 },
             ))
             yield StreamEvent(type="done", stop_reason="tool_calls")
@@ -738,7 +748,7 @@ async def test_la_lecture_du_contact_ne_tient_pas_lieu_de_carte_de_tache(db_sess
             if appel.name == "create_task":
                 yield StreamEvent(type="text", content="Confirme le rappel.")
             else:
-                fiches = json.loads(resultat.result)["contacts"]
+                fiches = _contacts_lus(resultat.result)
                 assert len(fiches) == (2 if suite == "homonymes" else 1)
                 assert martin.id in {fiche["contact_id"] for fiche in fiches}
                 self.suites_de_lecture += 1
@@ -749,7 +759,7 @@ async def test_la_lecture_du_contact_ne_tient_pas_lieu_de_carte_de_tache(db_sess
                             id="tache", name="create_contact" if suite == "autre-outil" else "create_task",
                             arguments={"title": "Rappeler M. et Mme Martin",
                                        "contact_id": autre.id if suite == "autre-contact" else martin.id,
-                                       "due_date": "2026-12-14T10:00:00"},
+                                       "due_date": LUNDI},
                         ))
                         yield StreamEvent(type="done", stop_reason="tool_calls")
                         return
@@ -787,7 +797,7 @@ async def test_la_lecture_du_contact_ne_tient_pas_lieu_de_carte_de_tache(db_sess
         assert recu["status"] == "executed"
         [tache] = (await db_session.execute(select(Task))).scalars().all()
         assert tache.contact_id == martin.id
-        assert tache.due_date.isoformat() == "2026-12-14T10:00:00"
+        assert tache.due_date.isoformat() == LUNDI
     finally:
         pop_pending(devis)
         for carte in cartes:
