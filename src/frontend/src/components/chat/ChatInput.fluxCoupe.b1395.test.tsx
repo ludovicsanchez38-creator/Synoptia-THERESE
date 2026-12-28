@@ -61,6 +61,33 @@ describe('ChatInput - une coupure du flux se dit en français (B-1395)', () => {
     expect(messages.some((m) => m.content.includes('network error'))).toBe(false);
   });
 
+  // 0.94 : seul le forfait ChatGPT gardait le texte déjà lu ; ailleurs, une lettre presque finie s'effaçait devant l'erreur.
+  it.each(['ollama', 'mistral'])('une coupure chez %s n’efface pas le texte déjà lu', async (provider) => {
+    apiMocks.getLLMConfig.mockResolvedValue({ provider, model: 'modele-essai', available_models: ['modele-essai'], available: true });
+    const accord = vi.spyOn(consentements, 'hasCloudConsent').mockReturnValue(true);
+    apiMocks.streamMessage.mockImplementation(async function* () {
+      yield { type: 'text', content: 'Voici tes impayés : Martin, Vidal', conversation_id: 'conv-1' };
+      yield { type: 'text', content: '\n\nRéponse coupée : il en manque la fin.', conversation_id: 'conv-1' };
+      yield { type: 'error', content: 'La connexion au service d’IA a été interrompue. Réessaie dans un instant.', conversation_id: 'conv-1' };
+    });
+    try {
+      render(<ChatInput />);
+      const champ = await screen.findByTestId('chat-message-input');
+      fireEvent.change(champ, { target: { value: 'Qui me doit de l’argent ?' } });
+      fireEvent.keyDown(champ, { key: 'Enter' });
+      await waitFor(() => {
+        const bulle = useChatStore.getState().conversations[0]?.messages.find((m) => m.role === 'assistant');
+        expect(bulle?.content).toContain('a été interrompue');
+        expect(bulle?.content).toContain('Voici tes impayés : Martin, Vidal');
+        expect(bulle?.content).toContain('il en manque la fin');
+      });
+      // La question reste dans le champ, prête à repartir.
+      expect(champ).toHaveValue('Qui me doit de l’argent ?');
+    } finally {
+      accord.mockRestore();
+    }
+  });
+
   it('garde le début et le motif de coupure du forfait dans la même bulle', async () => {
     apiMocks.getLLMConfig.mockResolvedValue({
       provider: 'chatgpt', model: 'gpt-6-sol', available_models: ['gpt-6-sol'], available: true,

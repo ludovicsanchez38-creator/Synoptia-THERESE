@@ -29,7 +29,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from . import adresses_du_mail
+from . import adresses_du_mail, issue_envoi
 from .calendar import agenda_par_defaut
 from .email import pieces_recues
 
@@ -2358,28 +2358,6 @@ async def _message_auquel_repondre(provider: Any, destinataire: str, objet: str)
         return None
 
 
-def _refus_du_serveur_d_envoi(erreur: BaseException) -> str | None:
-    """Le serveur a répondu non : le mail n'est pas parti, et on dit pourquoi."""
-    import aiosmtplib
-
-    cause: BaseException | None = erreur
-    while cause is not None and not isinstance(cause, aiosmtplib.SMTPException):
-        cause = cause.__cause__
-    if isinstance(cause, aiosmtplib.SMTPRecipientsRefused):
-        adresses = ", ".join(str(r.recipient) for r in cause.recipients)
-        return (f"Le mail n'est pas parti : le serveur d'envoi refuse l'adresse {adresses}. "
-                "Vérifie-la avec la personne. Rien n'a été envoyé.")
-    if isinstance(cause, (aiosmtplib.SMTPConnectError, aiosmtplib.SMTPConnectTimeoutError)):
-        return ("Le mail n'est pas parti : ton serveur d'envoi ne répond pas. Vérifie ta connexion internet, "
-                "puis réessaie. Rien n'a été envoyé.")
-    if not isinstance(cause, aiosmtplib.SMTPResponseException):
-        return None
-    motif = " ".join(str(cause.message).split())[:160]
-    suite = ("Le serveur demande de réessayer plus tard." if 400 <= cause.code < 500
-             else "Son contenu ou ton compte d'envoi est refusé : réessaie, ou vois avec ton fournisseur de messagerie.")
-    return f"Le mail n'est pas parti : le serveur d'envoi l'a refusé ({cause.code} {motif}). {suite} Rien n'a été envoyé."
-
-
 async def _send_email(args: dict, session: AsyncSession, conversation_id: str | None = None) -> str:
     """Send an email.
 
@@ -2435,10 +2413,16 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
     cible = _id_compte_demande(args=args)
     if cible:
         _compte_ecran.set(cible)
-    provider, error = await _get_email_provider(session)
+    try:
+        provider, error = await _get_email_provider(session)
+    except Exception as erreur:
+        # Avant tout envoi : « Issue indéterminée » faisait chercher un mail qui n'existait pas.
+        logger.warning("Compte de messagerie illisible avant l'envoi (%s)", type(erreur).__name__)
+        return echec(issue_envoi.compte_ferme(erreur))
     if error:
         return echec(error)
 
+    remis = False  # vrai dès que le message est confié au fournisseur : avant, rien n'a pu partir
     try:
         request = SendEmailRequest(
             to=destinataires,
@@ -2469,10 +2453,11 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
         if cci and not await mail_aux_clients.toujours_valide(session, args, conversation_id):
             return echec("Aucun mail envoyé. Vérifie la liste de clients et l’expéditeur sur une nouvelle carte.")
         depuis = datetime.now(UTC)
+        remis = True
         # BUG-085 : un délai pour l'envoi (evite les spinners infinis), au-delà de ceux du fournisseur.
         recu = await asyncio.wait_for(provider.send_message(request), timeout=DELAI_D_ENVOI_S)
         if not recu:
-            return echec("Envoi demandé ; accusé non reçu. Vérifie avant de réessayer.", indetermine=True)
+            return echec(issue_envoi.doute(to_addr, getattr(provider, "provider_name", "")), indetermine=True)
         refusees = recu.refusees if isinstance(recu, EnvoiPartiel) else ()
         avertissement = ""
         if pdf is not None and not set(destinataires) & set(refusees):
@@ -2505,31 +2490,14 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
                 f"et ne renvoie pas le mail aux autres{constat}.{avertissement}", indetermine=True)
         return ResultatOutil(f"E-mail envoyé à {to_addr}{copies}{joint} (objet : {subject}){constat}{avertissement}",
                              {"success": True, "message_id": recu})
-    except asyncio.TimeoutError:
-        logger.error("Timeout envoi email a %s", to_addr)
-        return echec(
-            f"Le serveur n’a pas confirmé l’envoi à {to_addr} à temps. Le mail est peut-être parti : "
-            "vérifie dans tes messages envoyés avant de le renvoyer.", indetermine=True
-        )
     except Exception as e:
         logger.exception("Erreur envoi email")
-        error_msg = str(e)
-        # Messages d'erreur plus clairs pour les cas courants
-        if "authentication" in error_msg.lower() or "login" in error_msg.lower():
-            return echec(
-                f"Erreur d'authentification lors de l'envoi a {to_addr}. "
-                "Vérifie tes identifiants email dans les parametres."
-            )
-        if "connection" in error_msg.lower() or "connect" in error_msg.lower():
-            return echec(
-                f"Impossible de se connecter au serveur d'envoi pour {to_addr}. "
-                "Vérifie ta connexion internet et la configuration SMTP."
-            )
-        if (refus := _refus_du_serveur_d_envoi(e)) is not None:
+        if not remis:
+            return echec(issue_envoi.AVANT_L_ENVOI)
+        fournisseur = getattr(provider, "provider_name", "")
+        if (refus := issue_envoi.refus_certain(e, fournisseur)) is not None:
             return echec(refus)
-        return echec(
-            "L'envoi a échoué sans réponse claire du serveur. Regarde dans tes messages envoyés avant de réessayer : "
-            "le mail est peut-être parti.", indetermine=True)
+        return echec(issue_envoi.doute(to_addr, fournisseur), indetermine=True)
 
 
 ATTENTES_DE_LA_COPIE_S = (2, 4)
@@ -3178,9 +3146,42 @@ async def _create_calendar_event(
             {"success": True},
         )
         return recu
-    except Exception:
+    except Exception as erreur:
         logger.exception("Erreur creation evenement")
-        return "Erreur lors de la création de l'événement. Le détail est au journal."
+        return await _rendez_vous_sans_accuse(provider, cal_id, summary, journees[0] if journees else start, erreur)
+
+
+async def _rendez_vous_sans_accuse(provider: Any, calendrier: str, titre: str, debut: Any, erreur: Exception) -> str:
+    """L'agenda n'a pas confirmé la création : dire ce qui est sûr, sinon le relire, sinon dire le doute.
+
+    « Erreur lors de la création » faisait redemander un rendez-vous déjà posé chez Google : deux créneaux, et deux invitations pour
+    l'invité (relecture des pannes, 28/12/2026)."""
+    from app.services.error_handler import ecriture_impossible
+    from app.services.tool_result import ResultatOutil
+
+    nom = f"« {titre} »"
+    if getattr(provider, "provider_name", "local") == "local":
+        cause = ecriture_impossible(erreur)
+        suite = f"{cause}, puis redemande-le-moi." if cause else "redemande-le-moi ; si cela recommence, ferme et rouvre THÉRÈSE."
+        return ResultatOutil(f"Le rendez-vous {nom} n’est pas enregistré : {suite}", {"success": False})
+    if refus := issue_envoi.rendez_vous_refuse(erreur):
+        return ResultatOutil(f"Le rendez-vous {nom} n’est pas créé : {refus}", {"success": False})
+
+    def moment(quand: Any) -> Any:
+        return heure_agenda_au_poste(quand).replace(tzinfo=None) if isinstance(quand, datetime) else quand
+
+    try:
+        jour = debut if isinstance(debut, datetime) else datetime.combine(debut, time.min)
+        async with asyncio.timeout(12):
+            prevus, _ = await provider.list_events(
+                calendrier, time_min=jour.replace(tzinfo=PARIS) - timedelta(days=1), time_max=jour.replace(tzinfo=PARIS) + timedelta(days=1), max_results=100)
+        if any((e.summary or "").strip() == titre.strip() and moment(e.start) == moment(debut) for e in prevus):
+            quand = f" le {moment(debut).strftime('%d/%m/%Y %H:%M')}" if isinstance(debut, datetime) else f" le {debut.strftime('%d/%m/%Y')}"
+            return ResultatOutil(f"Événement créé : **{titre}**{quand}. Ton agenda a tardé à le confirmer, je l’y ai retrouvé.", {"success": True})
+    except Exception as exc:  # noqa: BLE001 - la relecture est un plus, le doute reste dit
+        logger.info("Agenda non relu après une création sans accusé (%s)", type(exc).__name__)
+    return ResultatOutil(
+        f"Ton agenda n’a pas confirmé {nom} : je ne sais pas s’il est créé. Regarde dans Agenda avant de me le redemander.", {"success": None})
 
 
 async def _rendez_vous_du_meme_nom(provider: Any, calendrier: str, cree: Any) -> str:

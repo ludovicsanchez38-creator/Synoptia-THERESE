@@ -16,6 +16,7 @@ from app.services.error_handler import ErreurPourEcran
 
 from .base import (
     BaseProvider,
+    LignesDuFlux,
     StreamEvent,
     ToolCall,
     ToolResult,
@@ -329,7 +330,7 @@ class GeminiProvider(BaseProvider):
                 output_tokens: int | None = None
                 # 0.91 : MAX_TOKENS devenait end_turn, la coupe ne se disait pas.
                 motif_de_fin: str | None = None
-                async for line in response.aiter_lines():
+                async for line in LignesDuFlux(response, surveiller=not self.debat):
                     if line.startswith("data: "):
                         data = line[6:]
                         if not data.strip():

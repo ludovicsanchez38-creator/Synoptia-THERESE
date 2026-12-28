@@ -16,6 +16,7 @@ from .base import (
     BaseProvider,
     CacheAnthropic,
     Fournisseur,
+    LignesDuFlux,
     StreamEvent,
     ToolCall,
     ToolResult,
@@ -183,7 +184,7 @@ class AnthropicProvider(BaseProvider):
                 blocs_par_index: dict[int, dict[str, Any]] = {}
                 tour_avec_reflexion = False
 
-                async for line in response.aiter_lines():
+                async for line in LignesDuFlux(response, surveiller=not self.debat):
                     if line.startswith("data: "):
                         data = line[6:]
                         if data.strip() == "[DONE]":

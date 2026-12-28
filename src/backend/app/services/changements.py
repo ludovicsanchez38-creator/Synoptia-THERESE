@@ -33,6 +33,7 @@ from app.services.civil_time import (
 )
 from app.services.civilite_contact import est_civilite
 from app.services.cloisonnement import cloison_contacts
+from app.services.issue_envoi import code_rendu
 from app.services.memory_cards import normaliser
 from app.services.origines_documentaires import noter_lecture
 from fastapi import HTTPException
@@ -1097,6 +1098,9 @@ async def _faire_rendez_vous(geste: str, cible: dict[str, Any], valeurs: dict[st
         actuel = _evenement(await fournisseur.get_event(agenda, cible['id'])).objet
     except Exception as exc:
         logger.info('Rendez-vous introuvable au moment du changement (%s)', type(exc).__name__)
+        if not isinstance(exc, (LookupError, ValueError)) and code_rendu(exc) not in (404, 410):
+            # Sans internet, « introuvable » faisait croire le rendez-vous supprimé.
+            raise Refus(f'{carte["element"]} : ton agenda ne répond pas, il n’a pas pu être relu. Rien n’a été fait, redemande-le-moi.') from exc
         raise Refus(f'{carte["element"]} : introuvable dans l’agenda. Rien n’a été fait.') from exc
     if actuel.dto.recurrence or actuel.dto.recurring_event_id:
         raise Refus(f'{carte["element"]} {_A_CHANGE}')

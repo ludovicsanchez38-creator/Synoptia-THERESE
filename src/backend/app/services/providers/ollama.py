@@ -17,6 +17,7 @@ from app.services.ollama_capabilites import gere_les_outils
 
 from .base import (
     BaseProvider,
+    LignesDuFlux,
     StreamEvent,
     ToolCall,
     ToolResult,
@@ -264,7 +265,7 @@ class OllamaProvider(BaseProvider):
                 # 0.91 : done_reason « length » (num_predict atteint) devenait
                 # end_turn, la coupe ne se disait pas.
                 motif_de_fin: str | None = None
-                async for line in response.aiter_lines():
+                async for line in LignesDuFlux(response, surveiller=not self.debat, pannes=False):
                     if line:
                         try:
                             event = json.loads(line)

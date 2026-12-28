@@ -14,6 +14,7 @@ from app.services.error_handler import ErreurPourEcran
 
 from .base import (
     BaseProvider,
+    LignesDuFlux,
     StreamEvent,
     ToolCall,
     ToolResult,
@@ -91,7 +92,7 @@ class PerplexityProvider(BaseProvider):
                 # B-796 : distinguer une réponse coupée (length) d'une réponse achevée.
                 has_content = False
 
-                async for line in response.aiter_lines():
+                async for line in LignesDuFlux(response, surveiller=not self.debat):
                     if line.startswith("data: "):
                         data = line[6:]
                         if data.strip() == "[DONE]":

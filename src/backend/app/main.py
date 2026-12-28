@@ -294,6 +294,15 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.warning("La reprise des débats interrompus a échoué.")
 
+    # Une carte acceptée juste avant l'arrêt : dire dans son fil ce qu'on sait de la suite.
+    try:
+        from app.services.cartes_au_retour import raconter_les_interrompues
+
+        if racontees := await raconter_les_interrompues():
+            logger.info(f"Actions interrompues dites dans leur conversation : {racontees}")
+    except Exception:
+        logger.exception("Récit des actions interrompues en échec")
+
     # J1a : reprendre les traitements laissés « en cours » par une exécution
     # précédente. Sans ce ménage, un arrêt brutal laisse une tâche affichée
     # comme active pour toujours ; côté Atelier, elle bloque même toute
@@ -755,7 +764,7 @@ async def erreur_pour_ecran_handler(request: Request, exc: ErreurPourEcran) -> J
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     """Handle TheresError et fallback pour les erreurs non gérées."""
-    from app.services.error_handler import ErrorCode, TheresError
+    from app.services.error_handler import ErrorCode, TheresError, ecriture_impossible
 
     if isinstance(exc, TheresError):
         return JSONResponse(
@@ -766,11 +775,13 @@ async def global_exception_handler(request: Request, exc: Exception):
     # Log unexpected errors
     logger.exception(f"Unexpected error: {exc}")
 
+    # Disque plein, base occupée, dossier interdit : tous les écrans disent quoi faire, au lieu de « réessaie » seul.
+    cause = ecriture_impossible(exc)
     return JSONResponse(
-        status_code=500,
+        status_code=503 if cause else 500,
         content={
             "code": ErrorCode.UNKNOWN_ERROR.value,
-            "message": "Une erreur inattendue s'est produite, réessaie.",
+            "message": f"{cause}, puis réessaie." if cause else "Une erreur inattendue s'est produite, réessaie.",
             "recoverable": True,
             "details": {"error": str(exc)} if settings.debug else {},
         },

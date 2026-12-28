@@ -13,6 +13,7 @@ import { arreterLaTache, confirmTool, etatDeLaTache, lirePdfDuMail } from '../..
 import { ApiError } from '../../services/api/core';
 import { useContactsStore } from '../../stores/contactsStore';
 import { auCentime, montantsDeLigne } from '../../lib/auCentime';
+import { carteEncoreEnAttente, phraseDEchec } from '../../lib/echecDeCarte';
 import { joursEnClair } from '../../lib/joursEnClair';
 import { LISTES_A_RELIRE } from '../../lib/listesARelire';
 import { libelleDuCompte, useChatStore, type CompteEtapes } from '../../stores/chatStore';
@@ -1113,12 +1114,10 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         useToolConfirmationStore.getState().marquerRetiree(confirmation.confirmation_id);
         return;
       }
-      // Le moteur n'a rien enregistré et garde la carte : elle reste aussi à l'écran.
-      if (champs && error instanceof ApiError && error.status === 422) retirerLaCarte = false;
-      addMessage({
-        role: 'assistant',
-        content: `Erreur lors de l’action : ${error instanceof Error ? error.message : 'inconnue'}`,
-      }, confirmation.conversationId);
+      // Tant que le moteur garde la carte (choix à compléter, disque plein), ou qu'il ne répond pas, elle reste à l'écran.
+      const encoreLa = await carteEncoreEnAttente(confirmation.confirmation_id, confirmation.conversationId);
+      if (encoreLa !== false) retirerLaCarte = false;
+      addMessage({ role: 'assistant', content: phraseDEchec(error, encoreLa) }, confirmation.conversationId);
     } finally {
       if (retirerLaCarte) {
         // Le navigateur peut déjà avoir déplacé le focus sur la page en désactivant le bouton.

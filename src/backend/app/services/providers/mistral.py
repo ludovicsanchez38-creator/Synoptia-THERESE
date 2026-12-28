@@ -21,10 +21,12 @@ from app.services.error_handler import ErreurPourEcran
 
 from .base import (
     BaseProvider,
+    LignesDuFlux,
     StreamEvent,
     ToolCall,
     ToolResult,
     ToolTurn,
+    code_de_la_panne,
     message_erreur_http,
     normalize_finish_reason,
     plafond_sortie_a_envoyer,
@@ -57,16 +59,6 @@ def normaliser_content(content: "str | list[Any] | None") -> str:
 #: Une panne passagère du service, avant le premier mot : 503 trois fois en une minute, puis plus rien (0.93, Plateau, passe 11).
 _PANNES_PASSAGERES = (500, 502, 503, 504)
 _ATTENTES = (1.0, 3.0)
-
-
-def _code_de_la_panne(event: dict[str, Any]) -> int:
-    """Le code HTTP que porte une erreur rendue dans le flux ; 502 quand elle n'en dit pas."""
-    detail = event.get("error") if isinstance(event.get("error"), dict) else event
-    for cle in ("status", "status_code", "raw_status_code", "code"):
-        brut = str((detail or {}).get(cle) or "")
-        if brut.isdigit() and 400 <= int(brut) < 600:
-            return int(brut)
-    return 502
 
 
 class MistralProvider(BaseProvider):
@@ -159,7 +151,7 @@ class MistralProvider(BaseProvider):
 
                 brut_du_tour: list[Any] = []
                 tour_en_chunks = recu = False
-                async for line in response.aiter_lines():
+                async for line in LignesDuFlux(response, surveiller=not self.debat):
                     if not line.startswith("data: "):
                         continue
                     data = line[6:]
@@ -185,7 +177,7 @@ class MistralProvider(BaseProvider):
                     if event.get("object") == "error" or event.get("error"):
                         # 0.93 : une panne rendue dans un flux ouvert en 200 passait inaperçue, et l'écran
                         # accusait le modèle de n'avoir rien écrit. Le texte du service reste au journal.
-                        code = _code_de_la_panne(event)
+                        code = code_de_la_panne(event)
                         logger.error("Mistral : erreur dans le flux (%s)", code)
                         yield StreamEvent(type="error", content=message_erreur_http(self.config.provider, code))
                         return
