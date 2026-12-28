@@ -39,7 +39,8 @@ CONSIGNE_DU_SUIVI = (
 
 
 def _plat(texte: str | None) -> str:
-    plat = unicodedata.normalize("NFKD", texte or "").encode("ascii", "ignore").decode().lower()
+    # L'apostrophe courbe d'un Mac disparaissait : « d’Hauteville » devenait « dhauteville », et rien n'avait été fait pour elle.
+    plat = unicodedata.normalize("NFKD", (texte or "").replace("’", "'")).encode("ascii", "ignore").decode().lower()
     return " ".join(re.sub(r"[^a-z0-9]+", " ", plat).split())
 
 

@@ -212,6 +212,7 @@ def parse_vcf_avec_ecarts(content: bytes) -> tuple[list[dict[str, Any]], list[st
     text = content.decode("utf-8", errors="replace")
     contacts = []
     ecartees: list[str] = []
+    entreprises: set[int] = set()
     nb_cartes = 0
 
     for numero, vcard in enumerate(vobject.readComponents(text), start=1):
@@ -238,6 +239,14 @@ def parse_vcf_avec_ecarts(content: bytes) -> tuple[list[dict[str, Any]], list[st
                 contact["company"] = org_values[0] if org_values else ""
             else:
                 contact["company"] = str(org_values)
+
+        affiche = str(vcard.fn.value or "").strip() if hasattr(vcard, "fn") else ""
+        if affiche and not (contact["first_name"] or contact["last_name"]).strip():
+            # 0.94 : une entreprise rangée dans un téléphone a un nom vide, le sien est dans FN et ORG. Le fournisseur était écarté, « sans nom ».
+            if affiche.casefold() == contact.get("company", "").strip().casefold():
+                entreprises.add(numero)
+            else:
+                contact["first_name"], _, contact["last_name"] = affiche.partition(" ")
 
         # Email
         if hasattr(vcard, "email"):
@@ -281,8 +290,8 @@ def parse_vcf_avec_ecarts(content: bytes) -> tuple[list[dict[str, Any]], list[st
             champ: _sanitize_field(valeur, champ) for champ, valeur in contact.items()
         }
 
-        # Ne garder que les contacts avec au moins un nom
-        if contact.get("first_name") or contact.get("last_name"):
+        # Ne garder que les contacts avec au moins un nom, ou l'entreprise que la carte affiche
+        if contact.get("first_name") or contact.get("last_name") or numero in entreprises:
             contacts.append(contact)
         else:
             ecartees.append(f"carte n° {numero} écartée : sans nom")

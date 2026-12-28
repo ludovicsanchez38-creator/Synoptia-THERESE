@@ -183,6 +183,7 @@ async def autorisees(session: Any, scope: str, scope_id: str | None,
 async def lire_pour_chat(requete: str, scope: str, scope_id: str | None,
                          conversation_id: str | None = None, reponse_precedente: str = '',
                          outils: str = '', message_id: str | None = None) -> list[dict[str, Any]]:
+    from app.services.contacts_du_message import Noms
     from app.services.fiches_concernees import Demande, trieur
     async with get_session_context() as session:
         fiches = [f for f in await autorisees(session, scope, scope_id, conversation_id) if f.state == 'active']
@@ -199,7 +200,8 @@ async def lire_pour_chat(requete: str, scope: str, scope_id: str | None,
             return bool(f.project_id == scope_id or (f.scope == 'project' and f.scope_id == scope_id)
                         or (client and (client.id == dossier.contact_id or client.scope_id == scope_id)))
 
-        concerne = trieur(Demande(requete, reponse_precedente, outils, message_id), contacts, du_dossier)
+        carnet = Noms(contacts.values())
+        concerne = trieur(Demande(requete, reponse_precedente, outils, message_id), carnet, du_dossier)
 
         def liee(f: MemoryCard) -> bool:
             # Les contacts ont déjà passé la cloison dans autorisees.
@@ -228,7 +230,77 @@ async def lire_pour_chat(requete: str, scope: str, scope_id: str | None,
                     if attestee(f) and (concerne(f) or liee(f) or (
                         scope == 'all' and f.scope == 'project' and f.kind in ('preference', 'correction')))]
         # 0.93 (décision de Ludo du 22/12) : une fiche n'accompagne un message que si elle le concerne.
-        return [presenter(f) for f in sorted(fiches, key=rang) if concerne(f)]
+        return [presenter(f) | _de_qui(f, carnet) for f in sorted(fiches, key=rang) if concerne(f)]
+
+
+def _numero(texte: str) -> str:
+    chiffres = re.sub(r'\D', '', texte)
+    return re.sub(r'^(?:0033|33)(?=[1-9]\d{8}$)', '0', chiffres)
+
+
+_NUMEROS_RE = re.compile(r'(?<!\d)(?:(?:\+|00)33[ .-]?(?:\(0\))?[ .-]?|0)[1-9](?:[ .-]?\d{2}){4}(?!\d)')
+ADRESSES_RE = re.compile(r'[^\s@<>(),;:«»"]+@[^\s@<>(),;:«»"]+\.\w+')
+
+
+def coordonnees_de(texte: str) -> list[str]:
+    """Les numéros et les adresses mail d'un texte, sous une seule écriture : « +33 6 12… » et « 06.12… »."""
+    return list(dict.fromkeys([*map(_numero, _NUMEROS_RE.findall(texte)), *(a.casefold().rstrip('.') for a in ADRESSES_RE.findall(texte))]))
+
+
+def _de_qui(f: MemoryCard, carnet: Any) -> dict[str, Any]:
+    """0.94 : « Paie toujours en trois fois » partait sans dire de qui ; et une coordonnée notée ici peut avoir changé au carnet."""
+    from app.services.fiches_concernees import personne_de
+
+    note = {'notee_le': date_utc(f.updated_at).date().isoformat()}
+    contact = (personne_de(f, carnet) or (None,))[0]
+    if contact is None:
+        return note
+    dites = coordonnees_de(f'{f.title} ; {f.content}')
+    ailleurs = {}
+    for nom, valeur, notees in (('telephone', contact.phone, [d for d in dites if '@' not in d]), ('email', contact.email, [d for d in dites if '@' in d])):
+        if notees and valeur and not set(coordonnees_de(valeur)) & set(notees):
+            ailleurs[nom] = valeur
+    return note | {'personne': contact.display_name, **({'au_carnet_aujourd_hui': ailleurs} if ailleurs else {})}
+
+
+async def suivre_le_carnet(session: Any, contact: Contact, avant: dict[str, str | None]) -> int:
+    """« Non, son numéro c'est le 07… » corrige la fiche du client ; la fiche mémoire qui citait l'ancien le suit.
+
+    Elle restait active, protégée, et partait avec « les corrections utilisateur priment » : l'ancien numéro revenait.
+    Seule l'ancienne valeur exacte est remplacée : un autre numéro de la même fiche (son fixe, sa fille) ne bouge pas."""
+    from app.services.contacts_du_message import Noms
+    from app.services.fiches_concernees import personne_de
+
+    changes = {champ: (ancien, str(neuf)) for champ, ancien in avant.items()
+               if ancien and (neuf := getattr(contact, champ)) and str(neuf).strip() != ancien.strip()}
+    if not changes:
+        return 0
+    carnet: Noms | None = None
+    suivies = 0
+    for f in (await session.execute(select(MemoryCard).where(col(MemoryCard.state) == 'active'))).scalars().all():
+        textes = {champ: getattr(f, champ) or '' for champ in ('title', 'content', 'reason')}
+        for champ, (ancien, neuf) in changes.items():
+            for nom, texte in textes.items():
+                if champ == 'phone':
+                    texte = _NUMEROS_RE.sub(lambda n, a=ancien, x=neuf: x if _numero(n.group()) == _numero(a) else n.group(), texte)
+                else:
+                    texte = re.sub(rf'(?<!\w){re.escape(ancien.strip())}(?!\w)', lambda _, x=neuf: x, texte, flags=re.IGNORECASE)
+                textes[nom] = texte
+        if all(textes[nom] == (getattr(f, nom) or '') for nom in textes) or len(textes['title']) > 120 or len(textes['content']) > 1200:
+            continue
+        # Le carnet entier ne se lit que si une fiche cite bien l'ancienne valeur.
+        carnet = carnet or Noms((await session.execute(select(Contact))).scalars().all())
+        siens = personne_de(f, carnet)
+        if siens is None or siens[0] is None or siens[0].id != contact.id:
+            continue
+        for nom, texte in textes.items():
+            setattr(f, nom, texte)
+        f.search_text = normaliser(f'{f.title} {f.content}')
+        f.version += 1
+        f.last_author, f.updated_at = 'utilisateur', datetime.now(UTC)
+        session.add(f)
+        suivies += 1
+    return suivies
 
 
 async def compter_a_confirmer(scope: str, scope_id: str | None, conversation_id: str | None = None) -> int:
@@ -266,11 +338,17 @@ async def lister(*, query: str = '', kind: str | None = None, state: str = 'acti
 
 async def _liens(session: Any, f: MemoryCard, automatique: bool, scope: str, scope_id: str | None,
                  conversation_id: str | None) -> None:
-    for identifiant in (f.scope_id, f.project_id):
+    from app.services.memory_tools import _cloison_projets
+
+    for identifiant, a_nommer in ((f.scope_id, False), (f.project_id, scope != 'project')):
         if identifiant and not await session.get(Project, identifiant):
             raise RefusMemoire('Ce dossier est introuvable.', 404)
         if automatique and identifiant and (scope != 'project' or identifiant != scope_id):
-            raise RefusMemoire('Ce dossier est hors du périmètre de cet échange.', 403)
+            # 0.94 : hors d'un dossier, la personne peut ranger une fiche dans un projet qu'elle voit et qu'elle nomme
+            # (`_liens_par_leur_nom`). Depuis un dossier, jamais dans un autre.
+            if not a_nommer or not await session.scalar(_cloison_projets(
+                    select(col(Project.id)).where(col(Project.id) == identifiant), scope, scope_id, conversation_id)):
+                raise RefusMemoire('Ce dossier est hors du périmètre de cet échange.', 403)
     if f.contact_id:
         requete = select(Contact).where(col(Contact.id) == f.contact_id)
         if automatique:
@@ -351,6 +429,71 @@ async def _verifier_textes(session: Any, textes: list[str], scope: str, scope_id
         raise RefusMemoire(refus)
 
 
+#: « (projet 3f2a…) » : l'identifiant interne que le modèle recopie, avec ce qui l'annonce.
+_IDENTIFIANT_ANNONCE = re.compile(
+    r"[ \t]*[(\[]?(?:\b(?:dans|pour|sur|du|de|le|la|projet|project|dossier|contact|client|fiche|id|identifiant|project_id|contact_id)\b[ \t:=n°]*)*"
+    r"(?<![\w/-])([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![\w/-])[)\]]?", re.IGNORECASE)
+
+
+async def _projet_nomme(session: Any, nom: str, scope: str, scope_id: str | None, conversation_id: str | None) -> str:
+    """« Range-la dans le projet Bassin » : le modèle donne un nom, l'application retrouve le projet. Au doute, elle demande."""
+    from app.services.memory_tools import _cloison_projets
+
+    visibles = [(i, n) for i, n in (await session.execute(_cloison_projets(
+        select(Project.id, Project.name), scope, scope_id, conversation_id))).all() if n]
+    voulu = normaliser(nom).replace('-', ' ').split()
+    cherches = [m for m in voulu if m not in ('projet', 'dossier', 'chantier', 'le', 'la', 'du', 'de')] or voulu
+    trouves = [p for p in visibles if normaliser(p[1]).replace('-', ' ').split() == voulu] or [
+        p for p in visibles if set(cherches) <= set(re.findall(r'[^\W_]+', normaliser(p[1])))]
+    if len(trouves) == 1:
+        return str(trouves[0][0])
+    if trouves:
+        noms = ', '.join(f'« {n} »' for _, n in trouves[:5])
+        raise RefusMemoire(f'Plusieurs projets correspondent à « {nom[:80]} » : {noms}. Dis lequel, la fiche n’est pas encore enregistrée.', 409)
+    raise RefusMemoire(f'Je ne trouve pas de projet « {nom[:80]} » ici. Donne son nom comme il est écrit dans Projets ; la fiche n’est pas encore enregistrée.', 404)
+
+
+async def _liens_par_leur_nom(session: Any, donnees: dict[str, Any], message: str, scope: str, scope_id: str | None,
+                              conversation_id: str | None) -> dict[str, Any]:
+    """0.94 (un testeur, 28/12) : pour ranger une fiche, le modèle recopiait l'identifiant interne du projet dans le texte, et la
+    garde y voyait un secret. Un identifiant que la personne n'a pas écrit sort du texte ; un nom devient le bon lien."""
+    from app.services.contacts_du_message import chercher
+
+    propres = {cle: valeur for cle, valeur in donnees.items() if not (cle in ('project_id', 'contact_id') and not str(valeur or '').strip())}
+    dits = message.lower()
+    recopies: list[str] = []
+
+    def retirer(trouve: re.Match[str]) -> str:
+        if trouve.group(1).lower() in dits:
+            return trouve.group()
+        recopies.append(trouve.group(1).lower())
+        return ''
+
+    for champ in ('title', 'content', 'reason', 'subject'):
+        if isinstance(propres.get(champ), str):
+            net = _IDENTIFIANT_ANNONCE.sub(retirer, propres[champ])
+            propres[champ] = re.sub(r'^[\s:,;.-]+|(?<=\S)\s+(?=[,.;])', '', net).strip() if net != propres[champ] else net
+    if isinstance(projet := propres.get('project_id'), str) and not await session.get(Project, projet.strip()):
+        propres['project_id'] = await _projet_nomme(session, projet.strip(), scope, scope_id, conversation_id)
+    if 'project_id' not in propres and scope != 'project':
+        # L'identifiant était dans le texte, et la personne a nommé ce projet : c'est bien là qu'elle la range.
+        for identifiant in recopies:
+            lu = await session.get(Project, identifiant)
+            if lu is not None and mots(lu.name) and mots(lu.name) <= mots(message):
+                propres['project_id'] = identifiant
+    if scope != 'project' and (choisi := propres.get('project_id')) and (lu := await session.get(Project, choisi)) is not None and not (
+            mots(lu.name) & mots(message)):
+        # Une fiche rangée ne se relit que dans son projet : pas sans que la personne l'ait nommé.
+        propres.pop('project_id')
+    if isinstance(personne := propres.get('contact_id'), str) and not await session.get(Contact, personne.strip()):
+        carnet = (await session.execute(cloison_contacts(select(Contact), scope, scope_id, conversation_id))).scalars().all()
+        trouves = chercher(carnet, personne)
+        propres.pop('contact_id')
+        if len(trouves) == 1:
+            propres['contact_id'] = trouves[0].id
+    return propres
+
+
 async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, scope: str,
                   scope_id: str | None, conversation_id: str | None, message_id: str | None,
                   contient_documents: bool | None = None) -> dict[str, Any]:
@@ -359,6 +502,8 @@ async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, s
     for champ in ("title", "content", "reason", "subject", "kind", "state"):
         if champ in donnees and not isinstance(donnees[champ], str):
             raise RefusMemoire("Les champs de la fiche doivent être du texte.")
+    if automatique and message_id and (dit := await session.get(Message, message_id)) is not None:
+        donnees = await _liens_par_leur_nom(session, donnees, dit.content, scope, scope_id, conversation_id)
     await _verifier_textes(session, [donnees.get(champ, '') for champ in ('title', 'content', 'reason', 'subject')],
                            scope, scope_id, conversation_id)
     if automatique:
@@ -578,10 +723,38 @@ async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, s
     return resultat
 
 
+async def fiches_au_nom_de(session: Any, contact_id: str) -> list[MemoryCard]:
+    """Les fiches sans lien qui ne parlent que de cette personne, ou portent son numéro ou son adresse.
+
+    « Mme Le Goff préfère le matin, 06… » survivait à l'effacement de Mme Le Goff et repartait au modèle."""
+    from app.services.contacts_du_message import Noms, personnes_nommees
+    from app.services.fiches_concernees import personne_de
+
+    contact = await session.get(Contact, contact_id)
+    libres = (await session.execute(select(MemoryCard).where(col(MemoryCard.contact_id).is_(None)))).scalars().all()
+    if contact is None or not libres:
+        return []
+    carnet = Noms((await session.execute(select(Contact))).scalars().all())
+    # Un numéro partagé (le couple, le standard) ne désigne pas la seule personne effacée.
+    siennes = {c for c in coordonnees_de(f"{contact.phone or ''} ; {contact.email or ''}") if carnet.a_ce_numero(c) == [contact_id]}
+
+    def de_lui(f: MemoryCard) -> bool:
+        dit = '\n'.join((f.title, f.content, f.reason or ''))
+        siens = personne_de(f, carnet)
+        return bool(
+            siens is not None and siens[0] is not None and siens[0].id == contact_id
+            or siennes & set(coordonnees_de(dit))
+            or set(personnes_nommees(dit, carnet, sans_doute=True)) == {contact_id})
+
+    return [f for f in libres if de_lui(f)]
+
+
 async def effacer_liees(session: Any, *, contact_id: str | None = None, project_id: str | None = None) -> int:
     clause = clause_du_contact(contact_id) if contact_id else or_(
         col(MemoryCard.project_id) == project_id, (col(MemoryCard.scope) == 'project') & (col(MemoryCard.scope_id) == project_id))
-    lignes = (await session.execute(select(MemoryCard).where(clause))).scalars().all()
+    lignes = list((await session.execute(select(MemoryCard).where(clause))).scalars().all())
+    if contact_id:
+        lignes += [f for f in await fiches_au_nom_de(session, contact_id) if f.id not in {x.id for x in lignes}]
     for f in lignes:
         await _effacer(session, f)
     return len(lignes)

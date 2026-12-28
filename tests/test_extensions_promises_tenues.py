@@ -26,7 +26,7 @@ def _extensions_extractibles() -> set[str]:
         | fp.CODE_EXTENSIONS
         | fp.CSV_EXTENSIONS
         | fp.PRESENTATION_EXTENSIONS
-        | {".pdf", ".docx", ".doc", ".xlsx"}
+        | {".pdf", ".docx", ".doc", ".xlsx", fp.MAIL_ENREGISTRE}
     )
 
 

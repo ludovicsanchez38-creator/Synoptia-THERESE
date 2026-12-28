@@ -12,7 +12,7 @@ from codecs import BOM_UTF16_BE, BOM_UTF16_LE, BOM_UTF32_LE
 from collections.abc import Iterable
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from pathlib import Path
-from typing import BinaryIO, Generator
+from typing import Any, BinaryIO, Generator
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,8 @@ MAX_PDF_PAGES = 100
 # de plusieurs dizaines de milliers de lignes produisait un texte énorme, lent
 # à découper et coûteux à envoyer, sans que rien ne le signale.
 MAX_XLSX_LIGNES = 2000
+#: Avec l'en-tête : `retouche/texte_csv.py` (_LIGNES_LUES) garde telles quelles les lignes au-delà, que le modèle n'a pas vues.
+MAX_CSV_LIGNES = 502
 # Formats de pourcentage simples d'Excel et de THÉRÈSE. Un signe entre
 # guillemets ou précédé d'une barre oblique inverse reste du texte.
 # L'espace devant « % » s'écrit nue, échappée (Excel et LibreOffice en français) ou entre guillemets.
@@ -101,6 +103,12 @@ CODE_EXTENSIONS = {
 CLASSEUR_A_MACROS = ".xlsm"
 PRESENTATION_EXTENSIONS = {".pptx", CLASSEUR_A_MACROS}
 CSV_EXTENSIONS = {".csv", ".tsv"}
+#: Un mail enregistré depuis Thunderbird, Apple Mail, Gmail ou le nouvel Outlook.
+MAIL_ENREGISTRE = ".eml"
+#: Une page de PDF qui n'est qu'une image. Lue comme une page, elle ne se fait plus oublier.
+PAGE_EN_IMAGE = "[Page en image : son texte n'a pas été lu.]"
+#: Au-dessous, un logo ; au-dessus, une page numérisée ou photographiée.
+_PIXELS_D_UNE_PAGE = 800_000
 
 
 
@@ -109,6 +117,8 @@ _FORMATS_ANCIENS = {
     ".doc": ".docx", ".odt": ".docx", ".rtf": ".docx", ".docm": ".docx", ".xls": ".xlsx", ".ods": ".xlsx", ".xlsb": ".xlsx",
     ".ppt": ".pptx", ".odp": ".pptx", ".pptm": ".pptx",
 }
+#: La photo d'un iPhone, un scan : « vide », disait l'avis, « joins une version en texte brut ».
+_PHOTOS_ILLISIBLES = frozenset({".heic", ".heif", ".tif", ".tiff", ".bmp", ".avif"})
 
 
 class ErreurTailleFichier(ValueError):
@@ -123,13 +133,38 @@ class AvisLectureFichier(str):
     """Document non lu : avis conservé dans le chat et transmis au modèle."""
 
 
+def _pdf_protege(path: Path) -> bool:
+    try:
+        from pypdf import PdfReader
+
+        lecteur = PdfReader(path)
+        return bool(lecteur.is_encrypted and not lecteur.decrypt(""))
+    except Exception:  # noqa: BLE001 - un autre défaut garde l'avis général
+        return False
+
+
 def avis_sans_texte(path: Path) -> AvisLectureFichier:
+    if path.suffix.lower() == ".pdf" and _pdf_protege(path):
+        return AvisLectureFichier(
+            f"« {path.name} » est protégé par un mot de passe : je ne peux pas l'ouvrir. Ouvre-le dans ton lecteur PDF, "
+            "imprime-le vers un nouveau PDF sans mot de passe, puis joins cette copie."
+        )
+    if path.suffix.lower() == ".msg":
+        return AvisLectureFichier(
+            f"Je ne sais pas lire « {path.name} », le format propre à Outlook. Dans Outlook, ouvre ce mail, choisis "
+            "« Enregistrer sous » au format texte (.txt), puis joins ce fichier. Sa pièce jointe se joint à part."
+        )
     if path.suffix.lower() == ".pdf":
         return AvisLectureFichier(
             f"Le document « {path.name} » ne contient aucun texte exploitable. "
             "Il peut s'agir d'un PDF scanné. Utilise une version avec du texte "
             "sélectionnable (reconnaissance de texte), ou joins les pages en images "
             "JPEG ou PNG avec un modèle capable de lire les images."
+        )
+    if path.suffix.lower() in _PHOTOS_ILLISIBLES:
+        return AvisLectureFichier(
+            f"« {path.name} » est une image dans un format que je ne lis pas. Enregistre-la en JPEG ou en PNG, puis joins-la de nouveau. "
+            "Pour les prochaines photos d'un iPhone : Réglages, Appareil photo, Formats, « Le plus compatible »."
         )
     if actuel := _FORMATS_ANCIENS.get(path.suffix.lower()):
         return AvisLectureFichier(
@@ -142,12 +177,13 @@ def avis_sans_texte(path: Path) -> AvisLectureFichier:
     )
 
 
-def extract_text(file_path: Path) -> str | None:
+def extract_text(file_path: Path, premiere_page: int = 1) -> str | None:
     """
     Extract text content from a file.
 
     Args:
         file_path: Path to the file
+        premiere_page: PDF seulement, la page où commencer (au-delà des cent premières)
 
     Returns:
         Extracted text or None if unsupported/error
@@ -174,7 +210,10 @@ def extract_text(file_path: Path) -> str | None:
 
         # PDF files
         if ext == ".pdf":
-            return _extract_pdf(file_path)
+            return _extract_pdf(file_path, premiere_page)
+
+        if ext == MAIL_ENREGISTRE:
+            return _extract_eml(file_path)
 
         # Word documents
         #
@@ -261,20 +300,82 @@ def _extract_csv(file_path: Path) -> str:
     reader = csv.reader(StringIO(text), delimiter=separateur)
 
     lines = []
+    total = 0
     for i, row in enumerate(reader):
+        total += 1
+        if i >= MAX_CSV_LIGNES:
+            continue
         lines.append(_ligne_de_tableur(row))
         if i == 0:
             lines.append("-" * 40)
-
-        # Limit rows for very large CSVs
-        if i > 500:
-            lines.append(f"... ({i}+ rows total)")
-            break
+    if total > MAX_CSV_LIGNES:
+        lines.append(_tableur_tronque(MAX_CSV_LIGNES - 1, total - 1))
 
     return "\n".join(lines)
 
 
-def _extract_pdf(file_path: Path) -> str:
+def _tableur_tronque(lues: int, total: int) -> str:
+    """Annoncé dans le texte lui-même, comme pour le PDF : le modèle et la personne savent ce qui manque."""
+    return f"[Tableur tronqué : {lues} lignes transmises sur {total}. Les suivantes n'ont pas été lues.]"
+
+
+def _en_image(page: Any, texte: str) -> bool:
+    """Une page numérisée, avec au plus le tampon du scanner. Un devis à logo garde son texte et ne dit rien."""
+    if len(texte.strip()) >= 60:
+        return False
+    try:
+        objets = (page.get("/Resources") or {}).get("/XObject") or {}
+        images = [x for nom in objets if (x := objets[nom].get_object()).get("/Subtype") == "/Image"]
+        if any(int(x.get("/Width", 0)) * int(x.get("/Height", 0)) >= _PIXELS_D_UNE_PAGE for x in images):
+            return True
+        if texte.strip():
+            return False
+        # Sans un mot : une image en bandes, ou un texte dessiné trait par trait. Une page blanche, elle, ne contient presque rien.
+        contenu = page.get_contents()
+        return bool(images) or contenu is not None and len(contenu.get_data()) > 3000
+    except Exception:  # noqa: BLE001 - une page mal formée se lit comme avant
+        return False
+
+
+def _extract_eml(file_path: Path) -> str:
+    """Un mail enregistré : qui écrit, à qui, quand, son texte, puis chaque pièce jointe lisible sous son nom."""
+    from email import policy
+    from email.parser import BytesParser
+    from tempfile import TemporaryDirectory
+
+    from app.services.html_sanitizer import texte_du_mail
+
+    with file_path.open("rb") as brut:
+        mail = BytesParser(policy=policy.default).parse(brut)
+    lignes = [f"{libelle} : {valeur}" for libelle, champ in (
+        ("De", "from"), ("À", "to"), ("Copie", "cc"), ("Répondre à", "reply-to"), ("Date", "date"), ("Objet", "subject")) if (valeur := mail.get(champ))]
+    corps = mail.get_body(preferencelist=("plain", "html"))
+    texte = ""
+    if corps is not None:
+        try:
+            texte = str(corps.get_content())
+        except (LookupError, UnicodeError):  # Un encodage que Python ne connaît pas : le mail se lit quand même.
+            texte = (corps.get_payload(decode=True) or b"").decode("cp1252", errors="replace")
+        if corps.get_content_subtype() == "html":
+            texte = texte_du_mail(texte)
+    morceaux = ["\n".join(lignes), texte.strip()]
+    for numero, piece in enumerate(mail.iter_attachments(), start=1):
+        if piece.get_content_maintype() == "image" and (piece.get("content-id") or piece.get_content_disposition() != "attachment"):
+            continue  # Le logo d'une signature n'est pas une pièce jointe.
+        nom = Path(str(piece.get_filename() or f"piece-{numero}").replace("\\", "/")).name
+        contenu = None
+        if Path(nom).suffix.lower() != MAIL_ENREGISTRE and not piece.is_multipart() and (octets := piece.get_payload(decode=True)):
+            with TemporaryDirectory(prefix="therese-mail-") as dossier:
+                copie = Path(dossier) / f"piece{Path(nom).suffix.lower()}"
+                copie.write_bytes(octets)
+                contenu = extract_text(copie)
+        # Les pages de la pièce ne sont pas celles du mail.
+        contenu = re.sub(r"^--- Page (\d+) ---$", r"[page \1]", contenu or "", flags=re.MULTILINE).strip()
+        morceaux.append(f"[Pièce jointe : {nom}]\n" + (contenu or "[Son contenu n'a pas été lu : enregistre cette pièce et joins-la à part.]"))
+    return "\n\n".join(m for m in morceaux if m)
+
+
+def _extract_pdf(file_path: Path, premiere_page: int = 1) -> str:
     """Extract text from PDF files using pypdf."""
     try:
         from pypdf import PdfReader
@@ -284,22 +385,29 @@ def _extract_pdf(file_path: Path) -> str:
 
     reader = PdfReader(file_path)
     total_pages = len(reader.pages)
-    pages_to_process = min(total_pages, MAX_PDF_PAGES)
+    debut = max(1, premiere_page) - 1
+    pages_to_process = min(total_pages, debut + MAX_PDF_PAGES)
     text_parts = []
+    lisible = False
 
-    for i in range(pages_to_process):
+    for i in range(debut, pages_to_process):
         try:
-            text = reader.pages[i].extract_text()
-            if text and text.strip():
-                text_parts.append(f"--- Page {i + 1} ---\n{text}")
+            text = reader.pages[i].extract_text() or ""
         except Exception as e:
             logger.warning(f"Error extracting page {i + 1}: {e}")
+            continue
+        lisible |= bool(text.strip())
+        if _en_image(reader.pages[i], text):
+            text = f"{text.strip()}\n{PAGE_EN_IMAGE}".strip()
+        if text.strip():
+            text_parts.append(f"--- Page {i + 1} ---\n{text}")
 
-    result = "\n\n".join(text_parts)
+    # Rien que des images : l'appelant dit quoi faire d'un document numérisé.
+    result = "\n\n".join(text_parts) if lisible else ""
 
-    if result and total_pages > MAX_PDF_PAGES:
-        logger.info(f"PDF tronqué : {total_pages} pages, seules les {MAX_PDF_PAGES} premières traitées")
-        result += f"\n\n[... tronqué à {MAX_PDF_PAGES} pages]"
+    if result and total_pages > pages_to_process:
+        logger.info(f"PDF tronqué : {total_pages} pages, {pages_to_process - debut} traitées")
+        result += f"\n\n[{total_pages} pages au total]\n[... tronqué à {pages_to_process} pages]"
 
     return result
 
@@ -595,6 +703,15 @@ def _valeur_xlsx(valeur: object, format_cellule: str | None) -> str:
     return str(valeur)
 
 
+def _parts_des_feuilles(tailles: list[int], plafond: int) -> list[int]:
+    parts = [0] * len(tailles)
+    reste = plafond
+    for rang, feuille in enumerate(sorted(range(len(tailles)), key=lambda f: tailles[f])):
+        parts[feuille] = min(tailles[feuille], reste // (len(tailles) - rang))
+        reste -= parts[feuille]
+    return parts
+
+
 def _extract_xlsx(file_path: Path) -> str:
     """Extrait le contenu d'un fichier Excel en format texte tabulaire."""
     try:
@@ -612,9 +729,13 @@ def _extract_xlsx(file_path: Path) -> str:
     output: list[str] = []
     lignes_lues = 0
     lignes_ignorees = 0
+    # 0.94 : douze mois de ventes, et les derniers restaient vides. Chaque feuille a sa part, les petites laissent la leur aux grandes.
+    tailles = [ws.max_row if ws.max_row is not None else sum(1 for _ in ws.iter_rows(values_only=True)) for ws in wb.worksheets]
+    parts = _parts_des_feuilles(tailles, MAX_XLSX_LIGNES)
 
     # Les onglets de graphique ne contiennent pas de cellules à parcourir.
-    for ws in wb.worksheets:
+    for ws, part in zip(wb.worksheets, parts, strict=True):
+        ignorees_ici = 0
         output.append(f"## Feuille : {ws.title}\n")
         with wb._archive.open(ws._worksheet_path) as brut:
             xml = brut.read(8_000_000)
@@ -625,8 +746,8 @@ def _extract_xlsx(file_path: Path) -> str:
             output.append(f"[{quoi}. Rien de masqué ne va dans un document neuf sans le dire à l'utilisateur.]\n")
         rangees: list[tuple[str, ...]] = []
         for numero, row in enumerate(ws.iter_rows(), 1):
-            if lignes_lues >= MAX_XLSX_LIGNES:
-                lignes_ignorees += 1
+            if numero > part:
+                ignorees_ici += 1
                 continue
             valeurs = [
                 _valeur_xlsx(manquantes.get((ws.title, numero, colonne)) if cellule.value is None else cellule.value,
@@ -640,15 +761,15 @@ def _extract_xlsx(file_path: Path) -> str:
                     valeurs[colonne - 1] = valeurs[porteuse - 1]
             output.append(_ligne_de_tableur(valeurs))
             lignes_lues += 1
+        if ignorees_ici and len(tailles) > 1:
+            output.append(f"[Feuille « {ws.title} » : {part} lignes transmises sur {part + ignorees_ici}.]")
+        lignes_ignorees += ignorees_ici
     wb.close()
 
     if lignes_ignorees:
         # Annoncé dans le texte lui-même, comme pour le PDF et le CSV : le
         # modèle doit pouvoir dire à l'utilisateur qu'il n'a pas tout vu.
-        output.append(
-            f"\n[Tableur tronqué : {lignes_lues} lignes transmises sur "
-            f"{lignes_lues + lignes_ignorees}. Les suivantes n'ont pas été lues.]"
-        )
+        output.append(_tableur_tronque(lignes_lues, lignes_lues + lignes_ignorees))
         logger.info(
             "XLSX tronqué : %d lignes transmises, %d ignorées",
             lignes_lues, lignes_ignorees,

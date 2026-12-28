@@ -10,12 +10,16 @@ délèguent ici : une règle, un bilan.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from app.models.entities import Contact
+from app.services.civil_time import date_civile_paris
 from app.services.import_service import parse_vcf_avec_ecarts, resume_des_ecarts
 from app.services.scoring import calculate_base_score
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -40,6 +44,15 @@ def verifier_le_fichier(nom_du_fichier: str | None, contenu: bytes) -> None:
         raise ImportRefuse("Fichier trop volumineux (max 1 Mo)")
 
 
+def _autre_prenom(carte: dict[str, Any], fiche: Contact) -> bool:
+    """Même nom de famille, deux prénoms entiers et différents : deux personnes, comme à la création dans la conversation."""
+    from app.services.memory_tools import _meme_prenom, _nom_complet_normalise
+
+    prenom, sien = _nom_complet_normalise(carte.get("first_name"), None), _nom_complet_normalise(fiche.first_name, None)
+    famille, sienne = _nom_complet_normalise(None, carte.get("last_name")), _nom_complet_normalise(None, fiche.last_name)
+    return bool(prenom and sien and famille and famille == sienne) and not _meme_prenom(prenom, sien)
+
+
 async def _fiche_existante(
     session: AsyncSession, carte: dict[str, Any]
 ) -> Contact | _NomAmbigu | None:
@@ -49,11 +62,13 @@ async def _fiche_existante(
     par le nom est ambigu. On n'en retient aucune.
     """
     if carte.get("email"):
-        trouvee = (
-            await session.execute(select(Contact).where(Contact.email == carte["email"]).limit(1))
-        ).scalar_one_or_none()
-        if trouvee:
-            return trouvee
+        memes = (
+            await session.execute(select(Contact).where(Contact.email == carte["email"]))
+        ).scalars().all()
+        for trouvee in memes:
+            # 0.94 : un couple partage souvent une adresse. Paul Martin prenait la fiche d'Anne Martin, nom compris.
+            if not _autre_prenom(carte, trouvee):
+                return trouvee
     if carte.get("first_name") and carte.get("last_name"):
         homonymes = (
             await session.execute(
@@ -69,6 +84,16 @@ async def _fiche_existante(
             return _NomAmbigu()
         if homonymes:
             return homonymes[0]
+        return None
+    # 0.94 : « Papa », « Point P ». Un seul nom ne dit pas qui c'est, le numéro si ; sans cela, le même carnet importé deux fois doublait ces fiches.
+    prenom, nom, societe = (str(carte.get(champ) or "").strip() for champ in ("first_name", "last_name", "company"))
+    if prenom or nom or societe:
+        proches = (await session.execute(select(Contact).where(
+            func.coalesce(Contact.first_name, "") == prenom, func.coalesce(Contact.last_name, "") == nom,
+            *([] if prenom or nom else [Contact.company == societe])))).scalars().all()
+        for fiche in proches:
+            if re.sub(r"\D", "", fiche.phone or "") == re.sub(r"\D", "", str(carte.get("phone") or "")):
+                return fiche
     return None
 
 
@@ -102,6 +127,8 @@ async def importer_des_vcard(
         )
         return bilan
 
+    # 0.94 (un testeur, 2 190 fiches d'un coup) : « des contacts fantômes » dont rien ne disait d'où ils venaient.
+    origine = f"Import vCard du {date_civile_paris():%d/%m/%Y} : {Path(nom_du_fichier or '').name[:80]}"
     a_indexer: list[Contact] = []
     for carte in cartes:
         existante = await _fiche_existante(session, carte)
@@ -121,6 +148,7 @@ async def importer_des_vcard(
             )
             # B-1382 : une fiche neuve reçoit le score de base.
             fiche.score = calculate_base_score(fiche)
+            fiche.source = origine
             session.add(fiche)
             a_indexer.append(fiche)
             bilan["created"] += 1

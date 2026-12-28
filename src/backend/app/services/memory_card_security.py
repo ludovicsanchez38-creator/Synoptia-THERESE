@@ -113,7 +113,8 @@ def _contient_identifiant_secret(valeur: str) -> bool:
 
 
 _ETABLISSEMENT = re.compile(
-    r"\b(?:syndicats?\s+(?:mixtes?|intercommunal|intercommunaux|d['’]initiative|de\s+copropriete)"
+    r"\b(?:syndicats?\s+(?:mixtes?|intercommunal|intercommunaux|departementa(?:l|ux)|d['’](?:initiative|eau|assainissement|energie|irrigation)"
+    r"|de\s+(?:copropriete|rivieres?|bassins?|l['’]eau)|des\s+(?:coproprietaires|eaux|rivieres))"
     r"|syndics?\s+de\s+copropriete)\b"
 )
 
@@ -142,12 +143,40 @@ _DIAGNOSTIC_RESEAU = re.compile(
 )
 
 
+# 0.94 (relecture du 28/12) : « M. Martin est parti à la retraite » était « une opinion politique », le syndic de l'immeuble « une
+# appartenance syndicale ». Ici, c'est la grammaire qui exclut une personne : « une enceinte » est un mur ou un haut-parleur, « elle
+# est enceinte » reste refusé. La santé ne s'ouvre pas : traitement, diagnostic, handicap, cabinet médical restent refusés
+# (B-1088, cinq passes de règles l'avaient rouverte à chaque fois) ; le refus dit maintenant quel mot retirer.
+_NEUTRES = tuple(re.compile(m) for m in (
+    # Le verbe partir, et « tirer parti de ». « Au parti », « le parti » gardent leur motif.
+    r"\b(?:est|sont|etait|etaient|sera|seront|serait|soit|suis|sommes|etes|es|etre|deja|pas|bien|vite|tot|tard|enfin)[ \t]+parti\b"
+    r"(?![ \t]+(?:politique|socialiste|communiste|republicain|ecologiste))",
+    r"\btir\w+[ \t]+parti\b|\bparti[ \t]+pris\b|\bpr(?:end|enons|enez|ennent|is|endre)\w*[ \t]+le[ \t]+parti[ \t]+d(?:e[ \t]+|['’])(?:\w+[ \t]+)?\w+(?:er|ir|re)\b",
+    # Le syndic gère l'immeuble ; le conseil syndical est celui des copropriétaires.
+    r"\bsyndics?\b|\bconseils?[ \t]+syndica(?:l|ux)\b",
+    # Un nom, avec son article.
+    r"(?:\b(?:une|cette|son|notre|leur)[ \t]+|\b[ld]['’][ \t]*)enceinte\b",
+    r"\bpolitiques?[ \t]+(?:de[ \t]+|d['’][ \t]*)?(?:prix|tarif\w*|remises?|annulations?|retours?|remboursements?|paiements?|livraisons?|garanties?|commerciales?)\b",
+    # Une assemblée, ou des travaux : pas le bulletin de quelqu'un.
+    r"\b(?:assemblee|ag|syndic|copropri\w+|conseil)\b[^.;!?\n]{0,30}\bvote\b"
+    r"|\bvote[ \t]+(?:(?:de|des|du|les|le|la)[ \t]+|l['’][ \t]*)*(?:travaux|budgets?|ravalements?|devis|comptes?|charges|resolutions?|toitures?|facades?)\b",
+))
+#: Un animal dans la même phrase : sa race n'est l'origine de personne.
+_ANIMAL = re.compile(
+    r"\b(?:chien(?:ne)?s?|chiots?|chat(?:te|on)?s?|chevaux|cheval|juments?|poneys?|animal|animaux|vaches?|brebis|moutons?|chevres?|lapins?|caniches?|bergers?|"
+    r"bichons?|labradors?|terriers?|epagneuls?|toilettages?|elevages?|veterinaires?)\b")
+_RACE_D_UN_ANIMAL = re.compile(r"\braces?\b(?![ \t]+(?:noire?|blanche?|arabe|juive?|asiatique|africaine?|metisse?|humaine)s?\b)")
+
+
 def _contexte_professionnel(texte: str) -> str:
     """Seule l'expression reconnue est neutre. Le reste de la phrase garde ses motifs."""
     contexte = _TRAITEMENT_EAU.sub(' ', texte)
     contexte = _STATION.sub(' ', contexte)
     contexte = _DIAGNOSTIC_RESEAU.sub(' ', contexte)
     contexte, nombre = _ETABLISSEMENT.subn(' ', contexte)
+    for neutre in _NEUTRES:
+        contexte = neutre.sub(' ', contexte)
+    contexte = ''.join(_RACE_D_UN_ANIMAL.sub(' ', phrase) if _ANIMAL.search(phrase) else phrase for phrase in re.split(r'([.;!?\n])', contexte))
     if nombre and not _APPARTENANCE.search(texte) and not _SYNDICAT.search(texte):
         contexte = re.sub(r'\ble\s+syndicat\b', ' ', contexte)
     return contexte
@@ -175,25 +204,57 @@ def _nom_date(nom: str) -> bool:
     return len(mots) >= 2 and all(re.fullmatch(r'[a-z][a-z0-9]{0,18}', mot) for mot in mots)
 
 
+#: Ce que la personne peut faire. Un secret ne se cite jamais ; le mot qui l'annonce, si.
+_AUTREMENT = "Si ce mot parle d'autre chose, redis ta phrase sans lui."
+_AILLEURS = 'Garde un secret dans un gestionnaire de mots de passe, jamais ici.'
+_SANS_LA_SUITE = "Redis ta phrase sans elle, avec le nom du projet, du client ou de l'appareil."
+
+
+def _tel_qu_ecrit(valeur: str, trouve: str) -> str:
+    """Le mot en cause, avec ses accents et sa casse."""
+    mots = trouve.split()
+    for debut in range(len(ecrits := re.findall(r"[^\W_]+(?:[-'’][^\W_]+)*", valeur))):
+        if [_normaliser(m) for m in ecrits[debut:debut + len(mots)]] == mots:
+            return ' '.join(ecrits[debut:debut + len(mots)])
+    return trouve
+
+
 def motif_sensible(valeur: Any, *, identifiants: frozenset[str] = frozenset()) -> str | None:
+    cause = _cause(valeur, identifiants)
+    return cause[0] if cause else None
+
+
+def _cause(valeur: Any, identifiants: frozenset[str]) -> tuple[str, str] | None:
+    """Le motif, puis la fin de la phrase : ce qui l'a déclenché et quoi faire. « Sinon on devine » (un testeur, 28/12/2026)."""
     if isinstance(valeur, dict):
-        return motif_sensible(list(valeur.items()), identifiants=identifiants)
+        return _cause(list(valeur.items()), identifiants)
     if isinstance(valeur, (list, tuple)):
-        return next((motif for v in valeur if (motif := motif_sensible(v, identifiants=identifiants))), None)
+        return next((cause for v in valeur if (cause := _cause(v, identifiants))), None)
     if not isinstance(valeur, str):
         return None
     texte = _normaliser(valeur)
+
+    def mot(trouve: re.Match[str]) -> str:
+        return f", à cause du mot « {_tel_qu_ecrit(valeur, trouve.group())} ». {_AUTREMENT}"
+
+    def annonce(trouve: re.Match[str]) -> str:
+        return f", annoncé par « {' '.join(re.findall(r'[a-z]+', trouve.group()))} ». {_AILLEURS}"
+
+    suite = f", à cause d'une longue suite de lettres et de chiffres. {_SANS_LA_SUITE}"
+    banque = ', à cause d’un numéro de compte ou de carte. Garde-le hors de la mémoire.'
     # Garder les racines de secrets dans les identifiants concaténés. Seuls
     # les noms professionnels explicites (« secrétaire ») sont exceptés.
     if _contient_identifiant_secret(valeur):
-        return 'une clé ou un jeton secret'
-    if MOTIFS[0].search(texte):
-        return 'un mot de passe ou une clé secrète'
-    if any(m.search(texte) for m in MOTIFS[1:4]):
-        return 'une coordonnée bancaire ou un jeton secret'
+        return 'une clé ou un jeton secret', f", annoncé par un mot comme « secret », « token » ou « password ». {_AILLEURS}"
+    if trouve := MOTIFS[0].search(texte):
+        return 'un mot de passe ou une clé secrète', annonce(trouve)
+    if trouve := MOTIFS[1].search(texte):
+        return 'une coordonnée bancaire ou un jeton secret', annonce(trouve)
+    if any(m.search(texte) for m in MOTIFS[2:4]):
+        return 'une coordonnée bancaire ou un jeton secret', suite
     contexte = _contexte_professionnel(texte)
-    if MOTIFS[4].search(contexte):
-        return 'une information de santé'
+    if trouve := MOTIFS[4].search(contexte):
+        return 'une information de santé', mot(trouve)
     # « prie » reste une conviction religieuse comme dans la base (politesse
     # différée au portail humain, B-1088) ; « parti en » n'est pas un parti.
     contexte = re.sub(r'\bparti(?:e|s|es)?\s+(?=en\b)', '', contexte)
@@ -201,12 +262,13 @@ def motif_sensible(valeur: Any, *, identifiants: frozenset[str] = frozenset()) -
                   'une conviction religieuse ou philosophique', 'une appartenance syndicale',
                   'une donnée génétique ou biométrique', 'une information de vie sexuelle')
     for motif_categorie, categorie in zip(MOTIFS[5:], categories, strict=True):
-        if motif_categorie.search(contexte):
-            return categorie
+        if trouve := motif_categorie.search(contexte):
+            return categorie, mot(trouve)
     if _appartenance_syndicale(texte):
-        return 'une appartenance syndicale'
+        syndicat = _SYNDICAT.search(texte)
+        return 'une appartenance syndicale', mot(syndicat) if syndicat else f'. {_AUTREMENT}'
     if _contient_iban(valeur):
-        return 'une coordonnée bancaire (IBAN)'
+        return 'une coordonnée bancaire (IBAN)', banque
     # Cartes : Luhn, pas les identifiants métier (SIRET) admis par le corpus.
     for suite in re.findall(r'(?<!\d)(?:\d[ .-]?){13,19}(?!\d)', texte):
         chiffres = re.sub(r'\D', '', suite)
@@ -218,13 +280,13 @@ def motif_sensible(valeur: Any, *, identifiants: frozenset[str] = frozenset()) -
         somme = sum((n * 2 - 9 if n * 2 > 9 else n * 2) if i % 2 else n
                     for i, n in enumerate(valeurs))
         if somme % 10 == 0:
-            return 'une coordonnée bancaire (carte)'
+            return 'une coordonnée bancaire (carte)', banque
     # Un UUID inconnu reste suspect même avec moins de quatre chiffres.
     if any(m.group() not in identifiants for m in UUID_ISOLE.finditer(texte)):
-        return 'un jeton secret'
+        return 'un jeton secret', suite
     for m in _JETON_LONG.finditer(texte):
         if m.group() not in identifiants and not _nom_date(m.group()):
-            return 'un jeton secret'
+            return 'un jeton secret', suite
     return None
 
 
@@ -237,7 +299,10 @@ def message_refus(valeur: Any, *, identifiants: frozenset[str] = frozenset()) ->
         return message_refus(list(valeur.items()), identifiants=identifiants)
     if isinstance(valeur, (list, tuple)):
         return next((message for v in valeur if (message := message_refus(v, identifiants=identifiants))), None)
-    motif = motif_sensible(valeur, identifiants=identifiants)
+    cause = _cause(valeur, identifiants)
+    if cause is None:
+        return None
+    motif, suite = cause
     if motif == 'une opinion politique' and re.search(r'\bpolitiques?\s+de\s+confidentialite\b', _normaliser(valeur)):
-        return f'{MESSAGE_REFUS} Vérifie son contenu.'
-    return f'{MESSAGE_REFUS} Motif : {motif}.' if motif else None
+        return f"{MESSAGE_REFUS} Le mot « politique » l'a arrêtée. {_AUTREMENT}"
+    return f'{MESSAGE_REFUS} Motif : {motif}{suite}'

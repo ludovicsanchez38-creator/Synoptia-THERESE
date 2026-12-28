@@ -1178,13 +1178,18 @@ async def update_contact(
     if not fiche_identifiable(*identite):
         raise HTTPException(status_code=422, detail=MESSAGE_FICHE_SANS_IDENTITE)
 
+    coordonnees = {champ: getattr(contact, champ) for champ in ("phone", "email", "address") if champ in update_data}
     for key, value in update_data.items():
         setattr(contact, key, value)
 
     from datetime import UTC, datetime
 
+    from app.services.memory_cards import suivre_le_carnet
+
     contact.updated_at = datetime.now(UTC)
     contact.last_interaction = datetime.now(UTC)
+    # 0.94 : la fiche mémoire qui citait l'ancien numéro le suit, sinon THÉRÈSE le redonnait.
+    await suivre_le_carnet(session, contact, coordonnees)
 
     await session.commit()
     await session.refresh(contact)

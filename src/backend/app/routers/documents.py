@@ -376,6 +376,9 @@ async def _draft_stream(
     last_flush = time.monotonic()
     last_flushed_raw: str | None = None
     completed = False
+    # 0.94 : un texte déjà écrit ne se remplace qu'une fois la réponse entière. Coupée en route, une retouche laissait un paragraphe
+    # à la place de deux pages, sans retour possible ; le fil de l'eau ne protège qu'une première rédaction.
+    deja_ecrite = bool((target.content or "").strip())
 
     def _reopen_document_if_termine() -> None:
         if document.status == "termine":
@@ -387,7 +390,7 @@ async def _draft_stream(
         # un flux cassé après `PISTES:` laissait le marqueur et les pistes
         # dans la section, là où la fin normale n'écrit que le contenu.
         contenu, _pistes_en_cours = parse_draft_output(raw_content)
-        if not contenu.strip() and (target.content or "").strip():
+        if deja_ecrite or (not contenu.strip() and (target.content or "").strip()):
             # Revue Grok 0.70.0 : même garde que le chemin final ; un brut sans
             # contenu exploitable (PISTES seul, flux coupé) ne vide pas une
             # section déjà rédigée.
@@ -429,6 +432,8 @@ async def _draft_stream(
                 exc,
             )
             message = message_pour_ecran(exc, ou="pendant la rédaction")
+            if deja_ecrite:
+                message = f"{message} Ta section est restée comme elle était."
             yield f"data: {json.dumps({'type': 'error', 'content': message})}\n\n"
             return
 

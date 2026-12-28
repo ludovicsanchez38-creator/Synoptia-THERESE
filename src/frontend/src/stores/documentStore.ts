@@ -420,16 +420,19 @@ export const useDocumentStore = create<DocumentStore>((set, get) => ({
     // l'erreur survient avant le PREMIER chunk texte, le backend n'a rien
     // flushé (la base garde ce contenu) - on le restaure au lieu de laisser
     // la section vide dans le store jusqu'au prochain rechargement.
-    const previousContent =
-      get().currentDocument?.sections.find((section) => section.id === sectionId)?.content ?? '';
+    const previous = get().currentDocument?.sections.find((section) => section.id === sectionId);
+    const previousContent = previous?.content ?? '';
     let receivedText = false;
 
-    // Restaure le contenu pré-reset sur la section ciblée (utilisé UNIQUEMENT
-    // quand 0 caractère a été streamé - dès le 1er chunk reçu, le partiel
-    // accumulé fait foi, le backend l'ayant persisté de son côté).
+    // 0.94 : le partiel ne reste que pour une PREMIÈRE rédaction. Une section
+    // déjà écrite garde son texte et son statut en base tant que la réponse
+    // n'est pas entière : l'écran revient au même texte.
+    const gardeLePartiel = () => receivedText && !previousContent.trim();
     const restorePreviousContent = (s: { currentDocument: DocumentDetail | null }) =>
       s.currentDocument
-        ? patchSection(s.currentDocument, sectionId, (section) => ({ ...section, content: previousContent }))
+        ? patchSection(s.currentDocument, sectionId, (section) => ({
+            ...section, content: previousContent, status: previous?.status ?? section.status,
+          }))
         : s.currentDocument;
 
     // Finding A : reset du contenu de la section ciblée AVANT toute
@@ -469,7 +472,7 @@ export const useDocumentStore = create<DocumentStore>((set, get) => ({
           set((s) => ({
             isStreaming: false,
             draftError: chunk.content || 'Erreur pendant la rédaction.',
-            currentDocument: receivedText ? s.currentDocument : restorePreviousContent(s),
+            currentDocument: gardeLePartiel() ? s.currentDocument : restorePreviousContent(s),
           }));
           return;
         } else if (chunk.type === 'done') {
@@ -499,7 +502,7 @@ export const useDocumentStore = create<DocumentStore>((set, get) => ({
       set((s) => ({
         isStreaming: false,
         draftError: e?.message || 'Erreur réseau pendant la rédaction.',
-        currentDocument: receivedText ? s.currentDocument : restorePreviousContent(s),
+        currentDocument: gardeLePartiel() ? s.currentDocument : restorePreviousContent(s),
       }));
     } finally {
       if (draftAbortController === controller) {

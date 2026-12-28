@@ -74,7 +74,11 @@ from app.services.adresse_web_fichiers import (
 )
 from app.services.appel_de_document import FiltreAppelDeDocument
 from app.services.calcul_exact import OUTIL_CALCULER, OUTIL_TOTAUX, outils_de_calcul
-from app.services.champs_presque_justes import champs_d_un_outil, redresser_les_champs
+from app.services.champs_presque_justes import (
+    champs_d_un_outil,
+    redresser_les_champs,
+    valeurs_en_texte,
+)
 from app.services.chat_actions import (
     ParsedChatAction,
     available_actions_text,
@@ -124,7 +128,7 @@ from app.services.llm import (
 )
 from app.services.mcp_service import MCPServerStatus, MCPService, ToolCallResult, get_mcp_service
 from app.services.memory_card_context import RefusDeFiches
-from app.services.memory_card_tools import CONDITIONS_RELECTURE_FICHE, CONFIRMATION_FICHE
+from app.services.memory_card_tools import CONFIRMATION_FICHE, conditions_de_relecture
 from app.services.memory_tools import (
     MEMORY_TOOL_NAMES,
     MEMORY_TOOLS,
@@ -147,6 +151,7 @@ from app.services.oreille import (
 from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
+from app.services.pieces_rejouees import PiecesRejouees, remontrer_les_images
 from app.services.premiers_gestes import (
     REPONSE_CONSIGNES_PROJET,
     REPONSE_RAPPEL,
@@ -173,6 +178,7 @@ from app.services.providers.base import (
     message_fournisseur_pour_ecran,
 )
 from app.services.qdrant import get_qdrant_service
+from app.services.reprise_du_fil import dater_le_fil
 from app.services.skills.base import SkillExecuteRequest
 from app.services.skills.demande_de_document import (
     ASPECT_INCHANGE,
@@ -475,6 +481,12 @@ async def _identifiant_indexe(session: AsyncSession, path: Path) -> str | None:
         logger.info("Identifiant d'index introuvable pour %s", path.name)
         return None
     return identifiant
+
+
+def taire_l_avis_deja_dit(bloc: str) -> None:
+    """0.94 : « la page 2 est une image » se dit quand la pièce est jointe, pas à chaque message qui la relit. Une lecture coupée se redit."""
+    if isinstance(bloc, ContexteFichier) and not (bloc.avis_lecture or "").startswith("J'ai lu"):
+        bloc.avis_lecture = None
 
 
 def avis_des_documents(retenus: list[str], tous: list[str]) -> list[str]:
@@ -851,9 +863,9 @@ async def _pieces_jointes_recentes(
         return [], []
 
     connus = set(deja_fournis)
-    rejoues: list[str] = []
+    rejoues = PiecesRejouees()
     manquants: list[str] = []
-    for message in messages:
+    for rang, message in enumerate(messages):
         if not message.extra_data:
             continue
         try:
@@ -876,9 +888,11 @@ async def _pieces_jointes_recentes(
                 if len(manquants) < PLAFOND_PIECES_JOINTES_REJOUEES and not est_une_image(chemin):
                     manquants.append(Path(chemin).name)
                 continue
-            rejoues.append(chemin)
-            if len(rejoues) >= PLAFOND_PIECES_JOINTES_REJOUEES:
-                return rejoues, manquants
+            # 0.94 : une photo ne prend plus la place d'un document, et un document laissé de côté se dit.
+            if est_une_image(chemin):
+                rejoues.ajouter_image(chemin, message, rang)
+            else:
+                rejoues.ajouter(chemin)
     return rejoues, manquants
 
 
@@ -890,14 +904,14 @@ async def _pieces_jointes_autorisees(
     from app.services.memory_card_context import documents_autorises
 
     pieces, manquants = await _pieces_jointes_recentes(conversation_id, session, deja_fournis)
-    if (pieces or manquants) and not documents_autorises(config, None):
+    if (pieces or manquants or getattr(pieces, "images", None)) and not documents_autorises(config, None):
         return [], [], AVIS_HISTORIQUE
     erreurs = [
         f"Je ne retrouve plus « {nom} » à son ancien emplacement. "
         "Pour que je puisse le relire, ajoute-le de nouveau."
         for nom in dict.fromkeys(manquants)
     ]
-    return pieces, erreurs, ""
+    return pieces, [*erreurs, *(pieces.avis() if isinstance(pieces, PiecesRejouees) else [])], ""
 
 
 def borner_bloc_fichiers(
@@ -1082,6 +1096,8 @@ async def _get_memory_context(
     # périmètre illisible ne doit pas faire tomber tout le message pour une
     # mention accessoire (relevé par la relecture adversariale).
     scope: str | None = None
+    scope_id: str | None = None
+    rapproches: dict[str, list[str]] = {"contact": [], "project": []}
     try:
         scope, scope_id = await _perimetre_de_conversation(conversation_id, session)
         from app.services.embeddings import get_embeddings_service
@@ -1135,6 +1151,10 @@ async def _get_memory_context(
             metadata = hit.get("metadata", {})
             score = hit.get("score", 0)
             bloc: str | None = None
+            if memory_type in rapproches and hit.get("entity_id") and isinstance(session, AsyncSession):
+                # 0.94 : l'index dit qui ressemble, le carnet dit qui est nommé, avec ses coordonnées d'aujourd'hui (plus bas).
+                rapproches[memory_type].append(hit["entity_id"])
+                continue
             issue_d_un_document = (memory_type, hit.get("entity_id")) in issues_de_documents
             if issue_d_un_document:
                 # Une cliente venue d'un tableau : sa fiche ne suit un ordre que s'il la concerne, comme le tableau lui-même.
@@ -1203,6 +1223,18 @@ async def _get_memory_context(
         logger.warning("Délai de recherche en mémoire dépassé, poursuite sans les résultats de l’index")
     except Exception as e:
         logger.warning(f"Failed to get memory context: {e}")
+
+    if isinstance(session, AsyncSession):
+        # Hors du délai de l'index : la personne nommée est là même s'il ne répond pas.
+        try:
+            from app.services.contacts_du_message import blocs_du_carnet
+
+            fiches, documentaires = await blocs_du_carnet(session, user_message, rapproches, scope=scope, scope_id=scope_id,
+                                                          conversation_id=conversation_id, documents_permis=inclure_fichiers)
+            context_parts[:0] = fiches
+            contient_documents |= documentaires
+        except Exception:
+            logger.warning("Fiches du carnet illisibles, poursuite sans elles", exc_info=True)
 
     # RAG juridique : injecter les références légales VÉRIFIÉES (corpus Légifrance)
     # si le message touche un sujet juridique, pour ancrer le modèle au lieu de sa
@@ -3017,9 +3049,12 @@ async def send_message(
             plafond=budget_documents(config_tour),
         )
         if file_ctx:
+            taire_l_avis_deja_dit(file_ctx)
             file_contexts.append(file_ctx)
         elif error:
             logger.info("Pièce jointe d'un tour précédent non rejouée : %s", error)
+    if note_images := await remontrer_les_images(messages, anciennes_pieces, session, _attribution(llm_service)[1]):
+        memory_context = "\n\n".join(filter(None, (memory_context, note_images)))
 
     # Combine memory and file contexts
     if (file_contexts or any(m.images for m in messages)) and not documents_autorises(config_tour, None):
@@ -3074,6 +3109,7 @@ async def send_message(
         file_contexts or any(m.images for m in messages) or documents_recuperes or documents_averes
     )
     context.memory_cards_enabled = request.include_memory
+    await dater_le_fil(context, session, conversation.id)
     if dossier:
         dossier.joindre(context)
     # Avant le filtre : un historique retiré faute d'accord reste un historique.
@@ -3083,7 +3119,7 @@ async def send_message(
         attacher_relecture(context, messages_avant_coupe, memory_context,
             scope=_perimetre_conv or "global", scope_id=_perimetre_conv_id,
             conversation_id=conversation.id,
-            query=" ".join([m.content for m in messages_avant_coupe if m.role == "user"][-3:]),
+            query="\n".join([m.content for m in messages_avant_coupe if m.role == "user"][-3:]),
             grants=request.memory_card_grants, purpose=request.memory_card_purpose)
     context.system_prompt = (context.system_prompt or "") + (
         "\nAucun outil de messagerie n'est disponible dans ce tour sans flux. "
@@ -4143,9 +4179,12 @@ async def _do_stream_response(
             contexte=contexte,
         )
         if file_ctx:
+            taire_l_avis_deja_dit(file_ctx)
             file_contexts.append(file_ctx)
         elif error:
             logger.info("Pièce jointe d'un tour précédent non rejouée : %s", error)
+    if note_images := await remontrer_les_images(messages, anciennes_pieces, session, _attribution(llm_service)[1]):
+        memory_context = "\n\n".join(filter(None, (memory_context, note_images)))
 
     # Send file processing status if we had file commands or attached files
     if file_commands or file_paths:
@@ -4216,6 +4255,7 @@ async def _do_stream_response(
         file_contexts or any(m.images for m in messages) or documents_recuperes or documents_averes
     )
     context.memory_cards_enabled = include_memory
+    await dater_le_fil(context, session, conversation_id)
     if dossier:
         dossier.joindre(context)
     # Tour 10 : l'avis des anciennes préférences ne paraît qu'au premier message.
@@ -4225,7 +4265,7 @@ async def _do_stream_response(
         attacher_relecture(context, messages_avant_coupe, memory_context,
             scope=_perimetre_conv or "global", scope_id=_perimetre_conv_id,
             conversation_id=conversation_id,
-            query=" ".join([m.content for m in messages_avant_coupe if m.role == "user"][-3:]),
+            query="\n".join([m.content for m in messages_avant_coupe if m.role == "user"][-3:]),
             grants=memory_card_grants or [], purpose=memory_card_purpose)
     bilan_contexte = bilan_depuis_fenetre(
         _passes_que_le_fournisseur_garde(messages), context
@@ -5212,7 +5252,8 @@ async def _do_stream_response(
     if (any(nom == "upsert_memory_card" and not erreur for nom, _, erreur in tool_outcomes)
             # Le modèle reprend souvent la première phrase : la redire entière faisait doublon.
             and not re.search(r"est relue\b[^\n]{0,160}« Utiliser les fiches mémoire »", full_content)):
-        notice_fiche = separateur_de_reprise(full_content, CONDITIONS_RELECTURE_FICHE) + CONDITIONS_RELECTURE_FICHE
+        conditions = conditions_de_relecture(r for nom, r, erreur in tool_outcomes if nom == "upsert_memory_card" and not erreur)
+        notice_fiche = separateur_de_reprise(full_content, conditions) + conditions
         full_content += notice_fiche
         chunk = StreamChunk(type="text", content=notice_fiche, conversation_id=conversation_id)
         yield f"data: {json.dumps(chunk.model_dump())}\n\n"
@@ -6725,7 +6766,7 @@ async def _executer_outils_et_continuer(
         # Le mail dépend de la pièce créée ou changée, même si le modèle l'a nommé en premier.
         allowed_calls = sorted(allowed_calls, key=lambda a: a.name == "send_email")
     for tc in allowed_calls:
-        tc.arguments = redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name))
+        tc.arguments = valeurs_en_texte(tc.name, redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name)))
         lecture = tc.arguments.pop(CLE_LECTURE, None)
         if lecture is not None and (mal_lu := lecture_a_revoir(next(iter(_messages_de_la_personne(context, 1)), ""), lecture)) and remaining_iterations > 1 and not any(
                 isinstance(r.result, str) and r.result.startswith(MARQUE_LECTURE) for tour in prior_turns or [] for r in tour.tool_results):
@@ -10695,6 +10736,9 @@ async def delete_conversation(
     # (create_conversation) ; sans la contrepartie ici, elle continuait d'en
     # sortir avec son titre en clair alors que la base ne la connaît plus.
     get_search_index().remove_conversation(conversation_id)
+    from app.services.retrait_index import retirer_les_pieces_du_fil
+
+    await retirer_les_pieces_du_fil(conversation_id)
 
     return {"deleted": True, "id": conversation_id}
 

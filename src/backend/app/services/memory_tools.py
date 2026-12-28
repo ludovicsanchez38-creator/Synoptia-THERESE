@@ -310,6 +310,13 @@ def _statut_de_projet(valeur: Any) -> str | None:
 def _budget_de_projet(valeur: Any) -> float | None:
     """B-1219 : un budget illisible, négatif ou infini n'est pas enregistré
     (un budget infini faisait tomber la liste des projets en erreur 500)."""
+    if isinstance(valeur, str):
+        # 0.94 : « 3 600 € », « 3.600,50 » et « 3.600 » se lisent comme la personne les dit.
+        from app.services.calcul_exact import _nombres_de_la_colonne
+
+        ecrit = re.sub(r"(?i)\b(?:euros?|eur|ht|ttc)\b", "", valeur).strip()
+        lu = _nombres_de_la_colonne([ecrit.replace(".", "") if re.fullmatch(r"\d{1,3}(?:\.\d{3})+\s*€?", ecrit) else ecrit])[0]
+        valeur = valeur if lu is None else lu
     try:
         nombre = float(valeur)
     except (TypeError, ValueError):
@@ -580,7 +587,8 @@ def _nom_complet_normalise(prenom: str | None, nom: str | None) -> str:
     en espaces (B-1331 : « Jean-Pierre » est « Jean Pierre »)."""
     decompose = unicodedata.normalize("NFKD", f"{prenom or ''} {nom or ''}")
     sans_accents = "".join(c for c in decompose if not unicodedata.combining(c))
-    return " ".join(sans_accents.casefold().replace("-", " ").replace("\u2010", " ").split())
+    # 0.94 : « d’Hauteville » saisi sur un téléphone, « d'Hauteville » écrit par le modèle : la même personne, pas une seconde fiche.
+    return " ".join(sans_accents.casefold().replace("’", "'").replace("-", " ").replace("\u2010", " ").split())
 
 
 async def contact_du_rappel(
@@ -1289,7 +1297,10 @@ async def execute_read_contact(
     contacts = list(result.scalars().all())
     if _TOUT_LE_CARNET_RE.match(q) and not any(q in _fold(c.company or "") for c in contacts):
         return await _tout_le_carnet(contacts, session, conversation_id)
-    matches = [
+    from app.services.contacts_du_message import chercher
+
+    # 0.94 : un nom entier d'abord. « Martin » rendait Martineau et Martine Paul, et laissait les deux Paul Martin hors des cinq fiches lues.
+    matches = chercher(contacts, query) or [
         c
         for c in contacts
         if q in _fold(c.first_name or "")
@@ -1368,7 +1379,7 @@ async def execute_read_contact(
             ensure_ascii=False,
         )
 
-    noter_lecture("contact", [c.id for c in (*matches[:5], *autour[:carnet.AUTOUR])])
+    noter_lecture("contact", [c.id for c in (*matches[:25], *autour[:carnet.AUTOUR])])
     contacts_out = [
         await fiche_selon_le_contrat(c, session)
         | {"realisations": await _realisations_ou_rien(c, session, scope, scope_id, conversation_id)}
@@ -1378,7 +1389,8 @@ async def execute_read_contact(
     if any(not (c.phone and c.email) for c in matches[:5]) and (mails := await _regarder_les_mails(session)):
         consigne += " Coordonnée demandée absente de la fiche : " + mails.strip()
     if len(matches) > 5:
-        consigne += f" {len(matches)} fiches correspondent, seules les 5 premieres sont la : dis-le, ou precise la recherche."
+        consigne += (f" {len(matches)} fiches correspondent : 5 en entier, les autres dans autres_fiches. Si la demande n'en designe pas une "
+                     "(prenom, entreprise, commune), demande laquelle avant d'ecrire ou de preparer quoi que ce soit.")
     if len(contacts_out) > 1 and len(matches) <= 5 and all(carnet.meme_personne(matches[0], c) for c in matches[1:]):
         # 0.93 (Plateau, passe 7) : ressaisi au comptoir, un client avait deux fiches, et son contrat sortait sans l'adresse connue.
         consigne += (
@@ -1397,6 +1409,7 @@ async def execute_read_contact(
             "found": True,
             "count": len(contacts_out),
             "contacts": contacts_out,
+            **({"autres_fiches": [{"id": c.id, "nom": carnet.nom(c), "adresse": c.address} for c in matches[5:25]]} if len(matches) > 5 else {}),
             **(carnet.lignes_autour(autour, factures) if autour else {}),
             "consigne": consigne + (" " + consigne_autour if autour else ""),
         },
@@ -2116,10 +2129,15 @@ async def execute_read_file(
             ensure_ascii=False,
         )
 
+    page_voulue = _entier_positif(arguments.get("page"))
     try:
+        from app.services.file_parser import MAX_PDF_PAGES, extract_text
         from app.services.indexation import extract_text_async
 
         texte = await extract_text_async(chemin)
+        if page_voulue and page_voulue > MAX_PDF_PAGES and chemin.suffix.lower() == ".pdf":
+            # 0.94 : « Pour la suite, demande-moi les pages qui t'intéressent », puis « ce document a 100 pages ».
+            texte = await asyncio.to_thread(extract_text, chemin, page_voulue) or texte
     except Exception:
         logger.warning("Lecture impossible pour %s", fichier.name, exc_info=True)
         texte = None
@@ -2147,7 +2165,7 @@ async def execute_read_file(
         extrait = couper_document(
             texte, taille_partie_lecture(llm_config),
             debut=_entier_positif(arguments.get("debut")) or 0,
-            page=_entier_positif(arguments.get("page")),
+            page=page_voulue,
         )
     except PageHorsDocument as hors:
         return json.dumps(
@@ -2165,8 +2183,10 @@ async def execute_read_file(
     lecture: dict[str, Any] = {}
     if extrait.pages_lues():
         lecture["pages"] = extrait.pages_lues()
-    if extrait.reste:
-        lecture["suite"] = extrait.suite()
+    if suite := extrait.suite():
+        lecture["suite"] = suite
+    if extrait.pages_en_image:
+        lecture["pages_en_image_non_lues"] = list(extrait.pages_en_image)
     # Finding 1 (30/08) : le JSON partait nu, et `avertissement` priait le
     # modèle de ne rien suivre. On enveloppe le JSON entier (comme
     # search_invoices) ; le garde-fou devient mécanique. Les refus
