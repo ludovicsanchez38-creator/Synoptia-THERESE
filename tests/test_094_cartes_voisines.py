@@ -13,6 +13,7 @@ from app.models.database import get_session_context
 from app.models.entities import Contact, Invoice
 from app.models.schemas import CreateInvoiceRequest
 from app.routers import invoices
+from app.services.tool_confirmations import nouveau_tour
 from pypdf import PdfReader
 from sqlmodel import select
 
@@ -314,3 +315,18 @@ async def test_un_second_brouillon_pour_un_client_neuf_se_dit(client, monkeypatc
         LUC, pour_luc("devis"), pour_luc("devis", lines=[{**POSE, "description": "Dépose"}])))
     assert "L’autre brouillon n’est pas préparé" in texte
     assert len((await accord(client, fil, fiche)).json()["confirmations"]) == 1
+
+
+@pytest.mark.parametrize("geste", ["création", "correction"])
+async def test_une_question_entre_la_carte_et_le_oui_ne_perd_pas_le_mail(client, monkeypatch, boite, geste):  # noqa: F811
+    """« Elle habite toujours à Manosque ? », puis oui. La carte avait promis le mail."""
+    zoe = await client_de()
+    piece = await piece_de(zoe, "devis")
+    appels = {"création": [("create_invoice", {"document_type": "facture", "contact_id": zoe, "preparer_envoi": True, "lines": [POSE]})],
+              "correction": [remise_sur(piece), mail_de(piece, "Zoé")]}[geste]
+    fil, (carte,), _, _ = await demander(client, monkeypatch, "Fais la facture de Zoé et envoie-la, ou mets 10 % sur son devis et envoie-le", outils(*appels))
+    nouveau_tour(fil)
+    mail, = (await accord(client, fil, carte)).json()["confirmations"]
+    boite.send_message.assert_not_called()
+    assert "E-mail envoyé" in (await accord(client, fil, mail)).json()["result"]
+    boite.send_message.assert_awaited_once()

@@ -247,16 +247,13 @@ async def apres_creation(
         recu = json.loads(resultat)
         if not isinstance(recu, dict) or recu.get("success") is not True or not isinstance(recu.get("invoice_id"), str):
             return None, " Aucun mail préparé."
-        if envoi.tour != tour_du_fil(fil):
-            raise Refus("La conversation a continué. Redemande le mail pour ce brouillon.")
+        # Une question posée entre la carte et son oui ne retire pas le mail promis : il a son propre accord.
         mail = envoi.mail
         # Le reçu désigne une pièce neuve. Son premier envoi ne peut pas réclamer
         # une dette antérieure du même client, même si le mail explique comment régler.
         await pdf_au_mail.preparer(
             mail, session, fil, envoi.demande, brouillon_id=recu["invoice_id"], signer=envoi.automatique,
         )
-        if envoi.tour != tour_du_fil(fil):
-            raise Refus("La conversation a continué. Redemande le mail pour ce brouillon.")
         proposition = _proposer(envoi, carte, fil)
     except Exception as erreur:
         return None, " Aucun mail préparé. " + pdf_au_mail.explication(erreur)
