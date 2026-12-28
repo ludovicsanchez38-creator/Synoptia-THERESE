@@ -146,6 +146,18 @@ Utilise le format tableau Markdown standard :
 NE génère PAS de code Python. Écris directement les tableaux de données.
 """ + GUIDE_EXCEL
 
+    def _texte_court_voulu(self, contenu: str, metadata: dict[str, Any]) -> bool:
+        """Même sur une seule ligne, un tableau JSON se contrôle comme le tableau Markdown."""
+        if not contenu.startswith("{"):
+            return False
+        try:
+            tableau = json.loads(contenu)
+        except json.JSONDecodeError:
+            return False
+        return all(isinstance(tableau.get(cle), list) and tableau[cle] for cle in ("headers", "rows")) and all(
+            isinstance(ligne, list) for ligne in tableau["rows"]
+        )
+
     async def _fallback_execute(
         self, params: SkillParams, file_id: str, output_path: Path
     ) -> SkillResult:

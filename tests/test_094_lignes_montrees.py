@@ -115,3 +115,27 @@ async def test_un_titre_abrege_dans_le_classeur_ne_cache_pas_la_perte(client, mo
     contenu = CLASSEUR.replace("Qui s’en occupe", "Qui").replace("Note d’origine", "Source")
     carte = await _carte(client, monkeypatch, "Mets les points dans Excel.", apres=contenu)
     assert "Adresse du marché" in str(carte["_apercu_classeur"]["constats"])
+
+
+async def test_un_petit_tableau_json_passe_la_carte_et_le_clic(monkeypatch, tmp_path):
+    from app.services.skills import registry
+    from app.services.skills.base import SkillParams
+    from app.services.skills.essai_avant_carte import refus_du_clic
+    from app.services.skills.xlsx_generator import XlsxSkill
+    from openpyxl import load_workbook
+
+    skill = XlsxSkill(tmp_path)
+    registre = registry.SkillsRegistry()
+    registre.register(skill)
+    monkeypatch.setattr(registry, "_registry", registre)
+    titre = "Ateliers"
+    tableau = '{"headers":["Salle","Atelier"],"rows":[["Sud","Dessin"],["Nord","Photo"]]}'
+    assert refus_du_clic({"format": "xlsx", "title": titre, "content": tableau}) is None
+    resultat = await skill.execute(SkillParams(title=titre, content=tableau))
+    classeur = load_workbook(resultat.file_path)
+    try:
+        assert [c.value for c in classeur.active["B"] if c.value] == ["Atelier", "Dessin", "Photo"]
+    finally:
+        classeur.close()
+    for vide in ('{"headers":["Salle","Atelier"],"rows":[]}', tableau[:-1], "Voici le tableau."):
+        assert refus_du_clic({"format": "xlsx", "title": titre, "content": vide})
