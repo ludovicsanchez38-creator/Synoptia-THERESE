@@ -4471,7 +4471,10 @@ async def _do_stream_response(
     context.system_prompt = (context.system_prompt or "") + note_du_mode_d_emploi(derniere) + note_des_donnees(
         derniere, getattr(llm_service, "config", None))
     if dossier is None:
-        context.system_prompt = (context.system_prompt or "") + note_de_lecture(_messages_de_la_personne(context, 2))
+        context.system_prompt = (context.system_prompt or "") + note_de_lecture(
+            _messages_de_la_personne(context, 2),
+            document="generate_document" in noms_offerts and _document_joint_dans_le_fil(context),
+        )
     if changements.OUTIL in noms_offerts and dossier is None:
         from app.services.taches_evoquees import note_des_taches
 
@@ -6519,6 +6522,7 @@ async def _executer_outils_et_continuer(
     fiche_en_carte = False
     #: Le modèle recrée un client déjà fiché : ses suites se rattachent à cette fiche.
     fiche_existante: str | None = None
+    identite_incertaine = False
     appels_tache_liee: list[ToolCall] = []
     lot_recherches: list[dict[str, Any]] = []
     annonces_non_proposes: list[str] = []
@@ -6885,6 +6889,12 @@ async def _executer_outils_et_continuer(
                 # Banc du lot : sans cette phrase, le modèle annonçait « une
                 # carte de mise à jour est proposée » alors qu'aucune n'existait.
                 recu = json.loads(deja)
+                if recu.get("identite_incertaine"):
+                    # La ressemblance ne donne ni l'identifiant ni l'accord de rattacher les suites.
+                    identite_incertaine = True
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=deja, is_error=True))
+                    exec_records.append((tc.name, deja, True))
+                    continue
                 recu["message"] += (
                     " Aucune carte n'est affichée et rien n'attend de validation : dis à "
                     "l'utilisateur que ce contact existe déjà, sans annoncer de carte ni de mise à jour."
@@ -6967,8 +6977,12 @@ async def _executer_outils_et_continuer(
                     ranger_civilite(a.arguments, derniere_demande) for a in allowed_calls
                     if a.name == "create_contact" and not getattr(a, "arguments_invalides", False)] or [
                     carte for _, outil, carte in cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == "create_contact"])
-                consigne_suite = projet_du_contact.preparer_la_carte(
-                    pending_arguments, fiche, await _contact_deja_present(session, fiche, conversation_id) if fiche else None)
+                connue = await _contact_deja_present(session, fiche, conversation_id) if fiche else None
+                if connue and json.loads(connue).get("identite_incertaine"):
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=connue, is_error=True))
+                    exec_records.append((tc.name, connue, True))
+                    continue
+                consigne_suite = projet_du_contact.preparer_la_carte(pending_arguments, fiche, connue)
             if tc.name == "create_task":
                 # 0.93 : « un projet avec trois tâches » : les tâches rejoignent le projet.
                 pending_arguments.pop(taches_du_projet.PROJET, None)
@@ -7719,7 +7733,16 @@ async def _executer_outils_et_continuer(
             compte.compter()
             yield _evenement_du_compte(compte, conversation_id)
 
-    if fiche_existante is not None and not fiche_en_carte:
+    if identite_incertaine and not fiche_en_carte:
+        # Les outils peuvent arriver dans les deux ordres. Aucun accord sur une
+        # fiche n'est attendu et aucune suite liée ne doit être annoncée.
+        for resultat_suite in tool_results:
+            rendu = str(resultat_suite.result)
+            if rendu == _TACHE_APRES_ACCORD or (devis_a_presenter and rendu.startswith(devis_du_contact.RESULTAT)):
+                resultat_suite.result = "Aucune carte préparée. Attends que la personne précise de quel contact il s'agit."
+                resultat_suite.is_error = True
+
+    elif fiche_existante is not None and not fiche_en_carte:
         # 0.93 : « fais-lui un devis », et le modèle recrée une fiche qui existe. Aucune
         # carte de contact à attendre : le devis et la tâche ont la leur tout de suite.
         suites = [("create_invoice", devis_lie)] if devis_lie is not None and devis_a_presenter else []

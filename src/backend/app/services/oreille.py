@@ -47,14 +47,43 @@ NOTE_AU_SON = """
 ## Ce message est écrit au son
 Avant d'agir, relis-le à voix haute et récris-le pour toi en français correct, mot par mot, sans en laisser un de côté.
 - « lé », « dé », « mé » sont des pluriels : les, des, mes. « é » vaut et, est ou ai ; « on » vaut on ou ont ; « a » vaut a ou à. Une liaison se colle au mot : « dé zami » = des amis.
-- Un mot que tu ne reconnais pas a la bonne prononciation et la mauvaise orthographe : cherche tous les mots qui sonnent pareil (« kour » : cour, cours, court) et garde celui qui va avec la phrase et le métier de la personne, même s'il est rare. C'est presque toujours un mot courant ou un mot du métier, pas le nom de quelqu'un. Vérifie-le en le prononçant : les mêmes sons, dans le même ordre (« ch » reste « ch », « k » reste « k »). Un mot qui sonne autrement est faux.
+- Un mot que tu ne reconnais pas a la bonne prononciation et la mauvaise orthographe : cherche tous les mots qui sonnent pareil (« kour » : cour, cours, court) et garde celui qui va avec la phrase et le métier de la personne, même s'il est rare. C'est presque toujours un mot courant ou un mot du métier, pas le nom de quelqu'un. Vérifie-le en le prononçant : les mêmes sons, dans le même ordre (« ch » reste « ch », « oi » diffère de « io », « on » et « om » peuvent finir un mot de même son). Un mot qui sonne autrement est faux.
 - Dans le mail, le rappel ou le document, écris le mot juste, et n'en remplace aucun par autre chose.
 - Encore un doute ? Agis avec la lecture la plus probable et dis-la en une phrase."""
 
 
-def note_de_lecture(messages: Iterable[str]) -> str:
-    """La consigne de lecture, si la personne écrit comme elle parle. Elle ne change ni un mot ni un geste : elle demande au modèle de relire."""
-    return NOTE_AU_SON if any(_AU_SON_RE.search(m or "") for m in messages) else ""
+def _sans_adresse_ni_piece(message: str) -> str:
+    return re.sub(r"\S+@\S+|\[Fichiers joints:[^\]]*\]", " ", message)
+
+
+def _indice_de_couleur(message: str) -> str:
+    """Avant même le choix d'un outil, proposer les homophones de la palette.
+
+    Ne jamais corriger le texte à la place du modèle : « verre » peut très
+    bien désigner la matière. Seuls des noms du catalogue entrent dans la note.
+    """
+    from .style_document import COULEURS
+
+    texte = _sans_adresse_ni_piece(message)
+    mots = {normaliser(m) for m in re.findall(r"\b[^\W\d_]{3,30}\b", texte)}
+    sons = {cle_sonore(m) for m in mots if m not in COULEURS}
+    if not sons:
+        return ""
+    proches = [c for c in COULEURS if " " not in c and c not in mots and cle_sonore(c) in sons]
+    if not proches:
+        return ""
+    return ("\nSur le document, vérifie aussi cette lecture possible à l’oreille : "
+            + ", ".join(proches[:4]) + ". Si la personne veut voir le résultat, propose la retouche avec generate_document. "
+            "Ne change rien si elle parle d’autre chose.")
+
+
+def note_de_lecture(messages: Iterable[str], *, document: bool = False) -> str:
+    """La dictée reste utile au tour suivant. La couleur possible ne vaut que pour la demande en cours."""
+    suite = iter(messages)
+    dernier = next(suite, "") or ""
+    if _AU_SON_RE.search(dernier):
+        return NOTE_AU_SON + (_indice_de_couleur(dernier) if document else "")
+    return NOTE_AU_SON if any(_AU_SON_RE.search(m or "") for m in suite) else ""
 
 
 # --- La lecture, contrôlée au son -----------------------------------------------------------------------------------------------------
@@ -87,9 +116,16 @@ def _syllabes(mot: str) -> str:
     return re.sub(r"(?<=[aeiouyéèêàâîôûù])(?=(?:ch|ph|gn|qu|[bcdfgjklmnpqrstvwxz])[aeiouyéèêàâîôûù])", "-", mot.casefold())
 
 
+def _son_de_lecture(mot: str) -> str:
+    """« oi » se prononce d'un bloc. Le m de « noms » marque une nasale
+    finale, celui qui ouvre « montants » se prononce. La clé des noms
+    du carnet et celle qui conseille les outils restent inchangées.
+    """
+    return re.sub(r"(?<=[aeiouy])m$", "n", cle_sonore(mot).replace("oi", "wa"))
+
+
 def _sonne_comme(son: str, autre: str) -> bool:
-    """Les voyelles s'écrivent de dix façons ; les consonnes, non : « goché » n'est ni « gosses » ni « gâteaux »."""
-    son, autre = son.replace("m", "n"), autre.replace("m", "n")  # « Lé non » : les noms.
+    """« goché » n'est ni « gosses » ni « gâteaux »."""
     if SequenceMatcher(None, son, autre).ratio() < 0.6:
         return False
     a, b = re.sub(r"[aeiouy]", "", son), re.sub(r"[aeiouy]", "", autre)
@@ -98,18 +134,18 @@ def _sonne_comme(son: str, autre: str) -> bool:
 
 def mots_mal_lus(message: str, lecture: str) -> list[str]:
     """Les mots de la personne sans mot de même son dans la lecture. Ni nombre, ni sigle, ni mot de deux lettres."""
-    lus = [c for m in re.findall(r"[^\W\d_]+", lecture) if (c := cle_sonore(m))]
+    lus = [c for m in re.findall(r"[^\W\d_]+", lecture) if (c := _son_de_lecture(m))]
     suites = {"".join(lus[i:i + n]) for n in (1, 2, 3) for i in range(len(lus) - n + 1)}
     if not suites:
         return []
     manquent = []
-    for mot in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", re.sub(r"\S+@\S+|\[Fichiers joints:[^\]]*\]", " ", message))):
-        son = cle_sonore(mot)
+    for mot in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", _sans_adresse_ni_piece(message))):
+        son = _son_de_lecture(mot)
         if len(son) < 2 or not re.search(r"[aeiouy]", normaliser(mot)):
             continue  # « stp », « rdv »
         # « Lé zorère », « lémailleur » : la première lettre est peut-être une liaison ou un article collé.
         essais = [son, *([son[1:]] if son[0] in "zntld" and len(son) > 3 and re.match("[aeiouy]", son[1]) else [])]
-        if not any(_sonne_comme(e, s) for e in essais for s in suites):
+        if suites.isdisjoint(essais) and not any(_sonne_comme(e, s) for e in essais for s in suites):
             manquent.append(mot)
     return manquent
 

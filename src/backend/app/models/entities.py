@@ -9,7 +9,7 @@ from typing import Optional, get_args
 from uuid import uuid4
 
 from app.models.schemas import EtapePipeline
-from sqlalchemy import JSON, CheckConstraint, Column, UniqueConstraint
+from sqlalchemy import JSON, CheckConstraint, Column, Text, UniqueConstraint
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -1180,6 +1180,8 @@ class MemoryCard(SQLModel, table=True):
     content: str
     reason: str = ''
     search_text: str = ''
+    # Indépendant de scope, qui détermine les dossiers autorisés.
+    relecture: str | None = Field(default=None, sa_type=Text)
     provenance_documents: str = 'inconnue'
     scope: str = Field(default='global', index=True)
     scope_id: str | None = Field(default=None, foreign_key='projects.id', index=True)

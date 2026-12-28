@@ -57,10 +57,6 @@ _USAGES["telephone"] = _USAGES["mail"] = _USAGES["adresse"] = _liste(
 _HORAIRE_RE = re.compile(
     r"\b(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|matin|matinee|apres-midi|soiree?|disponib\w*|travaille\w*|horaires|fermee?s?|ouverte?s?)\b")
 _CIVILITE_RE = re.compile(r"\b(?:m\.|mr\.?|mme\.?|mlle|dr\.?|monsieur|madame|mademoiselle|docteur|maitre)\s+(?=\w)")
-#: Une façon de travailler, pas une valeur à ressortir au bon moment.
-_FACON_RE = re.compile(
-    r"\b(?:toujours|jamais|prefer\w*|veux|voudrais|souhaite\w*|evite\w*|appelle|appeler|tutoie\w*|vouvoie\w*|reponds?|ecris|utilise\w*|"
-    r"mets|ajoute\w*|commence\w*|termine\w*|n'\w+ pas|ne \w+ pas|sans)\b")
 #: « Envoie-lui », « son numéro » : la personne est dans la réponse précédente.
 _REPRISE_RE = re.compile(r"\b(?:lui|elle|il|son|sa|ses|eux|elles|ils|leur|leurs)\b|-l[ae]s?\b")
 
@@ -125,6 +121,20 @@ def _personne(f: MemoryCard, contacts: dict[str, Contact]) -> set[str] | None:
     return None
 
 
+def _pour_toutes_les_reponses(f: MemoryCard, valeurs: set[str]) -> bool:
+    """La fréquence de relecture n'élargit ni le périmètre ni les accords."""
+    if (f.provenance_documents != "sans_document" or f.kind not in ("preference", "correction")
+            or f.contact_id or f.project_id or f.scope != "global"):
+        return False
+    relecture = getattr(f, "relecture", None)
+    if relecture is None:
+        # Compatibilité 0.93 : seules les rubriques du profil de rédaction
+        # valent pour chaque échange. Ne déduire aucune portée du texte libre.
+        return (f.subject in ("appellation", "ton", "style", "redaction")
+                and not valeurs and not any(m.isdigit() for m in mots(f"{f.title} {f.content} {f.reason}")))
+    return bool(relecture == "reponses")
+
+
 def trieur(
     demande: Demande, contacts: dict[str, Contact], du_dossier: Callable[[MemoryCard], bool],
 ) -> Callable[[MemoryCard], bool]:
@@ -148,15 +158,20 @@ def trieur(
             # Deux vrais mots suffisent sans le nom : « qui est en stage en mars ? ».
             return bool(personne & demande.noms or f.contact_id in evoques or len(communs) >= 2)
         if communs:
-            return True
+            if f.kind not in ("preference", "correction"):
+                return True
+            # Le sujet et le titre désignent la règle. Une enseigne après le
+            # sujet ou un mot isolé du récit (« réglé » / « ma règle »)
+            # ne suffisent pas à eux seuls pour la rappeler.
+            sujet = re.split(r"\s+[-–]\s+", f.subject, maxsplit=1)[0]
+            if communs & mots(f"{sujet} {f.title}") or len(communs & mots(f.content)) >= 2:
+                return True
         dit = f"{f.title} {f.content}"
         horaire = bool(_HORAIRE_RE.search(normaliser(dit)))
         valeurs = _donnees_nommees(dit) | ({"conge"} if horaire else set())
         if any(demande.termes & _USAGES.get(v, frozenset()) for v in valeurs):
             return True
-        if f.provenance_documents != "sans_document" or f.kind not in ("preference", "correction"):
-            return False
-        return not horaire and (not valeurs or bool(_FACON_RE.search(normaliser(dit))))
+        return _pour_toutes_les_reponses(f, valeurs)
 
     return concerne
 
