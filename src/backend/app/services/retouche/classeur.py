@@ -743,9 +743,12 @@ class _Copie:
         for mot in self.permis.mises_en_valeur(contenu):
             dites: list[str] = []
             vues: set[str] = set()
-            if retoucher_l_aspect(self.classeur, poses, {"mots": [mot]}, dites=dites, vues=vues):
+            avis: list[str] = []
+            trouve = retoucher_l_aspect(self.classeur, poses, {"mots": [mot]}, dites=dites, vues=vues, avis=avis)
+            self.bilan.avis.extend(avis)
+            if trouve:
                 self.bilan.aspects += dites or [mot["texte"]]
-            elif "critere" in mot:
+            elif "critere" in mot and not avis:
                 # « Payé : impayé », quand la colonne dit « non » : rien ne se colore, et il faut le dire, au modèle d'abord.
                 self.bilan.introuvables.append(f"aucune ligne où « {mot['colonne']} » est « {mot['critere'] or 'vide'} »" + (
                     f" ; cette colonne contient : {', '.join(sorted(vues)[:8])}" if vues else " ; aucune colonne ne porte ce titre"))
