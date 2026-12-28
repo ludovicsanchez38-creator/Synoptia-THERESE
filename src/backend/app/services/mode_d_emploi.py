@@ -39,8 +39,9 @@ EMPLACEMENTS: tuple[tuple[str, str], ...] = (
      "« Agenda » en haut à droite, puis « Brancher un agenda ». La page propose « Connecter Google Agenda », « Connecter Outlook » et « Calendrier CalDAV » (iCloud, Nextcloud)"),
     ("Choisir parmi plusieurs agendas pour les rendez-vous du fil",
      "« Agenda », sélectionner l’agenda et cocher « Par défaut pour les rendez-vous du fil ». Pour un seul rendez-vous, nommer l’autre agenda dans la demande. Vérifier la destination sur la carte"),
-    ("Déplacer un rendez-vous d’une série",
-     "Sur la carte « Quels rendez-vous modifier ? », choisir « Ce jour seulement » ou, si la carte le propose, toute la série, dates passées comprises. Vérifier le choix avant de confirmer"),
+    ("Déplacer ou annuler un rendez-vous d’une série",
+     "Sur la carte « Quels rendez-vous modifier ? », choisir « Ce jour seulement » ou, si la carte le propose, toute la série, dates passées comprises. Vérifier le choix avant de confirmer. "
+     "Annuler une séance de l’agenda local retire ce jour seulement. Pour un agenda connecté, l’annuler là-bas. THÉRÈSE ne crée pas de rendez-vous qui se répète"),
     ("Rouvrir une tâche terminée",
      "Demander de remettre la tâche à faire, puis vérifier la carte avant de confirmer. La tâche garde son échéance"),
     ("Odoo et les autres logiciels", "« Paramètres », « Connecteurs », « Catalogue des connecteurs »"),
