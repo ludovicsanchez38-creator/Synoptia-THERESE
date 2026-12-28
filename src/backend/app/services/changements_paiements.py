@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -10,6 +11,7 @@ from uuid import uuid4
 
 from app.models.entities import Invoice
 from app.services import changements_factures, reglements
+from app.services.civil_time import jour_en_clair
 from app.services.memory_cards import normaliser
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,11 +33,24 @@ PROPRIETES = {
 
 
 _MOIS = ("janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre")
+_MOIS_ECRITS = "|".join((*_MOIS, "janv", "jan", "fevr", "fev", "avr", "juil", "sept", "oct", "nov", "dec"))
 _JOUR = re.compile(
-    r"\b(?:avant[- ]hier|hier|aujourd.hui|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{4})?|"
-    rf"\d{{1,2}}(?:er)? (?:{'|'.join(_MOIS)})(?: \d{{4}})?)\b"
+    r"\b(?:avant[- ]hier|hier|aujourd.hui|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/(?:\d{4}|\d{2}))?(?!/)|"
+    rf"\d{{1,2}}(?:er)? (?:{_MOIS_ECRITS})(?: \d{{4}})?)\b"
 )
 _REFERENCE = re.compile(r"\bfact-\d{4}-\d+\b")
+_SEMAINE = "lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche"
+# Sans devise, un nombre n'est une somme que suivi de rien ou d'un petit mot (« 400 sur les 1 008 », « 400 hier »).
+# Un nom derrière dit un compte (« 2 chauffe-eau », « 12 rue », « 14 h »), un repère devant dit une référence.
+_APRES_UNE_SOMME = re.compile(
+    r"\s*(?:$|[^\w\s]|(?:sur|de|des|du|d|et|ou|a|au|aux|en|par|pour|hier|avant|aujourd|ce|cet|cette|ces|il|elle|on|ils|elles|qui|que|"
+    r"le|la|les|l|mais|puis|donc|est|sont|reste|restent|recus?|recues?|net|ttc|ht|avec|dont|via|soit|sans|apres|deja|enfin|aussi|chez|car|comme)\b)")
+_AVANT_UN_REPERE = re.compile(
+    r"(?:\b(?:factures?|devis|avoirs?|numero|no|ref|reference|commande|bon|dossier|lot|rue|en)\s*:?\s*|n°\s*|(?<=\d)-)$")
+
+
+def _mois_lu(mot: str) -> int:
+    return int(mot) if mot.isdigit() else next(rang for rang, nom in enumerate(_MOIS, 1) if nom.startswith(mot))
 
 
 def _jour_lu(expression: str, annee: int) -> date:
@@ -46,8 +61,15 @@ def _jour_lu(expression: str, annee: int) -> date:
     if "-" in expression:
         return date.fromisoformat(expression)
     jour, mois, *annees = expression.replace("/", " ").split()
-    return date(int(annees[0]) if annees else annee, int(mois) if mois.isdigit() else _MOIS.index(mois) + 1,
-                int(jour.removesuffix("er")))
+    if annees:
+        annee = int(annees[0]) + (2000 if len(annees[0]) == 2 else 0)
+    return date(annee, _mois_lu(mois), int(jour.removesuffix("er")))
+
+
+def _jour_le_plus_proche(expression: str) -> date:
+    """« Le 15 janvier », dit fin décembre, est le mois prochain."""
+    auj = date.today()
+    return min((_jour_lu(expression, annee) for annee in (auj.year - 1, auj.year, auj.year + 1)), key=lambda j: abs((j - auj).days))
 
 
 def _reste_chiffre(avant: str, apres: str) -> bool:
@@ -62,7 +84,15 @@ def _reste_chiffre(avant: str, apres: str) -> bool:
     )
 
 
-def _montants_du_message(texte: str) -> tuple[list[tuple[str, str]], set[int]]:
+def _au_centime(nombre: str) -> int | None:
+    try:
+        return int(reglements.centimes(nombre.replace(" ", "")))
+    except HTTPException:
+        return None  # Trois décimales, un signe : ce n'est pas une somme.
+
+
+def _montants_du_message(texte: str, retenu: int | None = None) -> tuple[list[tuple[str, str]], set[int]]:
+    """Les sommes dites et les restes. `retenu` : la somme que le modèle a lue compte, même suivie d'un nom (« 400 balles »)."""
     from app.services.changements import Refus
     from app.services.sommes_dictees import chiffres_dans_les_sommes
 
@@ -82,10 +112,11 @@ def _montants_du_message(texte: str) -> tuple[list[tuple[str, str]], set[int]]:
         return " " * len(m[0])
 
     sans_devise = reglements.MONTANTS.sub(masquer, texte)
-    sans_devise = re.sub(r"\ble \d{1,2}\b|\d+(?:[.,]\d+)? *%", masquer, sans_devise)
+    sans_devise = re.sub(rf"\b(?:le|{_SEMAINE}) \d{{1,2}}\b|\d+(?:[.,]\d+)? *%", masquer, sans_devise)
     nombres = re.finditer(r"(?<![\w.,])([-+]?\d+(?: \d{3})*(?:[.,]\d+)?)\b", sans_devise)
     montants = [(m[1], m[2]) for m in sommes]
-    seuls = list(nombres)
+    seuls = [m for m in nombres if not _AVANT_UN_REPERE.search(sans_devise[:m.start()]) and (
+        _APRES_UNE_SOMME.match(sans_devise, m.end()) or _au_centime(m[1]) == retenu is not None)]
     montants.extend((m[1], "") for m in seuls)
     restes = {
         reglements.centimes(m[1].replace(" ", "")) for m in (*sommes, *seuls)
@@ -189,13 +220,34 @@ def _source_du_versement(message: str, extrait: Any, montant: int, jour: date, *
     )
 
 
-def verifier_demande(arguments: dict[str, Any], message: str) -> None:
-    """Contrôler la proposition du modèle avant de présenter un montant ou une date."""
+async def verifier_dans_le_fil(
+    arguments: dict[str, Any], message: str, session: AsyncSession, fil: str | None, projet: str | None,
+) -> None:
+    """La même vérification, en sachant quelle facture est visée : ses dates ne sont pas celles du paiement."""
     from app.services.changements import Refus
 
+    dates: set[date] = set()
+    if arguments.get("geste") != "annuler" and str(arguments.get("cible") or "").strip():
+        try:
+            client = await changements_factures._client(session, projet, fil)
+            piece = await changements_factures._retrouver({**arguments, "quoi": "facture"}, session, client, fil, paiement=True)
+            dates = {piece.issue_date.date(), piece.due_date.date()}
+        except Refus:
+            pass  # Facture introuvable ou ambiguë : la préparation le dira.
+    verifier_demande(arguments, message, dates)
+
+
+def verifier_demande(arguments: dict[str, Any], message: str, dates_de_la_facture: Collection[date] = ()) -> None:
+    """Contrôler la proposition du modèle avant de présenter un montant ou une date.
+
+    Seul ce qui contredit la phrase arrête la carte. Ce que la phrase ne dit pas s'écrit dessus."""
+    from app.services.changements import Refus
+
+    if arguments.get("geste") == "annuler":
+        return  # Le paiement à retirer se relit en base, pas dans la phrase.
     texte = " ".join(normaliser(message).split())
     references = set(_REFERENCE.findall(texte))
-    if references and references != {normaliser(str(arguments.get("cible") or ""))}:
+    if references and normaliser(str(arguments.get("cible") or "")) not in references:
         raise Refus("Vérifie le numéro de la facture indiquée avant de préparer le règlement.")
     arguments.pop("_devise_dite", None)
     arguments.pop("_sans_montant", None)
@@ -203,16 +255,24 @@ def verifier_demande(arguments: dict[str, Any], message: str) -> None:
     arguments.pop("_reste_dit", None)
     arguments.pop("_source_verifiee", None)
     arguments.pop("_sommes_datees", None)
+    arguments.pop("_date_a_verifier", None)
+    arguments.pop("_message", None)
+    arguments.pop("_moitie", None)
     try:
         jour = reglements.jour_du_paiement(arguments.get("date"))
-        jours = {_jour_lu(d, jour.year) for d in _JOUR.findall(texte)}
+        # « La facture du 1er décembre est payée », « elle réglera le reste le 15 janvier » : ni la date de la
+        # facture ni une date à venir ne disent quand l'argent est arrivé. « Hier » et « aujourd'hui », si.
+        trouvee = any(_jour_lu(d, jour.year) == jour for d in _JOUR.findall(texte))
+        expressions = [d for d in _JOUR.findall(texte) if "hier" in d or "aujourd" in d or _jour_lu(d, jour.year) == jour or not (
+            _jour_le_plus_proche(d) in dates_de_la_facture or (not trouvee and _jour_le_plus_proche(d) > date.today()))]
+        jours = {_jour_lu(d, jour.year) for d in expressions}
         if jours:
             if jour not in jours:
                 raise Refus("La date ne correspond pas à la demande. Vérifie la date du versement.")
-        elif not re.search(r"\b(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|semaine|mois|le \d{1,2}\b)", texte):
-            if jour != date.today():
-                raise Refus("Sans date indiquée, propose la date du jour.")
-        montants, restes = _montants_du_message(texte)
+        elif jour != date.today() and not re.search(rf"\b(?:{_SEMAINE}|semaine|mois|le (?:\d{{1,2}}|1er)\b)", texte):
+            # « Il y a trois jours », « ce week-end », « le jour de Noël » : la personne le vérifie sur la carte.
+            arguments["_date_a_verifier"] = True
+        montants, restes = _montants_du_message(texte, _au_centime(str(arguments.get("montant"))))
         if len(restes) > 1:
             raise Refus("Deux restes différents sont indiqués. Vérifie le versement.")
         if restes and len(montants) > 1:
@@ -230,6 +290,7 @@ def verifier_demande(arguments: dict[str, Any], message: str) -> None:
             sommes.remove(montant)
             if sommes:
                 arguments["_autres_sommes"] = sommes
+                arguments["_message"] = message
                 if jours and "_reste_dit" not in arguments:
                     arguments["_sommes_datees"] = _sommes_datees(message, jour.year)
             if "extrait_versement" in arguments or len(jours) > 1:
@@ -238,6 +299,7 @@ def verifier_demande(arguments: dict[str, Any], message: str) -> None:
                 )
         elif "montant" in arguments or arguments.get("reglement_integral") is True:
             arguments["_sans_montant"] = True
+            arguments["_moitie"] = bool(re.search(r"\bmoitie\b", texte))
         else:
             # Ancien appel sans montant. Ne solder d’office ni une avance ni une facture non réglée.
             if re.search(r"\b(?:pas|jamais|rien) (?:encore |tout )?(?:paye|regle|recu|verse)|\bimpaye|"
@@ -259,11 +321,12 @@ def _texte(piece: Invoice, jour: date, montant: int, avant: int) -> tuple[str, s
     def prix(n: int) -> str:
         return str(_euros(Decimal(n) / 100, piece.currency))
 
-    total = reglements.centimes(piece.total_ttc)
+    total, avoir = reglements.centimes(piece.total_ttc), reglements.avoirs_emis(piece)
     etat = "Payée" if montant == avant else "Partiellement payée"
     return (
         f"Paiement de la facture {piece.invoice_number} de {nom_du_client(piece, piece.contact)}",
-        f"Total TTC {prix(total)} · Déjà reçu {prix(total - avant)}\nReste dû {prix(avant)}",
+        f"Total TTC {prix(total)}" + (f" · Avoir déduit {prix(avoir)}" if avoir else "")
+        + f" · Déjà reçu {prix(total - avoir - avant)}\nReste dû {prix(avant)}",
         f"Reçu le {jour:%d/%m/%Y} : {prix(montant)}\n{etat} · Reste dû {prix(avant - montant)}",
     )
 
@@ -292,6 +355,45 @@ def _choix_possibles(piece: Invoice, avant: int, montant: int, jour: date, argum
     }
 
 
+async def _preparer_retrait(arguments: dict[str, Any], session: AsyncSession, projet: str | None, fil: str | None, client: str | None) -> _Carte:
+    """« Le chèque est revenu impayé », « je me suis trompée de montant » : le dernier paiement noté, avant et après."""
+    from app.services.brouillon_facture import _euros
+    from app.services.changements import Refus, _Carte
+    from app.services.releve_facturation import nom_du_client
+
+    changements_factures.verifier_champs(arguments.keys() - {"geste", "quoi", "cible", "date", "montant"}, "pour retirer un paiement")
+    piece = await changements_factures._retrouver({**arguments, "quoi": "facture"}, session, client, fil, paiement=True, statuts=("partial", "paid"))
+    dernier = reglements.dernier_versement(piece)
+    dit = _euros(Decimal(dernier.centimes) / 100, piece.currency)
+    # Un montant ou une date donnés désignent le paiement à retirer : ils doivent être les siens.
+    if (("montant" in arguments and reglements.centimes(arguments["montant"]) != dernier.centimes)
+            or ("date" in arguments and reglements.jour_du_paiement(arguments["date"]) != dernier.jour)):
+        raise Refus(f"Le dernier paiement noté est de {dit}, le {dernier.jour:%d/%m/%Y}. Seul le dernier se retire : demande si c’est celui-là.")
+    avant = round(reglements.reste_du(piece) * 100)
+    recu = sum(v.centimes for v in reglements.historique(piece)) - dernier.centimes
+    apres = max(0, reglements.centimes(piece.total_ttc) - reglements.avoirs_emis(piece) - recu)
+    return _Carte(
+        f"Dernier paiement de la facture {piece.invoice_number} de {nom_du_client(piece, piece.contact)}",
+        {"id": piece.id, "fil": fil, "projet": projet, "version": piece.updated_at.isoformat(), "client": piece.contact_id},
+        avant=f"Reçu le {dernier.jour:%d/%m/%Y} : {dit}\nReste dû {_euros(Decimal(avant) / 100, piece.currency)}",
+        apres=f"Paiement retiré\nReste dû {_euros(Decimal(apres) / 100, piece.currency)}",
+        a_savoir=["Aucun argent ne bouge : seul ce qui est noté ici change."],
+        valeurs={"jour": dernier.jour.isoformat(), "centimes": dernier.centimes},
+    )
+
+
+def _choix_entre_sommes(piece: Invoice, avant: int, sommes: list[int], jour: date, message: str) -> dict[str, Any]:
+    """Une ligne par somme dite, avec les mots de la personne. Aucune n'est présélectionnée."""
+    def mots(somme: int) -> str:
+        for phrase in _propositions(message):
+            lus, _ = _montants_du_message(" ".join(normaliser(phrase).split()))
+            if somme in [reglements.centimes(n.replace(" ", "")) for n, _ in lus]:
+                return phrase.strip()[:320]
+        return message.strip()[:320]
+
+    return {uuid4().hex: {"centimes": n, "jour": jour.isoformat(), "vue": _vue_du_choix(piece, avant, n, jour, mots(n))} for n in sommes}
+
+
 _CHOISIR = "Choisis sur la carte le montant que tu as reçu, puis confirme le paiement."
 
 
@@ -310,12 +412,24 @@ def verifier_choix(carte: dict[str, Any], choix: str | None) -> None:
 async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
     from app.services.changements import Refus, _Carte
 
+    if geste == "annuler":
+        projet = perimetre.scope_id if perimetre.scope == "project" else None
+        if perimetre.scope == "project" and not projet:
+            raise Refus("Dossier introuvable. Aucun paiement accessible.")
+        if not str(arguments.get("cible") or "").strip():
+            raise Refus("Retrouve la facture avec search_invoices et donne sa référence exacte.")
+        client = await changements_factures._client(session, projet, perimetre.conversation_id)
+        try:
+            return await _preparer_retrait(arguments, session, projet, perimetre.conversation_id, client)
+        except HTTPException as erreur:
+            raise Refus(str(erreur.detail)) from erreur
     # Ces deux champs appartiennent à la carte et à la réponse de la personne.
     # Un appel du modèle ne peut ni choisir une option, ni en fournir la liste.
     preselection = arguments.keys() & {"choix_versement", "_choix_versement"}
     changements_factures.verifier_champs(
         arguments.keys() - {"geste", "quoi", "cible", "date", *PROPRIETES, *preselection,
-                            "_devise_dite", "_sans_montant", "_autres_sommes", "_reste_dit", "_source_verifiee", "_sommes_datees"},
+                            "_devise_dite", "_sans_montant", "_autres_sommes", "_reste_dit", "_source_verifiee", "_sommes_datees",
+                            "_date_a_verifier", "_message", "_moitie"},
         "pour un paiement",
     )
     projet = perimetre.scope_id if perimetre.scope == "project" else None
@@ -334,13 +448,17 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
         raise Refus("Seule une facture déjà émise peut recevoir un paiement. Aucun brouillon n’a été émis.")
     if arguments.get("_devise_dite", piece.currency) != piece.currency:
         raise Refus("La devise de la demande diffère de celle de la facture. Vérifie le versement.")
-    if await reglements.avoirs_ouverts(session, [piece.id]):
-        raise Refus("Un avoir non remboursé est lié à cette facture. Vérifie ce qu’il reste à encaisser dans Devis et factures.")
+    if reglements.soldee_par_avoir(piece):
+        raise Refus("Plus rien n’est dû sur cette facture, avoir déduit. Aucun paiement à enregistrer.")
     try:
         avant = reglements.centimes(reglements.reste_du(piece))
         montant = reglements.centimes(arguments["montant"]) if "montant" in arguments else avant
         jour = reglements.jour_du_paiement(arguments.get("date"))
-        if (arguments.get("_sans_montant") or arguments.get("reglement_integral") is True) and montant != avant:
+        if arguments.get("_date_a_verifier") and jour < piece.issue_date.date():
+            raise Refus("Cette date précède la facture et la personne ne l’a pas donnée. Propose la date du jour ou demande quand l’argent est arrivé.")
+        # « La moitié » est un montant : il se vérifie sur la facture, au centime.
+        moities = {(n + 1) // 2 for n in (avant, reglements.centimes(piece.total_ttc))} if arguments.get("_moitie") else set()
+        if (arguments.get("_sans_montant") or arguments.get("reglement_integral") is True) and montant not in {avant, *moities}:
             raise Refus("Aucun montant n’est précisé. Propose le solde de la facture ou demande le montant reçu.")
         options = {}
         # Si les deux montants sont intervertis, leur somme reste exacte.
@@ -348,8 +466,12 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
             raise Refus("Le reste indiqué diffère de celui de la carte. Vérifie le montant effectivement reçu.")
         # Accepter les autres chiffres seulement si la facture explique ces montants.
         autres = arguments.get("_autres_sommes", [])
-        if autres:
-            reperes = {reglements.centimes(piece.total_ttc), avant, avant - montant}
+        reperes = {reglements.centimes(piece.total_ttc), avant, avant - montant}
+        if len(autres) == len(set(autres)) and montant == avant and (possibles := [n for n in autres if n not in reperes and n < avant]):
+            # « 1 008 € de Zoé et 250 € de Paul » : la première somme est exactement ce qui reste dû, l'autre pourrait
+            # aussi être un acompte sur cette facture. La personne dit laquelle elle a reçue ici.
+            options = _choix_entre_sommes(piece, avant, [montant, *possibles], jour, arguments.get("_message", ""))
+        elif autres:
             if len(autres) != len(set(autres)) or not set(autres) <= reperes:
                 raise Refus("Vérifie le montant reçu sur cette facture, un paiement à la fois.")
             # Deux nombres différents qui se complètent sont interchangeables par le seul calcul.
@@ -374,6 +496,8 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
                       valeurs={"avant": avant, "choix": options})
     changements_factures.verifier_champs(preselection, "pour un versement sans choix")
     avis = ["Vérifie que la somme indiquée a bien été reçue. Le reste n’est pas enregistré."] if montant < avant else []
+    if arguments.get("_date_a_verifier"):
+        avis.insert(0, f"Vérifie la date : {jour_en_clair(jour)}.")
     if source := arguments.get("_source_verifiee"):
         avis.insert(0, f"Versement relevé dans « {source} ».")
     return _Carte(element, cible, avant=maintenant, apres=ensuite, a_savoir=avis,
@@ -390,8 +514,15 @@ async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], cart
         piece = await invoices._get_invoice_with_lines(session, cible["id"])
         if not piece or (client and client != piece.contact_id) or piece.contact_id != cible["client"]:
             raise Refus("La facture n’est plus accessible dans ce dossier. Rien n’a été enregistré.")
+        if geste == "annuler":
+            if piece.updated_at.isoformat() != cible["version"]:
+                raise Refus(f"{carte['element']} {_A_CHANGE}")
+            await reglements.retirer_dernier(
+                session, piece, reglements.Versement(date.fromisoformat(valeurs["jour"]), valeurs["centimes"]))
+            return f"{carte['element']} : paiement retiré. {carte['apres'].splitlines()[-1]}."
         avant = valeurs["avant"]
-        if (piece.updated_at.isoformat() != cible["version"] or await reglements.avoirs_ouverts(session, [piece.id])):
+        # Un avoir émis depuis la carte change le reste dû sans toucher à la facture : l'enregistrement le relit.
+        if piece.updated_at.isoformat() != cible["version"] or avant != round(reglements.reste_du(piece) * 100):
             raise Refus(f"{carte['element']} {_A_CHANGE}")
         option = None
         if "choix" in valeurs:

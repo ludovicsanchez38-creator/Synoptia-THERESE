@@ -43,9 +43,12 @@ REFUS = "Aucune carte préparée pour ce brouillon : {motif} Corrige et rappelle
 
 
 def delai_dit(notes: Any) -> int | None:
-    """Le délai de paiement que dit une note : 0 à réception ou comptant, 45 pour « payable à 45 jours »."""
-    plat = _plat(str(notes or ""))
-    if re.search(r"\b(?:paiement|payable|regl\w+|a regler)\b[^.\n]{0,30}?\b(?:a (?:la )?reception|comptant|immediat\w*)\b|\bcomptant\b", plat):
+    """Le délai de paiement que dit une note : 0 à réception ou comptant, 45 pour « payable à 45 jours ».
+
+    « Escompte de 2 % pour paiement comptant » ou « acompte réglé comptant » disent autre chose : la facture, elle, garde son délai."""
+    propositions = re.split(r"[.\n;]|:(?=[^:]*\b(?:paiement|payable|regl))", _plat(str(notes or "")))
+    plat = "\n".join(p for p in propositions if not re.search(r"\b(?:escompte|acomptes?|arrhes|pas de|pas d)\b", p))
+    if re.search(r"\b(?:paiement|payable|regl\w+|a regler)\b[^.\n]{0,30}?\b(?:a (?:la )?reception(?! (?:du|des|de la) (?:chantier|travaux|commande|livraison|marchandise))|comptant|immediat\w*)\b|\bcomptant\b", plat):
         return 0
     dit = re.search(r"\b(?:paiement|payable|regl\w+|a regler)\b[^.\n]{0,20}?\b(\d{1,3}) ?j(?:ours?)?\b(?! fin)", plat)
     return int(dit[1]) if dit else None
@@ -249,6 +252,7 @@ def preparer(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
             (delai := delai_dit(demande.get("notes"))) is not None):
         # « Payable à réception » restait une note au-dessus d'une échéance à 30 jours.
         prets["due_date"] = (date_civile_paris() + timedelta(days=delai)).isoformat()
+        prets["_echeance_du_delai"] = True  # Un délai se compte à partir de l'envoi : la date glissera avec lui.
     try:
         CreateInvoiceRequest.model_validate({**{c: v for c, v in prets.items() if not c.startswith("_")},
                                              "contact_id": prets.get("contact_id") or "fiche-en-attente"})
@@ -307,11 +311,14 @@ async def preparer_dans_le_fil(
     from app.services.origines_documentaires import noter_lecture
 
     arguments = {k: v for k, v in bruts.items() if not k.startswith("_") and k != "converted_from_id"}
-    if refus := changements_factures.refus_de_double(demande, arguments):
+    if refus := changements_factures.refus_de_double(arguments):
         return arguments, refus
     facture = arguments.get("document_type") == "facture"
-    solde = "solde_devis" in arguments or (facture and re.search(
-        r"\b(?:le|du|un|de|mon) (?:solde|reliquat)\b|\breste a facturer\b", _plat(demande)))
+    # « Le solde à 30 jours » se dit aussi d'une facture ordinaire : c'est le devis désigné, ou un acompte
+    # déjà facturé à ce client, qui en fait la facture du solde. Le mot seul ne suffit pas.
+    solde = "solde_devis" in arguments or bool(facture and re.search(
+        r"\b(?:le|du|un|de|mon) (?:solde|reliquat)\b|\breste a facturer\b", _plat(demande)) and (
+        arguments.get("devis_origine") or solde_devis.references(demande) or await solde_devis.en_attente(session, arguments.get("contact_id"))))
     brutes = arguments.get("lines")
     noms = [str(ligne.get("description", "")) for ligne in brutes if isinstance(ligne, dict)] if isinstance(brutes, list) else []
     acompte = arguments.get("acompte_sur")

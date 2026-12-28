@@ -1369,6 +1369,7 @@ class InvoiceResponse(BaseModel):
     purchase_order: str | None = None
     issue_date: str  # ISO datetime
     due_date: str  # ISO datetime
+    echeance_choisie: bool | None = None
     status: str  # draft, sent, paid, overdue, cancelled
     subtotal_ht: float
     total_tax: float
@@ -1390,6 +1391,10 @@ class InvoiceResponse(BaseModel):
     versements: list[VersementResponse] = []
     montant_regle: float | None = None
     reste_du: float | None = None
+    #: Avoirs émis sur cette facture, déjà retirés du reste dû.
+    avoirs_deduits: float | None = None
+    #: Sur un avoir émis : ce qui revient au client. Zéro s'il a seulement diminué une facture encore due.
+    a_rembourser: float | None = None
     en_retard: bool = False
     documents_d_origine: list[str] = []  # 0.93 : brouillon tiré de ces documents (lecture et liste)
     created_at: str  # ISO datetime
@@ -1453,6 +1458,8 @@ class CreateInvoiceRequest(BaseModel):
     purchase_order: str | None = None
     issue_date: str | None = None  # ISO datetime, default today
     due_date: str | None = None  # ISO datetime, default +30 days
+    #: Absent, il se déduit : une échéance autre que le délai par défaut a été choisie.
+    echeance_choisie: bool | None = None
     lines: list[InvoiceLineRequest]
     notes: str | None = None
     validite_jours: int | None = None  # Duree de validite en jours (devis, defaut 30)
@@ -1482,6 +1489,7 @@ class UpdateInvoiceRequest(BaseModel):
     purchase_order: str | None = None
     issue_date: str | None = None
     due_date: str | None = None
+    echeance_choisie: bool | None = None
     status: str | None = None
     lines: list[InvoiceLineRequest] | None = None
     notes: str | None = None
@@ -1498,6 +1506,14 @@ class MarkPaidRequest(BaseModel):
     montant: str | Annotated[float, Field(strict=True)] | None = None
     reste_attendu: str | Annotated[float, Field(strict=True)] | None = None
     numero_attendu: str | None = None
+
+
+class RetirerVersementRequest(BaseModel):
+    """Le dernier versement tel que l'écran l'a montré : un autre ne se retire pas à sa place."""
+
+    model_config = ConfigDict(extra="forbid")
+    date: str
+    montant: str | Annotated[float, Field(strict=True)]
 
 
 class ConvertDevisRequest(BaseModel):

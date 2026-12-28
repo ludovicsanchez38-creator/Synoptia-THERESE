@@ -11,19 +11,18 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
+from fractions import Fraction
 from typing import Any
 
 from app.services import reglements
 from app.services.civil_time import date_civile_paris
 from app.services.invoice_pdf import libelle_statut_pdf
-from app.services.invoice_status import statut_effectif_facture
 from app.services.telechargement_web import cellule_pour_classeur
 
-#: Statuts d'une pièce sortie du brouillon.
-EMISES = (*reglements.OUVERTES, "paid")
+EMISES = reglements.EMISES
 #: Pièces listées une par une ; au-delà, les totaux portent sur toutes.
 LISTEES = 10
 #: Jusqu'à ce nombre, chaque ligne de la pièce est donnée : de quoi préparer un acompte.
@@ -136,12 +135,12 @@ def dans_la_periode(colonne: Any, du: date | None, au: date | None) -> list[Any]
 
 def statut_reel(piece: Any) -> str:
     """Une facture envoyée et échue est en retard, quel que soit le mot gardé en base."""
-    return str(statut_effectif_facture(piece.status, piece.document_type, piece.due_date))
+    return str(reglements.statut_vu(piece))
 
 
 def libelle_de_la_piece(piece: Any) -> str:
     statut = statut_reel(piece)
-    libelle: str = libelle_statut_pdf(statut, piece.document_type)
+    libelle: str = "Annulée par avoir" if statut == "cancelled" and piece.status != "cancelled" else libelle_statut_pdf(statut, piece.document_type)
     if getattr(piece, "envoi_non_confirme", False):
         if statut == "sent":
             libelle = "Émis" if piece.document_type == "devis" else "Émise"
@@ -188,11 +187,15 @@ def _dates(piece: Any) -> str:
         texte += f", échéance le {_jour(piece.due_date)}"
         if reglements.en_retard(piece) and (jours := (date_civile_paris(datetime.now(UTC)) - piece.due_date.date()).days) > 0:
             texte += f" ({jours} jour{_s(jours)} de retard)"
-        elif piece.status in ("sent", "partial"):
+        elif piece.status in ("sent", "partial") and not reglements.soldee_par_avoir(piece):
             texte += " (pas encore échue)"
+    avoir = reglements.avoirs_emis(piece)
     if getattr(piece, "versements", None):
         texte += ", versements reçus : " + ", ".join(
             f"{v.centimes / 100:.2f} {piece.currency} le {v.jour.isoformat()}" for v in reglements.historique(piece))
+    if avoir:
+        texte += f", avoirs déduits : {avoir / 100:.2f} {piece.currency}"
+    if avoir or getattr(piece, "versements", None):
         texte += f", reste dû : {reglements.reste_du(piece):.2f} {piece.currency}"
     if piece.payment_date and piece.status == "paid":
         texte += f", {'remboursé' if piece.document_type == 'avoir' else 'payée'} le {_jour(piece.payment_date)}"
@@ -306,14 +309,12 @@ CONSIGNE_DE_RELANCE = (
     "cette facture ou ce client.")
 
 
-def a_relancer(pieces: Sequence[Any], noms: dict[str, str], avec_avoir: set[str] | None = None) -> str:
+def a_relancer(pieces: Sequence[Any], noms: dict[str, str]) -> str:
     """Pour une relance, le montant à demander est le reste, jamais le TTC initial."""
-    dues = [p for p in pieces if p.document_type == "facture" and p.status in reglements.OUVERTES]
-    a_verifier = [p for p in dues if avec_avoir and p.id in avec_avoir]
-    dues = [p for p in dues if p not in a_verifier]
+    dues = [p for p in pieces if p.document_type == "facture" and p.status in reglements.OUVERTES and not reglements.soldee_par_avoir(p)]
     a_venir = [p for p in dues if not reglements.en_retard(p)]
     retards = [p for p in dues if reglements.en_retard(p)]
-    if not a_venir and not a_verifier and not any(p.status == "partial" for p in dues):
+    if not a_venir and not any(p.status == "partial" or reglements.avoirs_emis(p) for p in dues):
         return ""
 
     def dire(lot: list[Any]) -> str:
@@ -324,25 +325,43 @@ def a_relancer(pieces: Sequence[Any], noms: dict[str, str], avec_avoir: set[str]
     texte = f"\nEn retard, à relancer : {dire(retards) if retards else 'aucune'}."
     if a_venir:
         texte += f"\nPas encore à échéance, à citer sans relancer : {dire(a_venir)}."
-    if a_verifier:
-        texte += "\nAvoir non remboursé, vérifier le solde avant toute relance : " + ", ".join(numero(p) for p in a_verifier)
     return texte
+
+
+def _tva_encaissee(mouvements: Sequence[tuple[Any, Any]], devise: str) -> str:
+    """La TVA comprise dans l'argent reçu : un versement de 30 % porte 30 % de la TVA de sa facture, taux par taux."""
+    recu: dict[Decimal, Fraction] = {}
+    taxes: dict[Decimal, Fraction] = {}
+    for versement, piece in mouvements:
+        if piece.currency != devise or not (ttc := round(float(piece.total_ttc) * 100)):
+            continue
+        part = Fraction(versement.centimes, ttc)
+        for taux, (base, taxe) in tva_par_taux([piece]).items():
+            recu[taux] = recu.get(taux, Fraction(0)) + part * Fraction(base + taxe)
+            taxes[taux] = taxes.get(taux, Fraction(0)) + part * Fraction(taxe)
+
+    def centime(valeur: Fraction) -> Decimal:
+        return (Decimal(valeur.numerator) / Decimal(valeur.denominator)).quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+    return " ; ".join(f"{_taux(t)} : {centime(taxes[t]):.2f} sur {centime(recu[t]) - centime(taxes[t]):.2f} HT" for t in sorted(recu))
 
 
 def encaissements(
     pieces: Sequence[Any], noms: dict[str, str], periode: tuple[date | None, date | None], fil: str | None,
+    corrigees: Mapping[str, Any] | None = None,
 ) -> str:
     """Une ligne par mouvement, y compris si la facture a depuis été soldée."""
     from app.services.prompt_security import get_prompt_security
 
     lignes = ["| Date | Pièce | Client | Reçu | Devise |", "| --- | --- | --- | --- | --- |"]
     totaux: dict[str, int] = {}
-    mouvements = [(v, p) for p in pieces for v in reglements.pendant(p, *periode)]
+    mouvements = [(v, p) for p in pieces for v in reglements.pendant(p, *periode, corrigees)]
     for v, p in sorted(mouvements, key=lambda couple: couple[0].jour):
         n = -v.centimes if p.document_type == "avoir" else v.centimes
         totaux[p.currency] = totaux.get(p.currency, 0) + n
         lignes.append(f"| {v.jour:%d/%m/%Y} | {cellule_pour_classeur(numero(p))} | {cellule_pour_classeur(noms[p.id])} | {n / 100:.2f} | {p.currency} |")
-    totaux_lus = " ".join(f"Encaissé net : {n / 100:.2f} {devise}." for devise, n in totaux.items())
+    totaux_lus = " ".join(f"Encaissé net : {n / 100:.2f} {devise}. TVA comprise dans ces sommes, par taux : {_tva_encaissee(mouvements, devise)}."
+                          for devise, n in totaux.items())
     texte = f"{len(pieces)} document(s), {len(mouvements)} mouvement(s). {totaux_lus}\n"
     texte += str(get_prompt_security().sanitize_for_context("\n".join(lignes[:LISTEES + 2]), source="factures"))
     if len(mouvements) > LISTEES:

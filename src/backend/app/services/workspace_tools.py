@@ -705,7 +705,7 @@ def drain_generated_files() -> list[dict[str, Any]]:
     return list(bucket)
 
 
-def _totaux_des_documents(documents: list[Any], maintenant: Any) -> dict[str, Any]:
+def _totaux_des_documents(documents: list[Any], maintenant: Any, a_rendre: dict[str, int] | None = None) -> dict[str, Any]:
     """Le calcul, separe de la lecture en base.
 
     Extrait le 28/08 apres un sabotage NON DETECTE. Le trou que ce code
@@ -725,6 +725,9 @@ def _totaux_des_documents(documents: list[Any], maintenant: Any) -> dict[str, An
     # encours de 2,01 et un detail qui sommait a 2,00, alors meme que la
     # consigne affirme « la somme du detail vaut l'encours ».
     def _montant(document: Any) -> float:
+        # Un avoir déjà déduit de sa facture n'est pas dû une seconde fois au client.
+        if document.document_type == "avoir" and a_rendre and document.id in a_rendre:
+            return -a_rendre[document.id] / 100
         brut: float = reglements.reste_du(document)
         return round(-brut if document.document_type == "avoir" else brut, 2)
 
@@ -813,6 +816,8 @@ def _totaux_des_documents(documents: list[Any], maintenant: Any) -> dict[str, An
             # 1 000 quand l'encours valait 800.
             "type": f.document_type,
             "montant_ttc": montants[id(f)],
+            # Le reste ne vaut pas le TTC : dire pourquoi, sans quoi « il me doit 1 200 » se corrige à tort.
+            **({"avoirs_deduits": deduits / 100} if (deduits := reglements.avoirs_emis(f)) else {}),
             # Un montant sans devise se lit en euros par défaut.
             "devise": _devise(f),
             "echeance": f.due_date.date().isoformat() if f.due_date else None,
@@ -978,13 +983,16 @@ async def _invoice_totals(
         noter_lecture("invoice", [p.id for p in doutes])
         references = get_prompt_security().sanitize_for_context(", ".join(p.invoice_number for p in doutes), source="factures")
         return f"Encours incertain. Factures à vérifier dans Devis et factures · {references}. Aucun total à annoncer."
-    documents = [p for p in candidats if p.status in reglements.OUVERTES]
+    ouvertes = [p for p in candidats if p.status in reglements.OUVERTES and not reglements.soldee_par_avoir(p)]
+    corrigees = await reglements.factures_corrigees(session, ouvertes)
+    rendus = {p.id: reglements.a_rendre(p, corrigees.get(p.id)) for p in ouvertes if p.document_type == "avoir"}
+    documents = [p for p in ouvertes if rendus.get(p.id) != 0]
     # 0.93 : « rien à encaisser » à qui vient de préparer quatre factures. Un brouillon n'est pas dû, mais il s'explique.
     brouillons = (await session.execute(select(Invoice).where(
         Invoice.document_type == "facture", Invoice.status == "draft", *([Invoice.contact_id == client_id] if cloisonne else []),
     ))).scalars().all()
     noter_lecture("invoice", [d.id for d in (*documents, *brouillons)])
-    totaux = _totaux_des_documents(documents, maintenant)
+    totaux = _totaux_des_documents(documents, maintenant, rendus)
     if brouillons:
         par_devise: dict[str, float] = {}
         for piece in brouillons:
@@ -1096,7 +1104,11 @@ async def _search_invoices(
         # Le retard est un état du calendrier (B-315) : le mot « overdue » n'est presque jamais écrit en base.
         statement = statement.where(Invoice.status.in_(reglements.OUVERTES))
     elif statut and not (sur_paiement and statut == "paye"):
-        statement = statement.where(Invoice.status.in_(_STATUTS_DEMANDES[statut]))
+        # Soldée par un avoir : son statut en base n'a pas bougé, elle n'attend pourtant plus rien.
+        soldees = await reglements.soldees_par_avoir(session)
+        statement = statement.where(
+            (Invoice.status.in_(_STATUTS_DEMANDES[statut]) & Invoice.id.not_in(soldees))
+            | Invoice.id.in_([i for i, vu in soldees.items() if vu in _STATUTS_DEMANDES[statut]]))
     if cloisonne:
         statement = statement.where(Invoice.contact_id == client_id)
     toutes = [
@@ -1107,8 +1119,9 @@ async def _search_invoices(
         # Ne jamais donner un total tronqué ni exporter des paiements douteux.
         noter_lecture("invoice", [p.id for p, _ in toutes])
         return str(releve.liste_a_verifier(toutes, anomalies, periode if sur_paiement else None))
+    corrigees = await reglements.factures_corrigees(session, [p for p, _ in toutes]) if sur_paiement else {}
     if sur_paiement:
-        toutes = [(p, c) for p, c in toutes if reglements.pendant(p, *periode)]
+        toutes = [(p, c) for p, c in toutes if reglements.pendant(p, *periode, corrigees)]
     rows = toutes[:releve.LISTEES]
 
     if not rows and not query:
@@ -1168,10 +1181,11 @@ async def _search_invoices(
     # réinjectées dans la boucle LLM - mêmes délimiteurs que les emails.
     from app.services.prompt_security import get_prompt_security
 
-    if sur_paiement and any(p.versements for p in pieces):
-        return str(releve.encaissements(pieces, noms, periode, conversation_id))
-    avec_avoir = await reglements.avoirs_ouverts(session, [p.id for p in pieces if p.status in reglements.OUVERTES])
-    relances = "" if sur_paiement else releve.a_relancer(pieces, noms, avec_avoir)
+    # Un avoir déduit d'une facture encore due n'a rien fait sortir : les totaux par pièce ne le savent pas.
+    imputes = any(reglements.a_rendre(p, corrigees[p.id]) != round(p.total_ttc * 100) for p in pieces if p.id in corrigees)
+    if sur_paiement and (imputes or any(p.versements for p in pieces)):
+        return str(releve.encaissements(pieces, noms, periode, conversation_id, corrigees))
+    relances = "" if sur_paiement else releve.a_relancer(pieces, noms)
     listing = get_prompt_security().sanitize_for_context(
         "\n".join(lines) + releve.totaux(pieces, noms, sur_paiement=sur_paiement) + relances, source="factures")
     guidance = (

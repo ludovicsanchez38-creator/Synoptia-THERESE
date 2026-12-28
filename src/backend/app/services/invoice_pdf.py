@@ -748,9 +748,12 @@ class InvoicePDFGenerator:
                 rows_data = ventilation + rows_data
 
         if paiement := invoice_data.get("paiement"):
+            if avoir := paiement.get("avoir"):
+                rows_data.append(("Avoir déduit", f"-{_montant_fr(avoir)} {currency_symbol}"))
             rows_data.extend([
                 ("Déjà réglé", f"{_montant_fr(paiement['recu'])} {currency_symbol}"),
-                ("Reste dû", f"{_montant_fr(paiement['reste'])} {currency_symbol}"),
+                ("Trop réglé", f"{_montant_fr(paiement['trop'])} {currency_symbol}") if paiement.get("trop")
+                else ("Reste dû", f"{_montant_fr(paiement['reste'])} {currency_symbol}"),
             ])
 
         table_rows = []

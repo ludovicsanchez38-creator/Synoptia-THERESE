@@ -906,6 +906,8 @@ class Invoice(SQLModel, table=True):
     currency: str = Field(default="EUR")  # EUR, CHF, USD, GBP
     issue_date: datetime = Field(default_factory=lambda: datetime.now(UTC))
     due_date: datetime
+    # Vrai si la personne a demandé cette date : l'envoi ne la déplace pas. Vide sur une pièce d'avant la 0.94.
+    echeance_choisie: bool | None = None
     status: str = "draft"  # draft, sent, paid, overdue, cancelled
     subtotal_ht: float = 0.0  # Hors taxe
     total_tax: float = 0.0
@@ -935,6 +937,12 @@ class Invoice(SQLModel, table=True):
     # Relationships
     lines: list["InvoiceLine"] = Relationship(back_populates="invoice", cascade_delete=True)
     contact: Optional["Contact"] = Relationship(back_populates="invoices")
+    # Les avoirs qui corrigent cette facture, lus avec elle par toute requête : le reste dû
+    # les déduit (`reglements.reste_du`), sans que chaque écran ait à y penser.
+    avoirs: list["Invoice"] = Relationship(sa_relationship_kwargs={
+        "primaryjoin": "and_(Invoice.id == foreign(remote(Invoice.converted_from_id)), remote(Invoice.document_type) == 'avoir')",
+        "viewonly": True, "lazy": "selectin", "join_depth": 1,
+    })
 
 
 class InvoiceLine(SQLModel, table=True):

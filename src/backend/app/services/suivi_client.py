@@ -115,13 +115,14 @@ async def realisations(
     )).scalars().all()
     noter_lecture("invoice", [f.id for f in pieces])
     if pieces:
-        from app.services.reglements import reste_du
+        from app.services.reglements import avoirs_emis, reste_du
         from app.services.releve_facturation import libelle_de_la_piece
 
         rendu["devis_et_factures"] = [
             {"numero": f.invoice_number, "type": f.document_type, "total_ttc": f"{f.total_ttc:.2f} {f.currency}",
-             "statut": libelle_de_la_piece(f).lower() if f.envoi_non_confirme or f.status == "partial" else _STATUTS_DE_PIECE.get(f.status, f.status),
-             **({"reste_du": f"{reste_du(f):.2f} {f.currency}"} if f.status == "partial" else {}),
+             "statut": libelle_de_la_piece(f).lower() if f.envoi_non_confirme or f.status == "partial" or avoirs_emis(f)
+             else _STATUTS_DE_PIECE.get(f.status, f.status),
+             **({"reste_du": f"{reste_du(f):.2f} {f.currency}"} if f.status == "partial" or avoirs_emis(f) else {}),
              "date": _jour(f.issue_date)} for f in pieces
         ]
     documents, autres = await _documents(session, noms, ids, scope, scope_id, conversation_id)

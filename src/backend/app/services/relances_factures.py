@@ -117,18 +117,27 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
     for facture in pieces:
         if raison := reglements.anomalie(facture):
             raise Refus(f"{facture.invoice_number} à vérifier. {raison}")
-    ouvertes = [p for p in pieces if p.status in reglements.OUVERTES]
+    ouvertes = [p for p in pieces if p.status in reglements.OUVERTES and not reglements.soldee_par_avoir(p)]
     if not ouvertes or (references and len(ouvertes) < len(pieces)):
         raise Refus("Facture déjà payée. Ne réclame pas cette somme.")
     if len(ouvertes) != 1:
-        if any(p.status == "partial" for p in ouvertes):
-            raise Refus("Plusieurs factures dont une partiellement payée. Précise le numéro de chacune avant de relancer.")
+        if not references:
+            if any(p.status == "partial" or reglements.avoirs_emis(p) for p in ouvertes):
+                raise Refus("Plusieurs factures dont une partiellement payée. Précise le numéro de chacune avant de relancer.")
+            return
+        # « Relance Zoé pour ses deux factures » : chacune est citée, le mail réclame le reste de chacune, leur somme, ou aucun montant.
+        restes = {p.id: reglements.centimes(reglements.reste_du(p)) for p in ouvertes}
+        somme = sum(restes.values())
+        lus = reglements.MONTANTS.findall(texte)
+        dits = {reglements.centimes(brut.replace(" ", "")) for brut, _ in lus}
+        if (len({p.currency for p in ouvertes} | {reglements.devise_de(devise) for _, devise in lus}) != 1
+                or not (dits <= {somme} or {*restes.values()} <= dits <= {*restes.values(), somme})):
+            raise Refus("Relis ces factures avec search_invoices et réclame seulement le reste dû de chacune, ou leur total.")
+        mail[GARDE] = [Relance(fil, projet, p.id, p.contact_id, p.currency, restes[p.id], adresse) for p in ouvertes]
         return
     piece = ouvertes[0]
     if explicite and isinstance(pdf, pdf_au_mail.PdfConfirme) and pdf.identifiant != piece.id:
         raise Refus("La pièce jointe n’est pas la facture à relancer. Vérifie les deux références.")
-    if await reglements.avoirs_ouverts(session, [piece.id]):
-        raise Refus("Un avoir est lié à cette facture. Vérifie le solde avant toute relance.")
     reste = reglements.centimes(reglements.reste_du(piece))
     for brut, devise in reglements.MONTANTS.findall(texte):
         if reglements.centimes(brut.replace(" ", "")) != reste or reglements.devise_de(devise) != piece.currency:
@@ -137,14 +146,17 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
 
 
 async def verifier(session: AsyncSession, garde: Any) -> None:
+    if isinstance(garde, list) and garde:
+        for une in garde:
+            await verifier(session, une)
+        return
     if not isinstance(garde, Relance):
         raise Refus(_REVOIR)
     client = await changements_factures._client(session, garde.projet, garde.fil)
     piece = await session.get(Invoice, garde.facture, populate_existing=True)
     if (piece is None or (client and piece.contact_id != client) or piece.contact_id != garde.client
             or reglements.anomalie(piece) or piece.status not in reglements.OUVERTES or piece.currency != garde.devise
-            or reglements.centimes(reglements.reste_du(piece)) != garde.reste
-            or await reglements.avoirs_ouverts(session, [piece.id])):
+            or round(reglements.reste_du(piece) * 100) != garde.reste):
         raise Refus(_REVOIR)
     fiche = await session.get(Contact, piece.contact_id, populate_existing=True)
     if ((fiche and fiche.email) or piece.client_email or "").strip().lower() != garde.adresse:

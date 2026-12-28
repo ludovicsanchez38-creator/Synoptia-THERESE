@@ -23,7 +23,7 @@ _AIDE_DU_LOGICIEL = (
 _CHANGER_UN_BROUILLON = (
     "  Pour changer un brouillon déjà enregistré, appelle modifier_ou_annuler, quoi devis ou facture, geste modifier. "
     "cible=ce_brouillon pour le dernier créé ou corrigé dans ce fil, sinon référence exacte lue avec search_invoices ou client. « Ajoute 10 % de remise » : "
-    "remise_pourcent=10, sans refaire les lignes. Pour la validité du devis ou l’échéance de la facture, due_date (AAAA-MM-JJ). "
+    "remise_pourcent=10, sans refaire les lignes. Pour la validité du devis, même déjà envoyé, ou l’échéance de la facture, due_date (AAAA-MM-JJ). "
     "Pour la prestation, le bon de commande ou les notes, service_date, purchase_order ou notes. Ces champs se changent seuls, sans operations. "
     "Pour une ou plusieurs lignes, un seul appel avec operations, "
     "une entrée par ligne du brouillon initial, seulement ce qui change. Annonce le total de la carte finale. Ne crée jamais de double. Ne fais jamais saisir une ligne à prix négatif.\n")
@@ -171,7 +171,8 @@ def capacites_outils(
             "  « Elle m’a payé » : geste=modifier, quoi=paiement, cible=référence exacte de sa facture émise ou client unique. "
             "Donne date (AAAA-MM-JJ, aujourd’hui par défaut) et montant du seul versement déjà reçu, même si le total ou le reste promis sont cités. "
             "Pour un règlement intégral sans chiffre, reglement_integral=true. "
-            "Si plusieurs factures, demande laquelle. Jamais de nouvelle facture pour un paiement.\n"
+            "Si plusieurs factures, demande laquelle. Jamais de nouvelle facture pour un paiement. "
+            "Montant noté par erreur ou chèque revenu impayé : geste=annuler, quoi=paiement, même cible, retire le dernier paiement noté.\n"
             "  Premier numéro de facture explicite avant la première émission de chaque année : geste=modifier, quoi=facture, "
             "cible=numerotation, premier_numero=42 pour commencer à 042. Choix définitif après accord.\n"
             + _CHANGER_UN_BROUILLON

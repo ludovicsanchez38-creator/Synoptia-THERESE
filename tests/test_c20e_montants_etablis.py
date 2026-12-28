@@ -86,7 +86,8 @@ async def test_avoir_convert_solde_exactement_la_facture_historique(client):
     emission = await client.put(f"/api/invoices/{avoir['id']}", json={"status": "sent"})
     assert emission.status_code == 200, emission.text
     assert montants(await relire(client, avoir["id"])) == montants(avant)
-    assert await relire(client, source["id"]) == avant
+    # La facture d'origine ne bouge pas en base ; elle se lit soldée, ce que l'avoir vient de faire au centime près.
+    assert await relire(client, source["id"]) == {**avant, "status": "cancelled", "reste_du": 0, "avoirs_deduits": 144.48}
     texte = await texte_pdf(client, avoir["id"])
     assert "TVA à 5,5 % 6,80" in texte and "TVA à 20,0 % 2,40" in texte
     assert "144,48" in texte

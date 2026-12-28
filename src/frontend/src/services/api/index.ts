@@ -444,6 +444,7 @@ export {
   updateInvoice,
   deleteInvoice,
   markInvoicePaid,
+  retirerVersement,
   generateInvoicePDF,
   sendInvoiceByEmail,
   convertDevisToInvoice,

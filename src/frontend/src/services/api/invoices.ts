@@ -40,6 +40,8 @@ export interface Invoice {
   currency: string;
   issue_date: string;
   due_date: string;
+  /** Vrai : la personne a demandé cette date, l'envoi ne la déplace pas. */
+  echeance_choisie?: boolean | null;
   status: 'draft' | 'sent' | 'partial' | 'paid' | 'overdue' | 'cancelled' | 'converted' | 'accepted' | 'refused' | 'expired';
   subtotal_ht: number;
   total_tax: number;
@@ -58,6 +60,10 @@ export interface Invoice {
   anomalie?: string | null;
   montant_regle?: number | null;
   reste_du?: number | null;
+  /** Avoirs émis sur cette facture, déjà retirés de `reste_du`. */
+  avoirs_deduits?: number | null;
+  /** Sur un avoir émis : ce qui revient au client ; 0 s'il a seulement diminué une facture encore due. */
+  a_rembourser?: number | null;
   en_retard?: boolean;
   versements?: { date: string; montant: number }[];
   /** P-139 : date du premier envoi ; absente sur les pièces anciennes. */
@@ -216,6 +222,17 @@ export async function markInvoicePaid(
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ payment_date: paymentDate, ...versement }),
+  });
+  if (!response.ok) { const d = await response.json().catch(() => ({})); throw new Error(d.detail || d.message || `Erreur ${response.status}`); }
+  return response.json();
+}
+
+/** Retire le dernier versement noté, tel que l'écran le montre. */
+export async function retirerVersement(invoiceId: string, versement: { date: string; montant: number }): Promise<Invoice> {
+  const response = await apiFetch(`${API_BASE}/api/invoices/${invoiceId}/retirer-versement`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(versement),
   });
   if (!response.ok) { const d = await response.json().catch(() => ({})); throw new Error(d.detail || d.message || `Erreur ${response.status}`); }
   return response.json();

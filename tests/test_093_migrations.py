@@ -69,8 +69,9 @@ def test_une_seule_tete_et_le_courrier_avant_les_documents() -> None:
     cfg = Config(str(BACKEND / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND / "alembic"))
     scripts = ScriptDirectory.from_config(cfg)
-    assert scripts.get_heads() == [ALEMBIC_HEAD_REVISION] == ["c094annee"]
-    assert scripts.get_revision(ALEMBIC_HEAD_REVISION).down_revision == "c094relecture"
+    assert scripts.get_heads() == [ALEMBIC_HEAD_REVISION] == ["c094echeance"]
+    assert scripts.get_revision(ALEMBIC_HEAD_REVISION).down_revision == "c094annee"
+    assert scripts.get_revision("c094annee").down_revision == "c094relecture"
     assert scripts.get_revision("c094relecture").down_revision == "c094numero"
     assert scripts.get_revision("c094numero").down_revision == "c094solde"
     assert scripts.get_revision("c094solde").down_revision == "c094iban"

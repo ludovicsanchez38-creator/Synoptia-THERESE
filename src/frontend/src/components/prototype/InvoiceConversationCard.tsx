@@ -19,7 +19,7 @@ import {
 } from '../../lib/icones';
 import type { Contact, CreateInvoiceRequest, Invoice } from '../../services/api';
 import type { InvoiceWorkspaceData } from './usePrototypeInvoiceData';
-import { numeroAffiche } from '../invoices/presentationFacture';
+import { numeroAffiche, resteAMontrer } from '../invoices/presentationFacture';
 import { PLAFOND_CONTACTS } from '../../stores/contactsStore';
 import type { ReadResource } from './usePrototypeReadData';
 import { Spinner } from '../ui/Spinner';
@@ -222,7 +222,7 @@ export function InvoiceWorkspaceCard({
                 </span>
                 <span className="shrink-0 text-right text-sm font-bold text-text">
                   {formatMoney(invoice.total_ttc, invoice.currency)}
-                  {invoice.status === 'partial' && invoice.reste_du != null && (
+                  {resteAMontrer(invoice) && invoice.reste_du != null && (
                     <span className="block text-xs font-medium">Reste dû {formatMoney(invoice.reste_du, invoice.currency)}</span>
                   )}
                 </span>
@@ -256,7 +256,7 @@ function ExistingInvoiceDetail({ data, invoice }: { data: InvoiceWorkspaceData; 
           <div className="text-right">
             <span className="rounded-full bg-bg px-2.5 py-1 text-xs font-semibold text-text-muted">{invoice.anomalie ? 'À vérifier' : libelleStatutPiece(invoice.status, invoice.document_type, invoice.envoi_non_confirme)}</span>
             <div className="mt-2 text-xl font-bold text-text">{formatMoney(invoice.total_ttc, invoice.currency)}</div>
-            {invoice.status === 'partial' && invoice.reste_du != null && (
+            {resteAMontrer(invoice) && invoice.reste_du != null && (
               <div className="text-sm font-semibold">Reste dû {formatMoney(invoice.reste_du, invoice.currency)}</div>
             )}
           </div>

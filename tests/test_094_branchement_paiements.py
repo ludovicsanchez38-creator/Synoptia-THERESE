@@ -29,7 +29,7 @@ async def test_seule_la_carte_de_paiement_validee_appelle_le_metier(monkeypatch)
     assert outil.PROPRIETES['champ_paiement'] == {'type': 'string'}
     assert 'Enregistrer un règlement de facture avec modifier, quoi=paiement.' in outil.DESCRIPTION
     arguments = {'quoi': 'paiement', 'geste': 'modifier', 'cible': 'f1', 'champ_paiement': '500'}
-    for interdit in ('annuler', 'terminer'):
+    for interdit in ('rouvrir', 'terminer'):
         with pytest.raises(outil.Refus, match='modifier'):
             await outil.preparer({**arguments, 'geste': interdit}, None, 'fil')
     metier.preparer.assert_not_awaited()
@@ -38,7 +38,7 @@ async def test_seule_la_carte_de_paiement_validee_appelle_le_metier(monkeypatch)
         arguments, 'modifier', None, SimpleNamespace(conversation_id='fil', scope='project', scope_id='atelier'))
     assert carte['_cible'] == {'quoi': 'paiement', 'id': 'f1'}
     assert carte['avant'] == 'reste dû 800 €' and carte['apres'] == 'reste dû 300 €'
-    for interdit in ('annuler', 'terminer'):
+    for interdit in ('rouvrir', 'terminer'):
         assert not json.loads(await outil.executer({**carte, 'geste': interdit}, None))['success']
     metier.faire.assert_not_awaited()
     assert json.loads(await outil.executer(carte, None)) == {'success': True, 'message': 'Règlement enregistré.'}

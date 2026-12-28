@@ -56,7 +56,7 @@ EMPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("Solde après un acompte émis",
      "« Rubriques », « Devis et factures », ouvrir le devis puis « Facturer le solde ». Vérifier le numéro et les déductions par taux. Le montant facturé est déduit. Le reste à encaisser sur l’acompte est indiqué à part"),
     ("Versements sur une facture émise",
-     "« Rubriques », « Devis et factures ». Ouvrir la facture, remplir « Montant reçu » et « Payée le ». Avec le filtre « Partiellement payée », ouvrir la facture pour voir « Paiements reçus » et « Reste dû »"),
+     "« Rubriques », « Devis et factures ». Ouvrir la facture, remplir « Montant reçu » et « Payée le ». Avec le filtre « Partiellement payée », ouvrir la facture pour voir « Paiements reçus » et « Reste dû ». Montant noté par erreur ou chèque revenu impayé : « Retirer », à côté du dernier paiement. Un avoir émis est déjà déduit de « Reste dû »"),
     ("Mails sans réponse et relances suivies", "« Mail », bouton « En attente »"),
     ("Projets, Tâches, Devis et factures, Documents, Mémoire, Compétences", "barre de gauche, « Rubriques »"),
     ("Clients et prospects", "bouton « Clients » en haut à droite"),

@@ -178,6 +178,17 @@ async def facturation(session: AsyncSession, devis: Invoice) -> Facturation:
     return (await recenser(session, [devis]))[devis.id]
 
 
+async def en_attente(session: AsyncSession | None, client: str | None) -> bool:
+    """Ce client a-t-il un devis ouvert dont un acompte est déjà facturé ? Sans client connu, tous comptent."""
+    if session is None:
+        return True
+    requete = select(Invoice).where(Invoice.document_type == "devis", col(Invoice.status).not_in(("converted", "cancelled")))
+    if client:
+        requete = requete.where(Invoice.contact_id == client)
+    lots = await recenser(session, (await session.execute(requete)).scalars().all())
+    return any(lot.acomptes and not lot.finale for lot in lots.values())
+
+
 async def apercus(session: AsyncSession, pieces: Sequence[Invoice]) -> dict[str, ApercuSolde | RefusSolde | None]:
     devis = [d for d in pieces if d.document_type == "devis" and d.status not in ("converted", "cancelled")]
     lots = await recenser(session, devis)

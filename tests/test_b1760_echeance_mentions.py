@@ -309,11 +309,12 @@ async def test_echeance_editee_sur_brouillon_avant_ou_pendant_emission(
         modification = {}
     horloge.instant = _EMISSION
     emise = await _emettre(client, brouillon["id"], porte, **modification)
-    _echeance_coherente(brouillon, emise, "2026-12-22", "22/12/2026")
+    # Relecture du 28/12/2026 (A3) : cette date a été demandée, l'émission ne la déplace plus de sept jours.
+    _echeance_coherente(brouillon, emise, "2026-12-15", "15/12/2026")
     texte = await _texte_pdf(client, emise["id"], monkeypatch)
-    assert texte.count("22/12/2026") >= 2
+    assert texte.count("15/12/2026") >= 2
     assert "30/11/2026" not in texte
-    assert "15/12/2026" not in texte
+    assert "22/12/2026" not in texte
     assert _CONDITIONS in texte
 
 
@@ -366,7 +367,7 @@ async def test_mentions_non_reconnues_preservees_a_edition_et_emission(
     assert _piece_en_base(brouillon["id"])["legal_mentions"] == mentions
     horloge.instant = _EMISSION
     emise = await _emettre(client, brouillon["id"], "sent")
-    assert emise["due_date"].startswith("2026-12-22")
+    assert emise["due_date"].startswith("2026-12-15")
     assert emise["legal_mentions"] == mentions
     assert _piece_en_base(emise["id"])["legal_mentions"] == mentions
     _conditions_conservees(brouillon, emise)

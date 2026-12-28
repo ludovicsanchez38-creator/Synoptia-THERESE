@@ -11,7 +11,7 @@ import { auCentime, montantsDeLigne } from '../../lib/auCentime';
 import { useState, useEffect, useRef, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { X, Plus, Trash2, Save, FileCheck, AlertTriangle } from '../../lib/icones';
-import { createInvoice, updateInvoice, convertDevisToInvoice, updateDevisStatus, type Invoice, type InvoiceLineRequest, listContacts, getContact, type Contact, markInvoicePaid, listInvoices } from '../../services/api';
+import { createInvoice, updateInvoice, convertDevisToInvoice, updateDevisStatus, type Invoice, type InvoiceLineRequest, listContacts, getContact, type Contact, markInvoicePaid, retirerVersement, listInvoices } from '../../services/api';
 import { PLAFOND_CONTACTS } from '../../stores/contactsStore';
 import { useStatusStore } from '../../stores/statusStore';
 import { useBillingProfileStore } from '../../stores/billingProfileStore';
@@ -262,7 +262,10 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
   const [montantRecu, setMontantRecu] = useState('');
   const resteDu = invoice?.reste_du ?? invoice?.total_ttc ?? 0;
   const fractionne = invoice?.status === 'partial' || (invoice?.versements?.length ?? 0) > 1;
-  const saisiePaiement = documentType === 'facture' && pieceEmise && invoice?.status !== 'paid';
+  const avoirsDeduits = invoice?.avoirs_deduits ?? 0;
+  // Dès qu'un versement ou un avoir a compté, la somme à recevoir n'est plus le TTC : la confirmation le détaille.
+  const detaillePaiement = fractionne || avoirsDeduits > 0;
+  const saisiePaiement = documentType === 'facture' && pieceEmise && invoice?.status !== 'paid' && invoice?.status !== 'cancelled';
   // B-1147 : reprendre la date enregistrée lors d'un aller-retour de statut.
   const [datePaiement, setDatePaiement] = useState(
     () => invoice?.payment_date?.split('T')[0] || localDateKey(new Date()),
@@ -586,6 +589,15 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
     return true;
   }
 
+  /** L'échéance qui sera imprimée : une date choisie reste, un délai repart du jour de l'envoi (même règle que le moteur). */
+  function echeanceALEnvoi() {
+    const aujourdhui = localDateKey(new Date());
+    const delai = joursCivilsEntre(issueDate, dueDate) ?? 0;
+    const choisie = dueDate === invoice?.due_date.split('T')[0] ? Boolean(invoice.echeance_choisie) : delai !== 30;
+    if (choisie) return dueDate > aujourdhui ? dueDate : aujourdhui;
+    return ajouterJoursCivils(aujourdhui, delai);
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (abandonDemande || invoice?.anomalie) return;
@@ -597,7 +609,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
     if (validLines === null) return;
 
     const passagePaye = invoice && invoice.status !== 'paid' && status === 'paid';
-    if (saisiePaiement && (montantRecu || (passagePaye && fractionne))) {
+    if (saisiePaiement && (montantRecu || (passagePaye && detaillePaiement))) {
       handleMarkPaid();
       return;
     }
@@ -677,6 +689,8 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
             label: documentType === 'avoir' ? 'Date du remboursement' : 'Date du paiement',
             value: datePaiement.split('-').reverse().join('/'),
           }] : []),
+          ...(premiereEmission && documentType === 'facture' && !passagePaye
+            ? [{ label: 'Échéance', value: echeanceALEnvoi().split('-').reverse().join('/') }] : []),
           ...deductions,
           { label: 'Montant TTC', value: montantAvecDevise(totalTTC, currency) },
         ],
@@ -702,7 +716,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
       setErreurValidation(`Indique un montant positif de ${montantAvecDevise(resteDu, currency)} au maximum, au centime près.`);
       return;
     }
-    const versement = saisiePaiement && (montantRecu || fractionne)
+    const versement = saisiePaiement && (montantRecu || detaillePaiement)
       ? { montant, reste_attendu: resteDu } : null;
     const apres = arrondirAuCentime(resteDu - montant);
     const partiel = Boolean(versement && apres > 0);
@@ -726,6 +740,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
         { label: 'Montant TTC', value: montantDesActions() },
         { label: estAvoir ? 'Date du remboursement' : 'Date du paiement', value: `${jour}/${mois}/${annee}` },
         ...(versement ? [
+          ...(avoirsDeduits > 0 ? [{ label: 'Avoir déduit', value: montantAvecDevise(avoirsDeduits, currency) }] : []),
           { label: 'Reste dû avant', value: montantAvecDevise(resteDu, currency) },
           { label: 'Montant reçu', value: montantAvecDevise(montant, currency) },
           { label: 'Reste dû après', value: montantAvecDevise(apres, currency) },
@@ -757,6 +772,35 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
           title: estAvoir ? 'Impossible de marquer comme remboursé' : 'Impossible de marquer comme payée',
           message: error instanceof Error ? error.message : undefined,
         });
+      }
+    });
+  }
+
+  // Une erreur de saisie, un chèque revenu impayé : seul le dernier paiement noté se retire.
+  function handleRetirerVersement() {
+    const versements = invoice?.versements ?? [];
+    const dernier = versements.at(-1);
+    if (!invoice || !dernier) return;
+    const recus = versements.slice(0, -1).reduce((somme, v) => somme + v.montant, 0);
+    const apres = Math.max(0, arrondirAuCentime(invoice.total_ttc - avoirsDeduits - recus));
+    requestExternalAction({
+      title: 'Retirer ce paiement ?',
+      description: 'Aucun argent ne bouge : seul ce qui est noté ici change.',
+      confirmLabel: 'Retirer le paiement',
+      details: [
+        { label: 'Facture', value: numeroAffiche(invoice.invoice_number) },
+        { label: 'Paiement noté', value: `${montantAvecDevise(dernier.montant, invoice.currency)} le ${dernier.date.split('-').reverse().join('/')}` },
+        { label: 'Reste dû avant', value: montantAvecDevise(resteDu, invoice.currency) },
+        { label: 'Reste dû après', value: montantAvecDevise(apres, invoice.currency) },
+      ],
+    }, async () => {
+      try {
+        const modifiee = await retirerVersement(invoice.id, dernier);
+        addNotification({ type: 'success', title: 'Paiement retiré',
+          message: `Reste dû sur ${numeroAffiche(modifiee.invoice_number)} : ${montantAvecDevise(modifiee.reste_du ?? apres, invoice.currency)}` });
+        onSave(modifiee);
+      } catch (error) {
+        addNotification({ type: 'error', title: 'Impossible de retirer ce paiement', message: error instanceof Error ? error.message : undefined });
       }
     });
   }
@@ -1272,12 +1316,21 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
           </FormField>
           </fieldset>
 
-          {invoice && !invoice.anomalie && fractionne && (
+          {invoice && !invoice.anomalie && (detaillePaiement || (invoice.versements?.length ?? 0) > 0) && (
             <div className="space-y-1 text-sm tabular-nums">
-              <h3 className="font-semibold">Paiements reçus</h3>
+              {(invoice.versements?.length ?? 0) > 0 && <h3 className="font-semibold">Paiements reçus</h3>}
               {invoice.versements?.map((v, i) => (
-                <p key={i}>{v.date.split('-').reverse().join('/')} · {montantAvecDevise(v.montant, invoice.currency)}</p>
+                <p key={i} className="flex items-center gap-2">
+                  <span>{v.date.split('-').reverse().join('/')} · {montantAvecDevise(v.montant, invoice.currency)}</span>
+                  {i === (invoice.versements?.length ?? 0) - 1 && (
+                    <Button variant="ghost" size="sm" type="button" onClick={handleRetirerVersement}
+                      aria-label={`Retirer le paiement de ${montantAvecDevise(v.montant, invoice.currency)}`}>
+                      Retirer
+                    </Button>
+                  )}
+                </p>
               ))}
+              {avoirsDeduits > 0 && <p>Avoir déduit · {montantAvecDevise(avoirsDeduits, invoice.currency)}</p>}
               <p className="font-semibold">Reste dû {montantAvecDevise(resteDu, invoice.currency)}</p>
             </div>
           )}
@@ -1330,7 +1383,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
         )}
         <div className="px-6 py-4 border-t border-border flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div hidden={abandonDemande} style={abandonDemande ? { display: 'none' } : undefined} className="flex flex-wrap items-center gap-2">
-            {invoice && !invoice.anomalie && invoice.document_type !== 'devis' && invoice.status !== 'paid' && invoice.status !== 'cancelled' && invoice.status !== 'converted' && (
+            {invoice && !invoice.anomalie && invoice.document_type !== 'devis' && invoice.status !== 'paid' && invoice.status !== 'cancelled' && invoice.status !== 'converted' && !(invoice.document_type === 'avoir' && invoice.a_rembourser === 0) && (
               <div className="flex flex-wrap items-center gap-2 [&>button]:shrink-0 [&>button]:whitespace-nowrap">
                 {saisiePaiement && (
                   <label htmlFor="invoiceform-montant-recu" className="text-sm text-text-muted">
@@ -1354,7 +1407,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
                   className="min-h-9 rounded-md border border-border bg-surface px-2 text-sm text-text"
                 />
                 <Button variant="secondary" size="md" type="button" onClick={handleMarkPaid}>
-                  {invoice.document_type === 'avoir' ? 'Marquer comme remboursé' : montantRecu || fractionne ? 'Enregistrer le paiement' : 'Marquer comme payée'}
+                  {invoice.document_type === 'avoir' ? 'Marquer comme remboursé' : montantRecu || detaillePaiement ? 'Enregistrer le paiement' : 'Marquer comme payée'}
                 </Button>
               </div>
             )}

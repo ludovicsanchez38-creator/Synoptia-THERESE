@@ -251,7 +251,9 @@ async def executer_outil_metier(
             return json.dumps({'success': True, 'invoice_id': finale.id, 'message': (
                 f'Brouillon de solde créé, {montant} {finale.currency} TTC. {deductions}. Le devis est converti. '
                 'Aucune émission ni envoi.')}, ensure_ascii=False)
-        demande_facture = CreateInvoiceRequest.model_validate(arguments)
+        # Une échéance dite est celle de la facture envoyée ; un délai (« payable à 45 jours ») se recompte à l'envoi.
+        choisie = None if arguments.get('_echeance_du_delai') is None else False
+        demande_facture = CreateInvoiceRequest.model_validate({**arguments, 'echeance_choisie': choisie})
         if isinstance(devis_id, str) or demande_facture.acompte_sur:
             facture = await invoices._creer_piece(demande_facture, session, devis_id=devis_id, version_acompte=arguments.get('_version_acompte'))
         else:
