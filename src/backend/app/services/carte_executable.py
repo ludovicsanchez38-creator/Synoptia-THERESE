@@ -6,11 +6,13 @@ clic accepterait."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 from fastapi import HTTPException
@@ -20,6 +22,9 @@ logger = logging.getLogger(__name__)
 
 #: Les créations du poste : deux appels identiques du même tour ne font qu'une carte.
 CREATIONS = frozenset({"create_contact", "create_project", "create_task", "create_invoice", "create_calendar_event", "programmer"})
+#: Noter la visite d'hier se fait. Au-delà, une date passée est presque toujours une année oubliée.
+PASSE_LOINTAIN = timedelta(days=60)
+_CHAMPS_DU_RENDEZ_VOUS = frozenset({"summary", "start", "end", "description", "location", "attendees"})
 #: Le champ tel que l'outil le nomme, avec la forme attendue.
 _FORMES = {"le": "date (AAAA-MM-JJ)", "heure": "heure (HH:MM)", "priority": "priority (low, medium, high ou urgent)"}
 
@@ -30,6 +35,14 @@ def mettre_en_forme(nom: str, arguments: dict[str, Any]) -> str:
     Rend ce que le modèle doit savoir de la carte, ou une chaîne vide."""
     if nom == "programmer" and isinstance(heure := arguments.get("heure"), str) and re.fullmatch(r"\d:[0-5]\d", heure.strip()):
         arguments["heure"] = "0" + heure.strip()
+    if nom == "create_task" and isinstance(echeance := arguments.get("due_date"), str) and echeance.strip():
+        # La carte et la base lisaient chacune à leur façon « 14:00:00Z » : une heure d'écart. Même lecture qu'un rendez-vous.
+        from app.services.workspace_tools import _instant_dit, a_l_heure_du_poste
+
+        with contextlib.suppress(ValueError):
+            if datetime.fromisoformat(echeance.strip()).tzinfo is not None:
+                lue = a_l_heure_du_poste(_instant_dit(echeance.strip(), datetime.now().astimezone()))
+                arguments["due_date"] = lue.replace(tzinfo=None).isoformat()
     if nom != "create_calendar_event":
         return ""
     if isinstance(participants := arguments.get("attendees"), list):
@@ -67,6 +80,49 @@ def motif(nom: str, arguments: dict[str, Any]) -> str | None:
         return None
 
 
+async def avis(nom: str, arguments: dict[str, Any], session: Any, fil: str | None = None) -> str:
+    """Ce que la personne doit savoir avant de dire oui, posé sur la carte. Rend au modèle le moment que la carte montre.
+
+    Le reçu disait « ton agenda a déjà » une fois le rendez-vous posé. Sans cette phrase, le modèle annonce sa date, la carte la sienne."""
+    from app.services import changements, date_de_la_carte
+    from app.services.civil_time import a_l_heure_du_poste, heure_en_clair
+
+    if nom == changements.OUTIL or (moment := date_de_la_carte.moment_de_la_carte(nom, arguments)) is None:
+        return ""
+    debut, fin = moment
+    dits = [arguments.get("a_savoir")]
+    if nom == "create_calendar_event":
+        clair = changements._creneau(debut, fin)
+        destination = arguments.get("_confirmation_destination") or {}
+        if destination.get("provider") == "local" and not destination.get("will_create_calendar"):
+            from app.services.calendar.local_provider import LocalCalendarProvider
+            from app.services.workspace_tools import _deja_pris, _dossier_de_la_conversation
+
+            journee = not isinstance(debut, datetime)
+            pris = await _deja_pris(LocalCalendarProvider(session), destination["calendar_id"], SimpleNamespace(
+                id=None, start=debut if journee else a_l_heure_du_poste(debut), end=fin if journee else a_l_heure_du_poste(fin),
+                all_day=journee, project_id=await _dossier_de_la_conversation(fil, session)))
+            dits.append(pris.removeprefix(". ") + "." if pris else None)
+    else:
+        clair = changements._jour(changements._en_date(debut)) + (f" à {heure_en_clair(debut)}" if isinstance(debut, datetime) else "")
+    if (fin if isinstance(fin, datetime) else datetime.combine(fin, time.max)) < datetime.now():
+        dits.append("Cette date est déjà passée.")
+    if a_savoir := " ".join(filter(None, dits)):
+        arguments["a_savoir"] = a_savoir
+    return " Sur la carte : " + changements._donnees(clair + (f" ; à savoir : {a_savoir}" if a_savoir else "")) + " Dis la même date."
+
+
+def moment(nom: str, arguments: dict[str, Any]) -> tuple[str, ...] | None:
+    """Ce qui distingue deux créations d'agenda : Zoé mardi et Paul mercredi font deux cartes, le même appel redit une seule."""
+    if nom == "create_calendar_event" and arguments.get("start"):
+        from app.services.workspace_tools import normaliser_arguments_agenda
+
+        return nom, str(normaliser_arguments_agenda(arguments).get("start"))
+    if nom == "programmer":
+        return nom, *(str(arguments.get(champ) or "") for champ in ("type", "date", "heure", "jours", "destinataire"))
+    return None
+
+
 def meme_creation(nom: str, arguments: dict[str, Any]) -> str | None:
     """L'identité d'une création, pour reconnaître un appel que le modèle répète."""
     if nom not in CREATIONS:
@@ -93,9 +149,11 @@ def _tache(arguments: dict[str, Any]) -> str | None:
     demande = CreateTaskRequest.model_validate({cle: v for cle, v in arguments.items() if cle in CHAMPS_TACHE})
     if demande.due_date:
         try:
-            datetime.fromisoformat(demande.due_date.replace("Z", ""))
+            echeance = datetime.fromisoformat(demande.due_date.replace("Z", "")).replace(tzinfo=None)
         except ValueError:
             return "l’échéance s’écrit AAAA-MM-JJ, ou AAAA-MM-JJTHH:MM avec une heure."
+        if echeance < datetime.now() - PASSE_LOINTAIN:
+            return _deja_loin(echeance)
     return None
 
 
@@ -113,6 +171,10 @@ def _contact(arguments: dict[str, Any]) -> str | None:
 def _rendez_vous(arguments: dict[str, Any]) -> str | None:
     from app.services.workspace_tools import _instant_dit, _journees_entieres, a_l_heure_du_poste
 
+    if en_trop := sorted(cle for cle, v in arguments.items() if not cle.startswith("_") and cle not in _CHAMPS_DU_RENDEZ_VOUS
+                         and v not in (None, "", [], {}, False)):
+        return (f"champ que THÉRÈSE ne sait pas poser : {', '.join(en_trop)}. Un rendez-vous a un début et une fin à l’heure du poste, il ne se répète "
+                "pas et ne se rappelle pas d’ici. Rappelle l’outil sans ce champ, un appel par date, et dis à la personne ce qui n’est pas fait.")
     if manque := [mot for cle, mot in (("summary", "le titre"), ("start", "le début"), ("end", "la fin")) if not arguments.get(cle)]:
         return "il manque " + " et ".join(manque) + "."
     maintenant = datetime.now().astimezone()
@@ -122,7 +184,16 @@ def _rendez_vous(arguments: dict[str, Any]) -> str | None:
         return "le début et la fin s’écrivent AAAA-MM-JJTHH:MM:SS."
     if fin <= debut and _journees_entieres(*(a_l_heure_du_poste(h).replace(tzinfo=None) for h in (debut, fin))) is None:
         return "la fin du rendez-vous doit venir après son début."
+    if fin < maintenant - PASSE_LOINTAIN:
+        return _deja_loin(a_l_heure_du_poste(debut))
     return None
+
+
+def _deja_loin(quand: datetime) -> str:
+    """« Le 5 janvier », dit fin décembre : le modèle écrit l'année en cours, et le rendez-vous part un an en arrière."""
+    from app.services.civil_time import jour_en_clair
+
+    return f"le {jour_en_clair(quand)} {quand.year} est passé depuis longtemps : vérifie l’année."
 
 
 def _brouillon(arguments: dict[str, Any]) -> str | None:

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.services import reglements
 from app.services.civil_time import PARIS, a_l_heure_du_poste, heure_agenda_au_poste, heure_locale
@@ -280,7 +281,9 @@ CREATE_CALENDAR_EVENT_TOOL = {
             "Utilise cet outil quand l'utilisateur demande de planifier "
             "un nouveau rendez-vous, une réunion ou un événement. "
             "Sans agenda configuré, la confirmation peut créer le calendrier local. "
-            "Écris chaque heure comme une heure murale du poste à la date du rendez-vous, sans décalage ni Z."
+            "Écris chaque heure comme une heure murale du poste à la date du rendez-vous, sans décalage ni Z. "
+            "Journées entières : de T00:00:00 le premier jour à T23:59:00 le dernier. "
+            "Un appel par rendez-vous : aucun ne se répète tout seul, dis-le si on te demande « tous les lundis »."
         ),
         "parameters": {
             "type": "object",
@@ -3014,7 +3017,7 @@ def _instant_dit(texte: str, maintenant: datetime) -> datetime:
 
 def normaliser_arguments_agenda(arguments: dict[str, Any]) -> dict[str, Any]:
     """Fige avant confirmation les heures interprétées par le moteur."""
-    normalises = dict(arguments)
+    normalises = _journees_dites(dict(arguments))
     maintenant = datetime.now().astimezone()
     for champ in ("start", "end"):
         valeur = normalises.get(champ)
@@ -3026,6 +3029,33 @@ def normaliser_arguments_agenda(arguments: dict[str, Any]) -> dict[str, Any]:
             except ValueError:
                 pass  # Le moteur conserve son erreur de format existante.
     return normalises
+
+
+def _journees_dites(arguments: dict[str, Any]) -> dict[str, Any]:
+    """« En congés du 11 au 15 », écrit start=2027-01-11, end=2027-01-15 ou all_day=true : le 15 est compris. Une heure donnée l'emporte."""
+    debut, fin = (str(arguments.get(champ) or "").strip() for champ in ("start", "end"))
+    try:
+        premier = datetime.fromisoformat(debut)
+        dernier = datetime.fromisoformat(fin) if fin else premier
+    except ValueError:
+        return arguments
+    if _fuseau_du_poste(arguments.get("timezone"), premier):
+        arguments.pop("timezone", None)
+    journee = arguments.pop("all_day") if arguments.get("all_day") in (True, False, None, "") and "all_day" in arguments else None
+    if premier.time() == time.min and (len(fin) == 10 and dernier.date() > premier.date() or journee is True and (not fin or len(fin) == 10)):
+        arguments.update(start=f"{premier.date()}T00:00:00", end=f"{dernier.date()}T23:59:00")
+    return arguments
+
+
+def _fuseau_du_poste(nom: Any, quand: datetime) -> bool:
+    """Le fuseau que le modèle ajoute dit-il l'heure du poste ? L'UTC mis par habitude ne dit rien de plus. Un autre reste, et se refuse."""
+    if not nom or nom in ("UTC", "Etc/UTC", "GMT"):
+        return True
+    try:
+        la_bas = quand.replace(tzinfo=ZoneInfo(str(nom))).utcoffset()
+    except (ZoneInfoNotFoundError, ValueError):
+        return False
+    return bool(la_bas == a_l_heure_du_poste(quand.replace(tzinfo=None)).utcoffset())
 
 
 def _journees_entieres(debut: datetime, fin: datetime) -> tuple[date, date] | None:

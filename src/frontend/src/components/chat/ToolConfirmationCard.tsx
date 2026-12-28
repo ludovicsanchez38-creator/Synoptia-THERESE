@@ -152,6 +152,8 @@ function CalendarDetails({ confirmation }: { confirmation: PendingConfirmation }
       {attendees && <Detail label="Participants">{attendees}</Detail>}
       {value(args, 'location') && <Detail label="Lieu">{value(args, 'location')}</Detail>}
       {value(args, 'description') && <Detail label="Description">{value(args, 'description')}</Detail>}
+      {/* 0.94 : un créneau déjà pris, une date passée ou que la personne n’a pas dite se lit avant le oui. */}
+      <Detail label={LIBELLES_DES_ARGUMENTS.a_savoir}>{value(args, 'a_savoir')}</Detail>
       {willCreateCalendar && <div className="mt-2 rounded-md border border-agent-amber/30 bg-agent-amber/10 p-2 text-agent-amber">Aucun calendrier local n’existe encore. La confirmation créera aussi « Mon calendrier ».</div>}
     </dl>
   );

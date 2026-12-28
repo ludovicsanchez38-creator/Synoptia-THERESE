@@ -45,6 +45,7 @@ from app.services import (
     changements,
     changements_factures,
     changements_paiements,
+    date_de_la_carte,
     devis_du_contact,
     dossier_projet,
     dossiers_du_chat,
@@ -5839,7 +5840,7 @@ _LECTURES_D_UNE_SUITE = frozenset({
 
 
 def _suites_apres_une_carte(
-    appels: list[ToolCall], posees: set[str], offerts: set[str], sans: set[str],
+    appels: list[ToolCall], posees: set[str], offerts: set[str], sans: set[str], moments: set[tuple[str, ...]] | None = None,
 ) -> list[ToolCall]:
     """0.93 : « Réponds à Lucas et note dans mes tâches de préparer la convention ».
 
@@ -5852,7 +5853,10 @@ def _suites_apres_une_carte(
         return []
     # « Annule tout ce que j'ai jeudi » : un appel par élément. Le même élément n'a jamais deux cartes (`changements.meme_cible`).
     permis = (_ACTIONS_QUI_S_ENCHAINENT | _LECTURES_D_UNE_SUITE) & offerts - (posees - {changements.OUTIL}) - sans - {"create_task"}
-    return [a for a in appels if a.name in permis and not getattr(a, "arguments_invalides", False)]
+    # « Zoé mardi à 14 h et Paul mercredi à 9 h », un appel par réponse : le second n'avait ni carte ni phrase. Un autre moment a la sienne.
+    permis |= {a.name for a in appels if a.name in offerts - sans and moments and (quand := carte_executable.moment(a.name, a.arguments)) and quand not in moments}
+    return [a for a in appels if a.name in permis and not getattr(a, "arguments_invalides", False)
+            and (not moments or carte_executable.moment(a.name, a.arguments) not in moments)]
 
 
 def _echeance_avant_emission(arguments: dict[str, Any]) -> str | None:
@@ -7508,6 +7512,17 @@ async def _executer_outils_et_continuer(
                 if tc.name == "create_contact":
                     fiche_en_carte, fiche_a_corriger = False, True
                 continue
+            if doute := date_de_la_carte.date_douteuse(tc.name, pending_arguments, next(iter(_messages_de_la_personne(context, 1)), "")):
+                # 0.94 : la personne dit mardi, la carte mercredi. Le modèle relit une fois ; s'il insiste, la carte le dit.
+                if remaining_iterations > 1 and not any(isinstance(r.result, str) and r.result.startswith(dates_du_mail.MARQUE)
+                                                        for tour in prior_turns or [] for r in tour.tool_results):
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=date_de_la_carte.pour_le_modele(tc.name, doute), is_error=True))
+                    exec_records.append((tc.name, "date à relire", True))
+                    continue
+                pending_arguments["a_savoir"] = " ".join(filter(None, (pending_arguments.get("a_savoir"), date_de_la_carte.pour_la_carte(doute))))
+                consigne_suite += f" {date_de_la_carte.pour_la_carte(doute)} Dis-le."
+            if session is not None:
+                consigne_suite += await carte_executable.avis(tc.name, pending_arguments, session, conversation_id)
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
                 "(NON exécuté), clés d'arguments : %s",
@@ -8378,7 +8393,8 @@ async def _executer_outils_et_continuer(
             if new_tool_calls and fin_outils and sensitive_pending and not annulation_observee():
                 posees = {nom for nom, resultat, _ in exec_records if _ATTENTE_CONFIRMATION in resultat}
                 suites_a_presenter = _suites_apres_une_carte(
-                    new_tool_calls, posees, {n for n in noms_offerts if n}, {"create_invoice"} if devis_lie is not None else set())
+                    new_tool_calls, posees, {n for n in noms_offerts if n}, {"create_invoice"} if devis_lie is not None else set(),
+                    {m for _, nom, carte in cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if (m := carte_executable.moment(nom, carte))})
                 taches: list[ToolCall] = []
                 if not apres_une_carte and "create_task" in noms_offerts:
                     taches, rattachee = _taches_du_second_tour(new_tool_calls, conversation_id)
@@ -8387,7 +8403,8 @@ async def _executer_outils_et_continuer(
                 new_tool_calls = [*suites_a_presenter, *taches]
                 tache_a_presenter = bool(new_tool_calls)
                 if suites_a_presenter:
-                    tools = [o for o in tools if _nom_d_outil(o) not in posees - {changements.OUTIL} or (taches and _nom_d_outil(o) == "create_task")]
+                    tools = [o for o in tools if _nom_d_outil(o) not in posees - {changements.OUTIL, *(a.name for a in suites_a_presenter)}
+                             or (taches and _nom_d_outil(o) == "create_task")]
                 elif taches:
                     tools = [o for o in tools if _nom_d_outil(o) == "create_task"]
             if (

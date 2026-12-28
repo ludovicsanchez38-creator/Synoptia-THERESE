@@ -133,7 +133,8 @@ def _jours_nommes(texte: str, lundi: int, semaines: Iterable[int]) -> set[int]:
         if apres and (apres != "prochain" or premier < lundi + 7):
             jours |= {premier + 7} | ({premier + 14} if apres.endswith("quinze") else set())
         if lu["avant"] or lu["s"]:
-            jours |= set(range(premier, premier + 63, 7))
+            # « Le premier lundi de mars » se dit parfois un an d'avance.
+            jours |= set(range(premier, premier + (371 if re.match(r"premier|deuxieme|second|troisieme|dernier|\d", lu["avant"] or "") else 63), 7))
         vus |= jours
     return vus
 
@@ -152,7 +153,8 @@ def _dits(demande: str, aujourd_hui: date) -> Iterator[date]:
 
     lundi = -aujourd_hui.weekday()
     for motif, jours in (
-        (r"aujourd.?hui|ce (?:matin|soir|midi)|cet apres midi", (0,)), (r"(?<!apres )demain", (1,)), (r"apres demain", (2,)),
+        (r"aujourd.?hui|ce (?:matin|soir|midi)|cet apres midi", (0,)), (r"(?<!apres )demain(?! en huit)", (1,)), (r"apres demain", (2,)),
+        (r"demain en huit", (8,)),
         (r"cette semaine", range(lundi, lundi + 7)), (r"semaine prochaine", range(lundi + 7, lundi + 14)),
         (r"(?:week ?end|fin de semaine)", (lundi + 5, lundi + 6, lundi + 12, lundi + 13)),
     ):
@@ -162,11 +164,22 @@ def _dits(demande: str, aujourd_hui: date) -> Iterator[date]:
               re.findall(r"\bdans (\d{1,3}|une?|deux|trois|quatre|huit|dix|quinze) (jour|semaine)s?\b", texte)]
     yield from dans(*_jours_nommes(texte, lundi, [combien for combien, unite in delais if unite == "semaine"]))
     yield from dans(*(combien * (7 if unite == "semaine" else 1) for combien, unite in delais))
-    # « Je ferme le 15 », sans mois : le prochain 15.
+    # « Dans huit jours » est dans une semaine, « dans quinze jours » dans deux, le même jour.
+    yield from dans(*(combien - 1 for combien, unite in delais if unite == "jour" and combien in (8, 15)))
     suivi = "|".join(_MOIS_LUS)
+    # « Les 5, 12 et 19 janvier » : toute la liste porte le mois du dernier.
+    for liste, mois in re.findall(rf"\b((?:\d{{1,2}}(?:er)? ?(?:,|et|puis|ou) ?(?:le |les )?)+)\d{{1,2}}(?:er)? ({suivi})\b", texte):
+        for numero in re.findall(r"\d{1,2}", liste):
+            yield from (j for j in dans(*range(-30, 335)) if (j.day, j.month) == (int(numero), _MOIS_LUS[mois]))
+    # « Je ferme le 15 », sans mois : le prochain 15.
     for quantieme in re.findall(rf"\b(?:le|du|au) (premier|\d{{1,2}})(?:er)?\b(?! ?(?:h\b|heures?|euros?|€|%|ans|[./-]?\d|(?:{suivi})\b))", texte):
         numero = _jour(quantieme)
         yield from [j for j in dans(*range(0, 62)) if j.day == numero][:1]
+
+
+def jours_dits(demande: str, aujourd_hui: date) -> set[date]:
+    """Les jours que la personne a désignés. Vide quand elle n'en a dit aucun."""
+    return set(_dits(demande, aujourd_hui))
 
 
 def _jour_exact(mention: _Mention) -> date | None:
