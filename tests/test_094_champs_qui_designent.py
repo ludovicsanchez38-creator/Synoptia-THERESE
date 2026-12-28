@@ -87,3 +87,22 @@ async def test_un_vrai_champ_non_traite_reste_nomme(client, appel, champ):
     await decor()
     with pytest.raises(changements.Refus, match=champ):
         await preparer(**appel)
+
+
+async def test_un_champ_vide_la_ou_il_y_a_une_valeur_se_dit(client):
+    """« Nouveau numéro, et enlève son ancienne adresse » : l'adresse vide disparaissait de la carte sans un mot, et elle partait sur la facture."""
+    await decor()
+    await ranger(Contact(id="faure", first_name="Lucie", last_name="Faure", address="1 rue Haute, 04100 Manosque", phone="06 11 11 11 11"))
+    carte = await preparer(quoi="contact", geste="modifier", cible="Lucie Faure", phone="06 22 22 22 22", address="", email="", company="")
+    assert carte["_valeurs"] == {"phone": "06 22 22 22 22"} and "Adresse : « 1 rue Haute, 04100 Manosque » reste" in carte["a_savoir"]
+    assert "E-mail" not in carte["a_savoir"] and "Entreprise" not in carte["a_savoir"], "rien à enlever là où il n'y a rien"
+    with pytest.raises(changements.Refus, match="1 rue Haute.* reste.*Rien ne change"):
+        await preparer(quoi="contact", geste="modifier", cible="Lucie Faure", address="")
+
+
+async def test_une_date_vide_avec_une_heure_ne_demande_rien(client):
+    """« À 10 h » arrive avec une date vide : le jour ne change pas. Seule, à côté d'un titre, elle demande d'enlever l'échéance : la carte le dit."""
+    await decor()
+    await ranger(Task(id="pose", title="Pose chez Faure", due_date=datetime.combine(JEUDI, time(9))))
+    assert not (await preparer(quoi="tache", geste="modifier", cible="Pose chez Faure", heure="10:00", date="")).get("a_savoir")
+    assert "Échéance" in (await preparer(quoi="tache", geste="modifier", cible="Pose chez Faure", titre="Pose des volets", date=""))["a_savoir"]
