@@ -7,8 +7,6 @@ from typing import Any
 from . import reglements
 from .email_response_generator import texte_de_courriel
 from .html_sanitizer import texte_du_mail
-from .memory_cards import normaliser
-from .tarifs import _en_lettres
 from .tool_confirmations import cartes_soeurs, tour_du_fil
 
 
@@ -29,75 +27,29 @@ def simple(mail: dict[str, Any]) -> bool:
             and not any(mail.get(k) for k in ("piece_facturation", "joindre_pdf", "relance_facture", "portee_clients")))
 
 
-def _corps(mail: dict[str, Any]) -> str:
-    texte: str = mail["body"]
-    return (texte_du_mail(texte) if mail.get("is_html") else texte).strip()
-
-
 def longueur(mail: dict[str, Any]) -> int:
-    return len(_corps(mail))
-
-
-_NOMBRES = {_en_lettres(n): n for n in range(1, 100)} | {"une": 1, "cent": 100}
-_QUANTITE = re.compile(
-    rf"\b(\d{{1,6}}|{'|'.join(_NOMBRES)})\s+(phrase|ligne|mot|caractere|signe)s?\b"
-)
-
-
-@dataclass(frozen=True)
-class Limite:
-    maximum: int
-    unite: str = "caractère"
-
-    def compter(self, texte: str) -> int:
-        if self.unite == "ligne":
-            return len(texte.splitlines())
-        if self.unite == "mot":
-            return len(texte.split())
-        if self.unite == "phrase":
-            # Un prix décimal, une adresse ou « Mme. Martin » ne coupent pas la phrase.
-            sans_titres = re.sub(r"\b(M|Mme|Dr)\.(?=\s)", r"\1", texte)
-            return sum(bool(re.search(r"\w", p)) for p in re.split(r"[.!?…]+(?=\s|$)", sans_titres))
-        return len(texte)
-
-    def libelle(self, nombre: int) -> str:
-        return f"{nombre} {self.unite}{'s' if nombre > 1 else ''}"
-
-
-def _limite(demande: str, avant: int) -> Limite:
-    texte = " ".join(normaliser(demande).replace("-", " ").split())
-    if quantite := _QUANTITE.search(texte):
-        nombre, unite = quantite.groups()
-        maximum = int(nombre) if nombre.isdigit() else _NOMBRES[nombre]
-        if maximum:
-            return Limite(maximum, "caractère" if unite in ("caractere", "signe") else unite)
-    if re.search(r"\bmoitie\b", texte):
-        return Limite(avant // 2)
-    # Sans quantité demandée, « plus court » se vérifie par une baisse stricte.
-    return Limite(avant - 1)
+    texte: str = mail["body"]
+    return len((texte_du_mail(texte) if mail.get("is_html") else texte).strip())
 
 
 @dataclass(frozen=True)
 class Mesure:
+    """Plus court, c'est moins de caractères qu'avant. La longueur voulue, la personne la dit au modèle et la voit sur la carte :
+    compter ses « deux phrases » prenait la signature pour une phrase, et « ajoute une phrase » pour une limite."""
+
     avant: int
     apres: int
-    limite: Limite
-    compte: int
 
     @property
-    def depasse(self) -> bool:
-        return self.compte > self.limite.maximum
+    def raccourci(self) -> bool:
+        return self.apres < self.avant
 
     def bilan(self) -> str:
-        bilan = f"Le message compte {self.apres} caractères, contre {self.avant} avant."
-        if self.limite.unite != "caractère":
-            bilan += f" Il tient en {self.limite.libelle(self.compte)}."
-        return bilan
+        return f"Le message compte {self.apres} caractères, contre {self.avant} avant."
 
     def consigne(self) -> str:
-        cible = self.limite.libelle(self.limite.maximum)
-        return (f"{self.bilan()} Réécris uniquement le corps du mail en {cible} au maximum. "
-                "Conserve les informations demandées, les montants, l’objet et les adresses. "
+        return (f"{self.bilan()} Il n’est pas plus court. Réécris uniquement le corps du mail, plus court que {self.avant} caractères, "
+                "à la longueur que la personne vient de demander. Conserve les informations demandées, les montants, l’objet et les adresses. "
                 "Propose une seule fois send_email.")
 
 
@@ -105,23 +57,20 @@ def _objet(mail: dict[str, Any]) -> str:
     return re.sub(r"^re\s*:\s*", "Re: ", mail["subject"].strip(), flags=re.IGNORECASE)
 
 
-def comparer(ancien: dict[str, Any] | None, mail: dict[str, Any], demande: str = "") -> Mesure | None:
+def comparer(ancien: dict[str, Any] | None, mail: dict[str, Any]) -> Mesure | None:
     if ancien is None or not simple(mail):
         return None
     if any(ancien.get(k) != mail.get(k) for k in ("to", "cc", "reply_to", "_confirmation_destination")):
         return None
-    avant, corps = longueur(ancien), _corps(mail)
-    if not avant or not corps or _objet(ancien) != _objet(mail):
-        return None
-    limite = _limite(demande, avant)
-    return Mesure(avant, len(corps), limite, limite.compter(corps))
+    avant, apres = longueur(ancien), longueur(mail)
+    return Mesure(avant, apres) if avant and apres and _objet(ancien) == _objet(mail) else None
 
 
 def _montants(texte: str) -> list[tuple[str, str]]:
     return [(m[1], m[2]) for m in reglements.MONTANTS.finditer(" ".join(texte.casefold().split()))]
 
 
-def correction(mail: dict[str, Any], proposition: dict[str, Any], limite: Limite) -> str | None:
+def correction(mail: dict[str, Any], proposition: dict[str, Any], mesure: Mesure) -> str | None:
     """La reprise n’a le droit de remplacer que le texte brut de la proposition."""
     if proposition.get("is_html") or set(proposition) - {"to", "cc", "subject", "body", "is_html", "raccourcir"}:
         return None
@@ -131,6 +80,6 @@ def correction(mail: dict[str, Any], proposition: dict[str, Any], limite: Limite
     if not isinstance(contenu, str):
         return None
     texte = texte_de_courriel(contenu)
-    if not 0 < limite.compter(texte.strip()) <= limite.maximum or _montants(texte) != _montants(mail["body"]):
+    if not 0 < len(texte.strip()) < mesure.avant or _montants(texte) != _montants(mail["body"]):
         return None
     return texte
