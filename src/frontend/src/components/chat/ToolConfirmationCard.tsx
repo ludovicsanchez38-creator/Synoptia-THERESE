@@ -742,6 +742,7 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
   const retouche = confirmation.arguments._retouche_ecran as Retouche | undefined;
   const format = String(confirmation.arguments.format ?? '').toLowerCase();
   const tailleAvant = confirmation.arguments._titre_affiche_avant;
+  const avisAffiche = confirmation.arguments._avis_affiche;
   // 0.90.2 (Nadia, défaut 4) : pour un classeur, le moteur lit le classeur
   // construit en mémoire et rend ce qui sera écrit (« 5 % », `=C4*D4`).
   const apercuDuMoteur = confirmation.arguments._apercu_ecran;
@@ -755,7 +756,9 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
       {/* N1 (Karim, 08/12) : la ligne Format ne disparaît jamais ; le moteur refuse déjà un appel sans format. */}
       <Detail label="Format">{FORMATS_DE_DOCUMENT[format] ?? (format ? format.toUpperCase() : 'non précisé')}</Detail>
       {format === 'docx' && confirmation.arguments._affiche === true && typeof tailleAvant === 'string' && tailleAvant && (
-        <Detail label="Affiche">Le titre mesure {tailleAvant}. Sa taille sera vérifiée après la création de la copie.</Detail>
+        <Detail label="Affiche">
+          Le titre mesure {tailleAvant}. {typeof avisAffiche === 'string' && avisAffiche ? avisAffiche : 'Sa taille sera vérifiée après la création de la copie.'}
+        </Detail>
       )}
       {grille ? <ApercuClasseur {...grille} /> : apercu && (texteDuClasseur ? (
         <Detail label="Contenu">{apercu}</Detail>

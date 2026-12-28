@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from app.services.demande_comprise import AFFICHE
 from docx.enum.section import WD_ORIENT
 from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml.ns import qn
@@ -194,6 +195,11 @@ def pages_estimees(document: Any) -> float:
     section = document.sections[0]
     largeur = (section.page_width - section.left_margin - section.right_margin) / Length._EMUS_PER_PT
     utile = (section.page_height - section.top_margin - section.bottom_margin) / Length._EMUS_PER_PT
+    if document.core_properties.category == AFFICHE:
+        # En gros caractères, une police de remplacement plus large que
+        # Calibri suffit à renvoyer un mot ou une adresse à la ligne.
+        largeur *= 0.81
+        utile *= 0.91
     total, dernier = 0.0, 0.0
     connus: dict[str, tuple[Any, Any, Any]] = {}
     for enfant in document.element.body.iterchildren():
@@ -264,7 +270,7 @@ def _garder_les_mots_entiers(document: Any, largeur: float) -> list[tuple[Any, A
     for paragraphe in document.paragraphs:
         for run in paragraphe.runs:
             taille = _taille(run, paragraphe)
-            long = max((stringWidth(mot, "Helvetica-Bold", taille) * 0.95 for mot in re.split(r"[ \n\t]+", run.text)), default=0.0)
+            long = max((stringWidth(mot, "Helvetica-Bold", taille) * 1.10 for mot in re.split(r"[ \n\t]+", run.text)), default=0.0)
             if long > largeur:
                 changes.append((run, run.font.size))
                 run.font.size = Pt(max(_PLUS_PETIT, math.floor(taille * largeur / long)))
@@ -286,6 +292,33 @@ def remplir_la_page(document: Any) -> None:
             return
         for run, taille in baisses:
             run.font.size = taille
+
+
+def agrandir_affiche(document: Any, style: dict[str, Any]) -> None:
+    """Partir de l’affiche déjà ajustée. Un mot mis en avant ne rétrécit pas ses voisins."""
+    from app.services.style_document import portions_colorees
+
+    tailles = []
+    for p in document.paragraphs:
+        passages = [(i, j) for i, j, m in portions_colorees(p.text, style) if m.get("grand")]
+        position = 0
+        for run in p.runs:
+            if run.text.strip():
+                vise = any(i <= position < j for i, j in passages)
+                tailles.append((run, _taille(run, p), run.font.size, vise))
+            position += len(run.text)
+    section = document.sections[0]
+    largeur = (section.page_width - section.left_margin - section.right_margin) / Length._EMUS_PER_PT
+    tout = style.get("agrandir_affiche")
+    for gain, accent in [(12, 60), (12, 50), (12, 35), (10, 20), (8, 12), (5, 8), (0, 15), (0, 8), (0, 4)]:
+        for run, taille, origine, vise in tailles:
+            ajout = accent if vise else gain if tout else 0
+            run.font.size = Pt(math.ceil(taille * (100 + ajout) / 50) / 2) if ajout else origine
+        # Une adresse ou un nom ne doit ni se casser ni devenir plus petit.
+        if not _garder_les_mots_entiers(document, largeur) and pages_estimees(document) <= 0.90:
+            return
+    for run, _, origine, _ in tailles:
+        run.font.size = origine
 
 
 def _elargir_les_tableaux(document: Any, *, etire: bool = False) -> None:

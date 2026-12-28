@@ -26,7 +26,7 @@ from app.services.skills.logo_office import logo_word
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
 from app.services.skills.marques_document import SEPARATEUR, meme_titre, montants_insecables
 from app.services.skills.prompts_de_code import PROMPTS
-from app.services.skills.une_page import mettre_en_paysage, remplir_la_page, tenir_sur_une_page
+from app.services.skills.une_page import agrandir_affiche, mettre_en_paysage, remplir_la_page, tenir_sur_une_page
 from app.services.style_document import (
     Palette,
     charte_enregistree,
@@ -157,6 +157,27 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         Returns:
             Résultat avec chemin vers le fichier généré
         """
+        doc, avis = self.composer(params)
+        logo_word(doc)
+        doc.save(str(output_path))
+
+        # Calculer la taille
+        file_size = output_path.stat().st_size
+
+        logger.info(f"Generated DOCX (fallback): {output_path} ({file_size} bytes)")
+
+        return SkillResult(
+            file_id=file_id,
+            file_path=output_path,
+            file_name=output_path.name,
+            file_size=file_size,
+            mime_type=self.get_mime_type(),
+            format=self.output_format,
+            avertissement=avis,
+        )
+
+    def composer(self, params: SkillParams) -> tuple[Any, str | None]:
+        """Même mise en page pour la mesure avant accord et pour le fichier écrit."""
         # Créer le document, au format A4 et aux couleurs demandées
         style = params.metadata.get("_style_demande")
         palette = palette_des_pages(style)
@@ -176,6 +197,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         contenu = retirer_code_python(params.content)
         if affiche:
             contenu = re.sub(r"(?<=\d) (?=[hH]\b)", "\u00a0", contenu)  # « à 10 », puis « h » seul sur sa ligne, en très grand.
+            contenu = re.sub(r"(?<=\d\u00a0[hH]) (?=\d{2}\b)", "\u00a0", contenu)
             if not re.search(r"(?m)^\s*#{1,3}\s+\S", contenu):
                 # Sans titre écrit, sa première ligne l'est : le nom du fichier s'imprimait au-dessus.
                 contenu = re.sub(r"\A\s*(?:\*\*)?(.+?)(?:\*\*)?[ \t]*(?=\n|\Z)", r"# \1", contenu, count=1)
@@ -201,7 +223,8 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             self._resserrer(doc)
             self._titre_sur_une_ligne(doc)
 
-        if (style or {}).get("mots"):
+        agrandir = affiche and style and (style.get("agrandir_affiche") or any(m.get("grand") for m in style.get("mots", [])))
+        if (style or {}).get("mots") and not agrandir:
             self._colorer_les_passages(doc, style, palette)
         if centre := (style or {}).get("centre"):
             self._centrer(doc, centre)
@@ -217,23 +240,13 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         if affiche and avis is None and (style or {}).get("grand"):
             remplir_la_page(doc)
 
-        logo_word(doc)
-        doc.save(str(output_path))
-
-        # Calculer la taille
-        file_size = output_path.stat().st_size
-
-        logger.info(f"Generated DOCX (fallback): {output_path} ({file_size} bytes)")
-
-        return SkillResult(
-            file_id=file_id,
-            file_path=output_path,
-            file_name=output_path.name,
-            file_size=file_size,
-            mime_type=self.get_mime_type(),
-            format=self.output_format,
-            avertissement=avis,
-        )
+        if agrandir and style:
+            # La couleur découpe les passages après la mise en page initiale.
+            sans_taille = {**style, "mots": [dict(m, grand=False) for m in style.get("mots", [])]}
+            self._colorer_les_passages(doc, sans_taille, palette)
+            if avis is None:
+                agrandir_affiche(doc, style)
+        return doc, avis
 
     @staticmethod
     def _colorer_les_passages(doc: Any, style: dict[str, Any] | None, palette: Palette) -> None:

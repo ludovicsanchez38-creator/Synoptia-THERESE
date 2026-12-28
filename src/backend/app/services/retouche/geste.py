@@ -338,6 +338,33 @@ async def poser_la_demande_du_fil(arguments: dict[str, Any], messages: Sequence[
             bref = r"\s*(?:(?:fais|mets|rends)[- ]la\s+)?(?:(?:bien|encore|beaucoup)\s+)?plus (?:gros(?:se)?|grande?)\s*[.!?]*\s*"
             if taille and (agrandir or re.fullmatch(bref, phrase, re.I)):
                 arguments["_titre_affiche_avant"] = taille
+                arguments["_style_demande"] = {**(arguments.get("_style_demande") or {}), "grand": True, "agrandir_affiche": True}
+                arguments["_avis_affiche"] = await asyncio.to_thread(_mesurer_affiche, rendu, arguments)
+
+
+def _mesurer_affiche(rendu: Path, arguments: dict[str, Any]) -> str:
+    """Relire chaque ligne de l’affiche précédente et de la mise en page proposée."""
+    from app.services.skills.base import SkillParams
+    from app.services.skills.docx_generator import DocxSkill
+    from app.services.skills.une_page import _taille
+    from docx import Document
+
+    def lignes(doc: Any) -> list[tuple[str, float]]:
+        return [(p.text.strip(), max((_taille(r, p) for r in p.runs if r.text.strip()), default=0.0))
+                for p in doc.paragraphs if p.text.strip()]
+
+    try:
+        avant = lignes(Document(str(rendu)))
+        params = SkillParams(title=str(arguments.get("title") or ""), content=str(arguments.get("content") or ""),
+                             metadata={"_affiche": True, "_style_demande": arguments["_style_demande"]})
+        copie, avis = DocxSkill(rendu.parent).composer(params)
+        apres = lignes(copie)
+        if not avis and avant and len(avant) == len(apres) and all(b > a for (_, a), (_, b) in zip(avant, apres, strict=True)):
+            return "Toutes les lignes peuvent être agrandies sur une page."
+        extrait = max(apres[1:] or apres, key=lambda ligne: len(ligne[0]))[0]
+        return f"La feuille est pleine. Pour tout agrandir, raccourcis la ligne « {extrait[:90]} »."
+    except Exception:  # noqa: BLE001 - une mesure indisponible ne doit pas interdire la copie
+        return "Je n’ai pas pu vérifier avant la copie si tout pouvait être agrandi sur une page."
 
 
 def _affiche_reprise(rendu: Path, contenu: str) -> tuple[bool, str | None]:
