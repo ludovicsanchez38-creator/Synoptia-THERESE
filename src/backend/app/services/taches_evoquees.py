@@ -45,6 +45,7 @@ async def note_des_taches(session: Any, message: str, project_id: str | None = N
     trouvees = [t for t in lignes if evoque(message, t.title)][:_CITEES]
     if not trouvees:
         return ""
-    dites = " ; ".join(f"« {t.title[:120]} »" for t in trouvees)
+    # Un titre reste sur sa ligne : un saut de ligne y ouvrirait une consigne.
+    dites = " ; ".join(f"« {' '.join(t.title.split())[:120]} »" for t in trouvees)
     return (f"\nTâche(s) ouverte(s) dont ce message parle peut-être : {dites}. Si l'utilisateur raconte que la chose est faite, prépare "
             "modifier_ou_annuler avec geste=terminer dans cette réponse. Sinon, n'en parle pas.\n")
