@@ -24,6 +24,7 @@ from reportlab.platypus import (
 )
 
 from .base import BaseSkill, FileFormat, SkillParams, SkillResult
+from .markdown_docx import _place_des_signatures
 from .markdown_table import cellules_markdown
 from .marques_document import (
     SEPARATEUR,
@@ -254,14 +255,24 @@ class PdfSkill(BaseSkill):
                 and all(re.fullmatch(r":?-+:?", c) for c in separateur)
             ):
                 terminer_paragraphe()
-                donnees = [[Paragraph(_texte(c), styles["cell_header"]) for c in entete]]
+                rangs = [entete]
                 i += 2
                 while i < len(lignes) and "|" in lignes[i]:
                     cellules = cellules_markdown(lignes[i])
                     if len(cellules) != len(entete):
                         break
-                    donnees.append([Paragraph(_texte(c), styles["cell"]) for c in cellules])
+                    rangs.append(cellules)
                     i += 1
+                # 0.94 : une fiche à compléter n'a pas de titres de colonnes ; on signe et on écrit à la main dans des lignes hautes.
+                signatures = _place_des_signatures(rangs)
+                sans_entete = len(entete) > 1 and len(rangs) > 1 and not any(c.strip() for c in entete[1:])
+                if sans_entete and not entete[0].strip():
+                    rangs = rangs[1:]
+                donnees = [[Paragraph(_texte(c), styles["cell_header" if rang == 0 and not sans_entete else "cell"]) for c in cellules]
+                           for rang, cellules in enumerate(rangs)]
+                hauteurs = [
+                    57 if rang and signatures else 25 if (rang or sans_entete) and not any(c.strip() for c in cellules[1:] or cellules) else None
+                    for rang, cellules in enumerate(rangs)]
                 largeur_cellule = document.width / len(entete) - 12
                 if any(
                     cellule.wrap(largeur_cellule, document.height)[1] > document.height / 2
@@ -277,11 +288,12 @@ class PdfSkill(BaseSkill):
                     continue
                 tableau = Table(
                     donnees, colWidths=_largeurs(donnees, document.width),
-                    repeatRows=1, splitByRow=1, splitInRow=1, spaceAfter=8,
+                    rowHeights=hauteurs if any(hauteurs) else None,
+                    repeatRows=0 if sans_entete else 1, splitByRow=1, splitInRow=0 if any(hauteurs) else 1, spaceAfter=8,
                 )
                 tableau.setStyle(TableStyle([
-                    ("BACKGROUND", (0, 0), (-1, 0), theme.c_primary_dark),
-                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [theme.c_bg_light, theme.c_bg_stripe]),
+                    *([] if sans_entete else [("BACKGROUND", (0, 0), (-1, 0), theme.c_primary_dark)]),
+                    ("ROWBACKGROUNDS", (0, 0 if sans_entete else 1), (-1, -1), [theme.c_bg_light, theme.c_bg_stripe]),
                     ("GRID", (0, 0), (-1, -1), 0.4, theme.c_border),
                     ("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("TOPPADDING", (0, 0), (-1, -1), 6),

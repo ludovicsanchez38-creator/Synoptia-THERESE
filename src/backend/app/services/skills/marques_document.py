@@ -57,6 +57,13 @@ def montants_insecables(texte: str) -> str:
 SEPARATEUR = r"(?:-{3,}|\*{3,}|_{3,7})"
 
 
+_CASE_A_COCHER_RE = re.compile(r"(?m)^([ \t]*)[-*+][ \t]+\[([ xX]?)\][ \t]+(?=\S)")
+#: « Compte rendu », puis « ===== » dessous : l'autre façon d'écrire un titre en Markdown.
+_TITRE_SOULIGNE_RE = re.compile(r"(?m)^(?![ \t]*[|#>*+-])([^\n|]{2,120})\n={3,}[ \t]*$")
+
+
 def rendre_les_lignes_a_remplir(texte: str) -> str:
-    """« \\_\\_\\_\\_ », que certains modèles échappent, redevient une ligne à remplir."""
+    """« \\_\\_\\_\\_ », que certains modèles échappent, redevient une ligne à remplir, « - [ ] » une case à cocher (0.94)."""
+    texte = _CASE_A_COCHER_RE.sub(lambda m: f"{m[1]}{'☑' if m[2].strip() else '☐'} ", texte)
+    texte = _TITRE_SOULIGNE_RE.sub(r"# \1", texte)
     return re.sub(r"(?:\\_){3,}", lambda m: "_" * (len(m[0]) // 2), texte)

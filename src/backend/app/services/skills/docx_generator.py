@@ -24,7 +24,12 @@ from app.services.skills.guides_de_format import GUIDE_WORD
 from app.services.skills.lettre_docx import est_une_lettre, rendre_la_lettre
 from app.services.skills.logo_office import logo_word
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
-from app.services.skills.marques_document import SEPARATEUR, meme_titre, montants_insecables
+from app.services.skills.marques_document import (
+    SEPARATEUR,
+    meme_titre,
+    montants_insecables,
+    rendre_les_lignes_a_remplir,
+)
 from app.services.skills.prompts_de_code import PROMPTS
 from app.services.skills.une_page import (
     agrandir_affiche,
@@ -203,7 +208,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         # 0.91 : un Markdown qui commence par « # Titre » porte son propre
         # titre. Le poser en plus du titre demandé l'affichait deux fois
         # (Title puis Heading 1, proposition de Karim du 06/12).
-        contenu = retirer_code_python(params.content)
+        contenu = rendre_les_lignes_a_remplir(retirer_code_python(params.content))
         if affiche:
             contenu = re.sub(r"(?<=\d) (?=[hH]\b)", "\u00a0", contenu)  # « à 10 », puis « h » seul sur sa ligne, en très grand.
             contenu = re.sub(r"(?<=\d\u00a0[hH]) (?=\d{2}\b)", "\u00a0", contenu)
@@ -317,8 +322,10 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         normal.font.color.rgb = RGBColor.from_string(palette.texte)
         normal.paragraph_format.space_after = Pt(7)
         normal.paragraph_format.line_spacing = 1.12
-        for nom in ("List Bullet", "List Number"):
-            if nom in styles:
+        for nom in ("List Bullet", "List Number", "List Bullet 2"):
+            if nom in styles and nom == "List Bullet 2":
+                styles[nom].paragraph_format.space_after = Pt(3)
+            elif nom in styles:
                 liste = styles[nom].paragraph_format
                 liste.space_after = Pt(3)
                 if corps:

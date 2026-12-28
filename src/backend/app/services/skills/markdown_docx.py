@@ -46,7 +46,8 @@ _INLINE_PATTERN = re.compile(r"(\*\*.+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`)")
 _CONTROLES_HORS_XML = re.compile(
     "[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
 )
-_TABLE_SEPARATOR = re.compile(r"^\|?[\s\-:|]+\|?\s*$")
+#: « |---|---| ». Au moins un tiret : « | | | » est une ligne à remplir à la main, pas une séparation (0.94).
+_TABLE_SEPARATOR = re.compile(r"^\|?[\s:|]*-[\s\-:|]*\|?\s*$")
 _HR_PATTERN = re.compile(rf"^{SEPARATEUR}\s*$")
 _LISTE_NUMEROTEE = re.compile(r"^(\d{1,9})\.\s+(.+)$")
 _DEBUT_BLOC = re.compile(r"^(?:#{1,6}\s|[>+*-]\s|\d{1,9}[.)]\s|```)")
@@ -243,7 +244,7 @@ def _render_blocks(
             if palette is not None:
                 _encadre(para, palette)
         elif line.startswith("- ") or line.startswith("* "):
-            para = doc.add_paragraph(style="List Bullet")
+            para = doc.add_paragraph(style=_style_de_puce(doc, raw, lignes[:position]))
             _add_formatted_text(para, line[2:])
         elif element_numerote is not None:
             para = doc.add_paragraph(style="List Number")
@@ -264,6 +265,14 @@ def _render_blocks(
                     para.paragraph_format.space_after = Pt(1)
 
     _flush_table(doc, table_buffer, palette)
+
+
+def _style_de_puce(doc: DocumentObject, brute: str, avant: list[str]) -> str:
+    """« Pose d'appareillage », puis « prises » en retrait : une sous-puce, pas une puce de plus."""
+    retrait = len(brute.expandtabs(4)) - len(brute.expandtabs(4).lstrip())
+    dessus = next((x.expandtabs(4) for x in reversed(avant) if re.match(r"\s*(?:[-*]|\d{1,9}\.)\s", x)
+                   and len(x.expandtabs(4)) - len(x.expandtabs(4).lstrip()) < retrait), None) if retrait >= 2 else None
+    return "List Bullet 2" if dessus is not None and "List Bullet 2" in doc.styles else "List Bullet"
 
 
 def _ligne_courte(ligne: str) -> bool:
@@ -387,6 +396,9 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
     signatures = avec_entete and _place_des_signatures(lignes)
     if signatures:
         lignes, avec_entete = lignes[:1], False
+    elif avec_entete and ncols > 1 and not any(c.strip() for c in lignes[0][1:]):
+        # « | Client | | », « | | | » : une fiche à compléter, sans titres de colonnes. En bandeau plein, on n'y écrivait plus.
+        lignes, avec_entete = lignes if lignes[0][0].strip() else lignes[1:] or lignes, False
     corps = lignes[1:] if avec_entete else lignes
     section = doc.sections[-1]
     utile = int(section.page_width or 0) - int(section.left_margin or 0) - int(section.right_margin or 0)
@@ -418,6 +430,10 @@ def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: 
         if a_signer:
             # 0.93 (Plateau, passe 4) : on signe à la main, dans une ligne haute.
             rangee.height, rangee.height_rule = Cm(2), WD_ROW_HEIGHT_RULE.AT_LEAST
+        elif not entete and not any(c.strip() for c in cellules[1:] or cellules):
+            # Une ligne vide se remplit au stylo ; seule dans son tableau, c'est un cadre pour écrire.
+            seule = len(corps) == 1 and not cellules[0].strip()
+            rangee.height, rangee.height_rule = Cm(2) if seule else Cm(0.85), WD_ROW_HEIGHT_RULE.AT_LEAST
         if entete:
             proprietes.append(OxmlElement("w:tblHeader"))
         for j, texte in enumerate(cellules):
@@ -463,7 +479,7 @@ def _flush_table(doc: DocumentObject, buffer: list[str], palette: Palette | None
     buffer.clear()
 
     avec_entete = len(rows) >= 2 and bool(_TABLE_SEPARATOR.match(rows[1]))
-    lignes = [cellules_markdown(r) for r in rows if not _TABLE_SEPARATOR.match(r)]
+    lignes = [cellules_markdown(r) for i, r in enumerate(rows) if not (i == 1 and avec_entete) and not re.fullmatch(r"\|?(?:\s*:?-{3,}:?\s*\|?)+", r)]
     if not lignes:
         return
     if not avec_entete and (len(lignes) < 2 or any(len(c) < 2 for c in lignes)):
