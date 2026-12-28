@@ -46,6 +46,19 @@ async def test_retirer_l_adresse_avant_l_accord(client, boite, monkeypatch, cas)
         assert apres.reste_du == (339.65 if cas.startswith("relance") else 460)
 
 
+async def test_relance_sans_numero_apres_un_changement_d_adresse(client, boite, monkeypatch):  # noqa: F811
+    piece = await emettre(echue=True)
+    nouvelle = "bureau@exemple.test"
+    fiche = await client.patch(f"/api/memory/contacts/{piece.contact_id}", json={"email": nouvelle})
+    assert fiche.json()["email"] == nouvelle and (await lire(piece.id)).total_ttc == 460
+    assert not await carte_relance(client, monkeypatch, piece, "460", reference=False)
+    mail = {"to": nouvelle, "subject": "Rappel de paiement", "body": "Bonjour, il reste 460 € TTC à régler."}
+    _, cartes, _ = await _jouer(client, monkeypatch, "Relance Zoé pour sa facture.", [
+        outils(("send_email", mail)), flux_texte("Vérifie le rappel.")])
+    assert cartes["send_email"]["confirmation"]["arguments"]["to"] == nouvelle
+    boite.send_message.assert_not_called()
+
+
 @pytest.mark.parametrize("cas", ["copie", "relance", "sans numéro"])
 async def test_la_piece_garde_son_historique_sans_redonner_l_adresse_au_mail(client, boite, monkeypatch, cas):  # noqa: F811
     piece = await emettre(echue=True)
