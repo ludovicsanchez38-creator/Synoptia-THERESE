@@ -6368,17 +6368,49 @@ def _resultat_exploitable(nom: str, resultat: str, erreur: bool) -> bool:
     )
 
 
+def _evenement_de_carte(
+    nom: str, arguments: dict[str, Any], conversation_id: str | None, *, documents: list[str] | None = None,
+    arguments_publics: dict[str, Any] | None = None, tache: dict[str, Any] | None = None,
+) -> str:
+    """Enregistre la carte et rend son événement, avec ce que l'écran relira à la réouverture du fil."""
+    origines_documentaires.poser_les_champs(nom, arguments, documents or [])
+    identifiant = register_pending(
+        nom, arguments, conversation_id, public_arguments=arguments_publics, tache_apres_contact=tache,
+    )
+    # Comme à la réouverture du fil, les données de réécriture restent côté moteur.
+    pour_l_ecran = (_arguments_de_la_carte(nom, arguments) if nom in (changements.OUTIL, "send_email", "programmer")
+                    else arguments_de_page_pour_l_ecran(arguments) or arguments)
+    # Le flux d’un point conserve sa provenance. La reprise du fil garde
+    # sa vue publique et le suivi de mail ne livre aucune clé privée.
+    if nom == "programmer" and arguments.get("type") == "point" and "_provenance_documents" in arguments:
+        pour_l_ecran["_provenance_documents"] = arguments["_provenance_documents"]
+    if nom == "create_invoice":
+        pour_l_ecran = {k: v for k, v in pour_l_ecran.items() if k != mail_apres_brouillon.CLE}
+    carte = StreamChunk(type="confirmation_required", conversation_id=conversation_id, tool_name=nom,
+                        confirmation={"confirmation_id": identifiant, "tool_name": nom, "arguments": pour_l_ecran}
+                        | proposition_d_accord_de_tache(nom))
+    return f"data: {json.dumps(carte.model_dump())}\n\n"
+
+
 async def _execute_tools_and_continue(*args: Any, **kwargs: Any) -> AsyncGenerator[str, None]:
     """Enveloppe de la boucle d'outils (0.91, lot écran3) : la réponse entière
     finie, un refus de fiche se dit s'il reste vrai (aucune fiche enregistrée).
     Une erreur en cours de route le dit aussi avant de remonter : rien ne se
-    perd (B-1115). Les appels imbriqués partagent le même suivi."""
+    perd (B-1115). Les appels imbriqués partagent le même suivi.
+
+    0.94 : même règle pour les cartes gardées jusqu'à la fin de la réponse
+    (brouillon, correction). La boucle a une dizaine de sorties ; une carte dite
+    préparée au modèle se montre à toutes, sauf si la personne a arrêté."""
     racine = kwargs.get("refus_fiches_affiches") is None
     if racine:
         kwargs["refus_fiches_affiches"] = RefusDeFiches()
     suivi = kwargs["refus_fiches_affiches"]
     lie = inspect.signature(_executer_outils_et_continuer).bind_partial(*args, **kwargs)
     fil = lie.arguments.get("conversation_id")
+    contexte = lie.arguments.get("contexte")
+    differees = None
+    if lie.arguments.get("corrections") is None:
+        differees = kwargs["corrections"], kwargs["brouillons"] = changements_factures.CorrectionsDuTour(), mail_apres_brouillon.BrouillonsDuTour()
 
     def refus_restant() -> list[str]:
         phrase = suivi.a_dire() if racine and isinstance(suivi, RefusDeFiches) else None
@@ -6387,19 +6419,26 @@ async def _execute_tools_and_continue(*args: Any, **kwargs: Any) -> AsyncGenerat
         suivi.differes.clear()
         return ['data: ' + json.dumps({'type': 'text', 'conversation_id': fil,
                                        'content': '\n\n' + phrase + '\n\n'}, ensure_ascii=False) + '\n\n']
+
+    def cartes_restantes() -> list[str]:
+        if differees is None or (contexte.annulation_observee() if contexte is not None else _is_cancelled(str(fil))):
+            return []
+        corrections, brouillons = differees
+        return [_evenement_de_carte(nom, carte, fil, documents=documents)
+                for nom, carte, documents in brouillons.a_montrer(corrections)]
     try:
         async for bloc in _executer_outils_et_continuer(*args, **kwargs):
-            if racine and suivi.differes and _type_du_bloc(bloc) == 'error':
-                # Revue Astra c19e : le refus se dit avant toute erreur du tour.
-                for refus in refus_restant():
-                    yield refus
+            if (racine or differees is not None) and '"type": "error"' in bloc and _type_du_bloc(bloc) == 'error':
+                # Revue Astra c19e : le refus se dit avant toute erreur du tour. L'écran cesse de lire après elle.
+                for reste in [*refus_restant(), *cartes_restantes()]:
+                    yield reste
             yield bloc
     except Exception:
-        for bloc in refus_restant():
-            yield bloc
+        for reste in [*refus_restant(), *cartes_restantes()]:
+            yield reste
         raise
-    for bloc in refus_restant():
-        yield bloc
+    for reste in [*refus_restant(), *cartes_restantes()]:
+        yield reste
 
 
 def _messages_de_la_personne(context: ContextWindow, nombre: int = 4) -> list[str]:
@@ -6493,7 +6532,6 @@ async def _executer_outils_et_continuer(
             echec_suite["limite_outils"] = True
         return
 
-    premier_tour = corrections is None
     if corrections is None:
         corrections = changements_factures.CorrectionsDuTour()
     if brouillons is None:
@@ -6592,31 +6630,17 @@ async def _executer_outils_et_continuer(
 
     def evenement_confirmation(
         nom: str, arguments: dict[str, Any], *, arguments_publics: dict[str, Any] | None = None,
-        tache: dict[str, Any] | None = None, documents: list[str] | None = None,
+        tache: dict[str, Any] | None = None,
     ) -> str:
-        origines_documentaires.poser_les_champs(nom, arguments, documents_d_origine if documents is None else documents)
         if nom == "create_contact" and tache is None and len(appels_tache_liee) == 1 and origine_contexte(context) == "sans_document":
             # 0.93 : la limite du jour ou une panne arrête la réponse ici ; la
             # tâche déjà préparée suit quand même la fiche.
             tache = arguments_tache_apres_contact(appels_tache_liee[0].arguments)
-        identifiant = register_pending(
-            nom, arguments, conversation_id, public_arguments=arguments_publics, tache_apres_contact=tache,
-        )
+        evenement = _evenement_de_carte(
+            nom, arguments, conversation_id, documents=documents_d_origine, arguments_publics=arguments_publics, tache=tache)
         if nom == "create_contact" and devis_lie is not None and devis_du_contact.joindre(conversation_id, devis_lie):
             phrases_moteur.append(devis_du_contact.phrase(devis_lie))
-        # Comme à la réouverture du fil, les données de réécriture restent côté moteur.
-        pour_l_ecran = (_arguments_de_la_carte(nom, arguments) if nom in (changements.OUTIL, "send_email", "programmer")
-                        else arguments_de_page_pour_l_ecran(arguments) or arguments)
-        # Le flux d’un point conserve sa provenance. La reprise du fil garde
-        # sa vue publique et le suivi de mail ne livre aucune clé privée.
-        if nom == "programmer" and arguments.get("type") == "point" and "_provenance_documents" in arguments:
-            pour_l_ecran["_provenance_documents"] = arguments["_provenance_documents"]
-        if nom == "create_invoice":
-            pour_l_ecran = {k: v for k, v in pour_l_ecran.items() if k != mail_apres_brouillon.CLE}
-        carte = StreamChunk(type="confirmation_required", conversation_id=conversation_id, tool_name=nom,
-                            confirmation={"confirmation_id": identifiant, "tool_name": nom, "arguments": pour_l_ecran}
-                            | proposition_d_accord_de_tache(nom))
-        return f"data: {json.dumps(carte.model_dump())}\n\n"
+        return evenement
 
     def annulation_observee() -> bool:
         return contexte.annulation_observee() if contexte is not None else _is_cancelled(conversation_id)
@@ -8352,12 +8376,6 @@ async def _executer_outils_et_continuer(
 
     if contact_differe is not None and not annulation_observee():
         yield evenement_confirmation("create_contact", contact_differe)
-
-    if premier_tour and not annulation_observee():
-        for creation, origines in brouillons.propositions():
-            yield evenement_confirmation("create_invoice", creation, documents=origines)
-        for correction in corrections.cartes.values():
-            yield evenement_confirmation(changements.OUTIL, correction)
 
     for phrase in phrases_moteur:
         if annulation_observee():

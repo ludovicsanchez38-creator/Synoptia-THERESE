@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.services import origines_documentaires, pdf_au_mail
-from app.services.changements import Refus
+from app.services.changements import OUTIL, Refus
+from app.services.changements_factures import CorrectionsDuTour
 from app.services.tool_confirmations import (
     _arguments_de_la_carte,
     register_pending,
@@ -107,11 +108,15 @@ class BrouillonsDuTour:
         carte[CLE] = Envoi(dict(mail), demande, tour_du_fil(fil))
         return True
 
-    def propositions(self) -> list[tuple[dict[str, Any], list[str]]]:
+    def a_montrer(self, corrections: CorrectionsDuTour) -> list[tuple[str, dict[str, Any], list[str]]]:
+        """Chaque carte gardée, une seule fois : son outil, ses arguments, ses documents d'origine."""
         for carte, _ in self.cartes:
             if isinstance(carte.get(CLE), Envoi):
                 carte["a_savoir"] = (carte.get("a_savoir", "") + " " + SUITE).strip()
-        return self.cartes
+        restantes = [("create_invoice", carte, documents) for carte, documents in self.cartes]
+        restantes += [(OUTIL, carte, []) for carte in corrections.cartes.values()]
+        self.cartes, corrections.cartes = [], {}
+        return restantes
 
 
 async def apres_creation(
