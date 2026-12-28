@@ -77,6 +77,7 @@ import { RFCChat } from './components/rfc/RFCChat';
 import * as api from './services/api';
 import { servicesAncienAccord, synchroniserConsentements } from './lib/consentSync';
 import { isolateDataProfilePersistence } from './lib/profileStorageIsolation';
+import { controlerGenerationAuDemarrage } from './lib/capacites/generation';
 import { lireRappelCourrier } from './services/api/courrierEnAttente';
 
 const synchro = vi.mocked(synchroniserConsentements);
@@ -160,6 +161,19 @@ describe('Démarrage : la synchronisation des accords ne bloque jamais la mise e
 
     expect(screen.queryByRole('button', { name: 'Terminer la configuration' })).not.toBeInTheDocument();
     expect(localStorage.setItem).toHaveBeenCalledWith('therese-onboarding-done', 'true');
+  });
+
+  it('vérifie les capacités une seule fois dans la page qui garde le profil', async () => {
+    isolation.mockReturnValueOnce('switched');
+    const depart = render(<StrictMode><App /></StrictMode>);
+    await waitFor(() => expect(isolation).toHaveBeenCalledOnce());
+    await vi.dynamicImportSettled();
+    expect(controlerGenerationAuDemarrage).not.toHaveBeenCalled();
+
+    depart.unmount();
+    render(<StrictMode><App /></StrictMode>);
+    expect(await screen.findByTestId('canevas-double')).toBeVisible();
+    await waitFor(() => expect(controlerGenerationAuDemarrage).toHaveBeenCalledOnce());
   });
 
   it('profil changé : la page se recharge sans synchroniser ni vérifier la mise en route', async () => {

@@ -132,8 +132,10 @@ function ApplicationBootstrap() {
   // partait avant que le sidecar ne réponde, l'auth échouait en silence et le
   // 401 devenait « cohérent » — sans jamais recommencer. L'attente du jeton
   // et le réessai borné vivent dans `controlerGenerationAuDemarrage`, testés.
+  // Attendre aussi la fin de la vérification du profil. Quand le dossier
+  // change, la page sortante se recharge et interromprait cette requête.
   useEffect(() => {
-    if (!backendReady) return;
+    if (!backendReady || checkingOnboarding) return;
     void (async () => {
       const { controlerGenerationAuDemarrage } = await import('./lib/capacites/generation');
       try {
@@ -143,7 +145,7 @@ function ApplicationBootstrap() {
         if (!(err instanceof AuthentificationNavigateurImpossible)) throw err;
       }
     })();
-  }, [backendReady]);
+  }, [backendReady, checkingOnboarding]);
 
   // US-012 : Detecter la preference systeme reduced-motion au premier lancement
   // et synchroniser avec le store. Ecoute aussi les changements en temps reel.
