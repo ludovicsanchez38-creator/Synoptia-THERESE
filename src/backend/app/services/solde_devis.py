@@ -82,6 +82,7 @@ class Facturation:
         for acompte in self.acomptes:
             if acompte.status not in EMISES or acompte.invoice_number.startswith("PROV-"):
                 raise HTTPException(409, "Un acompte est encore en brouillon. Émets-le ou retire ce brouillon avant de facturer le solde.")
+            reglements.verifier_suivi(acompte)
             _verifier_piece(devis, acompte)
             avoirs = self.avoirs.get(acompte.id, [])
             libelle = f"Acompte {acompte.invoice_number} déduit sur {devis.invoice_number}"
@@ -198,9 +199,10 @@ def lire_lien(piece: Invoice) -> dict[str, Any]:
     try:
         lien = json.loads(piece.solde_devis or "{}")
         if (isinstance(lien, dict) and lien.get("avant") in ("draft", "accepted", "sent", "expired", "refused")
-                and isinstance(lien.get("acomptes"), list) and lien["acomptes"] and lien.get("empreinte")):
+                and isinstance(lien.get("acomptes"), list) and lien["acomptes"]
+                and all(isinstance(ref, str) and ref for ref in lien["acomptes"]) and lien.get("empreinte")):
             return lien
-    except ValueError:
+    except (TypeError, ValueError):
         pass
     raise HTTPException(409, "Impossible de relire les acomptes déduits. Vérifie cette facture.")
 

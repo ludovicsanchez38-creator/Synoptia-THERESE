@@ -122,3 +122,20 @@ it('si la lecture du numéro échoue, le brouillon reste modifiable sans émissi
   fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour' }));
   await waitFor(() => expect(modifier).toHaveBeenCalledOnce());
 });
+
+it('ne reporte pas la saisie de décembre sur le choix de janvier et date la carte', async () => {
+  ouvrir();
+  fireEvent.click(await screen.findByText('Premier numéro de facture'));
+  fireEvent.change(screen.getByLabelText('Numéro de départ'), { target: { value: '42' } });
+  profil.mockResolvedValue(profilAvec({ ...depart, annee: 2027, prochain: 'FACT-2027-001' }));
+  await act(() => useBillingProfileStore.getState().refresh());
+  expect(screen.getByLabelText('Numéro de départ')).toHaveValue('');
+  fireEvent.change(screen.getByLabelText('Numéro de départ'), { target: { value: '17' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Vérifier le numéro' }));
+  const carte = await screen.findByTestId('external-action-confirmation');
+  expect(carte).toHaveTextContent(/définitif pour 2027/);
+  expect(carte).toHaveTextContent('FACT-2027-017');
+  expect(carte).toHaveTextContent('FACT-2027-018');
+  expect(carte).not.toHaveTextContent('2026');
+  expect(choisir).not.toHaveBeenCalled();
+});

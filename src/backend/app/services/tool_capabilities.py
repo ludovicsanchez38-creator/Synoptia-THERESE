@@ -167,9 +167,10 @@ def capacites_outils(
             "chacun, dans la même réponse. « C'est fait » : cherche la tâche ouverte qui correspond. Un numéro ou une adresse qui change se "
             "corrige sur la fiche du contact, pas dans une fiche mémoire. Une facture émise, un projet, un mail déjà envoyé ne se changent pas ici.\n"
             "  « Elle m’a payé » : geste=modifier, quoi=paiement, cible=référence exacte de sa facture émise ou client unique. "
-            "Donne date (AAAA-MM-JJ, aujourd’hui par défaut) et montant reçu si précisé, sinon le reste dû sera soldé. "
+            "Donne date (AAAA-MM-JJ, aujourd’hui par défaut) et montant du seul versement déjà reçu, même si le total ou le reste promis sont cités. "
+            "Pour un règlement intégral sans chiffre, reglement_integral=true. "
             "Si plusieurs factures, demande laquelle. Jamais de nouvelle facture pour un paiement.\n"
-            "  Premier numéro de facture explicite avant toute émission : geste=modifier, quoi=facture, "
+            "  Premier numéro de facture explicite avant la première émission de chaque année : geste=modifier, quoi=facture, "
             "cible=numerotation, premier_numero=42 pour commencer à 042. Choix définitif après accord.\n"
             + _CHANGER_UN_BROUILLON
         )
@@ -177,8 +178,10 @@ def capacites_outils(
         capabilities += ("  Un brouillon existant se modifie dans Devis et factures. Ne crée jamais de double. "
                          "Ne fais jamais saisir une ligne à prix négatif.\n")
     if "create_invoice" in tool_names:
-        capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et le premier numéro se choisit une seule fois dans Devis et factures. Jamais en mémoire ni dans les notes. Le PDF est toujours en français, même pour un client étranger : dis-le.\n"
+        capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et le premier numéro se choisit une fois par année dans Devis et factures. Jamais en mémoire ni dans les notes. Le PDF est toujours en français, même pour un client étranger : dis-le.\n"
         capabilities += (
+            "  Devis au forfait : un prix « tout compris » est un TTC. Prépare le devis avec unit_price_ttc sans demander les dates "
+            "si elles ne changent pas le prix. Garde la durée annoncée dans le libellé et laisse la date de prestation vide si elle manque.\n"
             "  Facture d’acompte sur devis : acompte_sur et pourcentage_acompte ou une ligne par taux de TVA. Pour facturer le solde, "
             "donne seulement document_type=facture et solde_devis avec la référence du devis, sans lines ni calcul.\n"
             "  Le logo du profil est imprimé automatiquement sur les devis et factures. Ne cherche pas de fichier. "
@@ -197,7 +200,7 @@ def capacites_outils(
         if "read_emails" in tool_names and not dossier:
             # 0.93 (Plateau, passe 6) : « Un devis pour les vœux de la mairie, 2,80 € par personne » demandait
             # combien de personnes ; son mail de l'avant-veille l'écrivait.
-            capabilities += "  Il manque une quantité, une date ou une adresse ? Lis d'abord le dernier mail de ce client, puis demande ce qui n'y est pas.\n"
+            capabilities += "  Une donnée indispensable au chiffrage manque ? Lis d'abord le dernier mail de ce client, puis demande seulement ce qui reste indispensable.\n"
     if "search_invoices" in tool_names:
         capabilities += "- **search_invoices** : Retrouver une facture, un devis ou un avoir LOCAL par sa reference (ex: FACT-2026-001) ou par client. Prochain numéro de facture : numerotation=true seul. Chiffre d'affaires, TVA, encaissements ou export d'une periode : sans query, avec du et au ; il donne HT, TVA par taux et totaux exacts. Utilise-le des qu'une facture ou un devis est mentionne, AU LIEU de dire que tu ne peux pas les chercher, et ne propose JAMAIS de recreer un document existant. Il ne couvre QUE la facturation : ne l'utilise pas pour des fichiers ou des documents indexes. Sans send_email, envoi impossible : propose de télécharger le PDF. Pour une relance, réclame seulement le reste dû après paiements. Une fiche mémoire ne règle jamais une facture." + ("" if dossier else " « Ce qu'il me doit » dans un document : les factures non payées seulement, et le reste dû en total.") + "\n"
     if "invoice_totals" in tool_names:

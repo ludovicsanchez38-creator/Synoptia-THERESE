@@ -495,6 +495,11 @@ async def get_today_dashboard(session: AsyncSession = Depends(get_session)):
         invoices = result_invoices.scalars().all()
 
         for inv in invoices:
+            if reglements.anomalie(inv):
+                if "factures" not in indisponibles:
+                    indisponibles.append("factures")
+                invoices_total -= 1
+                continue
             overdue_invoices.append({
                 "id": inv.id,
                 "invoice_number": inv.invoice_number,
@@ -623,11 +628,15 @@ async def get_semaine(session: AsyncSession = Depends(get_session)) -> dict[str,
             ).order_by(Invoice.due_date.asc()).limit(PLAFOND_SEMAINE)
         )).scalars().all()
         for facture in factures:
-            du = f"{reglements.reste_du(facture):,.2f}".replace(",", "\u202f").replace(".", ",")
-            devise = {"EUR": "€", None: "€"}.get(facture.currency, facture.currency)
+            if reglements.anomalie(facture):
+                titre = f"Facture à vérifier · {facture.invoice_number}"
+            else:
+                du = f"{reglements.reste_du(facture):,.2f}".replace(",", "\u202f").replace(".", ",")
+                devise = {"EUR": "€", None: "€"}.get(facture.currency, facture.currency)
+                titre = f"À encaisser : {facture.invoice_number}, {facture.client_name or 'client'} ({du} {devise})"
             a_venir.append({
                 "kind": "facture", "id": facture.id, "contact_id": facture.contact_id,
-                "titre": f"À encaisser : {facture.invoice_number}, {facture.client_name or 'client'} ({du} {devise})",
+                "titre": titre,
                 "date": facture.due_date.isoformat() if facture.due_date else None,
             })
         # B-1430 (recette P-146, lot 1) : « Rien de daté » s'affichait au-dessus
@@ -669,12 +678,16 @@ async def get_semaine(session: AsyncSession = Depends(get_session)) -> dict[str,
         payees = (await session.execute(
             select(Invoice).where(
                 Invoice.document_type == "facture",
-                Invoice.status.in_(("paid", "partial")),
-                or_(col(Invoice.versements).is_not(None),
-                    and_(Invoice.payment_date >= debut_du_mois, Invoice.payment_date < fin_du_mois)),
+                or_(col(Invoice.versements).is_not(None), col(Invoice.status) == "partial",
+                    and_(col(Invoice.status) == "paid", Invoice.payment_date >= debut_du_mois,
+                         Invoice.payment_date < fin_du_mois)),
             )
         )).scalars().all()
         for facture in payees:
+            if reglements.anomalie(facture):
+                indisponibles.append("encaisse")
+                encaisse = {}
+                break
             devise = facture.currency or "EUR"
             mouvements = reglements.pendant(facture, debut_du_mois.date(), mois_suivant - timedelta(days=1))
             if mouvements:

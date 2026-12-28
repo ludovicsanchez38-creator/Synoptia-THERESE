@@ -618,7 +618,11 @@ les nouveaux fichiers Word, Excel et PowerPoint. Les pièces déjà émises et l
 que tu joins pour les retoucher gardent leur logo d’origine. Pour remplacer ou enlever le logo,
 clique sur **Changer le logo** ou **Retirer le logo**, puis sur **Enregistrer**.
 
-**Reprendre ta numérotation.** Avant ta première émission, dis « Commence mes factures au numéro 42 ». Si ta dernière facture portait le numéro 41, vérifie que la carte propose bien le 42 avant de confirmer. Tu peux aussi ouvrir **Devis et factures > Premier numéro de facture**, saisir 42, puis cliquer sur **Vérifier le numéro** et **Confirmer ce numéro**. Ce choix est définitif pour la série de cette année. Il ne crée aucune facture et ne change pas la série des devis.
+**Reprendre ta numérotation.** Tu peux choisir ton premier numéro avant la première émission de chaque année.
+Si tu reprends une série après le numéro 41, dis « Commence mes factures au numéro 42 ».
+Tu peux aussi ouvrir **Devis et factures > Premier numéro de facture**, saisir 42 et cliquer sur **Vérifier le numéro**.
+Relis l’année et le numéro sur la carte avant de cliquer sur **Confirmer ce numéro**.
+Ce choix est définitif pour l’année indiquée. Il ne crée aucune facture et ne change pas la série des devis.
 
 **Recevoir un virement.** Dans **Paramètres > Profil**, remplis **IBAN pour les virements (facultatif)**,
 puis clique sur **Enregistrer**. THÉRÈSE vérifie le format et la clé de contrôle sur ton poste.

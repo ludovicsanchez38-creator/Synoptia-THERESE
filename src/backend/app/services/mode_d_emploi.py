@@ -10,7 +10,8 @@ import re
 from typing import Any
 
 _QUESTION_RE = re.compile(
-    r"\b(?:o[uù] (?:est[- ]ce|se|je|on|puis|peut|sont|est|dois|trouve|faut)|comment (?:je|on|faire|puis|est[- ]ce|se|brancher|connecter|changer|"
+    r"\b(?:(?:comment|o[uù]) changer|o[uù] (?:est[- ]ce|se|je|on|puis|peut|sont|est|dois|trouve|faut)|"
+    r"comment (?:je|on|faire|puis|est[- ]ce|se|brancher|connecter|"
     r"rouvrir(?=.{0,30}\bt[âa]ches?\b)|d[ée](?:placer|caler)(?=.{0,30}\brendez[- ]vous\b)|choisir(?=.{0,30}\bnum[ée]ro de facture\b)|"
     r"ajouter|modifier|r[ée]gler|activer|d[ée]sactiver|supprimer|installer|mettre|configurer|cr[ée]er|programmer|enregistrer|sauvegarder|exporter|passer|voir|retrouver|annuler|arr[êe]ter|importer|utiliser|dicter)|"
     r"(?:dans )?quel(?:le)? (?:menu|[ée]cran|rubrique|r[ée]glage|bouton)|je (?:ne )?(?:trouve|vois) (?:pas|plus)|"
@@ -50,8 +51,8 @@ EMPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("Version, mise à jour, signaler un bug", "« Paramètres », « À propos et mise à jour »"),
     ("Points réguliers et rappels",
      "« Accueil », carte « Ta journée », « Recevoir le point du matin » ou « Régler » si un point ou un rappel existe. Pour garder les deux horaires, « Ajouter un point ». Sur la ligne voulue, « Changer l’heure ou les jours » ou « Arrêter »"),
-    ("Choisir le premier numéro de facture avant toute émission",
-     "« Rubriques », « Devis et factures », « Premier numéro de facture », puis « Vérifier le numéro » et « Confirmer ce numéro ». Le choix est définitif pour la série de cette année. Il ne crée aucune facture"),
+    ("Choisir le premier numéro de facture avant la première émission de chaque année",
+     "« Rubriques », « Devis et factures », « Premier numéro de facture », puis « Vérifier le numéro ». Relire l’année de la carte avant de cliquer sur « Confirmer ce numéro ». Le choix est définitif pour cette année et ne crée aucune facture"),
     ("Solde après un acompte émis",
      "« Rubriques », « Devis et factures », ouvrir le devis puis « Facturer le solde ». Vérifier le numéro et les déductions par taux. Le montant facturé est déduit. Le reste à encaisser sur l’acompte est indiqué à part"),
     ("Versements sur une facture émise",
