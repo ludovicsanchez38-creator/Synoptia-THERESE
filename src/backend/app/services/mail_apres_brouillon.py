@@ -355,11 +355,40 @@ async def apres_creation(
         # une dette antérieure du même client, même si le mail explique comment régler.
         await pdf_au_mail.preparer(envoi.mail, session, fil, envoi.demande, brouillon_id=recu["invoice_id"],
                                    signer=envoi.automatique, ailleurs=ailleurs)
-    return await _proposer_chacun(envois, carte, fil, preparer, " Vérifie le destinataire, le mail et le PDF avant de confirmer l’envoi.")
+    return await _proposer_chacun(
+        envois, carte, fil, session, preparer, " Vérifie le destinataire, le mail et le PDF avant de confirmer l’envoi.")
+
+
+async def _dans_son_echange(envoi: Envoi, session: AsyncSession) -> None:
+    """Comme le mail proposé tout de suite : l'objet de l'échange, l'adresse où répondre, et « elle t'a écrit depuis »."""
+    from app.services import blancs
+    from app.services.workspace_tools import (
+        lire_le_courrier,
+        message_laisse_sans_reponse,
+        repondre_ailleurs,
+        reprendre_l_objet,
+    )
+
+    mail = envoi.mail
+    try:
+        courrier = await lire_le_courrier(mail, session)
+        if courrier is not None:
+            mail.update(await reprendre_l_objet(mail, envoi.demande, session, courrier))
+            if repris := blancs.crochets_repris(mail, [m.subject for m in (*courrier.recus, *courrier.envoyes) if m.subject]):
+                mail[blancs.REPRIS] = sorted({*mail.get(blancs.REPRIS, []), *repris})
+        for avis in filter(None, (repondre_ailleurs(mail, courrier), pdf_au_mail.piece_restee_au_mail_d_origine(mail))):
+            _ajouter(mail, avis)
+        attend = await message_laisse_sans_reponse(mail, courrier)
+        if attend is not None and attend.ecrit_depuis is None and not attend.meme_fil:
+            _ajouter(mail, attend.pour_la_carte())
+    except Exception:
+        # La boîte n'empêche pas la carte : la pièce, l'adresse et les montants sont déjà vérifiés.
+        logger.exception("Échange non relu avant la carte du mail")
 
 
 async def _proposer_chacun(
-    envois: list[Envoi], carte: dict[str, Any], fil: str, preparer: Callable[[Envoi, frozenset[str]], Awaitable[None]], a_verifier: str,
+    envois: list[Envoi], carte: dict[str, Any], fil: str, session: AsyncSession,
+    preparer: Callable[[Envoi, frozenset[str]], Awaitable[None]], a_verifier: str,
 ) -> tuple[list[dict[str, Any]], str]:
     """Chaque mail avec sa propre carte. Celui qui ne se prépare pas se nomme, sans faire taire les autres."""
     prets: dict[tuple[Any, ...], Envoi] = {}
@@ -380,6 +409,7 @@ async def _proposer_chacun(
         if meme not in prets or prets[meme].automatique:
             prets[meme] = envoi
     for envoi in prets.values():
+        await _dans_son_echange(envoi, session)
         try:
             propositions.append(_proposer(envoi, carte, fil))
         except Exception as erreur:
@@ -413,4 +443,4 @@ async def apres_le_changement(
     async def preparer(envoi: Envoi, ailleurs: frozenset[str]) -> None:
         await pdf_au_mail.preparer(envoi.mail, session, fil, envoi.demande, piece_id=envoi.piece, ailleurs=ailleurs)
         await relances_factures.preparer(envoi.mail, session, fil, envoi.demande)
-    return await _proposer_chacun(envois, carte, fil, preparer, " Vérifie le mail avant de confirmer l’envoi.")
+    return await _proposer_chacun(envois, carte, fil, session, preparer, " Vérifie le mail avant de confirmer l’envoi.")
