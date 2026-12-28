@@ -6890,7 +6890,9 @@ async def _executer_outils_et_continuer(
                     if "premier_numero" in tc.arguments:
                         changements_factures.verifier_numero_demande(tc.arguments, next(iter(_messages_de_la_personne(context, 1)), ""))
                     if tc.arguments.get("quoi") == "paiement":
-                        changements_paiements.verifier_demande(tc.arguments, next(iter(_messages_de_la_personne(context, 1)), ""))
+                        await changements_paiements.verifier_dans_le_fil(
+                            tc.arguments, next(iter(_messages_de_la_personne(context, 1)), ""), session, conversation_id,
+                            perimetre_id if perimetre == "project" else None)
                     if changements_factures.est_correction(tc.arguments):
                         arguments_appel = await corrections.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
                     else:
