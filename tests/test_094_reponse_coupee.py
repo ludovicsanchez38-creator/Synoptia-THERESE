@@ -18,9 +18,12 @@ from app.services.providers.base import (
     message_fournisseur_pour_ecran,
 )
 from app.services.providers.gemini import GeminiProvider
+from app.services.providers.deepseek import DeepSeekProvider
+from app.services.providers.infomaniak import InfomaniakProvider
 from app.services.providers.mistral import MistralProvider
 from app.services.providers.ollama import OllamaProvider
 from app.services.providers.openrouter import OpenRouterProvider
+from app.services.providers.perplexity import PerplexityProvider
 from app.services.providers.synthetic import SyntheticProvider
 from app.services.tool_confirmations import pop_pending
 
@@ -29,6 +32,9 @@ from tests.test_chat_tool_confirmation import _parse_chunks
 
 DEBUT = "Voici tes impayés : Martin, Vidal"
 FOURNISSEURS = {
+    "deepseek": (LLMProvider.DEEPSEEK, DeepSeekProvider, "deepseek-chat"),
+    "infomaniak": (LLMProvider.INFOMANIAK, InfomaniakProvider, "mixtral"),
+    "perplexity": (LLMProvider.PERPLEXITY, PerplexityProvider, "sonar"),
     "mistral": (LLMProvider.MISTRAL, MistralProvider, "mistral-large-latest"),
     "synthetic": (LLMProvider.SYNTHETIC, SyntheticProvider, "syn:large:text"),
     "anthropic": (LLMProvider.ANTHROPIC, AnthropicProvider, "claude-sonnet-5-5"),
