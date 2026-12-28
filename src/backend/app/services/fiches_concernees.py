@@ -17,9 +17,13 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from app.models.entities import Contact, MemoryCard
 from app.services.memory_cards import _MOTS_COMMUNS, MOTS_VIDES, _donnees_nommees, mots, normaliser
+
+if TYPE_CHECKING:
+    from app.services.contacts_du_message import Noms
 
 #: Au-delà, l'outil a lu une liste : il ne parle de personne en particulier.
 _PERSONNES_LUES = 3
@@ -107,14 +111,15 @@ def _texte(f: MemoryCard) -> str:
     return f"{normaliser(f.subject)} {f.search_text or normaliser(f'{f.title} {f.content}')}"
 
 
-def personne_de(f: MemoryCard, contacts: dict[str, Contact]) -> tuple[Contact | None, set[str]] | None:
+def personne_de(f: MemoryCard, carnet: Noms) -> tuple[Contact | None, set[str]] | None:
     """La personne dont parle la fiche, ou ses seuls noms si le carnet ne la connaît pas ; None : la fiche ne parle de personne."""
     if f.contact_id:
-        contact = contacts.get(f.contact_id)
+        contact = carnet.tous.get(f.contact_id)
         return contact, noms_de(contact) if contact else mots(f.subject)
     sujet = normaliser(f.subject)
     dits: set[str] = mots(_CIVILITE_RE.sub(" ", sujet))
-    siens = [c for c in contacts.values() if (nom := mots(c.last_name or "")) and nom <= dits and dits <= noms_de(c)]
+    candidats = {c.id: c for mot in dits for c in carnet.familles.get(mot, [])}
+    siens = [c for c in candidats.values() if (nom := mots(c.last_name or "")) and nom <= dits and dits <= noms_de(c)]
     if len(siens) == 1:
         return siens[0], noms_de(siens[0])
     if siens or dits and _CIVILITE_RE.search(sujet):
@@ -137,28 +142,24 @@ def _pour_toutes_les_reponses(f: MemoryCard, valeurs: set[str]) -> bool:
 
 
 def trieur(
-    demande: Demande, contacts: dict[str, Contact], du_dossier: Callable[[MemoryCard], bool],
+    demande: Demande, contacts: dict[str, Contact] | Noms, du_dossier: Callable[[MemoryCard], bool],
 ) -> Callable[[MemoryCard], bool]:
     """Le tri d'une demande : vrai quand la fiche la concerne."""
+    from app.services.contacts_du_message import Noms, personnes_nommees
 
-    def nommes(texte: str) -> set[str]:
-        lus = _noms_possibles(texte)
-        return {i for i, contact in contacts.items() if noms_de(contact) & lus}
-
-    from app.services.contacts_du_message import personnes_nommees
-
-    nommees = personnes_nommees(demande.texte, contacts.values())
+    carnet = contacts if isinstance(contacts, Noms) else Noms(contacts.values())
+    nommees = personnes_nommees(demande.texte, carnet)
     evoques: set[str] = set()
     if demande.reponse_precedente and _REPRISE_RE.search(normaliser(demande.texte)):
-        evoques |= trouves if len(trouves := nommes(demande.reponse_precedente)) <= _PERSONNES_LUES else set()
+        evoques |= trouves if len(trouves := set(personnes_nommees(demande.reponse_precedente, carnet))) <= _PERSONNES_LUES else set()
     if demande.outils:
-        evoques |= lus if len(lus := {i for i in contacts if i in demande.outils}) <= _PERSONNES_LUES else set()
+        evoques |= lus if len(lus := {i for i in carnet.tous if i in demande.outils}) <= _PERSONNES_LUES else set()
 
     def concerne(f: MemoryCard) -> bool:
         if du_dossier(f) or (demande.message_id and f.message_id == demande.message_id):
             return True
         communs = demande.forts & _forts(mots(_texte(f)))
-        if (personne := personne_de(f, contacts)) is not None:
+        if (personne := personne_de(f, carnet)) is not None:
             contact, noms = personne
             if contact is not None:
                 # 0.94 : la note de Paul Martin partait avec un devis pour Anne Martin, pour un nom de famille en commun.

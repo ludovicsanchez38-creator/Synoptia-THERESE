@@ -183,6 +183,7 @@ async def autorisees(session: Any, scope: str, scope_id: str | None,
 async def lire_pour_chat(requete: str, scope: str, scope_id: str | None,
                          conversation_id: str | None = None, reponse_precedente: str = '',
                          outils: str = '', message_id: str | None = None) -> list[dict[str, Any]]:
+    from app.services.contacts_du_message import Noms
     from app.services.fiches_concernees import Demande, trieur
     async with get_session_context() as session:
         fiches = [f for f in await autorisees(session, scope, scope_id, conversation_id) if f.state == 'active']
@@ -199,7 +200,8 @@ async def lire_pour_chat(requete: str, scope: str, scope_id: str | None,
             return bool(f.project_id == scope_id or (f.scope == 'project' and f.scope_id == scope_id)
                         or (client and (client.id == dossier.contact_id or client.scope_id == scope_id)))
 
-        concerne = trieur(Demande(requete, reponse_precedente, outils, message_id), contacts, du_dossier)
+        carnet = Noms(contacts.values())
+        concerne = trieur(Demande(requete, reponse_precedente, outils, message_id), carnet, du_dossier)
 
         def liee(f: MemoryCard) -> bool:
             # Les contacts ont déjà passé la cloison dans autorisees.
@@ -228,7 +230,7 @@ async def lire_pour_chat(requete: str, scope: str, scope_id: str | None,
                     if attestee(f) and (concerne(f) or liee(f) or (
                         scope == 'all' and f.scope == 'project' and f.kind in ('preference', 'correction')))]
         # 0.93 (décision de Ludo du 22/12) : une fiche n'accompagne un message que si elle le concerne.
-        return [presenter(f) | _de_qui(f, contacts) for f in sorted(fiches, key=rang) if concerne(f)]
+        return [presenter(f) | _de_qui(f, carnet) for f in sorted(fiches, key=rang) if concerne(f)]
 
 
 def _numero(texte: str) -> str:
@@ -245,12 +247,12 @@ def coordonnees_de(texte: str) -> list[str]:
     return list(dict.fromkeys([*map(_numero, _NUMEROS_RE.findall(texte)), *(a.casefold().rstrip('.') for a in ADRESSES_RE.findall(texte))]))
 
 
-def _de_qui(f: MemoryCard, contacts: dict[str, Contact]) -> dict[str, Any]:
+def _de_qui(f: MemoryCard, carnet: Any) -> dict[str, Any]:
     """0.94 : « Paie toujours en trois fois » partait sans dire de qui ; et une coordonnée notée ici peut avoir changé au carnet."""
     from app.services.fiches_concernees import personne_de
 
     note = {'notee_le': date_utc(f.updated_at).date().isoformat()}
-    contact = (personne_de(f, contacts) or (None,))[0]
+    contact = (personne_de(f, carnet) or (None,))[0]
     if contact is None:
         return note
     dites = coordonnees_de(f'{f.title} ; {f.content}')
@@ -266,18 +268,16 @@ async def suivre_le_carnet(session: Any, contact: Contact, avant: dict[str, str 
 
     Elle restait active, protégée, et partait avec « les corrections utilisateur priment » : l'ancien numéro revenait.
     Seule l'ancienne valeur exacte est remplacée : un autre numéro de la même fiche (son fixe, sa fille) ne bouge pas."""
+    from app.services.contacts_du_message import Noms
     from app.services.fiches_concernees import personne_de
 
     changes = {champ: (ancien, str(neuf)) for champ, ancien in avant.items()
                if ancien and (neuf := getattr(contact, champ)) and str(neuf).strip() != ancien.strip()}
     if not changes:
         return 0
-    contacts = {c.id: c for c in (await session.execute(select(Contact))).scalars().all()}
+    carnet: Noms | None = None
     suivies = 0
     for f in (await session.execute(select(MemoryCard).where(col(MemoryCard.state) == 'active'))).scalars().all():
-        siens = personne_de(f, contacts)
-        if siens is None or siens[0] is None or siens[0].id != contact.id:
-            continue
         textes = {champ: getattr(f, champ) or '' for champ in ('title', 'content', 'reason')}
         for champ, (ancien, neuf) in changes.items():
             for nom, texte in textes.items():
@@ -287,6 +287,11 @@ async def suivre_le_carnet(session: Any, contact: Contact, avant: dict[str, str 
                     texte = re.sub(rf'(?<!\w){re.escape(ancien.strip())}(?!\w)', lambda _, x=neuf: x, texte, flags=re.IGNORECASE)
                 textes[nom] = texte
         if all(textes[nom] == (getattr(f, nom) or '') for nom in textes) or len(textes['title']) > 120 or len(textes['content']) > 1200:
+            continue
+        # Le carnet entier ne se lit que si une fiche cite bien l'ancienne valeur.
+        carnet = carnet or Noms((await session.execute(select(Contact))).scalars().all())
+        siens = personne_de(f, carnet)
+        if siens is None or siens[0] is None or siens[0].id != contact.id:
             continue
         for nom, texte in textes.items():
             setattr(f, nom, texte)
@@ -722,31 +727,26 @@ async def fiches_au_nom_de(session: Any, contact_id: str) -> list[MemoryCard]:
     """Les fiches sans lien qui ne parlent que de cette personne, ou portent son numéro ou son adresse.
 
     « Mme Le Goff préfère le matin, 06… » survivait à l'effacement de Mme Le Goff et repartait au modèle."""
-    from app.services.contacts_du_message import personnes_nommees
+    from app.services.contacts_du_message import Noms, personnes_nommees
     from app.services.fiches_concernees import personne_de
 
     contact = await session.get(Contact, contact_id)
-    if contact is None:
+    libres = (await session.execute(select(MemoryCard).where(col(MemoryCard.contact_id).is_(None)))).scalars().all()
+    if contact is None or not libres:
         return []
-    contacts = {c.id: c for c in (await session.execute(select(Contact))).scalars().all()}
-
-    def coordonnees(c: Contact) -> set[str]:
-        return set(coordonnees_de(f"{c.phone or ''} ; {c.email or ''}"))
-
+    carnet = Noms((await session.execute(select(Contact))).scalars().all())
     # Un numéro partagé (le couple, le standard) ne désigne pas la seule personne effacée.
-    siennes = coordonnees(contact) - set().union(*(coordonnees(c) for c in contacts.values() if c.id != contact_id))
+    siennes = {c for c in coordonnees_de(f"{contact.phone or ''} ; {contact.email or ''}") if carnet.a_ce_numero(c) == [contact_id]}
 
     def de_lui(f: MemoryCard) -> bool:
-        if f.contact_id:
-            return False
         dit = '\n'.join((f.title, f.content, f.reason or ''))
-        siens = personne_de(f, contacts)
+        siens = personne_de(f, carnet)
         return bool(
             siens is not None and siens[0] is not None and siens[0].id == contact_id
             or siennes & set(coordonnees_de(dit))
-            or set(personnes_nommees(dit, contacts.values(), sans_doute=True)) == {contact_id})
+            or set(personnes_nommees(dit, carnet, sans_doute=True)) == {contact_id})
 
-    return [f for f in (await session.execute(select(MemoryCard))).scalars().all() if de_lui(f)]
+    return [f for f in libres if de_lui(f)]
 
 
 async def effacer_liees(session: Any, *, contact_id: str | None = None, project_id: str | None = None) -> int:

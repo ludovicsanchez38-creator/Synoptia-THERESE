@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 from app.models.entities import Contact
@@ -43,9 +44,13 @@ class _Mot:
     civilite: bool
 
 
+@lru_cache(maxsize=20_000)
 def _lire(mot: str) -> str:
     lu = normaliser(mot)
     return {"st": "saint", "ste": "sainte"}.get(lu, lu)
+
+
+_civilite = lru_cache(maxsize=20_000)(est_civilite)
 
 
 def _mots(texte: str) -> list[_Mot]:
@@ -63,7 +68,7 @@ def _mots(texte: str) -> list[_Mot]:
 
 
 def _morceaux(texte: str | None) -> list[str]:
-    return [_lire(m) for m in _MOT.findall(texte or "") if not est_civilite(m)]
+    return [_lire(m) for m in _MOT.findall(texte or "") if not _civilite(m)]
 
 
 def _cles(contact: Any) -> dict[str, str]:
@@ -87,7 +92,32 @@ def _cles(contact: Any) -> dict[str, str]:
     return cles
 
 
-def personnes_nommees(texte: str, contacts: Iterable[Any], *, sans_doute: bool = False) -> dict[str, frozenset[int]]:
+class Noms:
+    """Le carnet, rangé une seule fois par façon de dire chacun : cent notes et deux mille fiches se rapprochent sans se croiser."""
+
+    def __init__(self, contacts: Iterable[Any]) -> None:
+        self.tous = {c.id: c for c in contacts}
+        self.index: dict[str, list[tuple[str, str]]] = {}
+        #: Un mot du nom de famille, et ceux qui le portent.
+        self.familles: dict[str, list[Any]] = {}
+        for identifiant, contact in self.tous.items():
+            for cle, genre in _cles(contact).items():
+                self.index.setdefault(cle, []).append((identifiant, genre))
+            for mot in {_lire(m) for m in _MOT.findall(contact.last_name or "")}:
+                self.familles.setdefault(mot, []).append(contact)
+        self.prenoms = {"".join(_morceaux(c.first_name)) for c in self.tous.values()}
+        self._coordonnees: dict[str, list[str]] | None = None
+
+    def a_ce_numero(self, coordonnee: str) -> list[str]:
+        if self._coordonnees is None:
+            self._coordonnees = {}
+            for identifiant, contact in self.tous.items():
+                for sienne in coordonnees_de(f"{contact.phone or ''} ; {contact.email or ''}"):
+                    self._coordonnees.setdefault(sienne, []).append(identifiant)
+        return self._coordonnees.get(coordonnee, [])
+
+
+def personnes_nommees(texte: str, contacts: Iterable[Any] | Noms, *, sans_doute: bool = False) -> dict[str, frozenset[int]]:
     """Les contacts nommés, et les mots de la demande qui les nomment. « Paul Martin » écarte Anne Martin ; « M. Martin » les garde.
 
     `sans_doute`, avant d'effacer : « Blanc cassé pour les plinthes » commence par une majuscule, ce n'est pas M. Blanc."""
@@ -97,12 +127,8 @@ def personnes_nommees(texte: str, contacts: Iterable[Any], *, sans_doute: bool =
     mots, dites = _mots(ADRESSES_RE.sub(" ; ", texte)), coordonnees_de(texte)
     if not mots and not dites:
         return {}
-    tous = {c.id: c for c in contacts}
-    index: dict[str, list[tuple[str, str]]] = {}
-    for identifiant, contact in tous.items():
-        for cle, genre in _cles(contact).items():
-            index.setdefault(cle, []).append((identifiant, genre))
-    prenoms = {"".join(_morceaux(c.first_name)) for c in tous.values()}
+    carnet = contacts if isinstance(contacts, Noms) else Noms(contacts)
+    tous, index, prenoms = carnet.tous, carnet.index, carnet.prenoms
     sans_majuscule = not any(m.majuscule and not m.debut and not m.civilite for m in mots)
 
     def nomme(debut: int, fin: int, cle: str, genre: str) -> bool:
@@ -143,9 +169,8 @@ def personnes_nommees(texte: str, contacts: Iterable[Any], *, sans_doute: bool =
     places: dict[str, set[int]] = {}
     # « C'est qui, le 06 12 34 56 78 ? », « réponds à zoe@… » : une coordonnée désigne sa fiche mieux qu'un nom.
     for rang, coordonnee in enumerate(dites, start=1):
-        for identifiant, contact in tous.items():
-            if coordonnee in coordonnees_de(f"{contact.phone or ''} ; {contact.email or ''}"):
-                places.setdefault(identifiant, set()).add(-rang)
+        for identifiant in carnet.a_ce_numero(coordonnee):
+            places.setdefault(identifiant, set()).add(-rang)
     for debut in range(len(mots)):
         cle = ""
         for fin in range(debut + 1, min(len(mots), debut + _MOTS_D_UN_NOM) + 1):
@@ -161,7 +186,9 @@ def personnes_nommees(texte: str, contacts: Iterable[Any], *, sans_doute: bool =
                 if nomme(debut, fin, cle, genre) and not quelqu_un_d_autre(debut, fin, identifiant, genre):
                     places.setdefault(identifiant, set()).update(range(debut, fin))
     figees = {i: frozenset(p) for i, p in places.items()}
-    return {i: p for i, p in figees.items() if not any(p < autre for autre in figees.values())}
+    distinctes = set(figees.values())
+    entieres = {p for p in distinctes if not any(p < autre for autre in distinctes)}
+    return {i: p for i, p in figees.items() if p in entieres}
 
 
 def chercher(contacts: Sequence[Any], cherche: str) -> list[Any]:
