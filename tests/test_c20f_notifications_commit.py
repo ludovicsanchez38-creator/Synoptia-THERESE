@@ -154,7 +154,7 @@ async def test_verrou_sqlite_echoue_avant_le_commit(db_session, monkeypatch, met
         ) as client:
             reponse = await client.request(methode, chemin)
         await ecriture.rollback()
-    assert reponse.status_code == 500
+    assert reponse.status_code == 503  # 0.94 : la base est occupée, la réponse le dit au lieu d'une erreur interne.
     assert erreurs_sql == (["flush"] if methode == "PATCH" else ["execute"])
     assert commits == []
     async with fabrique() as relecture:

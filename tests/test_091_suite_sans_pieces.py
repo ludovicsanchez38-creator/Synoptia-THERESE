@@ -43,7 +43,9 @@ async def test_suite_sans_les_rapports(client, conversation, monkeypatch, sortie
         yield StreamEvent(type="text", content="Vérifie la carte.")
         yield StreamEvent(type="done", stop_reason="end_turn")
 
-    moteur(monkeypatch, SimpleNamespace(stream=lire, continue_with_tool_results=suite), distant=True)
+    service = moteur(monkeypatch, SimpleNamespace(stream=lire, continue_with_tool_results=suite), distant=True)
+    # Cet essai porte sur les rapports, pas sur la place : 49 152 jetons réservés à la réponse n'en laissaient que 48 de marge.
+    service.config.context_window = 80_000
     flux = await analyse(
         client, conversation, "Crée un classeur Excel des relevés des deux rapports du dossier."
     )

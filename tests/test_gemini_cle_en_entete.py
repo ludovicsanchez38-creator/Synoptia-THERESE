@@ -64,7 +64,7 @@ def _fournisseur_gemini(client, cle="AIzaSy-CLE-DE-TEST"):
 @pytest.mark.asyncio
 async def test_le_flux_de_chat_envoie_la_cle_en_entete():
     corps = {
-        "candidates": [{"content": {"parts": [{"text": "bonjour"}]}}],
+        "candidates": [{"content": {"parts": [{"text": "bonjour"}]}, "finishReason": "STOP"}],
         "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 2},
     }
     client = _ClientFluxFactice([f"data: {json.dumps(corps)}", ""])

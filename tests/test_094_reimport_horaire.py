@@ -1,5 +1,6 @@
 """Un fichier d'agenda corrigé ne doit ni doubler la séance ni défaire un déplacement local."""
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 
 import pytest
@@ -24,15 +25,14 @@ def visite(jour):
 
 def test_une_ancienne_base_ne_recoit_pas_de_fausse_reference(tmp_path):
     chemin = tmp_path / "agenda.db"
-    with sqlite3.connect(chemin) as base:
+    with closing(sqlite3.connect(chemin)) as base:
         base.execute("CREATE TABLE calendar_events (id TEXT PRIMARY KEY, summary TEXT)")
         base.execute("INSERT INTO calendar_events VALUES ('visite', 'Zoé')")
-    base.close()
+        base.commit()
     apply_adhoc_migrations(chemin)
     apply_adhoc_migrations(chemin)
-    with sqlite3.connect(chemin) as base:
+    with closing(sqlite3.connect(chemin)) as base:
         assert base.execute("SELECT id, summary, empreinte_ics FROM calendar_events").fetchall() == [("visite", "Zoé", None)]
-    base.close()
 
 
 @pytest.mark.parametrize("cas", ["déplacement", "retouche locale", "invitation"])
