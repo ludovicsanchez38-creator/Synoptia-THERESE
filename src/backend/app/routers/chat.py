@@ -7260,9 +7260,9 @@ async def _executer_outils_et_continuer(
                     sources_du_mail += _objets_du_courrier(courrier)
                 if courrier is not None:
                     pending_arguments.update(await reprendre_l_objet(pending_arguments, demande_mail, session, courrier))
-                if ailleurs := repondre_ailleurs(pending_arguments, courrier):
-                    pending_arguments["a_savoir"] = ailleurs
-                    consigne_suite += f" Sur la carte : {ailleurs} Dis-le à l’utilisateur."
+                for avis_du_mail in filter(None, (repondre_ailleurs(pending_arguments, courrier), pdf_au_mail.piece_restee_au_mail_d_origine(pending_arguments))):
+                    pending_arguments["a_savoir"] = " ".join(filter(None, (pending_arguments.get("a_savoir"), avis_du_mail)))
+                    consigne_suite += f" Sur la carte : {avis_du_mail} Dis-le à l’utilisateur."
                 if repris := blancs.crochets_repris(pending_arguments, sources_du_mail):
                     pending_arguments[blancs.REPRIS] = repris
                 if blancs.mail_incomplet(pending_arguments):
