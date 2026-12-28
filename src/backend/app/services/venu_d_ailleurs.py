@@ -295,6 +295,20 @@ async def doutes(nom: str, carte: dict[str, Any], session: AsyncSession, fil: st
     texte = unquote("\n".join(_textes({c: v for c, v in publics.items() if c not in ("to", "cc", "attendees", "a_savoir")})))
     if nom == "modifier_ou_annuler":
         quoi = (carte.get("_cible") or {}).get("quoi")
+        geste = carte.get("geste")
+        if quoi in ("rendez_vous", "tache") and geste in ("annuler", "terminer"):
+            # Seule la demande de la personne compte, pas le texte transféré
+            # ni une ancienne suppression évoquée plus haut dans le fil.
+            messages = (await _connu(session, fil)).messages
+            demande = normaliser(_sans_l_autre(messages[0])[0]) if messages else ""
+            suppression = geste == "annuler"
+            mots = (r"\b(?:annul\w*|supprim\w*|enlev\w*|retir\w*|effac\w*|ot[er]\w*|decommand\w*)\b" if suppression
+                    else r"\b(?:termin\w*|fini\w*|fait[e]?|coch\w*|boucl\w*|achev\w*|clotur\w*)\b")
+            if re.search(mots, demande) and not re.search(r"\b(?:pas|jamais|sans)\b", demande):
+                return []
+            cible = "ce rendez-vous" if quoi == "rendez_vous" else "cette tâche"
+            action = f"supprimer {cible}" if suppression else "marquer cette tâche comme terminée"
+            return [f"Je n’ai pas repéré dans ta demande que tu voulais {action}. Vérifie avant d’accepter."]
         if quoi in ("paiement", "devis", "facture") and carte["_cible"].get("id") != "numerotation":
             return _doutes_sur_l_argent(str(carte.get("element") or ""), str(carte.get("apres") or ""), await _connu(session, fil), quoi == "paiement")
         return await _doutes_sur_la_fiche(carte, session, fil)

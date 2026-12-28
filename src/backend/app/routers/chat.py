@@ -6119,6 +6119,13 @@ def _fallback_from_tool_outcomes(
     résultat n'est exploitable, on renvoie au moins un message honnête plutôt
     qu'une bulle vide. None s'il n'y a eu aucun outil (l'appelant garde alors
     son comportement d'origine)."""
+    en_attente = sum(not erreur and _ATTENTE_CONFIRMATION in resultat for _, resultat, erreur in tool_outcomes)
+    if en_attente:
+        phrase = (_CARTE_A_DECIDER if en_attente == 1
+                  else "Des actions attendent ta confirmation. Consulte les cartes pour décider.")
+        if any(erreur for _, _, erreur in tool_outcomes):
+            phrase += " Une autre étape n'a pas abouti : redemande-la après les cartes si elle manque."
+        return phrase
     for _name, result, is_error in reversed(tool_outcomes):
         if not _resultat_exploitable(_name, result, is_error):
             continue
@@ -6135,20 +6142,6 @@ def _fallback_from_tool_outcomes(
             f"trouvé en consultant tes données :\n\n{text}"
         )
 
-    # 0.92 (vague de personas du 16/12, D-06) : des cartes valides sont
-    # affichées ; une autre étape refusée ne doit pas faire dire « Reformule ».
-    en_attente = [
-        1 for _, resultat, erreur in tool_outcomes if not erreur and _ATTENTE_CONFIRMATION in resultat
-    ]
-    if en_attente:
-        phrase = (
-            _CARTE_A_DECIDER
-            if len(en_attente) == 1
-            else "Des actions attendent ta confirmation. Consulte les cartes pour décider."
-        )
-        if len(en_attente) < len(tool_outcomes):
-            phrase += " Une autre étape n'a pas abouti : redemande-la après les cartes si elle manque."
-        return phrase
     if tool_outcomes:
         return (
             "Je n'ai pas réussi à formuler de réponse à partir des outils "
@@ -8038,6 +8031,11 @@ async def _executer_outils_et_continuer(
             result.result if result.success or tc.name == "upsert_memory_card"
             else f"Error: {result.error}"
         )
+        if tc.name in ("read_contact", "list_tasks") or "__" in tc.name:
+            from app.services.prompt_security import get_prompt_security
+
+            source = {"read_contact": "contact", "list_tasks": "tache"}.get(tc.name, "outil")
+            lu_par_le_modele = get_prompt_security().sanitize_for_context(str(lu_par_le_modele), source=source)
         if result.success and isinstance(lu_par_le_modele, str) and (
                 note_masquees := await origines_documentaires.note_des_fiches_masquees(session, tc.name)):
             lu_par_le_modele += "\n\n" + note_masquees
