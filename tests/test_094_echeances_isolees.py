@@ -33,3 +33,10 @@ async def test_un_point_en_panne_laisse_sonner_les_rappels(client, monkeypatch):
         assert {n.message for n in (await session.execute(select(Notification))).scalars()} == {"Appeler Karim 0", "Appeler Karim 1"}
     # Le point sera repris à la minute suivante ; les rappels, eux, ne sonnent qu'une fois.
     assert await programmations.passer_les_echeances(datetime(2026, 12, 28, 9, 2)) == 0
+
+
+async def test_un_horaire_illisible_ne_bloque_pas_la_liste_des_echeances(client):
+    await ranger(Programmation(genre="point", heure="7h30", jours="1234567", derniere_echeance="2026-12-27T07:30"),
+                 Programmation(genre="rappel", heure="09:00", le="2026-12-28", texte="Appeler", derniere_echeance="2026-12-27T10:00"))
+    assert await programmations.passer_les_echeances(datetime(2026, 12, 28, 9, 1)) == 1
+    assert await programmations.passer_les_echeances(datetime(2026, 12, 28, 9, 2)) == 0
