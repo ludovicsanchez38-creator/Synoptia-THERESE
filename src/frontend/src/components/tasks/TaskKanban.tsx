@@ -395,7 +395,7 @@ function TaskCard({ task, onClick, onStatusChange, isOverlay, showDragHandle, co
           )}
 
           <div className="min-w-0 flex-1">
-            <h4 className={cn('font-semibold text-sm', isDone ? 'line-through text-text-muted' : 'text-text')}>
+            <h4 className={cn('font-semibold text-sm [overflow-wrap:anywhere]', isDone ? 'line-through text-text-muted' : 'text-text')}>
               {isOverlay ? (maskTextFn ? maskTextFn(task.title) : task.title) : (
                 <button type="button" className="text-left w-full" onClick={(event) => { event.stopPropagation(); onClick(); }}>
                   {maskTextFn ? maskTextFn(task.title) : task.title}

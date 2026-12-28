@@ -421,7 +421,7 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
         </p>
       )}
 
-      <div className="flex-1 overflow-hidden">
+      <div className={standalone ? 'flex-1 overflow-hidden min-h-[270px] max-[1023px]:min-h-[510px]' : 'flex-1 overflow-hidden'}>
         {/* B-988 : un chargement (rafraîchir, filtrer) ne démonte jamais un
             formulaire ouvert : la saisie en cours disparaissait sans question. */}
         {loading && !isTaskFormOpen ? (
@@ -442,7 +442,7 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
     // flex-1 min-h-0, pas h-full : la back-bar « Chat » du conteneur de vue
     // ferait déborder le panneau de sa hauteur (cf. bug EmailPanel 11/06).
     return (
-      <div className="flex-1 min-h-0 flex flex-col bg-bg" data-testid="tasks-panel">
+      <div className="flex-1 min-h-0 flex flex-col bg-bg overflow-y-auto" data-testid="tasks-panel">
         {tasksHeader}
         {tasksFilters}
         {tasksContent}
