@@ -259,11 +259,12 @@ def _texte(piece: Invoice, jour: date, montant: int, avant: int) -> tuple[str, s
     def prix(n: int) -> str:
         return str(_euros(Decimal(n) / 100, piece.currency))
 
-    total = reglements.centimes(piece.total_ttc)
+    total, avoir = reglements.centimes(piece.total_ttc), reglements.avoirs_emis(piece)
     etat = "Payée" if montant == avant else "Partiellement payée"
     return (
         f"Paiement de la facture {piece.invoice_number} de {nom_du_client(piece, piece.contact)}",
-        f"Total TTC {prix(total)} · Déjà reçu {prix(total - avant)}\nReste dû {prix(avant)}",
+        f"Total TTC {prix(total)}" + (f" · Avoir déduit {prix(avoir)}" if avoir else "")
+        + f" · Déjà reçu {prix(total - avoir - avant)}\nReste dû {prix(avant)}",
         f"Reçu le {jour:%d/%m/%Y} : {prix(montant)}\n{etat} · Reste dû {prix(avant - montant)}",
     )
 
@@ -334,8 +335,8 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
         raise Refus("Seule une facture déjà émise peut recevoir un paiement. Aucun brouillon n’a été émis.")
     if arguments.get("_devise_dite", piece.currency) != piece.currency:
         raise Refus("La devise de la demande diffère de celle de la facture. Vérifie le versement.")
-    if await reglements.avoirs_ouverts(session, [piece.id]):
-        raise Refus("Un avoir non remboursé est lié à cette facture. Vérifie ce qu’il reste à encaisser dans Devis et factures.")
+    if reglements.soldee_par_avoir(piece):
+        raise Refus("Plus rien n’est dû sur cette facture, avoir déduit. Aucun paiement à enregistrer.")
     try:
         avant = reglements.centimes(reglements.reste_du(piece))
         montant = reglements.centimes(arguments["montant"]) if "montant" in arguments else avant
@@ -391,7 +392,8 @@ async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], cart
         if not piece or (client and client != piece.contact_id) or piece.contact_id != cible["client"]:
             raise Refus("La facture n’est plus accessible dans ce dossier. Rien n’a été enregistré.")
         avant = valeurs["avant"]
-        if (piece.updated_at.isoformat() != cible["version"] or await reglements.avoirs_ouverts(session, [piece.id])):
+        # Un avoir émis depuis la carte change le reste dû sans toucher à la facture : l'enregistrement le relit.
+        if piece.updated_at.isoformat() != cible["version"] or avant != round(reglements.reste_du(piece) * 100):
             raise Refus(f"{carte['element']} {_A_CHANGE}")
         option = None
         if "choix" in valeurs:

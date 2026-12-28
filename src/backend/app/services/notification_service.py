@@ -21,6 +21,7 @@ from app.models.entities import (
     Notification,
     Task,
 )
+from app.services import reglements
 from app.services.civil_time import date_civile_paris
 from app.services.programmations import passer_les_echeances
 from app.services.suivi_reponses import SOURCE_SUIVI, verifier_les_echeances
@@ -138,7 +139,7 @@ async def _check_overdue_invoices(session: AsyncSession) -> int:
             Invoice.due_date < threshold,
         )
     )
-    invoices = result.scalars().all()
+    invoices = [inv for inv in result.scalars() if not reglements.soldee_par_avoir(inv)]
 
     for inv in invoices:
         days_overdue = (datetime.now(UTC) - _as_aware_utc(inv.due_date)).days

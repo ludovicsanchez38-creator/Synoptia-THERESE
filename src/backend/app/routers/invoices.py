@@ -580,10 +580,12 @@ def _enregistrer_preuve_pdf(chemin: Path, invoice: Invoice, details: dict[str, A
 
 
 def _paiement_du_pdf(invoice: Invoice) -> dict[str, float] | None:
-    if invoice.status != "partial":
+    """Ce que le papier retranche du total. Sans avoir, la forme des éditions déjà archivées ne change pas."""
+    avoir = reglements.avoirs_emis(invoice)
+    if invoice.status != "partial" and not (avoir and _facture_emise(invoice)):
         return None
-    reste = reglements.reste_du(invoice)
-    return {"recu": round(invoice.total_ttc - reste, 2), "reste": reste}
+    bilan = reglements.bilan(invoice)
+    return {"recu": bilan["montant_regle"], **({"avoir": avoir / 100} if avoir else {}), "reste": bilan["reste_du"]}
 
 
 def _donnees_edition(invoice: Invoice, archive: dict[str, Any], statut: str) -> dict[str, Any]:
@@ -932,7 +934,7 @@ def _invoice_to_response(invoice: Invoice) -> InvoiceResponse:
         due_date=invoice.due_date.isoformat(),
         status=statut_effectif_facture(
             invoice.status, invoice.document_type, invoice.due_date
-        ),
+        ) if anomalie else reglements.statut_vu(invoice),
         subtotal_ht=invoice.subtotal_ht,
         total_tax=invoice.total_tax,
         total_ttc=invoice.total_ttc,
@@ -945,7 +947,7 @@ def _invoice_to_response(invoice: Invoice) -> InvoiceResponse:
         acompte_sur_id=invoice.acompte_sur_id,
         acomptes_deduits=solde_devis.lire_lien(invoice)["acomptes"] if invoice.solde_devis and not anomalie else [],
         validite_jours=invoice.validite_jours,
-        payment_date=invoice.payment_date.isoformat() if invoice.payment_date and not anomalie else None,
+        payment_date=None if anomalie else reglements.solde_le(invoice),
         envoi_non_confirme=invoice.envoi_non_confirme,
         anomalie=anomalie,
         **({} if anomalie else reglements.bilan(invoice)),
@@ -1029,13 +1031,14 @@ async def list_invoices(
 
     # Filtres
     if status:
+        soldees = await reglements.soldees_par_avoir(session)
         # B-315 : « en retard » est un état calendaire, pas seulement une
         # valeur qu'un scheduler aurait eu le temps d'écrire en base.
         aujourd_hui = date_civile_paris(datetime.now(UTC))
         debut_du_jour = datetime.combine(aujourd_hui, datetime.min.time())
         if status == "overdue":
             statement = statement.where(
-                Invoice.document_type == "facture",
+                Invoice.document_type == "facture", col(Invoice.id).not_in(soldees),
                 or_(
                     Invoice.status == "overdue",
                     and_(Invoice.status.in_(("sent", "partial")), Invoice.due_date < debut_du_jour),
@@ -1043,14 +1046,16 @@ async def list_invoices(
             )
         elif status == "sent":
             statement = statement.where(
-                Invoice.status == "sent",
+                Invoice.status == "sent", col(Invoice.id).not_in(soldees),
                 or_(
                     Invoice.document_type != "facture",
                     Invoice.due_date >= debut_du_jour,
                 ),
             )
         else:
-            statement = statement.where(Invoice.status == status)
+            voulues = [identifiant for identifiant, vu in soldees.items() if vu == status]
+            statement = statement.where(or_(
+                and_(Invoice.status == status, col(Invoice.id).not_in(soldees)), col(Invoice.id).in_(voulues)))
     if contact_id:
         statement = statement.where(Invoice.contact_id == contact_id)
     if document_type:
@@ -1686,6 +1691,11 @@ async def mark_invoice_paid(
         return _invoice_to_response(invoice)
     if invoice.versements:
         raise HTTPException(409, "Vérifie le reste dû avant de confirmer ce paiement.")
+    if invoice.status in reglements.OUVERTES and reglements.avoirs_emis(invoice):
+        # « Payée » vaut pour ce qui restait dû, avoir déduit, et non pour le TTC.
+        reste = round(reglements.reste_du(invoice) * 100)
+        await reglements.enregistrer(session, invoice, jour, reste, reste)
+        return _invoice_to_response(invoice)
     payment_date = datetime.combine(jour, datetime.min.time())
 
     # B-1615 : marquer payé un brouillon, c'est l'émettre.
@@ -1955,7 +1965,7 @@ async def generate_invoice_pdf(
         else:
             _reprendre_preuve_pdf(existant, invoice, lambda chemin: _verifier_archive_pdf(chemin, invoice))
             archive = _verifier_archive_pdf(existant, invoice)
-            statut = statut_effectif_facture(invoice.status, invoice.document_type, invoice.due_date)
+            statut = reglements.statut_vu(invoice)
             numero = _numero_pdf_pour_statut(invoice, archive, statut)
             if numero == invoice.invoice_number:
                 return {"pdf_path": str(existant), "invoice_number": invoice.invoice_number}
@@ -2068,7 +2078,7 @@ async def _donnees_du_pdf(session: AsyncSession, invoice: Invoice) -> dict[str, 
         "paiement": _paiement_du_pdf(invoice),
         # B-468 : le PDF porte le statut EFFECTIF (une facture envoyée et
         # échue est « En retard »), comme la liste et l'encours.
-        "status": statut_effectif_facture(invoice.status, invoice.document_type, invoice.due_date),
+        "status": reglements.statut_vu(invoice),
         "subtotal_ht": invoice.subtotal_ht,
         "total_tax": invoice.total_tax,
         "total_ttc": invoice.total_ttc,
@@ -2157,7 +2167,7 @@ async def pdf_pour_ouverture(invoice_id: str, session: AsyncSession = Depends(ge
     if _facture_emise(facture):
         _reprendre_preuve_pdf(chemin, facture, lambda candidat: _verifier_archive_pdf(candidat, facture))
         archive = _verifier_archive_pdf(chemin, facture)
-        statut = statut_effectif_facture(facture.status, facture.document_type, facture.due_date)
+        statut = reglements.statut_vu(facture)
         numero = _numero_pdf_pour_statut(facture, archive, statut)
         if numero != facture.invoice_number:
             try:

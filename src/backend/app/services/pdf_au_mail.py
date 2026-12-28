@@ -17,7 +17,6 @@ from app.services import changements_factures, reglements, relances_factures
 from app.services.changements import Refus
 from app.services.iban import IBAN_DU_PROFIL, compte_dans_le_texte
 from app.services.invoice_pdf import InvoicePDFGenerator, chemin_pdf_a_ouvrir
-from app.services.invoice_status import statut_effectif_facture
 from app.services.memory_cards import normaliser
 from app.services.origines_documentaires import noter_lecture
 from app.services.releve_facturation import nom_du_client
@@ -126,7 +125,7 @@ async def _rendu(session: AsyncSession, piece: Invoice, dossier: str, emission: 
             if (archive["currency"] != piece.currency or
                     any(donnees.get(cle) != getattr(piece, cle) for cle in ("total_ttc", "subtotal_ht", "total_tax"))):
                 raise Refus("Les montants du PDF diffèrent de la facture. Vérifie ton archive.")
-            statut = statut_effectif_facture(piece.status, piece.document_type, piece.due_date)
+            statut = reglements.statut_vu(piece)
             numero = invoices._numero_pdf_pour_statut(piece, archive, statut)
             if numero == piece.invoice_number:
                 return _Rendu(archive, archive, _lire(chemin, archive))
@@ -370,7 +369,7 @@ async def preparer(
     if piece.status == "draft":
         _montants_du_premier_envoi(mail, piece)
     texte = f"{mail['subject']} {mail['body']}"
-    attendu = reglements.reste_du(piece) if piece.status == "partial" and relances_factures.est_une_relance(demande, mail) else piece.total_ttc
+    attendu = reglements.reste_du(piece) if (piece.status == "partial" or reglements.avoirs_emis(piece)) and relances_factures.est_une_relance(demande, mail) else piece.total_ttc
     for montant, devise in re.findall(r"\b(\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)\s*(€|EUR|CHF|USD|GBP)\s*TTC\b", texte, re.I):
         total = Decimal("".join(montant.split()).replace(",", "."))
         if total != Decimal(str(attendu)) or devise.upper().replace("€", "EUR") != piece.currency:

@@ -200,7 +200,7 @@ async def _client(session: AsyncSession, projet: str | None, fil: str | None) ->
 async def _retrouver(
     arguments: dict[str, Any], session: AsyncSession, client: str | None, fil: str | None, *, paiement: bool = False,
 ) -> Invoice:
-    from app.services import changements, releve_facturation
+    from app.services import changements, reglements, releve_facturation
     from app.services.civilite_contact import retirer_civilite
 
     cible = str(arguments.get("cible") or "").strip()
@@ -221,11 +221,11 @@ async def _retrouver(
         if client:
             pieces = pieces.where(Invoice.contact_id == client)
         if paiement:
-            from app.services.reglements import OUVERTES
-
-            pieces = pieces.where(Invoice.status.in_(OUVERTES))
+            pieces = pieces.where(Invoice.status.in_(reglements.OUVERTES))
         if mots:
             for piece in (await session.execute(pieces)).scalars():
+                if paiement and reglements.soldee_par_avoir(piece):
+                    continue  # Plus rien n'y est dû : elle ne rend pas « Zoé m'a payé » ambigu.
                 client_facture = normaliser(releve_facturation.nom_du_client(piece, piece.contact))
                 if mots <= set(re.findall(r"\w+", client_facture)):
                     candidates.append(piece)

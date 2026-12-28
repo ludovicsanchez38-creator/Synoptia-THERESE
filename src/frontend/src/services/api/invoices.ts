@@ -58,6 +58,8 @@ export interface Invoice {
   anomalie?: string | null;
   montant_regle?: number | null;
   reste_du?: number | null;
+  /** Avoirs émis sur cette facture, déjà retirés de `reste_du`. */
+  avoirs_deduits?: number | null;
   en_retard?: boolean;
   versements?: { date: string; montant: number }[];
   /** P-139 : date du premier envoi ; absente sur les pièces anciennes. */

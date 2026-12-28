@@ -1390,6 +1390,8 @@ class InvoiceResponse(BaseModel):
     versements: list[VersementResponse] = []
     montant_regle: float | None = None
     reste_du: float | None = None
+    #: Avoirs émis sur cette facture, déjà retirés du reste dû.
+    avoirs_deduits: float | None = None
     en_retard: bool = False
     documents_d_origine: list[str] = []  # 0.93 : brouillon tiré de ces documents (lecture et liste)
     created_at: str  # ISO datetime

@@ -210,8 +210,9 @@ async def test_devises_et_avoir_non_rembourse_deduit_une_seule_fois(client):
         await session.commit()
     encours = json.loads(await interroger("invoice_totals"))
     assert encours["encours_ttc"] is None and encours["encours_par_devise"] == {"EUR": 330, "USD": 440}
-    with pytest.raises(changements.Refus, match="avoir"):
-        await preparer(**paiement(eur))
+    # L'avoir émis est déjà déduit du reste : le paiement se prépare pour ce qui reste vraiment dû.
+    carte = await preparer(**paiement(eur))
+    assert "330,00" in carte["apres"] and "Avoir déduit" in carte["avant"]
     assert "USD" in (await preparer(**paiement(usd)))["apres"]
 
 

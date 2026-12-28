@@ -24,6 +24,11 @@ export function pieceEstEmise(invoice: Invoice): boolean {
   );
 }
 
+/** Le reste dû se dit dès qu'il diffère du total : un versement ou un avoir a compté, et il reste quelque chose. */
+export function resteAMontrer(invoice: Pick<Invoice, 'status' | 'avoirs_deduits'>): boolean {
+  return invoice.status === 'partial' || (Boolean(invoice.avoirs_deduits) && ['sent', 'overdue'].includes(invoice.status));
+}
+
 const TYPE_DE_PIECE: Record<Invoice['document_type'], string> = {
   devis: 'Devis',
   facture: 'Facture',
@@ -38,7 +43,7 @@ export function libelleAccessiblePiece(invoice: Invoice): string {
     numeroAffiche(invoice.invoice_number),
     dateListe(invoice.issue_date),
     montantAvecDevise(invoice.total_ttc, invoice.currency),
-    ...(invoice.status === 'partial' && invoice.reste_du != null ? [`reste dû ${montantAvecDevise(invoice.reste_du, invoice.currency)}`] : []),
+    ...(resteAMontrer(invoice) && invoice.reste_du != null ? [`reste dû ${montantAvecDevise(invoice.reste_du, invoice.currency)}`] : []),
     identite,
     ...(invoice.anomalie ? ['à vérifier'] : []),
   ].join(', ');
@@ -151,7 +156,7 @@ function cellulesDeLaPiece(invoice: Invoice): CellulesStatut {
 
   if (invoice.status === 'cancelled') {
     return {
-      envoi: { ton: 'neutre', texte: masculin(invoice.document_type) ? 'Annulé' : 'Annulée' },
+      envoi: { ton: 'neutre', texte: masculin(invoice.document_type) ? 'Annulé' : 'Annulée', sous: invoice.avoirs_deduits ? 'Par un avoir' : undefined },
       paiement: { texte: 'Sans objet' },
       echeance: { texte: due, muted: true },
     };

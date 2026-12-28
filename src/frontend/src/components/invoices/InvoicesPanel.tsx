@@ -32,7 +32,7 @@ import { Etiquette } from '../ui/Etiquette';
 import { Segments } from '../ui/Segments';
 import { Squelette } from '../ui/Squelette';
 import { libelleStatutPiece } from './statutsFacture';
-import { cellulesStatut, compteurPieces, libelleAccessiblePiece, numeroAffiche, pieceEstEmise, sousLignePiece } from './presentationFacture';
+import { cellulesStatut, compteurPieces, libelleAccessiblePiece, numeroAffiche, pieceEstEmise, resteAMontrer, sousLignePiece } from './presentationFacture';
 
 /** Lot F : le GET factures plafonne à 100. Atteint = liste incomplète. */
 const PLAFOND_FACTURES = 100;
@@ -616,7 +616,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
                   <div className="flex items-center justify-end gap-2">
                     <div className="text-right whitespace-nowrap text-text">
                       <span className="font-semibold tabular-nums">{montantAvecDevise(invoice.total_ttc, invoice.currency)}</span>
-                      {invoice.status === 'partial' && invoice.reste_du != null && (
+                      {resteAMontrer(invoice) && invoice.reste_du != null && (
                         <p className="text-xs tabular-nums">Reste dû {montantAvecDevise(invoice.reste_du, invoice.currency)}</p>
                       )}
                     </div>

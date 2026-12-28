@@ -487,6 +487,8 @@ async def get_today_dashboard(session: AsyncSession = Depends(get_session)):
                 Invoice.status == "overdue",
                 and_(Invoice.status.in_(("sent", "partial")), Invoice.due_date < today_dt),
             ),
+            # Annulée ou soldée par un avoir : plus rien à réclamer.
+            col(Invoice.id).not_in(await reglements.soldees_par_avoir(session)),
         )
         invoices_total = await _compter(session, stmt_invoices)
         result_invoices = await session.execute(
@@ -624,6 +626,7 @@ async def get_semaine(session: AsyncSession = Depends(get_session)) -> dict[str,
         factures = (await session.execute(
             select(Invoice).where(
                 Invoice.document_type == "facture", Invoice.status.in_(reglements.OUVERTES),
+                col(Invoice.id).not_in(await reglements.soldees_par_avoir(session)),
                 Invoice.due_date >= demain, Invoice.due_date < horizon,
             ).order_by(Invoice.due_date.asc()).limit(PLAFOND_SEMAINE)
         )).scalars().all()

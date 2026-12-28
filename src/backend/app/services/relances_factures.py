@@ -117,7 +117,7 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
     for facture in pieces:
         if raison := reglements.anomalie(facture):
             raise Refus(f"{facture.invoice_number} à vérifier. {raison}")
-    ouvertes = [p for p in pieces if p.status in reglements.OUVERTES]
+    ouvertes = [p for p in pieces if p.status in reglements.OUVERTES and not reglements.soldee_par_avoir(p)]
     if not ouvertes or (references and len(ouvertes) < len(pieces)):
         raise Refus("Facture déjà payée. Ne réclame pas cette somme.")
     if len(ouvertes) != 1:
@@ -127,8 +127,6 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
     piece = ouvertes[0]
     if explicite and isinstance(pdf, pdf_au_mail.PdfConfirme) and pdf.identifiant != piece.id:
         raise Refus("La pièce jointe n’est pas la facture à relancer. Vérifie les deux références.")
-    if await reglements.avoirs_ouverts(session, [piece.id]):
-        raise Refus("Un avoir est lié à cette facture. Vérifie le solde avant toute relance.")
     reste = reglements.centimes(reglements.reste_du(piece))
     for brut, devise in reglements.MONTANTS.findall(texte):
         if reglements.centimes(brut.replace(" ", "")) != reste or reglements.devise_de(devise) != piece.currency:
@@ -143,8 +141,7 @@ async def verifier(session: AsyncSession, garde: Any) -> None:
     piece = await session.get(Invoice, garde.facture, populate_existing=True)
     if (piece is None or (client and piece.contact_id != client) or piece.contact_id != garde.client
             or reglements.anomalie(piece) or piece.status not in reglements.OUVERTES or piece.currency != garde.devise
-            or reglements.centimes(reglements.reste_du(piece)) != garde.reste
-            or await reglements.avoirs_ouverts(session, [piece.id])):
+            or round(reglements.reste_du(piece) * 100) != garde.reste):
         raise Refus(_REVOIR)
     fiche = await session.get(Contact, piece.contact_id, populate_existing=True)
     if ((fiche and fiche.email) or piece.client_email or "").strip().lower() != garde.adresse:

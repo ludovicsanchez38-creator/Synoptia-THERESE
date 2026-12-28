@@ -935,6 +935,12 @@ class Invoice(SQLModel, table=True):
     # Relationships
     lines: list["InvoiceLine"] = Relationship(back_populates="invoice", cascade_delete=True)
     contact: Optional["Contact"] = Relationship(back_populates="invoices")
+    # Les avoirs qui corrigent cette facture, lus avec elle par toute requête : le reste dû
+    # les déduit (`reglements.reste_du`), sans que chaque écran ait à y penser.
+    avoirs: list["Invoice"] = Relationship(sa_relationship_kwargs={
+        "primaryjoin": "and_(Invoice.id == foreign(remote(Invoice.converted_from_id)), remote(Invoice.document_type) == 'avoir')",
+        "viewonly": True, "lazy": "selectin", "join_depth": 1,
+    })
 
 
 class InvoiceLine(SQLModel, table=True):

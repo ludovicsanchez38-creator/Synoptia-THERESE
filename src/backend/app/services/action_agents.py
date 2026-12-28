@@ -379,9 +379,9 @@ async def _gather_local_context(
                                 f"{activite.title}"
                             )
                         for piece in pieces_par_contact[c.id]:
-                            from app.services.reglements import reste_du
+                            from app.services.reglements import avoirs_emis, reste_du
 
-                            montant = f"reste dû {reste_du(piece):.2f}" if piece.status == "partial" else piece.total_ttc
+                            montant = f"reste dû {reste_du(piece):.2f}" if piece.status == "partial" or avoirs_emis(piece) else piece.total_ttc
                             lines.append(
                                 f"  - {piece.document_type} {piece.invoice_number} | "
                                 f"{piece.status} | {montant} {piece.currency} | "
@@ -491,7 +491,7 @@ async def _gather_local_context(
                     .order_by(Invoice.created_at.desc())
                     .limit(15)
                 )
-                invoices = list((await session.execute(creances)).scalars().all())
+                invoices = [p for p in (await session.execute(creances)).scalars() if not reglements.soldee_par_avoir(p)]
                 vus = {inv.id for inv in invoices}
                 for inv in (await session.execute(recentes)).scalars().all():
                     if inv.id not in vus:
@@ -505,9 +505,9 @@ async def _gather_local_context(
                         # « ? | ? | 1000 EUR ».
                         status = getattr(inv, "status", "?")
                         amount = getattr(inv, "total_ttc", "?")
-                        if status == "partial":
+                        if status == "partial" or reglements.avoirs_emis(inv):
                             amount = f"reste dû {reglements.reste_du(inv):.2f}"
-                            status = "partiellement payée"
+                            status = "partiellement payée" if reglements.statut_vu(inv) == "partial" else reglements.statut_vu(inv)
                         devise = getattr(inv, "currency", None) or "EUR"
                         numero = getattr(inv, "invoice_number", None) or "?"
                         fiche = getattr(inv, "contact", None)

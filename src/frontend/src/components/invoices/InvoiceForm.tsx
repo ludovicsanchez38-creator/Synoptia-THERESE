@@ -262,7 +262,10 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
   const [montantRecu, setMontantRecu] = useState('');
   const resteDu = invoice?.reste_du ?? invoice?.total_ttc ?? 0;
   const fractionne = invoice?.status === 'partial' || (invoice?.versements?.length ?? 0) > 1;
-  const saisiePaiement = documentType === 'facture' && pieceEmise && invoice?.status !== 'paid';
+  const avoirsDeduits = invoice?.avoirs_deduits ?? 0;
+  // Dès qu'un versement ou un avoir a compté, la somme à recevoir n'est plus le TTC : la confirmation le détaille.
+  const detaillePaiement = fractionne || avoirsDeduits > 0;
+  const saisiePaiement = documentType === 'facture' && pieceEmise && invoice?.status !== 'paid' && invoice?.status !== 'cancelled';
   // B-1147 : reprendre la date enregistrée lors d'un aller-retour de statut.
   const [datePaiement, setDatePaiement] = useState(
     () => invoice?.payment_date?.split('T')[0] || localDateKey(new Date()),
@@ -597,7 +600,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
     if (validLines === null) return;
 
     const passagePaye = invoice && invoice.status !== 'paid' && status === 'paid';
-    if (saisiePaiement && (montantRecu || (passagePaye && fractionne))) {
+    if (saisiePaiement && (montantRecu || (passagePaye && detaillePaiement))) {
       handleMarkPaid();
       return;
     }
@@ -702,7 +705,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
       setErreurValidation(`Indique un montant positif de ${montantAvecDevise(resteDu, currency)} au maximum, au centime près.`);
       return;
     }
-    const versement = saisiePaiement && (montantRecu || fractionne)
+    const versement = saisiePaiement && (montantRecu || detaillePaiement)
       ? { montant, reste_attendu: resteDu } : null;
     const apres = arrondirAuCentime(resteDu - montant);
     const partiel = Boolean(versement && apres > 0);
@@ -726,6 +729,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
         { label: 'Montant TTC', value: montantDesActions() },
         { label: estAvoir ? 'Date du remboursement' : 'Date du paiement', value: `${jour}/${mois}/${annee}` },
         ...(versement ? [
+          ...(avoirsDeduits > 0 ? [{ label: 'Avoir déduit', value: montantAvecDevise(avoirsDeduits, currency) }] : []),
           { label: 'Reste dû avant', value: montantAvecDevise(resteDu, currency) },
           { label: 'Montant reçu', value: montantAvecDevise(montant, currency) },
           { label: 'Reste dû après', value: montantAvecDevise(apres, currency) },
@@ -1272,12 +1276,13 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
           </FormField>
           </fieldset>
 
-          {invoice && !invoice.anomalie && fractionne && (
+          {invoice && !invoice.anomalie && detaillePaiement && (
             <div className="space-y-1 text-sm tabular-nums">
-              <h3 className="font-semibold">Paiements reçus</h3>
+              {(invoice.versements?.length ?? 0) > 0 && <h3 className="font-semibold">Paiements reçus</h3>}
               {invoice.versements?.map((v, i) => (
                 <p key={i}>{v.date.split('-').reverse().join('/')} · {montantAvecDevise(v.montant, invoice.currency)}</p>
               ))}
+              {avoirsDeduits > 0 && <p>Avoir déduit · {montantAvecDevise(avoirsDeduits, invoice.currency)}</p>}
               <p className="font-semibold">Reste dû {montantAvecDevise(resteDu, invoice.currency)}</p>
             </div>
           )}
@@ -1354,7 +1359,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
                   className="min-h-9 rounded-md border border-border bg-surface px-2 text-sm text-text"
                 />
                 <Button variant="secondary" size="md" type="button" onClick={handleMarkPaid}>
-                  {invoice.document_type === 'avoir' ? 'Marquer comme remboursé' : montantRecu || fractionne ? 'Enregistrer le paiement' : 'Marquer comme payée'}
+                  {invoice.document_type === 'avoir' ? 'Marquer comme remboursé' : montantRecu || detaillePaiement ? 'Enregistrer le paiement' : 'Marquer comme payée'}
                 </Button>
               </div>
             )}
