@@ -1620,7 +1620,7 @@ async def _choix_mistral_fait(session: AsyncSession) -> bool:
 
 
 @router.get("/llm", response_model=LLMConfigResponse)
-async def get_llm_config(session: AsyncSession = Depends(get_session)):
+async def get_llm_config(session: AsyncSession = Depends(get_session), sans_catalogue: bool = False):
     """Get current LLM configuration."""
     from app.services.llm import LLMProvider as LLMProvider_module
     from app.services.llm import get_llm_service
@@ -1628,6 +1628,14 @@ async def get_llm_config(session: AsyncSession = Depends(get_session)):
 
     service = get_llm_service()
     config = service.config
+
+    if sans_catalogue:
+        # Avant le premier envoi, lire seulement la destination locale.
+        # Lister les modèles peut joindre un fournisseur.
+        return LLMConfigResponse(
+            provider=config.provider.value, model=config.model,
+            choix_mistral_fait=await _choix_mistral_fait(session),
+        )
 
     if config.provider.value == "chatgpt":
         from ..services import chatgpt

@@ -52,12 +52,21 @@ vi.mock('./services/api', async (importOriginal) => ({
   initializeAuth: vi.fn(),
   getStats: vi.fn(),
   getOnboardingStatus: vi.fn(),
+  getLLMConfig: vi.fn(),
   setLLMConfig: vi.fn(),
+  streamMessage: vi.fn(),
   setPreference: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { installLocalStorageStub } from './test/localStorage-stub';
 import App from './App';
+import * as core from './services/api/core';
+import * as documents from './services/api/documents';
+import { generateEmailResponse, generateNewEmail } from './services/api/email';
+import { lireDestinationSynthese } from './services/api/meetingNotes';
+import { generateTemplate } from './services/api/commands-v3';
+import { executeSkill } from './services/api/skills';
+import { RFCChat } from './components/rfc/RFCChat';
 import * as api from './services/api';
 import { servicesAncienAccord, synchroniserConsentements } from './lib/consentSync';
 import { isolateDataProfilePersistence } from './lib/profileStorageIsolation';
@@ -299,5 +308,83 @@ describe('Préversion de Mistral à la mise à jour', () => {
     fireEvent.click(await screen.findByText('Terminer la configuration'));
     await screen.findByTestId('canevas-double');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('Première demande hors de la conversation', () => {
+  const flash = 'mistral-5-0-flash';
+  const config = { provider: 'mistral' as const, model: flash, available_models: [flash] };
+  beforeEach(() => {
+    installLocalStorageStub();
+    vi.clearAllMocks();
+    vi.mocked(api.getStats).mockResolvedValue({ data_dir: '/profils/test' } as Awaited<ReturnType<typeof api.getStats>>);
+    isolation.mockReturnValue('unchanged');
+    synchro.mockResolvedValue([]);
+    statut.mockResolvedValue({ completed: true, completed_at: null, preversion_mistral: flash });
+    vi.mocked(api.getLLMConfig).mockResolvedValue(config);
+    vi.spyOn(core, 'request').mockResolvedValue({});
+    vi.spyOn(core, 'apiFetch').mockResolvedValue(new Response('{}'));
+  });
+
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  async function ouvrirSansChoisir() {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Fermer sans choisir' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    vi.mocked(core.request).mockClear();
+    vi.mocked(core.apiFetch).mockClear();
+  }
+
+  it.each([
+    ['une trame', () => documents.generateOutline('doc')],
+    ['une section', () => documents.draftSection('section', 'Précise les dates').next()],
+    ['un résumé de section', () => documents.validateSection('section')],
+    ['un fichier', () => executeSkill('docx', { prompt: 'Prépare le bilan' })],
+    ['une réponse', () => generateEmailResponse('lettre', 'compte')],
+    ['un nouveau courrier', () => generateNewEmail(null, { intent: 'Préviens du retard' })],
+    ['une commande', () => generateTemplate({ brief: 'Présente le projet' })],
+    ['une synthèse de rendez-vous', () => lireDestinationSynthese(new AbortController().signal)],
+  ] as const)('après fermeture, attend le choix pour %s', async (_nom, lancer) => {
+    await ouvrirSansChoisir();
+    const resultat = lancer().catch(erreur => erreur);
+    await act(async () => {});
+    expect(core.request).not.toHaveBeenCalled();
+    expect(core.apiFetch).not.toHaveBeenCalled();
+    expect(api.getLLMConfig).toHaveBeenCalledWith({ sansCatalogue: true });
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Avant ta première demande' }), { key: 'Escape' });
+    expect(await resultat).toEqual(expect.objectContaining({ message: expect.stringContaining('Aucune demande envoyée') }));
+    expect(api.setLLMConfig).not.toHaveBeenCalled();
+    expect(core.request).not.toHaveBeenCalled();
+    expect(core.apiFetch).not.toHaveBeenCalled();
+  });
+
+  it('la trame part une seule fois après le clic et la suivante ne redemande rien', async () => {
+    await ouvrirSansChoisir();
+    const choix = { ...config, choix_mistral_fait: true };
+    vi.mocked(api.setLLMConfig).mockResolvedValue(choix);
+    const resultat = documents.generateOutline('doc');
+    const bouton = await screen.findByRole('button', { name: 'Continuer avec 5 Flash' });
+    expect(core.request).not.toHaveBeenCalled();
+    fireEvent.click(bouton);
+    await act(async () => { await resultat; });
+    expect(core.request).toHaveBeenCalledTimes(1);
+    expect(core.request).toHaveBeenCalledWith('/api/documents/doc/outline', expect.anything());
+    vi.mocked(api.getLLMConfig).mockResolvedValue(choix);
+    await documents.generateOutline('autre');
+    expect(core.request).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('le mini-dialogue garde la question initiale même si on ferme', async () => {
+    await ouvrirSansChoisir();
+    Element.prototype.scrollTo = vi.fn();
+    const texte = 'Quel délai pour ces travaux ?';
+    render(<RFCChat initialMessage={texte} placeholder="Question" systemPrompt="Préparation" onConversationUpdate={vi.fn()} />);
+    await act(async () => {});
+    expect(api.streamMessage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer sans choisir' }));
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(texte));
+    expect(api.streamMessage).not.toHaveBeenCalled();
   });
 });

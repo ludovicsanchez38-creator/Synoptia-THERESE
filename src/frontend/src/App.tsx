@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef, lazy, Suspense } from 'react';
+import { useLayoutEffect, useEffect, useState, useCallback, useRef, lazy, Suspense } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { CommonToolConfirmationLayer } from './components/app/CommonToolConfirmationLayer';
 import { PrototypeExternalActionConfirmationProvider } from './components/app/ExternalActionConfirmation';
@@ -19,6 +19,8 @@ import * as api from './services/api';
 import { AuthentificationNavigateurImpossible } from './services/api/core';
 import { useAccessibilityRoot } from './hooks/useAccessibilityRoot';
 import { isolateDataProfilePersistence } from './lib/profileStorageIsolation';
+import { installerVerification } from './lib/demandeInteractive';
+import { preversionMistral } from './lib/catalogueModeles';
 import { ChoixMistral } from './components/llm/ChoixMistral';
 import { RelireAccord } from './components/onboarding/RelireAccord';
 import { EcranDeChargement } from './components/EcranDeChargement';
@@ -54,6 +56,38 @@ function ApplicationBootstrap() {
   const [backendReady, setBackendReady] = useState(!IS_TAURI_PRODUCTION);
   const [isReady, setIsReady] = useState(false);
   const [preversion, setPreversion] = useState<string | null>(null);
+  const [demande, setDemande] = useState<{ modele: string; terminer: (choisi: boolean) => void } | null>(null);
+  useLayoutEffect(() => {
+    let actif = true;
+    let annuler: (() => void) | undefined;
+    const retirer = installerVerification(async signal => {
+      // Relire la destination effective, y compris si elle vient de changer.
+      const cfg = await api.getLLMConfig({ sansCatalogue: true });
+      const modele = preversionMistral(cfg.provider, cfg.model, cfg.choix_mistral_fait);
+      const refus = new Error('Aucune demande envoyée. Tu peux reprendre après avoir choisi ton modèle.');
+      if (!actif || signal?.aborted) throw refus;
+      if (!modele) return;
+      if (annuler) throw refus;
+      await new Promise<void>((resolve, reject) => {
+        function fermer() { terminer(false); }
+        function terminer(choisi: boolean) {
+          signal?.removeEventListener('abort', fermer);
+          annuler = undefined;
+          if (actif) setDemande(null);
+          if (choisi) resolve();
+          else reject(refus);
+        }
+        annuler = fermer;
+        signal?.addEventListener('abort', fermer);
+        setDemande({ modele, terminer });
+      });
+    });
+    return () => {
+      actif = false;
+      retirer();
+      annuler?.();
+    };
+  }, []);
   const [servicesARevoir, setServicesARevoir] = useState<string[]>([]);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [checkingOnboarding, setCheckingOnboarding] = useState(true);
@@ -345,8 +379,10 @@ function ApplicationBootstrap() {
         <Notifications />
         {servicesARevoir.length > 0
           ? <RelireAccord services={servicesARevoir} onFermer={() => setServicesARevoir([])} />
-          : preversion && <ChoixMistral demarrage modele={preversion}
-              onFermer={() => setPreversion(null)} onChoix={() => setPreversion(null)} />}
+          : preversion ? <ChoixMistral demarrage modele={preversion}
+              onFermer={() => setPreversion(null)} onChoix={() => setPreversion(null)} />
+          : demande && <ChoixMistral modele={demande.modele}
+              onFermer={() => demande.terminer(false)} onChoix={() => demande.terminer(true)} />}
         <Suspense fallback={null}>
           <OnboardingWizard
             isOpen={showOnboarding}

@@ -345,3 +345,11 @@ export const FOURNISSEURS: FournisseurConfig[] = METADONNEES_FOURNISSEURS.map((f
 export function modeleParDefaut(fournisseur: LLMProvider): string {
   return FOURNISSEURS.find((p) => p.id === fournisseur)?.models[0]?.id ?? '';
 }
+
+/** Le badge d'un autre service n'implique pas les conditions de Mistral. */
+export function preversionMistral(
+  fournisseur: string | null, modele: string | null, choixFait = false,
+): string | null {
+  return fournisseur === 'mistral' && modele && !choixFait
+    && DECORATIONS[modele]?.badge === 'Préversion' ? modele : null;
+}

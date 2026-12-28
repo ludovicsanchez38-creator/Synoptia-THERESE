@@ -297,7 +297,8 @@ export interface SystemResources {
   detection_method: string;
 }
 
-export async function getLLMConfig(): Promise<LLMConfig> {
+export async function getLLMConfig(options?: { sansCatalogue: boolean }): Promise<LLMConfig> {
+  if (options?.sansCatalogue) return request<LLMConfig>('/api/config/llm?sans_catalogue=true');
   // Cette route interroge Ollama et OpenRouter pour lister les modèles
   // disponibles : elle hérite donc de leur lenteur éventuelle.
   return request<LLMConfig>('/api/config/llm', {

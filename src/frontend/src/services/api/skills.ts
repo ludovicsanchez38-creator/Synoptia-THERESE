@@ -5,6 +5,7 @@
  * Sprint 2 - PERF-2.2: Extracted from monolithic api.ts
  */
 
+import { avantDemandeInteractive } from '../../lib/demandeInteractive';
 import { API_BASE, apiFetch, request, ApiError } from './core';
 
 // Types
@@ -62,6 +63,7 @@ export async function executeSkill(
   skillId: string,
   req: SkillExecuteRequest
 ): Promise<SkillExecuteResponse> {
+  if (avantDemandeInteractive) await avantDemandeInteractive();
   return request<SkillExecuteResponse>(`/api/skills/execute/${skillId}`, {
     method: 'POST',
     body: JSON.stringify(req),

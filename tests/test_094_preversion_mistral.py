@@ -110,3 +110,22 @@ def test_choix_sur_profil_sans_cle_active_ne_demande_pas_de_connexion(client, mo
     assert client.get(OUVERTURE).json()["preversion_mistral"] == FLASH
     assert regler(client, LARGE, preversion_mistral=FLASH).json()["model"] == LARGE
     assert client.get(OUVERTURE).json().get("preversion_mistral") is None
+
+
+def test_verification_interactive_locale_sans_interroger_de_catalogue(client, monkeypatch):
+    from app.routers import config
+
+    regler(client, FLASH)
+    lectures = []
+
+    async def compter(service):
+        lectures.append(service)
+        return []
+
+    monkeypatch.setattr(config, "_available_models_for", compter)
+    destination = client.get(CONFIG, params={"sans_catalogue": True}).json()
+    assert lectures == []
+    assert (destination["provider"], destination["model"]) == ("mistral", FLASH)
+    assert destination["choix_mistral_fait"] is False
+    client.get(CONFIG)
+    assert lectures == ["mistral"]

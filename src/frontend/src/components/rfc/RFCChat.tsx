@@ -9,6 +9,7 @@
  */
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { avantDemandeInteractive } from '../../lib/demandeInteractive';
 import { Send, Square } from '../../lib/icones';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../ui/Button';
@@ -41,8 +42,10 @@ export function RFCChat({ systemPrompt, placeholder, initialMessage, initialSour
   const [messages, setMessages] = useState<RFCMessage[]>([]);
   const [input, setInput] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
+  const [erreurChoix, setErreurChoix] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const edition = useRef(0);
   const idCounter = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -80,7 +83,29 @@ export function RFCChat({ systemPrompt, placeholder, initialMessage, initialSour
 
   const sendMessage = useCallback(async (text?: string) => {
     const content = text || input.trim();
-    if (!content || isStreaming) return;
+    if (!content || isStreaming || (abortRef.current && !abortRef.current.signal.aborted)) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setErreurChoix('');
+    if (avantDemandeInteractive) {
+      // Attendre avant de vider la saisie ou de lancer le délai de réponse.
+      const version = edition.current;
+      if (text) setInput(text);
+      try {
+        await avantDemandeInteractive(controller.signal);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          abortRef.current = null;
+          setErreurChoix(error instanceof Error ? error.message : 'Vérifie ton modèle avant de réessayer.');
+        }
+        return;
+      }
+      if (controller.signal.aborted) return;
+      if (edition.current !== version) {
+        abortRef.current = null;
+        return;
+      }
+    }
 
     const userMsg: RFCMessage = { id: nextId(), role: 'user', content };
     const updatedMessages = [...messages, userMsg];
@@ -92,8 +117,6 @@ export function RFCChat({ systemPrompt, placeholder, initialMessage, initialSour
     setMessages((prev) => [...prev, assistantMsg]);
 
     // AbortController pour le stop button + timeout (BUG-097)
-    const controller = new AbortController();
-    abortRef.current = controller;
     const timeoutId = setTimeout(() => {
       controller.abort();
     }, STREAM_TIMEOUT_MS);
@@ -221,13 +244,14 @@ export function RFCChat({ systemPrompt, placeholder, initialMessage, initialSour
         </div>
       </div>
 
+      {erreurChoix && <p role="alert" className="px-3 text-sm text-error">{erreurChoix}</p>}
       {/* Input */}
       <div className="p-3 border-t border-border">
         <div className="flex items-end gap-2">
           <textarea aria-label="Message"
             ref={textareaRef}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => { edition.current++; setInput(e.target.value); }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();

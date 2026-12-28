@@ -43,7 +43,7 @@ import { doitAdopterIdentiteServeur } from '../../lib/identiteConversation';
 import { messageDErreurDuFlux } from '../../lib/messageDErreurDuFlux';
 import { arreterLaReponse, inscrireArretDeLaReponse } from '../../lib/arretDeLaReponse';
 import { attendrePersistance, assurerConversationPersistee } from '../../lib/rattachementConversation';
-import { decorer, DECORATIONS } from '../../lib/catalogueModeles';
+import { decorer, DECORATIONS, preversionMistral } from '../../lib/catalogueModeles';
 import { estUneImage } from '../../lib/pieceJointeImage';
 import { useFileDrop, type DroppedFile } from '../../hooks/useFileDrop';
 import { SelecteurModele } from './SelecteurModele';
@@ -354,8 +354,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     recherche?: boolean; dossier?: AccordDossier;
   } | null>(null);
   const repriseMistral = useRef<typeof attenteMistral>(null);
-  const preversion = currentProvider === 'mistral' && currentModel && !choixMistralFait
-    && DECORATIONS[currentModel]?.badge === 'Préversion' ? currentModel : null;
+  const preversion = preversionMistral(currentProvider, currentModel, choixMistralFait);
 
   const lectureModele = useRef(0);
   const appliquerModele = useCallback((cfg: LLMConfig) => {
