@@ -44,7 +44,7 @@ _SEMAINE = "lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche"
 # Un nom derrière dit un compte (« 2 chauffe-eau », « 12 rue », « 14 h »), un repère devant dit une référence.
 _APRES_UNE_SOMME = re.compile(
     r"\s*(?:$|[^\w\s]|(?:sur|de|des|du|d|et|ou|a|au|aux|en|par|pour|hier|avant|aujourd|ce|cet|cette|ces|il|elle|on|ils|elles|qui|que|"
-    r"le|la|les|l|mais|puis|donc|est|sont|reste|restent|recus?|recues?|net|ttc|ht|balles)\b)")
+    r"le|la|les|l|mais|puis|donc|est|sont|reste|restent|recus?|recues?|net|ttc|ht|avec|dont|via|soit|sans|apres|deja|enfin|aussi|chez|car|comme)\b)")
 _AVANT_UN_REPERE = re.compile(
     r"(?:\b(?:factures?|devis|avoirs?|numero|no|ref|reference|commande|bon|dossier|lot|rue|en)\s*:?\s*|n°\s*|(?<=\d)-)$")
 
@@ -84,7 +84,15 @@ def _reste_chiffre(avant: str, apres: str) -> bool:
     )
 
 
-def _montants_du_message(texte: str) -> tuple[list[tuple[str, str]], set[int]]:
+def _au_centime(nombre: str) -> int | None:
+    try:
+        return int(reglements.centimes(nombre.replace(" ", "")))
+    except HTTPException:
+        return None  # Trois décimales, un signe : ce n'est pas une somme.
+
+
+def _montants_du_message(texte: str, retenu: int | None = None) -> tuple[list[tuple[str, str]], set[int]]:
+    """Les sommes dites et les restes. `retenu` : la somme que le modèle a lue compte, même suivie d'un nom (« 400 balles »)."""
     from app.services.changements import Refus
     from app.services.sommes_dictees import chiffres_dans_les_sommes
 
@@ -107,7 +115,8 @@ def _montants_du_message(texte: str) -> tuple[list[tuple[str, str]], set[int]]:
     sans_devise = re.sub(rf"\b(?:le|{_SEMAINE}) \d{{1,2}}\b|\d+(?:[.,]\d+)? *%", masquer, sans_devise)
     nombres = re.finditer(r"(?<![\w.,])([-+]?\d+(?: \d{3})*(?:[.,]\d+)?)\b", sans_devise)
     montants = [(m[1], m[2]) for m in sommes]
-    seuls = [m for m in nombres if _APRES_UNE_SOMME.match(sans_devise, m.end()) and not _AVANT_UN_REPERE.search(sans_devise[:m.start()])]
+    seuls = [m for m in nombres if not _AVANT_UN_REPERE.search(sans_devise[:m.start()]) and (
+        _APRES_UNE_SOMME.match(sans_devise, m.end()) or _au_centime(m[1]) == retenu is not None)]
     montants.extend((m[1], "") for m in seuls)
     restes = {
         reglements.centimes(m[1].replace(" ", "")) for m in (*sommes, *seuls)
@@ -263,7 +272,7 @@ def verifier_demande(arguments: dict[str, Any], message: str, dates_de_la_factur
         elif jour != date.today() and not re.search(rf"\b(?:{_SEMAINE}|semaine|mois|le (?:\d{{1,2}}|1er)\b)", texte):
             # « Il y a trois jours », « ce week-end », « le jour de Noël » : la personne le vérifie sur la carte.
             arguments["_date_a_verifier"] = True
-        montants, restes = _montants_du_message(texte)
+        montants, restes = _montants_du_message(texte, _au_centime(str(arguments.get("montant"))))
         if len(restes) > 1:
             raise Refus("Deux restes différents sont indiqués. Vérifie le versement.")
         if restes and len(montants) > 1:

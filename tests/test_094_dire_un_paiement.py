@@ -53,6 +53,10 @@ async def proposer(facture, phrase, montant=None, jour="2026-12-28", **champs):
     ("Zoé m’a payé en 2 chèques, 1 008 € en tout", 1008, "2026-12-28"),
     ("Zoé m’a payé 400 € à 14 h", 400, "2026-12-28"),
     ("Pour les 3 jours de chantier, Zoé vient de me donner 400", 400, "2026-12-28"),
+    ("Zoé a fini par payer 400 avec 10 jours de retard", 400, "2026-12-28"),
+    ("Zoé m’a filé 400 balles pour le chauffe-eau", 400, "2026-12-28"),
+    ("Zoé a payé 3 factures d’un coup, dont celle-ci", None, "2026-12-28"),
+    ("Encaissé 400 euros de Zoé, chèque n° 1234567", 400, "2026-12-28"),
     # Des dates dites comme on les dit.
     ("Zoé a payé 1 008 € le 24/12/26", 1008, "2026-12-24"),
     ("Zoé m’a payé 400 € le 24 déc.", 400, "2026-12-24"),
