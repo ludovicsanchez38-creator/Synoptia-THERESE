@@ -24,7 +24,7 @@ TABLEAU = """Voici les points du marché.
 | Atelier pour enfants le samedi : à trancher | À décider | Non désigné | [sources/02-compte-rendu.md] |
 
 À vérifier avant la création."""
-CLASSEUR = "\n".join(l for l in TABLEAU.splitlines() if l.startswith("|") and "Adresse du marché" not in l)
+CLASSEUR = "\n".join(ligne for ligne in TABLEAU.splitlines() if ligne.startswith("|") and "Adresse du marché" not in ligne)
 
 
 async def _carte(client, monkeypatch, demande, avant=TABLEAU, apres=CLASSEUR):
@@ -70,7 +70,7 @@ async def test_la_carte_signale_la_ligne_absente_avant_accord(client, monkeypatc
 
 
 async def test_un_tableau_complet_dans_un_autre_ordre_ne_declenche_pas_d_alerte(client, monkeypatch):
-    lignes = [l for l in TABLEAU.splitlines() if l.startswith("|")]
+    lignes = [ligne for ligne in TABLEAU.splitlines() if ligne.startswith("|")]
     contenu = "\n".join(lignes[:2] + lignes[:1:-1])
     carte = await _carte(client, monkeypatch, "Prépare le fichier Excel", apres=contenu)
     assert not carte.get("_apercu_classeur", {}).get("constats")
