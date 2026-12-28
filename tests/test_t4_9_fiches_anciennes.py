@@ -140,9 +140,12 @@ async def test_attestation_rend_une_ancienne_fiche_a_l_utilisateur(client, monke
     envois: list[str] = []
     async with httpx.AsyncClient(transport=httpx.MockTransport(transport_factory(envois))) as http:
         preparer(monkeypatch, http)
-        # Préférence attestée : de nouveau retenue à chaque message, sous l'accord « llm ».
+        # L'attestation rend la fiche utilisable sous l'accord « llm ».
+        # Elle ne transforme pas une préférence de devis en consigne générale.
         await client.post("/api/chat/send", json={"message": "Quelle est la capitale de l’Italie ?", "stream": True})
-        assert "Je préfère des devis courts" in envois[0]
+        assert len(envois) == 1 and "Je préfère des devis courts" not in envois[0]
+        await client.post("/api/chat/send", json={"message": "Prépare un devis.", "stream": True})
+        assert len(envois) == 2 and "Je préfère des devis courts" in envois[1]
 
 
 async def test_attestation_refusee_pour_une_fiche_issue_d_un_document(client):

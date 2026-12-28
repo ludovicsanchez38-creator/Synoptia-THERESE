@@ -155,6 +155,13 @@ def test_revision_chiffree_idempotente_et_contraintes(tmp_path):
             with Operations.context(MigrationContext.configure(connexion)):
                 revision_t4.upgrade()
                 revision_t4.upgrade()
+            spec_094 = importlib.util.spec_from_file_location('revision_094',
+                chemin_revision.with_name('c094relecture.py'))
+            revision_094 = importlib.util.module_from_spec(spec_094)
+            spec_094.loader.exec_module(revision_094)
+            with Operations.context(MigrationContext.configure(connexion)):
+                revision_094.upgrade()
+                revision_094.upgrade()
             noms = {c['name'] for c in __import__('sqlalchemy').inspect(connexion).get_columns('memory_cards')}
             assert noms == set(SQLModel.metadata.tables['memory_cards'].columns.keys())
             with pytest.raises(IntegrityError):

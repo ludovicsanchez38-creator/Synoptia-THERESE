@@ -34,13 +34,20 @@ MEMORY_CARD_TOOL: dict[str, Any] = {
             'properties': {
                 'kind': {'type': 'string', 'enum': ['preference', 'fait', 'decision', 'correction']},
                 'subject': {'type': 'string', 'maxLength': 120},
+                'relecture': {
+                    'type': 'string', 'enum': ['sujet', 'reponses'],
+                    'description': (
+                        'Indique quand relire la fiche. sujet pour toute règle métier, valeur ou cas particulier, '
+                        'même habituel. Donne un sujet précis. reponses uniquement pour la façon de t’adresser '
+                        'à la personne dans toutes tes réponses (ton, surnom, présentation). En cas de doute, sujet.'),
+                },
                 'title': {'type': 'string', 'maxLength': 120},
                 'content': {'type': 'string', 'maxLength': 1200},
                 'reason': {'type': 'string', 'maxLength': 600},
                 'contact_id': {'type': 'string'}, 'project_id': {'type': 'string'},
                 'id': {'type': 'string'}, 'version': {'type': 'integer'},
             },
-            'required': ['kind', 'subject', 'title', 'content'],
+            'required': ['kind', 'subject', 'title', 'content', 'relecture'],
             'additionalProperties': False,
         },
     },

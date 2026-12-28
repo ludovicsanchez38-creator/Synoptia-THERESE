@@ -222,9 +222,11 @@ async def lire_pour_chat(requete: str, scope: str, scope_id: str | None,
         def attestee(f: MemoryCard) -> bool:
             return bool(f.provenance_documents == 'sans_document')
         if not requete.strip():
-            # Une image seule : rien ne dit ce que le message concerne.
+            # Une image seule n'appelle pas toutes les règles métier. Le
+            # périmètre « tous les dossiers » conserve les préférences liées.
             return [presenter(f) for f in sorted(fiches, key=rang)
-                    if attestee(f) and (f.kind in ('preference', 'correction') or liee(f))]
+                    if attestee(f) and (concerne(f) or liee(f) or (
+                        scope == 'all' and f.scope == 'project' and f.kind in ('preference', 'correction')))]
         # 0.93 (décision de Ludo du 22/12) : une fiche n'accompagne un message que si elle le concerne.
         return [presenter(f) for f in sorted(fiches, key=rang) if concerne(f)]
 
@@ -352,6 +354,8 @@ async def _verifier_textes(session: Any, textes: list[str], scope: str, scope_id
 async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, scope: str,
                   scope_id: str | None, conversation_id: str | None, message_id: str | None,
                   contient_documents: bool | None = None) -> dict[str, Any]:
+    if 'relecture' in donnees and donnees['relecture'] not in ('sujet', 'reponses'):
+        raise RefusMemoire('Précise si la fiche concerne un sujet ou la manière de répondre.')
     for champ in ("title", "content", "reason", "subject", "kind", "state"):
         if champ in donnees and not isinstance(donnees[champ], str):
             raise RefusMemoire("Les champs de la fiche doivent être du texte.")
@@ -487,6 +491,12 @@ async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, s
     f.provenance_documents = ('documents' if 'documents' in origines else
                               'inconnue' if any(o != 'sans_document' for o in origines) else 'sans_document')
     champs: tuple[str, ...] = ('kind', 'subject', 'title', 'content', 'reason', 'contact_id', 'project_id')
+    if 'relecture' in donnees:
+        f.relecture = donnees['relecture']
+    elif existante and f.relecture == 'reponses' and any(
+            champ in donnees and donnees[champ] != getattr(f, champ) for champ in champs):
+        # Une nouvelle règle ne doit pas hériter de la diffusion de l'ancien texte.
+        f.relecture = 'sujet'
     if not automatique:
         champs += ('scope', 'scope_id', 'state', 'conversation_id', 'message_id')
     for champ in champs:
