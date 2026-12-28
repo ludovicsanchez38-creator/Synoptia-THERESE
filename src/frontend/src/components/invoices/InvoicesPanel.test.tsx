@@ -80,7 +80,9 @@ describe('InvoicesPanel suppression', () => {
     expect(ligne).not.toHaveTextContent(/Payée|Partiellement payée|Reste dû/);
     expect(screen.getByRole('button', { name: /^Facture.*FAC-002.*Alba Roux/ })).toBeVisible();
     expect(within(ligne).getByRole('button', { name: /PDF/ })).toBeDisabled();
-    expect(within(ligne).getByRole('button', { name: /Supprimer/ })).toBeDisabled();
+    expect(within(ligne).queryByRole('button', { name: /Supprimer|Préparer un avoir/ })).toBeNull();
+    expect(ligne).toHaveTextContent(/numéro doit être conservé/);
+    expect(mockDeleteInvoice).not.toHaveBeenCalled();
     fireEvent.click(within(ligne).getByRole('button', { name: /^Facture.*FAC-001/ }));
     expect(await screen.findByTestId('invoice-form')).toBeInTheDocument();
     expect(mockGenerateInvoicePDF).not.toHaveBeenCalled();

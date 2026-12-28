@@ -35,6 +35,8 @@ import { ajouterJoursCivils, joursCivilsEntre, localDateKey } from '../../lib/ci
 
 interface InvoiceFormProps {
   invoice: Invoice | null;
+  /** Création depuis une facture émise. Seules ses références sont reprises. */
+  factureACorriger?: Invoice | null;
   /** B-388 : type ouvert depuis une liste filtrée (devis) */
   defaultDocumentType?: 'devis' | 'facture' | 'avoir';
   onClose: () => void;
@@ -123,7 +125,7 @@ function parseDecimalDraft(value: string) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: InvoiceFormProps) {
+export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaultDocumentType }: InvoiceFormProps) {
   const requestExternalAction = useExternalActionConfirmation();
   const addNotification = useStatusStore((s) => s.addNotification);
 
@@ -143,14 +145,16 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
     void refreshBillingStatus();
   }, [refreshBillingStatus]);
   const [documentType, setDocumentType] = useState<'devis' | 'facture' | 'avoir'>(
-    (invoice?.document_type as 'devis' | 'facture' | 'avoir') || defaultDocumentType || 'facture'
+    factureACorriger ? 'avoir' : invoice?.document_type || defaultDocumentType || 'facture'
   );
-  const [contactId, setContactId] = useState(invoice?.contact_id || '');
+  const source = invoice ?? factureACorriger;
+  const [contactId, setContactId] = useState(source?.contact_id || '');
   // P-154 : la facture qu'un avoir corrige, choisie parmi celles du client.
-  const [factureOrigineId, setFactureOrigineId] = useState(invoice?.converted_from_id || '');
-  const [facturesDuClient, setFacturesDuClient] = useState<Invoice[]>([]);
+  const [factureOrigineId, setFactureOrigineId] = useState(factureACorriger?.id || invoice?.converted_from_id || '');
+  const [facturesDuClient, setFacturesDuClient] = useState<Invoice[]>(factureACorriger ? [factureACorriger] : []);
   const [facturesIncompletes, setFacturesIncompletes] = useState(false);
   useEffect(() => {
+    if (factureACorriger) return;
     setFacturesIncompletes(false);
     if (documentType !== 'avoir' || !contactId) { setFacturesDuClient([]); return; }
     let vivant = true;
@@ -180,8 +184,8 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
     }
     void lireFactures();
     return () => { vivant = false; };
-  }, [documentType, contactId]);
-  const [currency, setCurrency] = useState(invoice?.currency || 'EUR');
+  }, [documentType, contactId, factureACorriger]);
+  const [currency, setCurrency] = useState(source?.currency || 'EUR');
   const [issueDate, setIssueDate] = useState(
     // B-1413 : date civile locale ; `toISOString()` donnait la veille entre
     // minuit et 2 h à Paris.
@@ -213,8 +217,8 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
       montantAvecDevise(l.total_ttc, invoice.currency)].filter(Boolean).join(' · '),
   })) : [];
   const [notes, setNotes] = useState(invoice?.notes || '');
-  const [clientAddress, setClientAddress] = useState(invoice?.client_address || '');
-  const [clientBillingAddress, setClientBillingAddress] = useState(invoice?.client_billing_address || '');
+  const [clientAddress, setClientAddress] = useState(source?.client_address || '');
+  const [clientBillingAddress, setClientBillingAddress] = useState(source?.client_billing_address || '');
   const [serviceDate, setServiceDate] = useState(invoice?.service_date?.split('T')[0] || '');
   const [purchaseOrder, setPurchaseOrder] = useState(invoice?.purchase_order || '');
   const [validiteJours, setValiditeJours] = useState<number | ''>(
@@ -336,8 +340,8 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
 
   // Charger les contacts
   useEffect(() => {
-    void loadContacts(invoice?.contact_id);
-  }, [invoice?.contact_id]);
+    void loadContacts(source?.contact_id);
+  }, [source?.contact_id]);
 
   async function loadContacts(clientDeLaPiece?: string) {
     try {
@@ -930,7 +934,12 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
             </p>
           )}
 
-          {!invoice && (
+          {factureACorriger ? (
+            <p tabIndex={-1} data-dialog-autofocus className="text-sm text-text">
+              Avoir pour la facture {numeroAffiche(factureACorriger.invoice_number)} de {factureACorriger.contact_name || 'ce client'}.
+              Indique les lignes à corriger. Seul un brouillon sera créé.
+            </p>
+          ) : !invoice && (
             <div className="space-y-1.5">
               {/* `Segments` n'expose son `label` qu'en `aria-label` : sans ce
                   <span>, Devis / Facture / Avoir restaient le seul champ du
@@ -967,7 +976,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                     setFacturesDuClient([]);
                     setFactureOrigineId('');
                   }}
-                  disabled={pieceEmise || estSolde || Boolean(invoice?.acompte_sur_id)}
+                  disabled={pieceEmise || !!factureACorriger || estSolde || Boolean(invoice?.acompte_sur_id)}
                   required
                   options={[
                     { value: '', label: 'Sélectionner un contact' },
@@ -1031,7 +1040,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                 id="currency"
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value)}
-                disabled={pieceEmise || estSolde || Boolean(invoice?.acompte_sur_id)}
+                disabled={pieceEmise || !!factureACorriger || estSolde || Boolean(invoice?.acompte_sur_id)}
                 options={CURRENCIES}
               />
             </FormField>
@@ -1079,12 +1088,14 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
             </FormField>
 
             {documentType === 'avoir' && (
-              <FormField label="Facture d’origine" htmlFor="factureOrigine" description="Choisis la facture que cet avoir corrige avant de l’émettre ; le PDF cite son numéro et sa date.">
+              <FormField label="Facture d’origine" htmlFor="factureOrigine" description={factureACorriger
+                ? 'Le PDF citera le numéro et la date de cette facture.'
+                : 'Choisis la facture que cet avoir corrige avant de l’émettre ; le PDF cite son numéro et sa date.'}>
                 <Select
                   id="factureOrigine"
                   value={factureOrigineId}
                   onChange={(e) => setFactureOrigineId(e.target.value)}
-                  disabled={pieceEmise}
+                  disabled={pieceEmise || !!factureACorriger}
                   options={[
                     { value: '', label: 'À choisir avant émission' },
                     ...facturesDuClient
@@ -1391,7 +1402,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
             </Button>
             {!invoice?.anomalie && <Button variant="primary" size="md" type="submit" form={ID_FORMULAIRE} disabled={isSaving}>
               <Save className="h-[18px] w-[18px]" />
-              {isSaving ? 'Sauvegarde...' : invoice ? 'Mettre à jour' : 'Créer'}
+              {isSaving ? 'Sauvegarde...' : invoice ? 'Mettre à jour' : factureACorriger ? 'Créer le brouillon' : 'Créer'}
             </Button>}
           </div>
         </div>
