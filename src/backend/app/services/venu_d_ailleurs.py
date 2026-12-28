@@ -227,8 +227,6 @@ async def _doutes_sur_les_adresses(
             phrases.append(f"Deux adresses t’ont écrit au nom de « {cite(dernier.from_name, 40)} » : {min(sosies)} et {adresse}. Vérifie laquelle est la bonne.")
         elif not siens and (dernier.from_email or "").strip().casefold() in connu.carnet | deja:
             phrases.append(f"Le message de {dernier.from_email.strip()} demande de répondre à {adresse}, qui n’est pas dans ton carnet. Vérifie cette adresse.")
-        elif invitation:
-            phrases.append(f"Tu n’as pas demandé d’inviter {adresse}, et ton carnet ne l’a pas. Vérifie qui doit recevoir l’invitation.")
         elif not fiche_neuve and not _designe(dernier, connu, courrier):
             avis = f"Ta demande ne parle pas de {adresse}, qui t’a écrit « {cite(dernier.subject) or 'sans objet'} »."
             phrases.append(avis + (" Vérifie cette adresse avant l’invitation, ton carnet ne l’a pas." if invitation else ""))
