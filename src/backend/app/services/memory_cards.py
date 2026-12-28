@@ -285,6 +285,9 @@ async def suivre_le_carnet(session: Any, contact: Contact, avant: dict[str, str 
             for nom, texte in textes.items():
                 if champ == 'phone':
                     texte = _NUMEROS_RE.sub(lambda n, a=ancien, x=neuf: x if _numero(n.group()) == _numero(a) else n.group(), texte)
+                elif champ == 'email':
+                    # « anne@… » peut aussi finir l’adresse « boutique.anne@… ».
+                    texte = ADRESSES_RE.sub(lambda m, a=ancien.strip().casefold(), x=neuf: x if m.group().casefold() == a else m.group(), texte)
                 else:
                     texte = re.sub(rf'(?<!\w){re.escape(ancien.strip())}(?!\w)', lambda _, x=neuf: x, texte, flags=re.IGNORECASE)
                 textes[nom] = texte
