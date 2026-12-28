@@ -326,9 +326,9 @@ async def preparer_ajout_point(arguments: dict[str, Any], session: AsyncSession)
     from app.services import programmations
 
     try:
-        reglage = ReglagePoint.model_validate({
+        reglage = ReglagePoint.model_validate(programmations.reglage_ecrit({
             'heure': arguments.get('heure', '08:00'), 'jours': arguments.get('jours', '1234567'),
-        })
+        }))
     except ValidationError:
         raise changements.Refus('Aucune carte posée. Donne une heure HH:MM et les jours de 1 (lundi) à 7 (dimanche).') from None
     jours = ''.join(sorted(set(reglage.jours)))

@@ -2733,6 +2733,13 @@ async def _lire_piece_recue(args: dict[str, Any], session: AsyncSession, config:
 _PAGES_D_AGENDA = 4
 
 
+def _borne_dite(texte: str) -> datetime:
+    """Minuit est celui du poste, même écrit en UTC ou avec le décalage d'une autre saison : « la semaine du 29 mars », demandée
+    en décembre, commençait et finissait à une heure du matin, et prenait le lundi suivant."""
+    heure = datetime.fromisoformat(texte)
+    return a_l_heure_du_poste(heure.replace(tzinfo=None) if heure.time() == time.min else heure)
+
+
 async def _list_calendar_events(
     args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: DatesAgenda | None = None,
 ) -> str:
@@ -2746,8 +2753,8 @@ async def _list_calendar_events(
 
     try:
         days = max(1, min(int(args.get("days", 30)), 90))
-        debut = a_l_heure_du_poste(datetime.fromisoformat(args["time_min"])) if args.get("time_min") else datetime.now().astimezone()
-        fin = a_l_heure_du_poste(datetime.fromisoformat(args["time_max"])) if args.get("time_max") else debut + timedelta(days=days)
+        debut = _borne_dite(args["time_min"]) if args.get("time_min") else datetime.now().astimezone()
+        fin = _borne_dite(args["time_max"]) if args.get("time_max") else debut + timedelta(days=days)
         rappels = await programmations.rappels_a_venir(session, depuis=debut.date(), jusqu_a=fin.replace(tzinfo=None))
     except Exception as exc:  # noqa: BLE001 - l'agenda lu reste utile
         logger.info("Rappels non lus avec l'agenda (%s)", type(exc).__name__)
@@ -2850,8 +2857,8 @@ async def _agenda_de_la_periode(
         now = datetime.now(timezone.utc)
         # B-1110 : les bornes explicites permettent une semaine civile précise.
         # Sans décalage, même convention que la création : le fuseau du poste.
-        time_min = a_l_heure_du_poste(datetime.fromisoformat(args["time_min"])) if args.get("time_min") else now
-        time_max = a_l_heure_du_poste(datetime.fromisoformat(args["time_max"])) if args.get("time_max") else time_min + timedelta(days=days)
+        time_min = _borne_dite(args["time_min"]) if args.get("time_min") else now
+        time_max = _borne_dite(args["time_max"]) if args.get("time_max") else time_min + timedelta(days=days)
         if not timedelta(0) < time_max - time_min <= timedelta(days=90):
             raise ValueError("bornes inversées ou période supérieure à 90 jours")
     except (ValueError, TypeError, OverflowError):
@@ -2999,6 +3006,13 @@ async def _agenda_de_la_periode(
             "La lecture de cet agenda est impossible. Ouvre Agenda pour réessayer.\n"
             "N'invente AUCUN événement, date ni rendez-vous."
         )
+
+
+def annee_oubliee(fin: datetime) -> bool:
+    """« Le 5 janvier », dit fin décembre : le modèle écrit l'année en cours, et le rendez-vous part un an en arrière.
+
+    Noter la visite d'hier se fait. Soixante jours en arrière, c'est presque toujours l'année."""
+    return bool(a_l_heure_du_poste(fin) < datetime.now().astimezone() - timedelta(days=60))
 
 
 def _instant_dit(texte: str, maintenant: datetime) -> datetime:

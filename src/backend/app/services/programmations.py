@@ -113,6 +113,15 @@ async def points_actifs(session: AsyncSession) -> list[Programmation]:
     return list(resultat.scalars().all())
 
 
+def reglage_ecrit(arguments: dict[str, Any]) -> dict[str, Any]:
+    """« 7:30 », 5 ou [1, 3] : le modèle écrit presque juste. « 1-5 » reste refusé, un tiret ne dit pas s'il relie ou s'il sépare."""
+    heure, jours = arguments.get('heure'), arguments.get('jours')
+    if isinstance(heure, str) and re.fullmatch(r'\d:[0-5]\d', heure.strip()):
+        heure = '0' + heure.strip()
+    chiffres = re.sub(r'[\s,;]', '', ''.join(map(str, jours)) if isinstance(jours, list) else str(jours))
+    return {**arguments, 'heure': heure, 'jours': chiffres if re.fullmatch(r'[1-7]+', chiffres) else jours}
+
+
 def horaire_du_point(jours: str, heure: str) -> str:
     return f'{jours_en_clair(jours)} à {heure_en_clair(time.fromisoformat(heure))}'
 

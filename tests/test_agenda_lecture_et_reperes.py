@@ -157,6 +157,11 @@ def test_reperes_civils_du_poste_dans_le_prompt(
     assert aujourdhui in prompt, "Jour de la semaine absent ou date erronée"
     assert f"Demain : {demain}" in prompt
     assert f"Lundi prochain : {lundi}" in prompt
+    # 0.94 : quatorze jours nommés après demain, chaque jour de la semaine deux fois (« mardi », « mardi en huit »).
+    ensuite = prompt.partition("Ensuite : ")[2].partition(".\n")[0].split(", ")
+    noms = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+    jours = [locale.date() + timedelta(days=n) for n in range(2, 16)]
+    assert ensuite == [f"{noms[j.weekday()]} {j.isoformat()}" for j in jours]
     assert locale.date().isoformat() in prompt
     decalage = locale.strftime("%z")
     assert f"UTC{decalage[:3]}:{decalage[3:]}" in prompt

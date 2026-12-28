@@ -72,6 +72,15 @@ def _nommer(jour: date) -> str:
     return f"{jour_en_clair(jour)} {jour.year}"
 
 
+def _jour_deplace(arguments: dict[str, Any]) -> date | None:
+    """« Le rendez-vous du 7, décale-le à vendredi » : le vendredi qui vient, ou celui qui suit le rendez-vous déplacé."""
+    cible = arguments.get("_cible") or {}
+    try:
+        return date.fromisoformat(str(cible.get("debut") or cible.get("version") or "")[:10])
+    except ValueError:
+        return None
+
+
 def date_douteuse(nom: str, arguments: dict[str, Any], demande: str) -> tuple[str, list[str]] | None:
     """(la date de la carte, ce que la personne a dit), ou None quand tout concorde ou que rien ne permet d'en juger."""
     moment = moment_de_la_carte(nom, arguments)
@@ -79,9 +88,12 @@ def date_douteuse(nom: str, arguments: dict[str, Any], demande: str) -> tuple[st
     if moment is None or _SANS_AVIS.search(texte):
         return None
     aujourd_hui = date.today()
-    dits = jours_dits(_LE_PREMIER.sub("", normaliser(demande)), aujourd_hui)
+    propre = _LE_PREMIER.sub("", normaliser(demande))
+    dits = jours_dits(propre, aujourd_hui)
     if not dits:
         return None
+    if depart := _jour_deplace(arguments):
+        dits |= jours_dits(propre, depart)
     premier, dernier = _jour(moment[0]), _jour(moment[1])
     a_venir = [_nommer(j) for j in sorted(dits) if j >= aujourd_hui][:4]
     if premier not in dits:

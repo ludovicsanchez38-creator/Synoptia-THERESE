@@ -542,8 +542,9 @@ async def _preparer_tache(arguments: dict[str, Any], geste: str, session: AsyncS
     choisi, a_savoir = _un_seul([_Element(t.id, t.title, _echeance(t.due_date), t.due_date, t, t.description or '') for t in taches],
                                 arguments, (aucun, 'Plusieurs tâches'), 'task')
     tache: Task = choisi.objet
-    carte = _Carte(_nomme('Tâche', tache.title), {'id': tache.id, 'version': tache.updated_at.isoformat()}, avant=_echeance(tache.due_date),
-                   a_savoir=a_savoir)
+    carte = _Carte(_nomme('Tâche', tache.title), {
+        'id': tache.id, 'version': tache.updated_at.isoformat(), **({'debut': tache.due_date.isoformat()} if tache.due_date else {})},
+        avant=_echeance(tache.due_date), a_savoir=a_savoir)
     if geste == 'rouvrir':
         carte.cible.update(fil=perimetre.conversation_id, dossier=dossier, projet=tache.project_id)
         carte.apres = f'à faire, {carte.avant}'
@@ -676,9 +677,9 @@ async def _preparer_point(arguments: dict[str, Any], geste: str, session: AsyncS
             carte.cible['heure_attendue'] = heure.strftime('%H:%M')
         return carte
     try:
-        reglage = ReglagePoint.model_validate({
+        reglage = ReglagePoint.model_validate(programmations.reglage_ecrit({
             'heure': heure.strftime('%H:%M') if heure else prog.heure, 'jours': arguments.get('jours', prog.jours),
-        })
+        }))
     except ValidationError:
         raise Refus('Choisis au moins un jour du point, de 1 pour lundi à 7 pour dimanche.') from None
     jours = ''.join(sorted(set(reglage.jours)))

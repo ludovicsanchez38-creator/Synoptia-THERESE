@@ -111,6 +111,20 @@ async def test_la_meme_garde_partout(client, monkeypatch, mardi, outil):
     assert appels[1]["messages"][-1]["content"].startswith(MARQUE) and "À vérifier" not in str(carte["arguments"].get("a_savoir"))
 
 
+@pytest.mark.parametrize("quoi", ["rendez_vous", "rappel", "tache"])
+async def test_decale_le_a_vendredi_suit_le_rendez_vous(client, monkeypatch, mardi, quoi):
+    """Celui de jeudi en quinze passe au lendemain : « vendredi » est celui de sa semaine, pas celui de cette semaine."""
+    jeudi = mardi[0] + timedelta(days=16)
+    a_neuf = datetime.combine(jeudi, datetime.min.time().replace(hour=9))
+    await ranger(CalendarEvent(id="r", calendar_id="local", summary="Zoé Vidal", start_datetime=a_neuf, end_datetime=a_neuf + timedelta(hours=1)),
+                 Programmation(id="p", genre="rappel", texte="Appeler Zoé Vidal", heure="09:00", derniere_echeance="", le=jeudi.isoformat()),
+                 Task(id="t", title="Livrer Zoé Vidal", due_date=a_neuf))
+    vendredi = (jeudi + timedelta(days=1)).isoformat()
+    _, (carte,), _, appels = await demander(client, monkeypatch, "Zoé Vidal, décale à vendredi, même heure", outils(
+        ("modifier_ou_annuler", {"quoi": quoi, "geste": "modifier", "cible": "Zoé Vidal", "date": vendredi})))
+    assert "vendredi" in carte["arguments"]["apres"] and "À vérifier" not in str(carte["arguments"].get("a_savoir"))
+
+
 async def test_changer_l_heure_ne_parle_pas_du_jour(client, monkeypatch, mardi):
     """« Le rendez-vous de Zoé, mets-le à 15 h, j'ai la livraison vendredi » : le jour du rendez-vous ne bouge pas."""
     juste, _ = mardi

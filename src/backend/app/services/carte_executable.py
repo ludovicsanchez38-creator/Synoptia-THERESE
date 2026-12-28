@@ -22,8 +22,6 @@ logger = logging.getLogger(__name__)
 
 #: Les créations du poste : deux appels identiques du même tour ne font qu'une carte.
 CREATIONS = frozenset({"create_contact", "create_project", "create_task", "create_invoice", "create_calendar_event", "programmer"})
-#: Noter la visite d'hier se fait. Au-delà, une date passée est presque toujours une année oubliée.
-PASSE_LOINTAIN = timedelta(days=60)
 _CHAMPS_DU_RENDEZ_VOUS = frozenset({"summary", "start", "end", "description", "location", "attendees"})
 #: Le champ tel que l'outil le nomme, avec la forme attendue.
 _FORMES = {"le": "date (AAAA-MM-JJ)", "heure": "heure (HH:MM)", "priority": "priority (low, medium, high ou urgent)"}
@@ -33,6 +31,8 @@ def mettre_en_forme(nom: str, arguments: dict[str, Any]) -> str:
     """Ce que le modèle écrit presque juste : « 9:00 » pour 09:00, des participants en liste, un rendez-vous sans fin.
 
     Rend ce que le modèle doit savoir de la carte, ou une chaîne vide."""
+    if nom in ("create_task", "programmer"):
+        arguments.pop("a_savoir", None)  # Cette ligne de la carte appartient au moteur.
     if nom == "programmer" and isinstance(heure := arguments.get("heure"), str) and re.fullmatch(r"\d:[0-5]\d", heure.strip()):
         arguments["heure"] = "0" + heure.strip()
     if nom == "create_task" and isinstance(echeance := arguments.get("due_date"), str):
@@ -149,8 +149,9 @@ def _tache(arguments: dict[str, Any]) -> str | None:
             echeance = datetime.fromisoformat(demande.due_date.replace("Z", "")).replace(tzinfo=None)
         except ValueError:
             return "l’échéance s’écrit AAAA-MM-JJ, ou AAAA-MM-JJTHH:MM avec une heure."
-        if echeance < datetime.now() - PASSE_LOINTAIN:
-            return _deja_loin(echeance)
+        from app.services.workspace_tools import annee_oubliee
+
+        return _deja_loin(echeance) if annee_oubliee(echeance) else None
     return None
 
 
@@ -166,7 +167,12 @@ def _contact(arguments: dict[str, Any]) -> str | None:
 
 
 def _rendez_vous(arguments: dict[str, Any]) -> str | None:
-    from app.services.workspace_tools import _instant_dit, _journees_entieres, a_l_heure_du_poste
+    from app.services.workspace_tools import (
+        _instant_dit,
+        _journees_entieres,
+        a_l_heure_du_poste,
+        annee_oubliee,
+    )
 
     if en_trop := sorted(cle for cle, v in arguments.items() if not cle.startswith("_") and cle not in _CHAMPS_DU_RENDEZ_VOUS
                          and v not in (None, "", [], {}, False)):
@@ -181,13 +187,10 @@ def _rendez_vous(arguments: dict[str, Any]) -> str | None:
         return "le début et la fin s’écrivent AAAA-MM-JJTHH:MM:SS."
     if fin <= debut and _journees_entieres(*(a_l_heure_du_poste(h).replace(tzinfo=None) for h in (debut, fin))) is None:
         return "la fin du rendez-vous doit venir après son début."
-    if fin < maintenant - PASSE_LOINTAIN:
-        return _deja_loin(a_l_heure_du_poste(debut))
-    return None
+    return _deja_loin(a_l_heure_du_poste(debut)) if annee_oubliee(fin) else None
 
 
 def _deja_loin(quand: datetime) -> str:
-    """« Le 5 janvier », dit fin décembre : le modèle écrit l'année en cours, et le rendez-vous part un an en arrière."""
     from app.services.civil_time import jour_en_clair
 
     return f"le {jour_en_clair(quand)} {quand.year} est passé depuis longtemps : vérifie l’année."
