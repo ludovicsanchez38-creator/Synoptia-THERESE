@@ -398,6 +398,30 @@ class Fabrique:
             p.paye_le = max(j for j, _ in p.versements)
         return p
 
+    async def retirer_un_versement(self):
+        """Le dernier paiement noté se retire, à l'écran ou par la conversation. Rien d'autre ne bouge."""
+        p = self.piece_au_hasard("facture", ("partial", "paid"))
+        if not p or not p.versements:
+            return None
+        jour, montant = p.versements[-1]
+        conversation = self.h.random() < .5
+        self.note(f"retirer de {p.id[:8]} {p.numero} le versement de {eur(montant)} du {jour} {'conversation' if conversation else 'écran'}")
+        if conversation:
+            carte, motif = await self.carte(quoi="paiement", geste="annuler", cible=p.numero)
+            if motif:
+                return self.refuse("retirer un versement", motif, eur(montant))
+            recu = await self.accepter(carte)
+            if not recu.get("success"):
+                self.ecart("carte acceptée puis refusée", p, f"retrait -> {recu}")
+                return None
+        else:
+            rep = await self.http("post", f"{R}/{p.id}/retirer-versement", json={"date": jour.isoformat(), "montant": float(eur(montant))})
+            if rep.status_code != 200:
+                return self.refuse("retirer un versement", rep.text, eur(montant))
+        p.versements.pop()
+        p.statut, p.paye_le = ("partial" if p.versements else "sent"), None
+        return p
+
     async def rembourser(self):
         p = self.piece_au_hasard("avoir", ("sent",))
         if not p:
@@ -735,7 +759,7 @@ class Fabrique:
 
     # --- déroulé ---------------------------------------------------------------------------------------
 
-    ACTIONS = (("creer", 8), ("corriger_a_l_ecran", 3), ("corriger_par_carte", 6), ("emettre", 7), ("statut_du_devis", 3), ("payer", 9), ("rembourser", 2),
+    ACTIONS = (("creer", 8), ("corriger_a_l_ecran", 3), ("corriger_par_carte", 6), ("emettre", 7), ("statut_du_devis", 3), ("payer", 9), ("rembourser", 2), ("retirer_un_versement", 2),
                ("avoir", 4), ("acompte", 4), ("facturer_le_devis", 4), ("annuler_le_brouillon", 2), ("payer_un_brouillon", 1), ("attendre", 6))
 
     async def derouler(self, pas):

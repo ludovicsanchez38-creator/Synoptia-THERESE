@@ -11,7 +11,7 @@ import { auCentime, montantsDeLigne } from '../../lib/auCentime';
 import { useState, useEffect, useRef, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { X, Plus, Trash2, Save, FileCheck, AlertTriangle } from '../../lib/icones';
-import { createInvoice, updateInvoice, convertDevisToInvoice, updateDevisStatus, type Invoice, type InvoiceLineRequest, listContacts, getContact, type Contact, markInvoicePaid, listInvoices } from '../../services/api';
+import { createInvoice, updateInvoice, convertDevisToInvoice, updateDevisStatus, type Invoice, type InvoiceLineRequest, listContacts, getContact, type Contact, markInvoicePaid, retirerVersement, listInvoices } from '../../services/api';
 import { PLAFOND_CONTACTS } from '../../stores/contactsStore';
 import { useStatusStore } from '../../stores/statusStore';
 import { useBillingProfileStore } from '../../stores/billingProfileStore';
@@ -765,6 +765,35 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
     });
   }
 
+  // Une erreur de saisie, un chèque revenu impayé : seul le dernier paiement noté se retire.
+  function handleRetirerVersement() {
+    const versements = invoice?.versements ?? [];
+    const dernier = versements.at(-1);
+    if (!invoice || !dernier) return;
+    const recus = versements.slice(0, -1).reduce((somme, v) => somme + v.montant, 0);
+    const apres = Math.max(0, arrondirAuCentime(invoice.total_ttc - avoirsDeduits - recus));
+    requestExternalAction({
+      title: 'Retirer ce paiement ?',
+      description: 'Aucun argent ne bouge : seul ce qui est noté ici change.',
+      confirmLabel: 'Retirer le paiement',
+      details: [
+        { label: 'Facture', value: numeroAffiche(invoice.invoice_number) },
+        { label: 'Paiement noté', value: `${montantAvecDevise(dernier.montant, invoice.currency)} le ${dernier.date.split('-').reverse().join('/')}` },
+        { label: 'Reste dû avant', value: montantAvecDevise(resteDu, invoice.currency) },
+        { label: 'Reste dû après', value: montantAvecDevise(apres, invoice.currency) },
+      ],
+    }, async () => {
+      try {
+        const modifiee = await retirerVersement(invoice.id, dernier);
+        addNotification({ type: 'success', title: 'Paiement retiré',
+          message: `Reste dû sur ${numeroAffiche(modifiee.invoice_number)} : ${montantAvecDevise(modifiee.reste_du ?? apres, invoice.currency)}` });
+        onSave(modifiee);
+      } catch (error) {
+        addNotification({ type: 'error', title: 'Impossible de retirer ce paiement', message: error instanceof Error ? error.message : undefined });
+      }
+    });
+  }
+
   function handleDevisStatus(nextStatus: 'accepted' | 'refused') {
     if (!invoice || !retouchesPretes()) return;
 
@@ -1276,11 +1305,19 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
           </FormField>
           </fieldset>
 
-          {invoice && !invoice.anomalie && detaillePaiement && (
+          {invoice && !invoice.anomalie && (detaillePaiement || (invoice.versements?.length ?? 0) > 0) && (
             <div className="space-y-1 text-sm tabular-nums">
               {(invoice.versements?.length ?? 0) > 0 && <h3 className="font-semibold">Paiements reçus</h3>}
               {invoice.versements?.map((v, i) => (
-                <p key={i}>{v.date.split('-').reverse().join('/')} · {montantAvecDevise(v.montant, invoice.currency)}</p>
+                <p key={i} className="flex items-center gap-2">
+                  <span>{v.date.split('-').reverse().join('/')} · {montantAvecDevise(v.montant, invoice.currency)}</span>
+                  {i === (invoice.versements?.length ?? 0) - 1 && (
+                    <Button variant="ghost" size="sm" type="button" onClick={handleRetirerVersement}
+                      aria-label={`Retirer le paiement de ${montantAvecDevise(v.montant, invoice.currency)}`}>
+                      Retirer
+                    </Button>
+                  )}
+                </p>
               ))}
               {avoirsDeduits > 0 && <p>Avoir déduit · {montantAvecDevise(avoirsDeduits, invoice.currency)}</p>}
               <p className="font-semibold">Reste dû {montantAvecDevise(resteDu, invoice.currency)}</p>

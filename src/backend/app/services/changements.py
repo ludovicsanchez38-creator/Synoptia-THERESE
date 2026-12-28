@@ -89,7 +89,7 @@ if _factures is not None:
     PROPRIETES['quoi']['enum'].extend(_BROUILLONS)
     PROPRIETES.update(_factures.PROPRIETES)
 if _paiements is not None:
-    DESCRIPTION += ' Enregistrer un règlement de facture avec modifier, quoi=paiement.'
+    DESCRIPTION += ' Enregistrer un règlement de facture avec modifier, quoi=paiement. Retirer le dernier noté par erreur avec annuler.'
     PROPRIETES['quoi']['enum'].append('paiement')
     PROPRIETES.update(_paiements.PROPRIETES)
 if _projets is not None:
@@ -348,7 +348,7 @@ async def preparer(
     if _factures is not None:
         permis.update(dict.fromkeys(_BROUILLONS, ('modifier',)))
     if _paiements is not None:
-        permis['paiement'] = ('modifier',)
+        permis['paiement'] = ('modifier', 'annuler')
     if _projets is not None:
         permis['projet'] = ('modifier', 'terminer')
     if quoi not in permis:
@@ -358,7 +358,7 @@ async def preparer(
             raise Refus('Seul le geste modifier est possible sur un brouillon de devis ou de facture.')
         raise Refus({
             'projet': 'Un projet peut être renommé avec modifier ou clôturé avec terminer. Aucune suppression.',
-            'paiement': 'Pour enregistrer un règlement de facture, seul le geste modifier est possible.',
+            'paiement': 'Un règlement de facture s’enregistre avec modifier ; annuler retire le dernier noté.',
             'point': 'Pour un point, geste=modifier change l’heure ou les jours et geste=annuler l’arrête.',
             'contact': 'La fiche d’un contact ne se supprime pas d’ici : dis à la personne de l’ouvrir dans Clients. Une coordonnée se corrige avec geste=modifier.',
             'fiche_memoire': 'Une fiche mémoire se corrige avec upsert_memory_card (son identifiant et sa version) ; ici, elle s’efface avec geste=annuler.',
@@ -863,7 +863,7 @@ async def executer(arguments: dict[str, Any], session: AsyncSession) -> str:
                               'contact': _faire_contact, 'fiche_memoire': _faire_fiche}
     if _factures is not None and arguments.get('geste') == 'modifier':
         gestes.update(dict.fromkeys(_BROUILLONS, _factures.faire))
-    if _paiements is not None and arguments.get('geste') == 'modifier':
+    if _paiements is not None and arguments.get('geste') in ('modifier', 'annuler'):
         gestes['paiement'] = _paiements.faire
     if _projets is not None and arguments.get('geste') in ('modifier', 'terminer'):
         gestes['projet'] = _projets.faire

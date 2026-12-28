@@ -193,6 +193,8 @@ def verifier_demande(arguments: dict[str, Any], message: str) -> None:
     """Contrôler la proposition du modèle avant de présenter un montant ou une date."""
     from app.services.changements import Refus
 
+    if arguments.get("geste") == "annuler":
+        return  # Le paiement à retirer se relit en base, pas dans la phrase.
     texte = " ".join(normaliser(message).split())
     references = set(_REFERENCE.findall(texte))
     if references and references != {normaliser(str(arguments.get("cible") or ""))}:
@@ -293,6 +295,33 @@ def _choix_possibles(piece: Invoice, avant: int, montant: int, jour: date, argum
     }
 
 
+async def _preparer_retrait(arguments: dict[str, Any], session: AsyncSession, projet: str | None, fil: str | None, client: str | None) -> _Carte:
+    """« Le chèque est revenu impayé », « je me suis trompée de montant » : le dernier paiement noté, avant et après."""
+    from app.services.brouillon_facture import _euros
+    from app.services.changements import Refus, _Carte
+    from app.services.releve_facturation import nom_du_client
+
+    changements_factures.verifier_champs(arguments.keys() - {"geste", "quoi", "cible", "date", "montant"}, "pour retirer un paiement")
+    piece = await changements_factures._retrouver({**arguments, "quoi": "facture"}, session, client, fil, paiement=True, statuts=("partial", "paid"))
+    dernier = reglements.dernier_versement(piece)
+    dit = _euros(Decimal(dernier.centimes) / 100, piece.currency)
+    # Un montant ou une date donnés désignent le paiement à retirer : ils doivent être les siens.
+    if (("montant" in arguments and reglements.centimes(arguments["montant"]) != dernier.centimes)
+            or ("date" in arguments and reglements.jour_du_paiement(arguments["date"]) != dernier.jour)):
+        raise Refus(f"Le dernier paiement noté est de {dit}, le {dernier.jour:%d/%m/%Y}. Seul le dernier se retire : demande si c’est celui-là.")
+    avant = round(reglements.reste_du(piece) * 100)
+    recu = sum(v.centimes for v in reglements.historique(piece)) - dernier.centimes
+    apres = max(0, reglements.centimes(piece.total_ttc) - reglements.avoirs_emis(piece) - recu)
+    return _Carte(
+        f"Dernier paiement de la facture {piece.invoice_number} de {nom_du_client(piece, piece.contact)}",
+        {"id": piece.id, "fil": fil, "projet": projet, "version": piece.updated_at.isoformat(), "client": piece.contact_id},
+        avant=f"Reçu le {dernier.jour:%d/%m/%Y} : {dit}\nReste dû {_euros(Decimal(avant) / 100, piece.currency)}",
+        apres=f"Paiement retiré\nReste dû {_euros(Decimal(apres) / 100, piece.currency)}",
+        a_savoir=["Aucun argent ne bouge : seul ce qui est noté ici change."],
+        valeurs={"jour": dernier.jour.isoformat(), "centimes": dernier.centimes},
+    )
+
+
 _CHOISIR = "Choisis sur la carte le montant que tu as reçu, puis confirme le paiement."
 
 
@@ -311,6 +340,17 @@ def verifier_choix(carte: dict[str, Any], choix: str | None) -> None:
 async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
     from app.services.changements import Refus, _Carte
 
+    if geste == "annuler":
+        projet = perimetre.scope_id if perimetre.scope == "project" else None
+        if perimetre.scope == "project" and not projet:
+            raise Refus("Dossier introuvable. Aucun paiement accessible.")
+        if not str(arguments.get("cible") or "").strip():
+            raise Refus("Retrouve la facture avec search_invoices et donne sa référence exacte.")
+        client = await changements_factures._client(session, projet, perimetre.conversation_id)
+        try:
+            return await _preparer_retrait(arguments, session, projet, perimetre.conversation_id, client)
+        except HTTPException as erreur:
+            raise Refus(str(erreur.detail)) from erreur
     # Ces deux champs appartiennent à la carte et à la réponse de la personne.
     # Un appel du modèle ne peut ni choisir une option, ni en fournir la liste.
     preselection = arguments.keys() & {"choix_versement", "_choix_versement"}
@@ -391,6 +431,12 @@ async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], cart
         piece = await invoices._get_invoice_with_lines(session, cible["id"])
         if not piece or (client and client != piece.contact_id) or piece.contact_id != cible["client"]:
             raise Refus("La facture n’est plus accessible dans ce dossier. Rien n’a été enregistré.")
+        if geste == "annuler":
+            if piece.updated_at.isoformat() != cible["version"]:
+                raise Refus(f"{carte['element']} {_A_CHANGE}")
+            await reglements.retirer_dernier(
+                session, piece, reglements.Versement(date.fromisoformat(valeurs["jour"]), valeurs["centimes"]))
+            return f"{carte['element']} : paiement retiré. {carte['apres'].splitlines()[-1]}."
         avant = valeurs["avant"]
         # Un avoir émis depuis la carte change le reste dû sans toucher à la facture : l'enregistrement le relit.
         if piece.updated_at.isoformat() != cible["version"] or avant != round(reglements.reste_du(piece) * 100):

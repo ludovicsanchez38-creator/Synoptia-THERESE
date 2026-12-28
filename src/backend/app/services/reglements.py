@@ -234,6 +234,27 @@ def verifier(piece: Invoice, montant: int, avant: int) -> None:
         raise HTTPException(400, "Le montant du paiement doit être positif et ne peut pas dépasser le reste dû.")
 
 
+def dernier_versement(piece: Invoice) -> Versement:
+    verifier_suivi(piece)
+    lignes = historique(piece) if piece.document_type == "facture" and piece.status in ("partial", "paid") else []
+    if not lignes:
+        raise HTTPException(409, "Aucun paiement daté n’est noté sur cette facture.")
+    return lignes[-1]
+
+
+async def retirer_dernier(session: AsyncSession, piece: Invoice, attendu: Versement) -> None:
+    """Une erreur de saisie, un chèque revenu impayé : retirer le dernier versement noté, et lui seul."""
+    if dernier_versement(piece) != attendu:
+        raise HTTPException(409, "Les paiements de cette facture ont changé. Rouvre-la avant de retirer celui-ci.")
+    restants = historique(piece)[:-1]
+    piece.versements = json.dumps([(v.jour.isoformat(), v.centimes) for v in restants]) if restants else None
+    piece.status = "partial" if restants else "sent"
+    piece.payment_date = None
+    piece.updated_at = datetime.now(UTC)
+    session.add(piece)
+    await session.commit()
+
+
 async def enregistrer(session: AsyncSession, piece: Invoice, jour: date, montant: int, avant: int) -> None:
     """Après réservation SQLite et relecture. Le dernier paiement solde exactement le reliquat."""
     verifier(piece, montant, avant)

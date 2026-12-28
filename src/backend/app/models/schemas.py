@@ -1502,6 +1502,14 @@ class MarkPaidRequest(BaseModel):
     numero_attendu: str | None = None
 
 
+class RetirerVersementRequest(BaseModel):
+    """Le dernier versement tel que l'écran l'a montré : un autre ne se retire pas à sa place."""
+
+    model_config = ConfigDict(extra="forbid")
+    date: str
+    montant: str | Annotated[float, Field(strict=True)]
+
+
 class ConvertDevisRequest(BaseModel):
     """Request pour convertir un devis en facture."""
 

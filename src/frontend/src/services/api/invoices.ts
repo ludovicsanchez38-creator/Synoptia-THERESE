@@ -223,6 +223,17 @@ export async function markInvoicePaid(
   return response.json();
 }
 
+/** Retire le dernier versement noté, tel que l'écran le montre. */
+export async function retirerVersement(invoiceId: string, versement: { date: string; montant: number }): Promise<Invoice> {
+  const response = await apiFetch(`${API_BASE}/api/invoices/${invoiceId}/retirer-versement`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(versement),
+  });
+  if (!response.ok) { const d = await response.json().catch(() => ({})); throw new Error(d.detail || d.message || `Erreur ${response.status}`); }
+  return response.json();
+}
+
 export async function generateInvoicePDF(invoiceId: string): Promise<{ pdf_path: string; invoice_number: string }> {
   const response = await apiFetch(`${API_BASE}/api/invoices/${invoiceId}/pdf`);
   if (!response.ok) { const d = await response.json().catch(() => ({})); throw new Error(d.detail || d.message || `Erreur ${response.status}`); }

@@ -29,6 +29,7 @@ from app.models.schemas import (
     InvoiceResponse,
     MarkPaidRequest,
     PremierNumero,
+    RetirerVersementRequest,
     UpdateInvoiceRequest,
 )
 from app.services import reglements, solde_devis
@@ -1351,7 +1352,7 @@ async def _appliquer_modification(
     # avait halluciné en 0.53 (« en attente », « partiellement paye »).
     if request.status is not None:
         if invoice.versements and request.status != invoice.status:
-            raise HTTPException(409, "Cette facture a des versements. Utilise la commande de paiement pour enregistrer son solde.")
+            raise HTTPException(409, "Des paiements sont notés sur cette facture. Retire le dernier pour revenir en arrière, ou enregistre le solde.")
         autorises = (
             STATUTS_DE_DEVIS if invoice.document_type == "devis" else STATUTS_DE_FACTURE
         )
@@ -1728,6 +1729,20 @@ async def mark_invoice_paid(
 
     logger.info(f"Invoice marked as paid: {invoice.invoice_number}")
 
+    return _invoice_to_response(invoice)
+
+
+@router.post("/{invoice_id}/retirer-versement", response_model=InvoiceResponse)
+async def retirer_versement(
+    invoice_id: str, request: RetirerVersementRequest, session: AsyncSession = Depends(get_session),
+) -> InvoiceResponse:
+    """Retire le dernier versement noté. Le reste dû remonte d'autant, aucun argent ne bouge."""
+    await _verrouiller_emission(session)
+    invoice = await _get_invoice_with_lines(session, invoice_id)
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Pièce introuvable.")
+    attendu = reglements.Versement(_date_du_client(request.date, "Date du paiement").date(), reglements.centimes(request.montant))
+    await reglements.retirer_dernier(session, invoice, attendu)
     return _invoice_to_response(invoice)
 
 

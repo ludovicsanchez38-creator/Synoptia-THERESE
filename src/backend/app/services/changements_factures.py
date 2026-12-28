@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.models.entities import Conversation, Invoice, InvoiceLine, Message, Project
 from app.models.schemas import InvoiceLineRequest, PremierNumero, UpdateInvoiceRequest
+from app.services import reglements
 from app.services.memory_cards import normaliser
 from app.services.origines_documentaires import noter_lecture
 from fastapi import HTTPException
@@ -199,8 +200,9 @@ async def _client(session: AsyncSession, projet: str | None, fil: str | None) ->
 
 async def _retrouver(
     arguments: dict[str, Any], session: AsyncSession, client: str | None, fil: str | None, *, paiement: bool = False,
+    statuts: tuple[str, ...] = reglements.OUVERTES,
 ) -> Invoice:
-    from app.services import changements, reglements, releve_facturation
+    from app.services import changements, releve_facturation
     from app.services.civilite_contact import retirer_civilite
 
     cible = str(arguments.get("cible") or "").strip()
@@ -221,10 +223,10 @@ async def _retrouver(
         if client:
             pieces = pieces.where(Invoice.contact_id == client)
         if paiement:
-            pieces = pieces.where(Invoice.status.in_(reglements.OUVERTES))
+            pieces = pieces.where(col(Invoice.status).in_(statuts))
         if mots:
             for piece in (await session.execute(pieces)).scalars():
-                if paiement and reglements.soldee_par_avoir(piece):
+                if paiement and statuts == reglements.OUVERTES and reglements.soldee_par_avoir(piece):
                     continue  # Plus rien n'y est dû : elle ne rend pas « Zoé m'a payé » ambigu.
                 client_facture = normaliser(releve_facturation.nom_du_client(piece, piece.contact))
                 if mots <= set(re.findall(r"\w+", client_facture)):

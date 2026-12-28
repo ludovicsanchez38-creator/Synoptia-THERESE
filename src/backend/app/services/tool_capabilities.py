@@ -171,7 +171,8 @@ def capacites_outils(
             "  « Elle m’a payé » : geste=modifier, quoi=paiement, cible=référence exacte de sa facture émise ou client unique. "
             "Donne date (AAAA-MM-JJ, aujourd’hui par défaut) et montant du seul versement déjà reçu, même si le total ou le reste promis sont cités. "
             "Pour un règlement intégral sans chiffre, reglement_integral=true. "
-            "Si plusieurs factures, demande laquelle. Jamais de nouvelle facture pour un paiement.\n"
+            "Si plusieurs factures, demande laquelle. Jamais de nouvelle facture pour un paiement. "
+            "Montant noté par erreur ou chèque revenu impayé : geste=annuler, quoi=paiement, même cible, retire le dernier paiement noté.\n"
             "  Premier numéro de facture explicite avant la première émission de chaque année : geste=modifier, quoi=facture, "
             "cible=numerotation, premier_numero=42 pour commencer à 042. Choix définitif après accord.\n"
             + _CHANGER_UN_BROUILLON
