@@ -162,7 +162,7 @@ class BrouillonsDuTour:
                 _ajouter(carte, SUITE_DE_L_ADRESSE if carte["_cible"]["quoi"] == "contact" else SUITE_DU_CHANGEMENT)
         # La fiche d'abord : l'adresse sert à la suite. Les mails à la fin.
         fiches = [carte for carte in changes if carte["_cible"]["quoi"] == "contact"]
-        restantes = [(OUTIL, carte, []) for carte in fiches]
+        restantes: list[tuple[str, dict[str, Any], list[str]]] = [(OUTIL, carte, []) for carte in fiches]
         restantes += [("create_invoice", carte, documents) for carte, documents in self.cartes]
         restantes += [(OUTIL, carte, []) for carte in changes if carte["_cible"]["quoi"] != "contact"]
         restantes += [("send_email", mail, []) for mail in seuls]
@@ -196,7 +196,7 @@ def _avec_la_fiche(fil: str) -> list[dict[str, Any]]:
 
 def _attendre_un_changement(envoi: Envoi, client: str | None, corrections: CorrectionsDuTour) -> dict[str, Any] | None:
     """La carte derrière laquelle ce mail attend : celle qui change sa pièce, sinon celle qui change l'adresse du client."""
-    carte = corrections.par_piece().get(str(envoi.piece))
+    carte: dict[str, Any] | None = corrections.par_piece().get(str(envoi.piece))
     if carte is None and client and envoi.mail.get("to") == "client":
         carte = corrections.adresses().get(client)
     if carte is not None:
@@ -246,9 +246,10 @@ async def rattacher_au_changement(
 
 async def _brouillon_du_fil(session: AsyncSession, fil: str) -> str | None:
     try:
-        return await changements_factures._piece_du_fil(session, fil)
+        identifiant: str = await changements_factures._piece_du_fil(session, fil)
     except Refus:
         return None
+    return identifiant
 
 
 def _verifier_les_sommes(mail: dict[str, Any], demande: str, piece: Invoice, valeurs: dict[str, Any]) -> None:
