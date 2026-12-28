@@ -132,7 +132,7 @@ async def _liste(session: AsyncSession, fil: str) -> CopieCachee:
 
 def _adresses_visibles(mail: dict[str, Any], autres: list[dict[str, Any]]) -> set[str]:
     """Envoi commun recopié dans À, Cc ou plusieurs appels identiques du même tour."""
-    adresses = set()
+    adresses: set[str] = set()
     for envoi in [mail, *autres]:
         if envoi.get("subject") != mail.get("subject") or envoi.get("body") != mail.get("body"):
             continue
