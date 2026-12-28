@@ -344,10 +344,27 @@ async def poser_la_demande_du_fil(arguments: dict[str, Any], messages: Sequence[
             if taille and (agrandir or re.fullmatch(bref, phrase, re.I)):
                 arguments["_titre_affiche_avant"] = taille
                 arguments["_style_demande"] = {**(arguments.get("_style_demande") or {}), "grand": True, "agrandir_affiche": True}
-                arguments["_avis_affiche"] = await asyncio.to_thread(_mesurer_affiche, rendu, arguments)
+                arguments["_avis_affiche"] = await asyncio.to_thread(_mesurer_affiche, rendu, arguments, phrase)
 
 
-def _mesurer_affiche(rendu: Path, arguments: dict[str, Any]) -> str:
+def _ponctuation_affiche(avant: list[tuple[str, float]], contenu: str, message: str) -> str:
+    """Retrouver les fins de ligne de l’affiche si seuls les signes ont changé en la recopiant."""
+    lignes = contenu.splitlines(keepends=True)
+    utiles = [i for i, ligne in enumerate(lignes) if ligne.strip()]
+    if len(avant) != len(utiles):
+        return contenu
+    for (texte, _), i in zip(avant, utiles, strict=True):
+        lu = sans_marques(lignes[i].lstrip("# ").strip())
+        if " ".join(lu.rstrip("!?… .").split()) != " ".join(texte.rstrip("!?… .").split()):
+            return contenu
+        fin = re.search(r"[!?…]+$", texte)
+        propose = re.search(r"[!?…]+(?=[*_\s]*$)", lignes[i])
+        if fin and propose and fin[0] != propose[0] and lu.casefold() not in message.casefold():
+            lignes[i] = lignes[i][:propose.start()] + fin[0] + lignes[i][propose.end():]
+    return "".join(lignes)
+
+
+def _mesurer_affiche(rendu: Path, arguments: dict[str, Any], message: str) -> str:
     """Relire chaque ligne de l’affiche précédente et de la mise en page proposée."""
     from app.services.skills.base import SkillParams
     from app.services.skills.docx_generator import DocxSkill
@@ -360,14 +377,15 @@ def _mesurer_affiche(rendu: Path, arguments: dict[str, Any]) -> str:
 
     try:
         avant = lignes(Document(str(rendu)))
+        arguments["content"] = _ponctuation_affiche(avant, str(arguments.get("content") or ""), message)
         params = SkillParams(title=str(arguments.get("title") or ""), content=str(arguments.get("content") or ""),
                              metadata={"_affiche": True, "_style_demande": arguments["_style_demande"]})
         copie, avis = DocxSkill(rendu.parent).composer(params)
         apres = lignes(copie)
-        if not avis and avant and len(avant) == len(apres) and all(b > a for (_, a), (_, b) in zip(avant, apres, strict=True)):
-            return "Toutes les lignes peuvent être agrandies sur une page."
+        if not avis and avant and len(avant) == len(apres) and all(b >= a * 1.25 for (_, a), (_, b) in zip(avant, apres, strict=True)):
+            return "Toutes les lignes peuvent gagner au moins un quart sur une page."
         extrait = max(apres[1:] or apres, key=lambda ligne: len(ligne[0]))[0]
-        return f"La feuille est pleine. Pour tout agrandir, raccourcis la ligne « {extrait[:90]} »."
+        return f"La feuille est pleine. Pour gagner un quart sur chaque ligne, raccourcis la ligne « {extrait[:90]} »."
     except Exception:  # noqa: BLE001 - une mesure indisponible ne doit pas interdire la copie
         return "Je n’ai pas pu vérifier avant la copie si tout pouvait être agrandi sur une page."
 

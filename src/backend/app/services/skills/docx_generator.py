@@ -185,11 +185,15 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         """Même mise en page pour la mesure avant accord et pour le fichier écrit."""
         # Créer le document, au format A4 et aux couleurs demandées
         style = params.metadata.get("_style_demande")
-        palette = palette_des_pages(style)
         affiche = bool(params.metadata.get("_affiche"))
         if affiche:
             # 0.93 (Plateau, passe 7) : « Une affiche pour la vitrine » sortait en corps 11, en haut d'une page vide.
             style = {"grand": True, "centre": "tout", **(style or {})}
+            if not style.get("police") and not charte_enregistree():
+                # Arial et sa substitution libre ont les mêmes largeurs que
+                # les métriques disponibles pour le calcul des retours à la ligne.
+                style["police"] = "Arial"
+        palette = palette_des_pages(style)
         doc = Document()
         self._setup_styles(doc, palette, corps=_corps_a_lire_de_loin(params.content) if (style or {}).get("grand") else None)
 
