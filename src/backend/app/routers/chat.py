@@ -7291,6 +7291,9 @@ async def _executer_outils_et_continuer(
                                cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
                             raise changements.Refus("Le mail à tous attend déjà ton accord sur une seule carte.")
                         consigne_suite += f" Une seule carte pour {cci.destinataires()}. La liste est vérifiable sur la carte."
+                    if remaining_iterations <= 1 or any(
+                            isinstance(r.result, str) and r.result.startswith(pdf_au_mail.SANS_PIECE) for tour in prior_turns or [] for r in tour.tool_results):
+                        pdf_au_mail.laisser_partir_sans_piece(pending_arguments)
                     if brouillons.rattacher(pending_arguments, conversation_id, demande_mail, devis_lie):
                         tool_results.append(ToolResult(tool_call_id=tc.id, result=mail_apres_brouillon.SUITE))
                         exec_records.append((tc.name, mail_apres_brouillon.SUITE, False))

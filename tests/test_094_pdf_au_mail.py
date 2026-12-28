@@ -422,7 +422,7 @@ def test_la_migration_ne_change_pas_les_dates_connues(tmp_path):
 async def test_demander_une_piece_au_client_ou_lui_en_envoyer_une(client, boite, monkeypatch, demande, corps, options, attendue):
     # Le modèle indique le type demandé, mais oublie toujours la référence piece_facturation.
     _, cartes, _ = await _jouer(client, monkeypatch, demande, [
-        outils(("send_email", {"to": CLIENT, "subject": "Pose", "body": corps, **options})), flux_texte("Vérifie.")])
+        *2 * [outils(("send_email", {"to": CLIENT, "subject": "Pose", "body": corps, **options}))], flux_texte("Vérifie.")])
     assert ("send_email" in cartes) is attendue
     boite.send_message.assert_not_called()
 
