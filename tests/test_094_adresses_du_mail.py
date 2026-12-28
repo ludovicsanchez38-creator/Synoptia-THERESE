@@ -1,0 +1,191 @@
+"""À qui part vraiment un mail : adresses collées, copies, refus du serveur, adresse de réponse, copie lente.
+
+Relecture du 28/12/2026. « Écris à Karim Benali <karim@…> » avait sa carte, refusée au clic. Une adresse
+refusée par le serveur s'annonçait « envoyée ». La réponse à une demande du site partait au robot du site.
+"""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
+
+import aiosmtplib
+import pytest
+from app.services import adresses_du_mail
+from app.services import workspace_tools as wt
+from app.services.email import imap_smtp_provider
+from app.services.email.base_provider import EmailMessageDTO
+
+from tests import test_094_pdf_au_mail as pdf
+from tests.test_092_relance_annoncee_sans_outil import _jouer, flux_texte
+from tests.test_093_changer_depuis_la_conversation import outils
+
+boite = pdf.boite
+CORPS = "Bonjour, je passe mardi à 9 h.\n\nBonne journée,\nZoé"
+
+
+async def carte_du_mail(client, monkeypatch, demande, **champs):
+    appels, cartes, _ = await _jouer(client, monkeypatch, demande, [
+        outils(("send_email", {"subject": "Mardi", "body": CORPS, **champs})), flux_texte("Vérifie la carte.")])
+    retours = [m["content"] for a in appels[1:] for m in a["messages"] if m.get("role") == "tool"]
+    return cartes.get("send_email"), retours
+
+
+async def accepter(client, carte):
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": carte["confirmation"]["confirmation_id"], "approved": True, "conversation_id": carte["conversation_id"],
+        "accord_adresses_visibles": True})
+    assert reponse.status_code == 200, reponse.text
+    return reponse.json()["result"]
+
+
+@pytest.mark.parametrize(("colle", "attendues"), [
+    ("karim@exemple.test", ["karim@exemple.test"]), (" Karim@Exemple.test. ", ["Karim@Exemple.test"]),
+    ("Karim Benali <karim@exemple.test>", ["karim@exemple.test"]), ("Benali, Karim <karim@exemple.test>", ["karim@exemple.test"]),
+    ('"Benali, Karim" <karim@exemple.test>; Léa Roy <lea@exemple.test>', ["karim@exemple.test", "lea@exemple.test"]),
+    (["Karim <karim@exemple.test>", "lea@exemple.test"], ["karim@exemple.test", "lea@exemple.test"]),
+    ("karim@exemple.test et lea@exemple.test", ["karim@exemple.test", "lea@exemple.test"]),
+    ("karim@exemple.test, KARIM@exemple.test", ["karim@exemple.test"]), ("mailto:karim@exemple.test", ["karim@exemple.test"]),
+    ("jean-pierre.d'arc+devis@mon-site.exemple.test", None),
+])
+def test_ce_qu_un_logiciel_de_courrier_copie(colle, attendues):
+    if attendues is None:
+        # Une apostrophe dans une adresse est rare et refusée par la fiche aussi : elle se dit, elle ne se coupe pas en silence.
+        assert adresses_du_mail.lire(colle) != ([colle], None)
+    else:
+        assert adresses_du_mail.lire(colle) == (attendues, None)
+
+
+@pytest.mark.parametrize("colle", ["Paul", "Paul, karim@exemple.test", "paul@exemple", ["karim@exemple.test", "Paul"], "a@exemple.test\nBcc: b@exemple.test"])
+def test_un_nom_sans_adresse_se_dit(colle):
+    assert adresses_du_mail.lire(colle)[1]
+
+
+@pytest.mark.parametrize("champs", [
+    {"to": "Karim Benali <karim@exemple.test>"}, {"to": "Benali, Karim <karim@exemple.test>"}, {"to": ["Karim Benali <karim@exemple.test>"]},
+    {"to": "karim@exemple.test", "cc": "Paul Roy <paul@exemple.test>; lea@exemple.test"}, {"to": "karim@exemple.test", "cc": ["paul@exemple.test", "lea@exemple.test"]},
+    {"to": "karim@exemple.test", "cc": "karim@exemple.test, paul@exemple.test, lea@exemple.test"},
+])
+async def test_la_carte_affichee_part_a_ces_adresses(client, boite, monkeypatch, champs):
+    carte, _ = await carte_du_mail(client, monkeypatch, "Écris à Karim que je passe mardi", **champs)
+    vue = carte["confirmation"]["arguments"]
+    assert vue["to"] == "karim@exemple.test"
+    recu = await accepter(client, carte)
+    envoi = boite.send_message.await_args.args[0]
+    assert envoi.to == ["karim@exemple.test"]
+    if "cc" in champs:
+        assert vue["cc"] == "paul@exemple.test, lea@exemple.test"
+        assert envoi.cc == ["paul@exemple.test", "lea@exemple.test"] and "copie à paul@exemple.test" in recu
+
+
+@pytest.mark.parametrize("champs", [
+    {"to": "Paul"}, {"to": ""}, {}, {"to": "karim@exemple.test", "cc": "Paul"}, {"to": "karim@exemple.test, Paul"},
+])
+async def test_pas_de_carte_vouee_au_refus(client, boite, monkeypatch, champs):
+    carte, retours = await carte_du_mail(client, monkeypatch, "Écris à Paul que je passe mardi", **champs)
+    assert carte is None and "adresse" in retours[0] and "Aucune carte" in retours[0]
+
+
+@pytest.fixture
+def smtp(monkeypatch):
+    """Le vrai envoi SMTP devant un serveur simulé, qui refuse un domaine inconnu."""
+    vraie = imap_smtp_provider.ImapSmtpProvider(email_address="atelier@exemple.test", password="fictif", imap_host="localhost", smtp_host="localhost")
+    partis = []
+
+    async def envoi(_msg, *, recipients, **_):
+        partis.append(recipients)
+        return {a: aiosmtplib.SMTPResponse(550, "5.1.2 Domaine inconnu") for a in recipients if a.endswith("inconnu")}, "2.0.0 OK"
+
+    monkeypatch.setattr(aiosmtplib, "send", envoi)
+    monkeypatch.setattr(vraie, "resolve_folder_for_label", AsyncMock(return_value=None))
+    monkeypatch.setattr(vraie, "lire_en_tetes_suivi", AsyncMock(return_value=([], [], None)))
+    monkeypatch.setattr(wt, "_get_email_provider", AsyncMock(return_value=(vraie, None)))
+    vraie.partis = partis
+    return vraie
+
+
+@pytest.mark.parametrize("champs", [
+    {"to": "karim@exemple.test, paul@exemple.inconnu"}, {"to": "karim@exemple.test", "cc": "paul@exemple.inconnu"},
+])
+async def test_une_adresse_refusee_ne_se_dit_pas_envoyee(client, boite, smtp, monkeypatch, champs):
+    carte, _ = await carte_du_mail(client, monkeypatch, "Écris à Karim et à Paul", **champs)
+    recu = await accepter(client, carte)
+    assert smtp.partis == [["karim@exemple.test", "paul@exemple.inconnu"]]
+    servis, _, refuses = recu.partition("mais le serveur a refusé")
+    assert "karim@exemple.test" in servis and "inconnu" not in servis
+    assert "paul@exemple.inconnu" in refuses and "rien reçu" in refuses and "ne renvoie pas" in refuses
+
+
+async def test_la_facture_refusee_au_client_n_est_pas_marquee_envoyee(client, boite, smtp, monkeypatch):
+    """Le client est refusé, la copie passe : la date d'envoi de la facture ne se pose pas."""
+    from app.services import pdf_au_mail
+
+    noter = AsyncMock()
+    monkeypatch.setattr(pdf_au_mail, "noter_recu", noter)
+    piece = await pdf.creer(adresse="zoe@exemple.inconnu")
+    carte, _ = await carte_du_mail(client, monkeypatch, "Envoie la facture à Zoé, copie à compta@exemple.test", to="client",
+                                   piece_facturation=piece.invoice_number, cc="compta@exemple.test")
+    recu = await accepter(client, carte)
+    assert "refusé zoe@exemple.inconnu" in recu
+    noter.assert_not_awaited()
+
+
+async def test_une_copie_lente_a_se_ranger_n_est_pas_un_echec(client, boite, smtp, monkeypatch):
+    """Le serveur a pris le mail ; « Envoyés » ne répond pas. L'ancien message accusait la configuration, et le mail repartait."""
+    monkeypatch.setattr(imap_smtp_provider, "DELAI_DU_RANGEMENT_S", 0.05)
+    monkeypatch.setattr(smtp, "resolve_folder_for_label", lambda _nom: asyncio.sleep(5))
+    carte, _ = await carte_du_mail(client, monkeypatch, "Écris à Karim", to="karim@exemple.test")
+    recu = await accepter(client, carte)
+    assert recu.startswith("E-mail envoyé à karim@exemple.test") and "Erreur" not in recu
+
+
+async def test_un_envoi_sans_confirmation_ne_se_dit_pas_en_echec(client, boite, monkeypatch):
+    monkeypatch.setattr(wt, "DELAI_D_ENVOI_S", 0.05)
+
+    async def muet(_requete):
+        await asyncio.sleep(5)
+
+    boite.send_message.side_effect = muet
+    carte, _ = await carte_du_mail(client, monkeypatch, "Écris à Karim", to="karim@exemple.test")
+    recu = await accepter(client, carte)
+    assert "peut-être parti" in recu and "configuration" not in recu
+
+
+SITE, CLIENTE = "formulaire@monsite.test", "claire.vidal@clients.test"
+
+
+def demande_du_site(**options):
+    return EmailMessageDTO(**{
+        "id": "7", "subject": "Nouvelle demande depuis votre site", "from_email": SITE, "from_name": "Formulaire de contact",
+        "reply_to_emails": [CLIENTE], "to_emails": ["atelier@exemple.test"], "date": datetime.now(UTC) - timedelta(hours=3),
+        "message_id": "<7@monsite.test>", "body_plain": "Nom : Claire Vidal\nMessage : un devis pour deux fenêtres ?", **options})
+
+
+async def repondre(client, monkeypatch, boite, a, recu):
+    boite.list_messages = AsyncMock(return_value=([recu], None))
+    boite.get_message = AsyncMock(return_value=recu)
+    boite.lire_en_tetes_suivi = AsyncMock(return_value=([recu], [], False))
+    mail = outils(("send_email", {"to": a, "subject": "Re: Nouvelle demande depuis votre site", "body": "Bonjour Madame, je peux passer jeudi."}))
+    appels, cartes, _ = await _jouer(client, monkeypatch, "Réponds à la demande arrivée par mon site", [
+        outils(("read_emails", {"max_results": 5})), mail, flux_texte("Vérifie la carte.")])
+    lecture = next(m["content"] for m in appels[1]["messages"] if m.get("role") == "tool")
+    return lecture, cartes["send_email"]
+
+
+async def test_la_demande_du_site_se_repond_a_la_cliente(client, boite, monkeypatch):
+    lecture, carte = await repondre(client, monkeypatch, boite, CLIENTE, demande_du_site())
+    assert f"demande de répondre à {CLIENTE}" in lecture
+    assert not carte["confirmation"]["arguments"].get("a_savoir")
+    await accepter(client, carte)
+    envoi = boite.send_message.await_args.args[0]
+    assert envoi.to == [CLIENTE] and envoi.in_reply_to == "<7@monsite.test>", "dans le fil de sa demande"
+
+
+async def test_une_carte_vers_le_robot_du_site_le_dit(client, boite, monkeypatch):
+    _, carte = await repondre(client, monkeypatch, boite, SITE, demande_du_site())
+    assert CLIENTE in carte["confirmation"]["arguments"]["a_savoir"]
+
+
+async def test_un_message_ordinaire_ne_gagne_aucune_mention(client, boite, monkeypatch):
+    recu = demande_du_site(from_email=CLIENTE, from_name="Claire Vidal", reply_to_emails=[CLIENTE.upper()])
+    lecture, carte = await repondre(client, monkeypatch, boite, CLIENTE, recu)
+    assert "demande de répondre" not in lecture and not carte["confirmation"]["arguments"].get("a_savoir")

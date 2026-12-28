@@ -1,0 +1,83 @@
+"""À qui part un mail : les adresses telles qu'on les colle, et celle à laquelle un message reçu demande de répondre."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from app.models.schemas import adresse_unique_valide
+
+#: Ce que le modèle écrit à la place d'une adresse, et que le moteur lit dans le carnet.
+DESIGNES = ("client", "tous_mes_clients")
+_ADRESSE = re.compile(r"[^\s<>,;:\"'()\[\]]+@[^\s<>,;:\"'()\[\]]+")
+_ENTRE_CHEVRONS = re.compile(r"<([^<>]*@[^<>]*)>")
+
+
+def lire(valeur: Any) -> tuple[list[str], str | None]:
+    """Les adresses d'un champ À ou Cc, et le premier morceau qui n'en porte pas.
+
+    « Karim Benali <karim@…> », « Benali, Karim <karim@…> », une liste, une virgule ou un point-virgule :
+    ce que copie un logiciel de courrier. Un nom sans adresse n'est pas deviné, il se dit."""
+    adresses: dict[str, str] = {}
+    for ligne in valeur if isinstance(valeur, (list, tuple)) else [valeur]:
+        if ligne in (None, ""):
+            continue
+        if not isinstance(ligne, str) or re.search(r"[\r\n]", ligne):
+            return [], str(ligne)
+        nom_en_tete: str | None = None
+        for morceau in re.split(r"[,;]|\s+et\s+(?=\S+@)", ligne):
+            morceau = morceau.strip()
+            if not morceau:
+                continue
+            lues = _ENTRE_CHEVRONS.findall(morceau) or _ADRESSE.findall(morceau)
+            if not lues:
+                nom_en_tete = nom_en_tete or morceau
+                continue
+            if nom_en_tete and "<" not in morceau:
+                # « Paul, karim@… » : Paul n'a pas d'adresse. « Benali, Karim <karim@…> » est une seule personne.
+                return list(adresses.values()), nom_en_tete
+            nom_en_tete = None
+            for lue in lues:
+                adresse = lue.strip().removeprefix("mailto:").rstrip(".")
+                if not adresse_unique_valide(adresse):
+                    return list(adresses.values()), morceau
+                adresses.setdefault(adresse.casefold(), adresse)
+        if nom_en_tete:
+            return list(adresses.values()), nom_en_tete
+    return list(adresses.values()), None
+
+
+def ranger(mail: dict[str, Any]) -> str | None:
+    """Pose sur la carte des adresses qui partiront telles quelles. Rend, sinon, ce que le modèle doit corriger."""
+    copies = lire(mail.get("cc"))[0]
+    for champ, role in (("to", "destinataire"), ("cc", "copie")):
+        vide = mail.get(champ) in (None, "", [])
+        # « client » et « tous_mes_clients » désignent des fiches ; une pièce sans adresse part à son client.
+        if (champ == "cc" and vide) or (champ == "to" and (mail.get(champ) in DESIGNES or (vide and mail.get("piece_facturation")))):
+            continue
+        adresses, inconnu = lire(mail.get(champ))
+        if inconnu is not None:
+            return (f"« {inconnu[:80]} » n’est pas une adresse e-mail ({role}). Aucune carte. Cherche-la dans la fiche de la personne "
+                    "ou dans ses mails, sinon demande-la. N’en invente aucune.")
+        if not adresses:
+            return "Il manque l’adresse du destinataire. Aucune carte. Cherche-la dans sa fiche ou dans ses mails, sinon demande-la."
+        if champ == "to" and copies:
+            # La même personne n'est pas à la fois destinataire et en copie.
+            en_copie = [a for a in copies if a.casefold() not in {x.casefold() for x in adresses}]
+            if len(en_copie) < len(copies) and lire(mail.get("cc"))[1] is None:
+                mail["cc"] = ", ".join(en_copie)
+        mail[champ] = ", ".join(adresses)
+    return None
+
+
+def pour_repondre(message: Any) -> list[str]:
+    """Un formulaire de site écrit depuis sa propre adresse et demande de répondre à la cliente (« Reply-To »)."""
+    auteur = str(getattr(message, "from_email", None) or "").strip()
+    voulues = [a.strip() for a in getattr(message, "reply_to_emails", None) or [] if isinstance(a, str) and adresse_unique_valide(a)]
+    return voulues or ([auteur] if auteur else [])
+
+
+def vient_de(message: Any, adresse: str) -> bool:
+    """Ce message est-il de cette personne, par son adresse ou par celle où elle attend la réponse ?"""
+    auteur = str(getattr(message, "from_email", None) or "").strip()
+    return adresse.strip().casefold() in {a.casefold() for a in (auteur, *pour_repondre(message)) if a}

@@ -239,7 +239,7 @@ from sqlmodel import col, select
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
-from ..services import blancs, mail_revu
+from ..services import adresses_du_mail, blancs, mail_revu
 
 logger = logging.getLogger(__name__)
 
@@ -7173,6 +7173,7 @@ async def _executer_outils_et_continuer(
                     MAIL_A_REVOIR,
                     lire_le_courrier,
                     message_laisse_sans_reponse,
+                    repondre_ailleurs,
                     reprendre_l_objet,
                 )
 
@@ -7184,6 +7185,8 @@ async def _executer_outils_et_continuer(
                 sources_du_mail = [*_messages_de_la_personne(context, 6), *(
                     r.result for tour in prior_turns or [] for r in tour.tool_results if isinstance(r.result, str))]
                 courrier = None
+                # Les adresses de la carte sont celles qui partiront : rien à refuser au clic.
+                adresse_a_corriger = adresses_du_mail.ranger(pending_arguments)
                 raccourcir = pending_arguments.pop("raccourcir", None) is True
                 pending_arguments.pop("a_savoir", None)
                 ancien_mail = mail_revu.precedent(conversation_id) if len(tool_calls) == 1 else None
@@ -7204,6 +7207,8 @@ async def _executer_outils_et_continuer(
                         sources_du_mail += _objets_du_courrier(courrier)
                         if blancs.mail_incomplet(pending_arguments, sources_du_mail):
                             raise changements.Refus(blancs.REPRENDRE)
+                    if adresse_a_corriger:
+                        raise changements.Refus(adresse_a_corriger)
                     cci = await mail_aux_clients.preparer(
                         pending_arguments, session, conversation_id, carnet_offert="read_contact" in noms_offerts,
                         autres=[a.arguments for a in allowed_calls if a.name == "send_email" and a is not tc],
@@ -7237,6 +7242,9 @@ async def _executer_outils_et_continuer(
                     sources_du_mail += _objets_du_courrier(courrier)
                 if courrier is not None:
                     pending_arguments.update(await reprendre_l_objet(pending_arguments, demande_mail, session, courrier))
+                if ailleurs := repondre_ailleurs(pending_arguments, courrier):
+                    pending_arguments["a_savoir"] = ailleurs
+                    consigne_suite += f" Sur la carte : {ailleurs} Dis-le à l’utilisateur."
                 if repris := blancs.crochets_repris(pending_arguments, sources_du_mail):
                     pending_arguments[blancs.REPRIS] = repris
                 if blancs.mail_incomplet(pending_arguments):
@@ -7257,7 +7265,7 @@ async def _executer_outils_et_continuer(
                         exec_records.append((tc.name, "mail à revoir", True))
                         continue
                     if attend.ecrit_depuis is None and not attend.meme_fil:
-                        pending_arguments["a_savoir"] = attend.pour_la_carte()
+                        pending_arguments["a_savoir"] = " ".join(filter(None, (pending_arguments.get("a_savoir"), attend.pour_la_carte())))
                         consigne_suite += f" Sur la carte : {attend.sans_le_texte()} Dis-le à l’utilisateur."
                 # Mesurer le texte effectivement proposé après la reprise de l’objet et les contrôles du mail.
                 if ancien_mail is mail_revu.precedent(conversation_id) and (

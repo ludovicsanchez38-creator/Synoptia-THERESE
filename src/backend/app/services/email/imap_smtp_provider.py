@@ -49,6 +49,8 @@ logger = logging.getLogger(__name__)
 # fetching many messages legitimately takes longer than a handshake.
 IMAP_CONNECT_TIMEOUT = 15
 IMAP_OPERATION_TIMEOUT = 30
+#: Le mail est déjà remis : ranger sa copie n'a pas à retarder la réponse, ni à la faire passer pour un échec.
+DELAI_DU_RANGEMENT_S = 15
 PREFIXE_DOSSIER_IMAP = "imap:"
 # Valeur renvoyée par imap-tools quand la date du message est inconnue.
 DATE_IMAP_INCONNUE = datetime(1900, 1, 1)
@@ -924,33 +926,37 @@ class ImapSmtpProvider(EmailProvider):
         # Envoyé de THÉRÈSE et le téléphone ne le voyaient jamais. L'UID du
         # serveur (UIDPLUS) remplace l'identifiant de synthèse quand il existe.
         identifiant: str | None = None
-        try:
+
+        async def ranger() -> str | None:
             dossier = await self.resolve_folder_for_label("SENT")
-            if dossier:
-
-                def _sync_append() -> Any:
-                    with self._connect_mailbox(timeout=IMAP_CONNECT_TIMEOUT) as mailbox:
-                        return mailbox.append(
-                            msg.as_bytes(), dossier, dt=datetime.now(UTC), flag_set=[MailMessageFlags.SEEN]
-                        )
-
-                resultat = await self._run_imap_operation(
-                    _sync_append, timeout=IMAP_OPERATION_TIMEOUT, operation_name="IMAP append Envoyés"
-                )
-                uid = self._uid_appendu(resultat)
-                if uid is not None:
-                    identifiant = self._identifiant(dossier, uid)
-            else:
+            if not dossier:
                 logger.warning("Dossier Envoyés introuvable : message envoyé mais non archivé")
+                return None
+
+            def _sync_append() -> Any:
+                with self._connect_mailbox(timeout=IMAP_CONNECT_TIMEOUT) as mailbox:
+                    return mailbox.append(
+                        msg.as_bytes(), dossier, dt=datetime.now(UTC), flag_set=[MailMessageFlags.SEEN]
+                    )
+
+            resultat = await self._run_imap_operation(
+                _sync_append, timeout=IMAP_OPERATION_TIMEOUT, operation_name="IMAP append Envoyés"
+            )
+            uid = self._uid_appendu(resultat)
+            return self._identifiant(dossier, uid) if uid is not None else None
+
+        try:
+            identifiant = await asyncio.wait_for(ranger(), timeout=DELAI_DU_RANGEMENT_S)
         except Exception as e:
             logger.warning("Copie dans Envoyés impossible (message envoyé) : %s", e)
 
         recu = identifiant or f"sent_{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}"
         # Si au moins une adresse est acceptée, SMTP ne lève pas d'exception.
         # La copie dans Envoyés est due même en cas de refus partiel.
-        if request.bcc and not request.to and not request.cc and reponse_smtp[0]:
+        refus = reponse_smtp[0] if isinstance(reponse_smtp, tuple) else None
+        if isinstance(refus, dict) and (refusees := tuple(a for a in all_recipients if a in refus)):
             partiel = EnvoiPartiel(recu)
-            partiel.refusees = tuple(a for a in all_recipients if a in reponse_smtp[0])
+            partiel.refusees = refusees
             return partiel
         return recu
 
