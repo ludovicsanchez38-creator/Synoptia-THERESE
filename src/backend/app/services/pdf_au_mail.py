@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -63,12 +64,11 @@ class _Rendu:
     contenu: bytes | None = None
 
     def empreinte(self, piece: Invoice) -> str:
+        """Ce qui s'imprime, jamais l'état du fichier : l'ouvrir ou l'envoyer à quelqu'un d'autre l'archive sans le changer."""
         from app.routers import invoices
 
-        donnees = invoices._empreinte_donnees_pdf(piece, self.donnees)
-        origine = self.original["sha256"] if self.original else ""
-        fichier = hashlib.sha256(self.contenu).hexdigest() if self.contenu else ""
-        return f"{donnees}:{origine}:{fichier}"
+        empreinte: str = invoices._empreinte_donnees_pdf(piece, self.donnees)
+        return empreinte
 
     def composer(self, piece: Invoice, dossier: str) -> bytes:
         from app.routers import invoices
@@ -217,8 +217,8 @@ def _piece_demandee(
 
 
 def _version(piece: Invoice, devis: str | None) -> tuple[Any, ...]:
-    return (piece.acompte_sur_id, devis, piece.updated_at, piece.contact_id, piece.client_email,
-            piece.invoice_number, piece.status, piece.sent_at, piece.payment_date, piece.envoi_non_confirme)
+    """Ce que le papier ne dit pas et dont la carte dépend : à qui est la pièce, et le devis que le mail peut citer."""
+    return piece.contact_id, piece.acompte_sur_id, devis
 
 
 def _adresse_du_client(piece: Invoice) -> str:
@@ -429,25 +429,41 @@ async def preparer(
                    "montant": changements_factures._montant(piece.total_ttc, piece) + " TTC", "emission": emission}
 
 
-def _imprime(donnees: dict[str, Any], sauf: tuple[str, ...]) -> dict[str, Any]:
-    lues = {cle: donnees[cle] for cle in ("statut", "contact_data", "user_profile", "currency")}
-    return {**lues, "invoice_data": {cle: v for cle, v in donnees["invoice_data"].items() if cle not in sauf}}
+def _imprime(donnees: dict[str, Any]) -> str:
+    """Ce qui se lit sur la pièce, au jour près. Le numéro et l'accusé d'envoi à part : le moteur les pose seul."""
+    lues = {cle: None if valeur == "" else valeur for cle, valeur in donnees["invoice_data"].items()
+            if cle not in ("invoice_number", "envoi_non_confirme")}
+    lues |= {cle: str(lues[cle])[:10] for cle in ("issue_date", "service_date", "due_date") if lues.get(cle)}
+    return json.dumps([lues, *(donnees[cle] for cle in ("statut", "contact_data", "user_profile", "currency"))], sort_keys=True)
+
+
+def _emise_ce_jour(donnees: dict[str, Any], piece: Invoice) -> dict[str, Any]:
+    """La facture de la carte, datée comme l'envoi l'a datée : un délai suit le jour du clic, une date demandée reste."""
+    from app.routers import invoices
+
+    lues = donnees["invoice_data"]
+    datee = Invoice(issue_date=datetime.fromisoformat(lues["issue_date"]), due_date=datetime.fromisoformat(lues["due_date"]),
+                    echeance_choisie=piece.echeance_choisie, legal_mentions=lues["legal_mentions"])
+    invoices._poser_dates_demission(datee, piece.issue_date)
+    return {**donnees, "invoice_data": {**lues, "issue_date": datee.issue_date.isoformat(), "due_date": datee.due_date.isoformat(),
+                                        "legal_mentions": datee.legal_mentions}}
 
 
 def _telle_qu_elle_part(pdf: PdfConfirme, piece: Invoice, rendu: _Rendu, dossier: str, *, deja_emise: bool) -> PdfConfirme | None:
-    """Le PDF à joindre si rien d'autre n'a bougé que ce que l'émission pose elle-même. Sinon None.
+    """Le PDF à joindre si la pièce dit toujours ce que la personne a vu sur sa carte. Sinon None.
 
-    - Une autre facture a pris le numéro prévu, ou le jour a changé : la même pièce part sous le numéro et la date du clic.
-    - La carte d'à côté vient de l'émettre (« à Zoé et à ma comptable ») : la pièce émise part telle quelle.
+    Ce que le moteur pose seul ne la périme pas : le numéro et la date d'une facture se prennent au clic, la carte d'à côté
+    vient de l'émettre (« à Zoé et à ma comptable »), son PDF vient d'être ouvert et donc archivé. L'archive part telle quelle.
     D'une année à l'autre, la personne choisit son premier numéro : la carte de la veille ne le prend pas pour elle."""
     nom = piece.invoice_number + ".pdf"
-    if rendu.empreinte(piece) == pdf.empreinte and nom == pdf.nom and not deja_emise:
-        return pdf
-    sauf = ("invoice_number", "envoi_non_confirme") if deja_emise else ("invoice_number", "issue_date", "due_date")
-    if (not pdf.emission or (piece.document_type != "facture" and not deja_emise) or nom.split("-")[:2] != pdf.nom.split("-")[:2]
-            or _imprime(rendu.donnees, sauf) != _imprime(pdf.donnees, sauf)):
+    numerotee = pdf.emission and piece.document_type == "facture"
+    vue = _emise_ce_jour(pdf.donnees, piece) if numerotee else pdf.donnees
+    if (nom != pdf.nom and not (numerotee and nom.split("-")[:2] == pdf.nom.split("-")[:2])) or _imprime(rendu.donnees) != _imprime(vue):
         return None
-    return replace(pdf, nom=nom, contenu=rendu.composer(piece, dossier), empreinte=rendu.empreinte(piece), emission=not deja_emise)
+    if rendu.contenu is None and rendu.empreinte(piece) == pdf.empreinte and not deja_emise:
+        return pdf
+    return replace(pdf, nom=nom, contenu=rendu.composer(piece, dossier), empreinte=rendu.empreinte(piece),
+                   emission=pdf.emission and not deja_emise)
 
 
 async def a_jour(session: AsyncSession, pdf: PdfConfirme) -> PdfConfirme | None:
@@ -456,13 +472,12 @@ async def a_jour(session: AsyncSession, pdf: PdfConfirme) -> PdfConfirme | None:
     Il reste borné au client du dossier, même après déplacement du fil."""
     try:
         piece = await _piece(session, pdf.fil, pdf.projet, pdf.identifiant, par_id=True)
-        deja_emise = pdf.emission and piece.status != "draft"
-        if not deja_emise and _version(piece, await _devis_de_l_acompte(session, piece)) != pdf.version:
+        if _version(piece, await _devis_de_l_acompte(session, piece)) != pdf.version:
             return None
-        if not pdf.emission:
-            return pdf
+        deja_emise = pdf.emission and piece.status != "draft"
         prevue = await _projection(session, piece)
-        return _telle_qu_elle_part(pdf, prevue, await _rendu(session, prevue, pdf.dossier, not deja_emise), pdf.dossier, deja_emise=deja_emise)
+        rendu = await _rendu(session, prevue, pdf.dossier, pdf.emission and not deja_emise)
+        return _telle_qu_elle_part(pdf, prevue, rendu, pdf.dossier, deja_emise=deja_emise)
     except (Refus, HTTPException):
         return None
 
@@ -483,10 +498,9 @@ async def valider(session: AsyncSession, mail: dict[str, Any], pdf: PdfConfirme)
         if vers == pdf.adresse.casefold() != _adresse_du_client(piece).casefold():
             raise Refus(_AUTRE_ADRESSE)
         dossier = await invoices._get_invoice_output_dir(session)
-        deja_emise = pdf.emission and piece.status != "draft"
-        if dossier != pdf.dossier or (
-                not deja_emise and _version(piece, await _devis_de_l_acompte(session, piece)) != pdf.version):
+        if dossier != pdf.dossier or _version(piece, await _devis_de_l_acompte(session, piece)) != pdf.version:
             raise Refus(_A_REFAIRE)
+        deja_emise = pdf.emission and piece.status != "draft"
         if pdf.emission and not deja_emise:
             piece.envoi_non_confirme = True
             piece = await invoices._appliquer_modification(piece, UpdateInvoiceRequest(status="sent"), session)
