@@ -605,6 +605,9 @@ async def poser_la_retouche(
             demande.dites == "à ces couleurs" and (arguments.get("_style_demande") or {}).get("mots"))):
         # « Mets-les-moi d'une couleur qui se remarque, du rouge » : le modèle, qui sait dire « tout le document », a cité trois lignes (passe 9).
         demande = None
+    if siens and demande is None and comprise.get("texte_plus_grand") and not any(m.get("plus_grand") for m in comprise.get("a_colorer") or []):
+        # « On n'arrive pas à lire », « c'est pour la salle d'attente » : le modèle a coché la case. Faute de mots connus, le fichier se refaisait au gabarit.
+        demande = DemandeDeCouleur((), "", seule=False, grand=True)
     if siens and (couleur := couleur_demandee(comprise)):
         # Le champ rempli lève aussi une ambiguïté de nuance dans la phrase.
         lue = suite_de_couleur(f"un {couleur}", [], noms) or demande_de_couleur(f"Mets tout en {couleur}", None, noms)
@@ -643,6 +646,10 @@ async def poser_la_retouche(
         from app.services.retouche.adresse_word import adresse_de_la_fiche
 
         contenu, avis_adresse = await adresse_de_la_fiche(session, contenu, message, carnet_autorise)
+    # « Ajoute une colonne avec la couleur : blanc partout » : le modèle, qui a des champs pour demander un aspect, n'en demande aucun. Ces mots
+    # vont dans le tableau, pas sur lui, et le document entier se refaisait au gabarit.
+    sans_aspect = bool(comprise.get("reprise")) and not any(comprise.get(x) for x in ("couleur", "texte_plus_grand", "a_colorer")) and (
+        not str(arguments.get("style") or "").strip()) and not any(style.get(x) for x in ("theme", "police", "grand", "centre"))
     proche: _Source | None = None
     for source in await fichiers_du_fil(session, conversation_id, fmt):
         if source.chemin.suffix.lower() in (".csv", ".tsv") and (_EN_CLASSEUR_RE.search(message) or refaire or comprise.get("une_page")):
@@ -662,7 +669,7 @@ async def poser_la_retouche(
             continue
         if source.du_gabarit:
             return ""  # Sa dernière version vient du gabarit : la suivante aussi, avec le même aspect.
-        if aspect:
+        if aspect and not (sans_aspect and bilan.change()):
             proche = source
             break
         absents = montants_absents(annonce, message, bilan)
@@ -713,6 +720,8 @@ async def poser_la_retouche(
             return _note_presentation(arguments[CLE_ECRAN])
         note = (f" Le fichier « {source.nom} » de l'utilisateur est repris tel quel, avec : {bilan.en_clair()}. Sa mise en page "
                 "est gardée et l'original n'est pas touché. N'annonce que cela.")
+        if aspect:
+            note += " Les mots de couleur de la demande sont écrits dans le texte : aucune couleur du fichier ne change, n'en annonce aucune."
         if bilan.gardes:
             note += (f" {len(bilan.gardes)} passage(s) absent(s) de ton texte restent dans le fichier : "
                      f"« {bilan.gardes[0][:80]} ». N'annonce pas leur retrait.")
