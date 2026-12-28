@@ -1106,7 +1106,7 @@ async def _search_invoices(
     if anomalies := {p.id: avis for p, _ in toutes if (avis := reglements.anomalie(p))}:
         # Ne jamais donner un total tronqué ni exporter des paiements douteux.
         noter_lecture("invoice", [p.id for p, _ in toutes])
-        return releve.liste_a_verifier(toutes, anomalies, periode if sur_paiement else None)
+        return str(releve.liste_a_verifier(toutes, anomalies, periode if sur_paiement else None))
     if sur_paiement:
         toutes = [(p, c) for p, c in toutes if reglements.pendant(p, *periode)]
     rows = toutes[:releve.LISTEES]
