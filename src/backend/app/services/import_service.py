@@ -38,6 +38,16 @@ def _heure_murale_ics(valeur: datetime, *, invitation: bool) -> datetime:
     return mural.replace(tzinfo=None)
 
 
+def _seance_visee(component: Any) -> str:
+    """La date d'origine de la séance que cette entrée remplace (RECURRENCE-ID), à l'heure de Paris. Vide pour un rendez-vous ordinaire."""
+    origine = component.get("recurrence-id")
+    if origine is None:
+        return ""
+    if not isinstance(origine.dt, datetime):
+        return str(origine.dt.strftime("%Y%m%d"))
+    return str(_heure_murale_ics(origine.dt, invitation=False).strftime("%Y%m%dT%H%M%S"))
+
+
 def parse_ics(content: bytes, *, invitation: bool = False) -> list[dict]:
     """
     Parse un fichier .ics et retourne une liste d'événements.
@@ -155,10 +165,30 @@ def parse_ics(content: bytes, *, invitation: bool = False) -> list[dict]:
             "recurrence": recurrence or None,
             "status": str(component.get("status", "confirmed")).lower(),
             "uid": str(component.get("uid", "")),
+            "_seance": _seance_visee(component),
         })
 
     logger.info(f"Parsed {len(events)} events from ICS file")
-    return events
+    return _detacher_les_seances(events)
+
+
+def _detacher_les_seances(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Une séance déplacée ou annulée d'une série a sa propre entrée, avec l'identifiant de la série.
+
+    Prise pour un doublon, elle disparaissait : l'agenda gardait la séance à l'ancienne heure. Elle devient un rendez-vous
+    à part et sort de la série, comme le fait un déplacement depuis la conversation."""
+    series = {e["uid"]: e for e in events if e["uid"] and e["recurrence"] and not e["_seance"]}
+    gardes = []
+    for event in events:
+        seance = event.pop("_seance")
+        if not seance or not event["uid"]:
+            gardes.append(event)
+            continue
+        if (serie := series.get(event["uid"])) is not None:
+            serie["recurrence"] = [*serie["recurrence"], f"EXDATE;VALUE=DATE:{seance}" if len(seance) == 8 else f"EXDATE;TZID=Europe/Paris:{seance}"]
+        if event["status"] != "cancelled":
+            gardes.append({**event, "uid": f"{event['uid']}#{seance}", "recurrence": None})
+    return gardes
 
 
 def parse_vcf(content: bytes) -> list[dict]:

@@ -176,6 +176,9 @@ def _developper_occurrences_locales(
     # restent appliquées par rruleset, comme pour les dates ajoutées par RDATE.
     serie.rdate(depart)
     duree = event.end - event.start if event.end else None
+    if duree and borne > depart:
+        # Une astreinte du vendredi soir au lundi matin, chaque semaine : elle occupe aussi le samedi.
+        borne -= min(duree, borne - depart)
     occurrences = []
     for instant in serie.xafter(borne, inc=True):
         mural = instant if event.all_day else instant.astimezone(PARIS).replace(tzinfo=None)
@@ -184,11 +187,14 @@ def _developper_occurrences_locales(
         if mural.date() in jours_exclus:
             continue
         nouveau_debut = mural.date() if event.all_day else mural
-        occurrences.append(replace(
+        seance = replace(
             event, start=nouveau_debut,
             end=nouveau_debut + duree if duree is not None else None,
             recurring_event_id=event.id,
-        ))
+        )
+        if mural < debut and not _encore_en_cours(seance, debut):
+            continue
+        occurrences.append(seance)
         if len(occurrences) >= limite:
             break
     return occurrences
@@ -513,9 +519,9 @@ class LocalCalendarProvider(CalendarProvider):
 
     async def modifier_serie(
         self, agenda: str, souche: CalendarEventDTO, seance: CalendarEventDTO,
-        demande: UpdateEventRequest, ensemble: bool,
+        demande: UpdateEventRequest | None, ensemble: bool,
     ) -> None:
-        """Une écriture conditionnelle, l’exclusion et la nouvelle séance dans la même transaction."""
+        """Une écriture conditionnelle, l’exclusion et la nouvelle séance dans la même transaction. Sans demande, la séance s'en va."""
         import json
 
         from sqlalchemy import update
@@ -528,6 +534,8 @@ class LocalCalendarProvider(CalendarProvider):
             raise ConflitDeVersion
         maintenant = datetime.now(UTC)
         champs: dict[str, object] = {"synced_at": maintenant}
+        retirer = demande is None
+        demande = demande or UpdateEventRequest()
         if demande.summary is not None:
             champs["summary"] = demande.summary
         if demande.location is not None:
@@ -558,7 +566,7 @@ class LocalCalendarProvider(CalendarProvider):
         ).values(**champs).returning(col(CalendarEvent.id))
         if (await self._session.execute(requete)).scalar_one_or_none() is None:
             raise ConflitDeVersion
-        if not ensemble:
+        if not ensemble and not retirer:
             self._session.add(copie)
         await self._session.commit()
 

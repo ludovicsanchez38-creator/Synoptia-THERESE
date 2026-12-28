@@ -53,12 +53,15 @@ function formatCivilDate(value: string | null): string {
   return `${civilDate.slice(8, 10)}/${civilDate.slice(5, 7)}`;
 }
 
-function formatEventTime(event: DashboardEvent): string {
+/** Commencé un autre jour et pas fini : « Jusqu’à 08:00 » pour une astreinte de nuit, « Toute la journée » au milieu d’un salon. */
+function formatEventTime(event: DashboardEvent, today: string): string {
   if (event.all_day) return 'Toute la journée';
   if (!event.start_datetime) return 'Horaire à confirmer';
   const date = new Date(event.start_datetime);
   if (Number.isNaN(date.getTime())) return 'Horaire à confirmer';
-  return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const heure = (instant: Date) => instant.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  if (!today || parisDateKey(event.start_datetime) >= today) return heure(date);
+  return event.end_datetime && parisDateKey(event.end_datetime) === today ? `Jusqu’à ${heure(new Date(event.end_datetime))}` : 'Toute la journée';
 }
 
 function formatMoney(invoice: DashboardInvoice): string {
@@ -103,7 +106,7 @@ function invoiceToAttention(invoice: DashboardInvoice): TodayAttentionItem {
   };
 }
 
-function eventToAttention(event: DashboardEvent): TodayAttentionItem {
+function eventToAttention(event: DashboardEvent, today: string): TodayAttentionItem {
   const linkedToCrm = event.crm_contact_ids.length > 0;
   const hasParticipants = event.attendees_count > 0;
   return {
@@ -112,7 +115,7 @@ function eventToAttention(event: DashboardEvent): TodayAttentionItem {
     kind: 'event',
     title: event.summary,
     detail: [
-      formatEventTime(event),
+      formatEventTime(event, today),
       event.calendar_name,
       event.location,
       linkedToCrm
@@ -201,7 +204,7 @@ export function rendezVousHorsLignes(data: TodayDashboard): { id: string; quand:
   return liste(data.events)
     .filter((event) => !(event.attendees_count > 0) && !((event.crm_contact_ids ?? []).length > 0))
     .sort((a, b) => eventTimestamp(a).localeCompare(eventTimestamp(b)))
-    .map((event) => ({ id: event.id, quand: formatEventTime(event), titre: event.summary }));
+    .map((event) => ({ id: event.id, quand: formatEventTime(event, data.date), titre: event.summary }));
 }
 
 export function buildTodayAttentionItems(data: TodayDashboard): TodayAttentionItem[] {
@@ -224,7 +227,7 @@ export function buildTodayAttentionItems(data: TodayDashboard): TodayAttentionIt
     ...overdueTasks.map((task) => taskToAttention(task, data.date)),
     ...overdueFollowUps.map((followUp) => followUpToAttention(followUp, data.date)),
     ...liste(data.overdue_invoices).map(invoiceToAttention),
-    ...engagedEvents.map(eventToAttention),
+    ...engagedEvents.map((event) => eventToAttention(event, data.date)),
     ...otherFollowUps.map((followUp) => followUpToAttention(followUp, data.date)),
     ...otherTasks.map((task) => taskToAttention(task, data.date)),
     ...liste(data.stale_prospects).map((p) => prospectToAttention(p, data.date)),

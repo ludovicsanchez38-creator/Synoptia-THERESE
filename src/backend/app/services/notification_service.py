@@ -10,6 +10,7 @@ import asyncio
 import logging
 import time
 from datetime import UTC, datetime, timedelta
+from datetime import time as dt_time
 from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
@@ -236,6 +237,9 @@ async def _check_overdue_tasks(session: AsyncSession) -> int:
     tasks = result.scalars().all()
 
     for task in tasks:
+        jour = task.due_date
+        if jour is not None and jour.time() == dt_time.min and jour.date() >= date_civile_paris(now):
+            continue  # Sans heure, une tâche se fait dans la journée : « en retard » dès 1 h du matin était faux.
         days_overdue = (now - _as_aware_utc(task.due_date)).days
         # Verifier quon na pas deja une notif recente pour cette tache
         existing = await session.execute(
@@ -295,6 +299,8 @@ async def _check_upcoming_events(session: AsyncSession) -> int:
         if len(occurrences) > 1000:
             raise ValueError("Trop d'occurrences dans une journée pour préparer les rappels.")
         for occurrence in occurrences:
+            if str(occurrence.start)[:10] < tomorrow_start.date().isoformat():
+                continue  # Commencée avant et toujours en cours.
             events.append(souche.model_copy(update={
                 'start_datetime': occurrence.start if not occurrence.all_day else None,
                 'end_datetime': occurrence.end if not occurrence.all_day else None,
@@ -420,6 +426,11 @@ async def planifier_notifications() -> None:
     horloge = asyncio.get_running_loop().time
     prochaine_generation = horloge()
     while True:
+        # Un rappel sonne à son heure : il n'attend pas une boîte mail qui ne répond pas.
+        try:
+            await passer_les_echeances()
+        except Exception as exc:
+            logger.warning('Point ou rappel programmé indisponible (%s)', type(exc).__name__)
         try:
             await verifier_rendez_vous_courrier()
         except Exception as exc:
@@ -428,10 +439,6 @@ async def planifier_notifications() -> None:
             await verifier_les_echeances()
         except Exception as exc:
             logger.warning('Suivi des réponses indisponible (%s)', type(exc).__name__)
-        try:
-            await passer_les_echeances()
-        except Exception as exc:
-            logger.warning('Point ou rappel programmé indisponible (%s)', type(exc).__name__)
         if horloge() >= prochaine_generation:
             try:
                 await generate_automatic_notifications()

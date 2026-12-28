@@ -132,8 +132,25 @@ async def test_la_lecture_signale_la_serie_et_rend_le_bon_creneau(agenda):
     assert "série" in programme and "09:00-10:00" in programme
 
 
-async def test_aucune_suppression_implicite_de_serie(agenda):
-    with pytest.raises(changements.Refus, match="se répète"):
+async def test_annuler_une_seance_ne_supprime_jamais_la_serie(agenda):
+    """28/12/2026 : le refus envoyait dans « l'agenda d'origine », qu'un agenda local n'a pas. La carte dit ce jour seulement."""
+    demande = {champ: valeur for champ, valeur in DEMANDE.items() if champ != "heure"}
+    carte = await preparer(**{**demande, "geste": "annuler"})
+    assert await dates() == attendues(), "rien ne s'écrit avant l'accord"
+    assert carte["apres"] == "supprimé pour ce jour seulement" and "les autres dates restent" in carte["a_savoir"] and "_choix_serie" not in carte
+    recu = await confirmer(carte)
+    assert recu["success"] and "ce jour seulement" in recu["message"]
+    assert await dates() == [d for d in attendues() if d[0].date() != LUNDI]
+    # La même carte ne sert pas deux fois, et la séance suivante se retire à son tour.
+    assert not (await confirmer(carte))["success"]
+    suivante = await preparer(**{**demande, "geste": "annuler", "moment_actuel": str(LUNDI + timedelta(days=7))})
+    assert (await confirmer(suivante))["success"] and len(await dates()) == 6
+
+
+async def test_un_agenda_connecte_garde_ses_suppressions_de_serie(agenda, monkeypatch):
+    """Google, Outlook ou iCloud ont un agenda d'origine : on y renvoie toujours."""
+    monkeypatch.setattr("app.services.calendar.local_provider.LocalCalendarProvider", type("Ailleurs", (), {}))
+    with pytest.raises(changements.Refus):
         await preparer(**{**DEMANDE, "geste": "annuler"})
     assert await dates() == attendues()
 

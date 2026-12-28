@@ -25,7 +25,7 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 from app.models.entities import Contact, Programmation, Task
-from app.services import civil_time
+from app.services import carte_executable, civil_time
 from app.services.civil_time import (
     PARIS,
     heure_en_clair,
@@ -455,6 +455,7 @@ async def preparer(
     if quoi in _MODIFIABLES:
         # Les brouillons et les paiements nomment eux-mêmes leurs champs vides.
         arguments = _sans_les_vides(arguments)
+        carte_executable.separer_date_et_heure(arguments)
     if geste != 'modifier' and (dits := _mots(str(arguments.get('titre') or ''))) and dits <= _mots(str(arguments.get('cible') or '')):
         # Le titre répété en terminant ou en annulant nomme l'élément, il n'en change pas.
         arguments.pop('titre')
@@ -542,8 +543,9 @@ async def _preparer_tache(arguments: dict[str, Any], geste: str, session: AsyncS
     choisi, a_savoir = _un_seul([_Element(t.id, t.title, _echeance(t.due_date), t.due_date, t, t.description or '') for t in taches],
                                 arguments, (aucun, 'Plusieurs tâches'), 'task')
     tache: Task = choisi.objet
-    carte = _Carte(_nomme('Tâche', tache.title), {'id': tache.id, 'version': tache.updated_at.isoformat()}, avant=_echeance(tache.due_date),
-                   a_savoir=a_savoir)
+    carte = _Carte(_nomme('Tâche', tache.title), {
+        'id': tache.id, 'version': tache.updated_at.isoformat(), **({'debut': tache.due_date.isoformat()} if tache.due_date else {})},
+        avant=_echeance(tache.due_date), a_savoir=a_savoir)
     if geste == 'rouvrir':
         carte.cible.update(fil=perimetre.conversation_id, dossier=dossier, projet=tache.project_id)
         carte.apres = f'à faire, {carte.avant}'
@@ -594,11 +596,34 @@ async def _rappels(session: AsyncSession) -> list[_Element]:
     return sorted(elements, key=lambda e: str(e.moment))
 
 
+async def _deja_sonne(session: AsyncSession, arguments: dict[str, Any]) -> str:
+    """« Redis-le-moi demain », juste après qu'il a sonné : la réponse était qu'il n'existe aucun rappel."""
+    from app.services import programmations
+
+    depuis = datetime.now(UTC) - timedelta(days=7)
+    passes = (await session.execute(select(Programmation).where(
+        col(Programmation.genre) == programmations.RAPPEL, col(Programmation.actif).is_(False), col(Programmation.dernier_passage) >= depuis,
+    ).order_by(col(Programmation.dernier_passage).desc()).limit(LISTES_AU_PLUS))).scalars().all()
+    elements = [_Element(p.id, p.texte or 'Rappel', '', datetime.fromisoformat(p.derniere_echeance), p, 'dernier') for p in passes if p.derniere_echeance]
+    trouves = _choisir(elements, arguments.get('cible'), arguments.get('moment_actuel'))
+    if not trouves:
+        return ''
+    noter_lecture('programmation', [e.identifiant for e in trouves[:3]])
+    quand = '\n'.join(f'- {e.en_clair()}, {_jour(_en_date(e.moment or datetime.now()))} à {heure_en_clair(datetime.fromisoformat(e.objet.derniere_echeance))}'
+                       for e in trouves[:3])
+    suite = ('Il n’y a plus rien à annuler : dis-le.' if arguments.get('geste') == 'annuler' else
+             'Pour le redonner, appelle programmer, type rappel, avec ce texte et le nouveau moment. S’il n’y a pas d’heure, demande-la.')
+    return f'Ce rappel a déjà sonné, aucune carte n’est posée :\n{_donnees(quand)}\n{suite}'
+
+
 async def _preparer_rappel(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
     from app.routers.programmations import DemandeRappel
     from app.services import programmations
 
-    choisi, a_savoir = _un_seul(await _rappels(session), arguments, ('Aucun rappel', 'Plusieurs rappels'), 'programmation')
+    a_venir = await _rappels(session)
+    if not _choisir(a_venir, arguments.get('cible'), arguments.get('moment_actuel')) and (sonne := await _deja_sonne(session, arguments)):
+        raise Refus(sonne)
+    choisi, a_savoir = _un_seul(a_venir, arguments, ('Aucun rappel', 'Plusieurs rappels'), 'programmation')
     prog: Programmation = choisi.objet
     carte = _Carte(_nomme('Rappel', choisi.nom), {'id': prog.id, 'version': f'{prog.le} {prog.heure} {prog.texte}'}, avant=choisi.quand, a_savoir=a_savoir)
     if geste == 'annuler':
@@ -653,9 +678,9 @@ async def _preparer_point(arguments: dict[str, Any], geste: str, session: AsyncS
             carte.cible['heure_attendue'] = heure.strftime('%H:%M')
         return carte
     try:
-        reglage = ReglagePoint.model_validate({
+        reglage = ReglagePoint.model_validate(programmations.reglage_ecrit({
             'heure': heure.strftime('%H:%M') if heure else prog.heure, 'jours': arguments.get('jours', prog.jours),
-        })
+        }))
     except ValidationError:
         raise Refus('Choisis au moins un jour du point, de 1 pour lundi à 7 pour dimanche.') from None
     jours = ''.join(sorted(set(reglage.jours)))
@@ -851,7 +876,7 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
     local = isinstance(source.fournisseur, LocalCalendarProvider)
     dto, debut, fin = choisi.objet.dto, choisi.objet.debut, choisi.objet.fin
     serie = bool(dto.recurrence or dto.recurring_event_id or str(dto.id).startswith('occurrence:'))
-    if serie and (geste != 'modifier' or not dto.recurring_event_id):
+    if serie and (not dto.recurring_event_id or (geste != 'modifier' and not local)):
         raise Refus(f'{choisi.en_clair()} se répète. Pour une suppression ou une date non identifiable, ouvre l’agenda d’origine.')
     carte = _Carte(_nomme('Rendez-vous' if isinstance(debut, datetime) else 'Dans ton agenda,', choisi.nom), {
         'id': str(dto.id), 'agenda': destination['calendar_id'], 'compte': source.compte, 'destination': destination,
@@ -867,6 +892,14 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
     carte.a_savoir += await _rappels_du_rendez_vous(session, choisi.nom, _en_date(debut))
     if geste == 'annuler':
         carte.apres = 'supprimé de ton agenda'
+        if serie:
+            # Un agenda importé n'a pas « d'agenda d'origine » où aller : la séance se retire ici, jamais la série.
+            from .calendar import series
+
+            carte.cible['serie'], _ = await series.preparer(source.fournisseur, source.reference, dto, {})
+            carte.cible['serie'].update(fil=perimetre.conversation_id, dossier=dossier)
+            carte.apres = 'supprimé pour ce jour seulement'
+            carte.a_savoir.append('Ce rendez-vous se répète : les autres dates restent.')
         return carte
     restes = _ce_qui_reste(perimetre, {'lieu': ('Lieu', dto.location)}, 'ce rendez-vous dans Agenda')
     carte.a_savoir += restes

@@ -2431,6 +2431,20 @@ async def _importer_evenements_ics(
     }
 
 
+def _exporter_la_recurrence(evenement: Any, regles: list[str]) -> None:
+    """La règle, et les séances retirées ou ajoutées. Seule la règle partait : la séance déplacée ou annulée depuis le fil
+    revenait à son ancienne date dans l'agenda exporté."""
+    from icalendar import Event as ICalEvent
+
+    for regle in regles:
+        nom, _, contenu = (regle if ":" in regle else f"RRULE:{regle}").partition(":")
+        if nom == "RRULE":
+            evenement.add("rrule", contenu)
+        elif (genre := nom.split(";", 1)[0]) in ("EXDATE", "RDATE"):
+            instants = [valeur.dt for valeur in ICalEvent.from_ical(f"BEGIN:VEVENT\n{regle}\nEND:VEVENT")[genre].dts]
+            evenement.add(genre.lower(), [i.replace(tzinfo=PARIS) if isinstance(i, datetime) and i.tzinfo is None else i for i in instants])
+
+
 @router.get("/export-ics")
 async def export_ics_file(
     calendar_id: str | None = Query(None, description="ID du calendrier a exporter (tous sinon)"),
@@ -2497,11 +2511,8 @@ async def export_ics_file(
 
         if evt.recurrence:
             try:
-                rrules = json.loads(evt.recurrence)
-                for rule in rrules:
-                    if rule.startswith("RRULE:"):
-                        ie.add("rrule", rule[6:])
-            except (ValueError, TypeError):
+                _exporter_la_recurrence(ie, json.loads(evt.recurrence))
+            except (ValueError, TypeError, KeyError):
                 pass
 
         ical.add_component(ie)

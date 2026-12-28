@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.services import reglements
 from app.services.civil_time import PARIS, a_l_heure_du_poste, heure_agenda_au_poste, heure_locale
@@ -280,7 +281,9 @@ CREATE_CALENDAR_EVENT_TOOL = {
             "Utilise cet outil quand l'utilisateur demande de planifier "
             "un nouveau rendez-vous, une réunion ou un événement. "
             "Sans agenda configuré, la confirmation peut créer le calendrier local. "
-            "Écris chaque heure comme une heure murale du poste à la date du rendez-vous, sans décalage ni Z."
+            "Écris chaque heure comme une heure murale du poste à la date du rendez-vous, sans décalage ni Z. "
+            "Journées entières : de T00:00:00 le premier jour à T23:59:00 le dernier. "
+            "Un appel par rendez-vous : aucun ne se répète tout seul, dis-le si on te demande « tous les lundis »."
         ),
         "parameters": {
             "type": "object",
@@ -2716,6 +2719,17 @@ async def _lire_piece_recue(args: dict[str, Any], session: AsyncSession, config:
         return pieces_recues.ECHEC
 
 
+#: Pages de cinquante lues d'affilée : plus de trois semaines chez une coiffeuse. Au-delà, la limite se dit.
+_PAGES_D_AGENDA = 4
+
+
+def _borne_dite(texte: str) -> datetime:
+    """Minuit est celui du poste, même écrit en UTC ou avec le décalage d'une autre saison : « la semaine du 29 mars », demandée
+    en décembre, commençait et finissait à une heure du matin, et prenait le lundi suivant."""
+    heure = datetime.fromisoformat(texte)
+    return a_l_heure_du_poste(heure.replace(tzinfo=None) if heure.time() == time.min else heure)
+
+
 async def _list_calendar_events(
     args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: DatesAgenda | None = None,
 ) -> str:
@@ -2729,8 +2743,8 @@ async def _list_calendar_events(
 
     try:
         days = max(1, min(int(args.get("days", 30)), 90))
-        debut = a_l_heure_du_poste(datetime.fromisoformat(args["time_min"])) if args.get("time_min") else datetime.now().astimezone()
-        fin = a_l_heure_du_poste(datetime.fromisoformat(args["time_max"])) if args.get("time_max") else debut + timedelta(days=days)
+        debut = _borne_dite(args["time_min"]) if args.get("time_min") else datetime.now().astimezone()
+        fin = _borne_dite(args["time_max"]) if args.get("time_max") else debut + timedelta(days=days)
         rappels = await programmations.rappels_a_venir(session, depuis=debut.date(), jusqu_a=fin.replace(tzinfo=None))
     except Exception as exc:  # noqa: BLE001 - l'agenda lu reste utile
         logger.info("Rappels non lus avec l'agenda (%s)", type(exc).__name__)
@@ -2833,8 +2847,8 @@ async def _agenda_de_la_periode(
         now = datetime.now(timezone.utc)
         # B-1110 : les bornes explicites permettent une semaine civile précise.
         # Sans décalage, même convention que la création : le fuseau du poste.
-        time_min = a_l_heure_du_poste(datetime.fromisoformat(args["time_min"])) if args.get("time_min") else now
-        time_max = a_l_heure_du_poste(datetime.fromisoformat(args["time_max"])) if args.get("time_max") else time_min + timedelta(days=days)
+        time_min = _borne_dite(args["time_min"]) if args.get("time_min") else now
+        time_max = _borne_dite(args["time_max"]) if args.get("time_max") else time_min + timedelta(days=days)
         if not timedelta(0) < time_max - time_min <= timedelta(days=90):
             raise ValueError("bornes inversées ou période supérieure à 90 jours")
     except (ValueError, TypeError, OverflowError):
@@ -2862,6 +2876,16 @@ async def _agenda_de_la_periode(
             max_results=50,
             **supplement,
         )
+        # Dix clientes par jour : la semaine s'arrêtait au vendredi, et samedi passait pour libre.
+        for _ in range(_PAGES_D_AGENDA - 1):
+            if not events or not page_suivante:
+                break
+            page, page_suivante = await provider.list_events(
+                calendar_id=cal_id, time_min=time_min, time_max=time_max, max_results=50, page_token=page_suivante, **supplement)
+            events = [*events, *page]
+        lus = len(events)
+        # Un rendez-vous annulé dans l'agenda d'origine n'occupe plus la journée.
+        events = [e for e in events if getattr(e, "status", None) != "cancelled"]
 
         etat_sync = ""
         if isinstance(calendrier, Calendar) and calendrier.provider != "local":
@@ -2872,7 +2896,7 @@ async def _agenda_de_la_periode(
 
         avertissements = provider.recurrence_warnings if isinstance(provider, LocalCalendarProvider) else []
         if not events and not avertissements:
-            if page_suivante:
+            if page_suivante and not lus:
                 return ResultatAgendaPourEcran(
                     "La lecture de ce calendrier est incomplète. Ouvre Agenda pour consulter la suite.\n"
                     "Le calendrier a renvoyé une page vide et signale une suite. "
@@ -2897,8 +2921,13 @@ async def _agenda_de_la_periode(
             nom_calendrier = " ".join(calendrier.summary.split())
             if nom_calendrier:
                 lines.append(f"Calendrier consulté « {nom_calendrier} ».")
+        incomplet = ""
+        if page_suivante and events and events[-1].start:
+            dernier_lu = _date_et_jour(heure_agenda_au_poste(events[-1].start, journee=events[-1].all_day))
+            incomplet = (f"LECTURE INCOMPLÈTE : il y a d'autres rendez-vous après ceux-ci, qui s'arrêtent au {dernier_lu}. Ne dis libre ni ce jour-là "
+                         "ni aucun jour qui suit. Pour la suite, rappelle list_calendar_events avec time_min à ce jour.\n")
         lines.extend([
-            f"**{len(events)} événement(s) dans {periode} :**\n", *avertissements,
+            f"**{len(events)} {'premiers ' if incomplet else ''}événement(s) dans {periode} :**\n", *avertissements,
         ])
         from app.services.dates_du_mail import dates_ecrites
 
@@ -2950,7 +2979,7 @@ async def _agenda_de_la_periode(
                 jours_lus.bornes.update(lecture_dates.bornes)
                 for jour, origine in lecture_dates.ecrites.items():
                     jours_lus.ecrites.setdefault(jour, set()).update(origine)
-            return lecture
+            return incomplet + lecture
         except Exception:
             logger.warning("Enveloppe de l'agenda impossible, fragment non injecte")
             return "Erreur lors de la lecture du calendrier."
@@ -2969,6 +2998,13 @@ async def _agenda_de_la_periode(
         )
 
 
+def annee_oubliee(fin: datetime) -> bool:
+    """« Le 5 janvier », dit fin décembre : le modèle écrit l'année en cours, et le rendez-vous part un an en arrière.
+
+    Noter la visite d'hier se fait. Soixante jours en arrière, c'est presque toujours l'année."""
+    return bool(a_l_heure_du_poste(fin) < datetime.now().astimezone() - timedelta(days=60))
+
+
 def _instant_dit(texte: str, maintenant: datetime) -> datetime:
     """L'instant que désigne une heure écrite par le modèle ; sans décalage, c'est l'heure du poste.
 
@@ -2985,7 +3021,7 @@ def _instant_dit(texte: str, maintenant: datetime) -> datetime:
 
 def normaliser_arguments_agenda(arguments: dict[str, Any]) -> dict[str, Any]:
     """Fige avant confirmation les heures interprétées par le moteur."""
-    normalises = dict(arguments)
+    normalises = _journees_dites(dict(arguments))
     maintenant = datetime.now().astimezone()
     for champ in ("start", "end"):
         valeur = normalises.get(champ)
@@ -2997,6 +3033,33 @@ def normaliser_arguments_agenda(arguments: dict[str, Any]) -> dict[str, Any]:
             except ValueError:
                 pass  # Le moteur conserve son erreur de format existante.
     return normalises
+
+
+def _journees_dites(arguments: dict[str, Any]) -> dict[str, Any]:
+    """« En congés du 11 au 15 », écrit start=2027-01-11, end=2027-01-15 ou all_day=true : le 15 est compris. Une heure donnée l'emporte."""
+    debut, fin = (str(arguments.get(champ) or "").strip() for champ in ("start", "end"))
+    try:
+        premier = datetime.fromisoformat(debut)
+        dernier = datetime.fromisoformat(fin) if fin else premier
+    except ValueError:
+        return arguments
+    if _fuseau_du_poste(arguments.get("timezone"), premier):
+        arguments.pop("timezone", None)
+    journee = str(arguments.pop("all_day", "")).strip().lower() in ("true", "1")
+    if premier.time() == time.min and (len(fin) == 10 and dernier.date() > premier.date() or journee and (not fin or len(fin) == 10)):
+        arguments.update(start=f"{premier.date()}T00:00:00", end=f"{dernier.date()}T23:59:00")
+    return arguments
+
+
+def _fuseau_du_poste(nom: Any, quand: datetime) -> bool:
+    """Le fuseau que le modèle ajoute dit-il l'heure du poste ? L'UTC mis par habitude ne dit rien de plus. Un autre reste, et se refuse."""
+    if not nom or nom in ("UTC", "Etc/UTC", "GMT"):
+        return True
+    try:
+        la_bas = quand.replace(tzinfo=ZoneInfo(str(nom))).utcoffset()
+    except (ZoneInfoNotFoundError, ValueError):
+        return False
+    return bool(la_bas == a_l_heure_du_poste(quand.replace(tzinfo=None)).utcoffset())
 
 
 def _journees_entieres(debut: datetime, fin: datetime) -> tuple[date, date] | None:
@@ -3018,6 +3081,16 @@ def _jours_en_clair(premier: date, dernier: date) -> str:
     return f"du {jour_en_clair(premier)} au {jour_en_clair(dernier)}, journées entières"
 
 
+async def _agenda_annonce(session: AsyncSession, destination: dict[str, Any]) -> dict[str, Any]:
+    """Les deux premiers rendez-vous, demandés ensemble : chaque carte promet de créer « Mon calendrier ». Le premier oui le crée,
+    et le second était refusé parce que « l'agenda a changé ». C'est l'agenda annoncé, seul et vide de toute autre origine."""
+    actuelle = await get_calendar_confirmation_destination(session)
+    if (not actuelle.get("error") and actuelle.get("calendar_id") and actuelle.get("provider") == "local"
+            and actuelle.get("calendar_name") == destination.get("calendar_name")):
+        return actuelle
+    return destination
+
+
 async def _create_calendar_event(
     args: dict, session: AsyncSession, project_id: str | None = None
 ) -> str:
@@ -3032,6 +3105,8 @@ async def _create_calendar_event(
 
     destination = args.get("_confirmation_destination")
     cible = _id_agenda_demande(args=args)
+    if destination is not None and destination.get("will_create_calendar"):
+        destination = await _agenda_annonce(session, destination)
     if destination is not None:
         cible = destination.get("calendar_id")
         if destination.get("error") or await get_calendar_confirmation_destination(session, cible) != destination:

@@ -535,12 +535,16 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
         decalage = now.strftime("%z")
         demain = now + timedelta(days=1)
         lundi_prochain = now + timedelta(days=7 - now.weekday())
+        # « Vendredi », « mardi en huit » : le modèle lit la date au lieu de la calculer.
+        jours_suivants = ", ".join(
+            f"{_JOURS_FR[jour.weekday()]} {jour.date().isoformat()}" for jour in (now + timedelta(days=n) for n in range(2, 16)))
         current_date = (
             f"{date_fr(now)}, {now.strftime('%H:%M')} "
             f"(heure du poste, UTC{decalage[:3]}:{decalage[3:]}). "
             f"Date ISO : {now.date().isoformat()}.\n"
             f"Demain : {date_fr(demain)} ({demain.date().isoformat()}).\n"
             f"Lundi prochain : {lundi_prochain.date().isoformat()} ({date_fr(lundi_prochain)}).\n"
+            f"Ensuite : {jours_suivants}.\n"
             "Interprète les dates relatives à partir de ces repères du poste."
         )
         current_date_example = f"{day} {month_fr} {now.strftime('%Y')}"

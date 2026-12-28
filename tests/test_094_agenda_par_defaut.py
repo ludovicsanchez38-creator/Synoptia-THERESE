@@ -17,7 +17,7 @@ from tests.test_094_pdf_au_mail import accord
 CHOIX = "/api/calendar/agenda-par-defaut"
 OUTIL = "create_calendar_event"
 VISITE = {"summary": "Visite", "start": f"{JEUDI}T10:00:00", "end": f"{JEUDI}T11:00:00"}
-DEMANDE = "Cale la visite jeudi à 10 h"
+DEMANDE = f"Cale la visite le {JEUDI:%d/%m/%Y} à 10 h"  # JEUDI est celui de la semaine prochaine : « jeudi » en dirait un autre.
 
 
 @pytest.fixture(autouse=True)
