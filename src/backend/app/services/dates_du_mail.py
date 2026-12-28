@@ -116,6 +116,28 @@ def dates_ecrites(texte: str, bornes: set[date]) -> set[date]:
     return jours
 
 
+def _jours_nommes(texte: str, lundi: int, semaines: Iterable[int]) -> set[int]:
+    """« Lundi » est le premier qui vient, ou celui de cette semaine. Une semaine de plus se dit : « en huit », « d'après », « dans
+    deux semaines ». Sans quoi « on rouvre lundi » annonçait à toute la clientèle le lundi suivant, sans un mot sur la carte.
+    En jours depuis aujourd'hui ; `lundi`, celui de cette semaine."""
+    vus: set[int] = set()
+    for lu in re.finditer(rf"(?P<avant>\b(?:tous les|toutes les|chaque|les|premier|deuxieme|second|troisieme|dernier|\de(?:r|me)?) )?\b(?P<nom>{_SEMAINE})(?P<s>s?)\b"
+                          r"(?P<apres> (?:en (?:huit|quinze)|prochain|suivant|d.apres))?", texte):
+        rang = _JOURS.index(lu["nom"])
+        ici = lundi + rang
+        premier = ici if ici > 0 else ici + 7
+        # « De lundi à vendredi » : le vendredi qui suit ce lundi, même si un autre vient avant.
+        jours = {ici, premier} | {min(j for j in range(vu + 1, vu + 8) if (j - rang - lundi) % 7 == 0) for vu in vus}
+        jours |= {ici + 7 * n for n in semaines}
+        apres = (lu["apres"] or "").strip()
+        if apres and (apres != "prochain" or premier < lundi + 7):
+            jours |= {premier + 7} | ({premier + 14} if apres.endswith("quinze") else set())
+        if lu["avant"] or lu["s"]:
+            jours |= set(range(premier, premier + 63, 7))
+        vus |= jours
+    return vus
+
+
 def _dits(demande: str, aujourd_hui: date) -> Iterator[date]:
     """Les jours que désignent les mots de la personne, écrits en entier ou non."""
     for mention in _dates(demande):
@@ -136,12 +158,10 @@ def _dits(demande: str, aujourd_hui: date) -> Iterator[date]:
     ):
         if re.search(rf"\b(?:{motif})\b", texte):
             yield from dans(*jours)
-    for rang, nom in enumerate(_JOURS):
-        if re.search(rf"\b{nom}s?\b", texte):
-            yield from dans(lundi + rang, lundi + rang + 7, lundi + rang + 14)
-    for nombre, unite in re.findall(r"\bdans (\d{1,3}|une?|deux|trois|quatre|huit|dix|quinze) (jour|semaine)s?\b", texte):
-        combien = int(nombre) if nombre.isdigit() else {"un": 1, "une": 1}.get(nombre) or _JOURS_ECRITS[nombre]
-        yield from dans(combien * (7 if unite == "semaine" else 1))
+    delais = [(int(nombre) if nombre.isdigit() else {"un": 1, "une": 1}.get(nombre) or _JOURS_ECRITS[nombre], unite) for nombre, unite in
+              re.findall(r"\bdans (\d{1,3}|une?|deux|trois|quatre|huit|dix|quinze) (jour|semaine)s?\b", texte)]
+    yield from dans(*_jours_nommes(texte, lundi, [combien for combien, unite in delais if unite == "semaine"]))
+    yield from dans(*(combien * (7 if unite == "semaine" else 1) for combien, unite in delais))
     # « Je ferme le 15 », sans mois : le prochain 15.
     suivi = "|".join(_MOIS_LUS)
     for quantieme in re.findall(rf"\b(?:le|du|au) (premier|\d{{1,2}})(?:er)?\b(?! ?(?:h\b|heures?|euros?|€|%|ans|[./-]?\d|(?:{suivi})\b))", texte):

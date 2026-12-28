@@ -155,3 +155,17 @@ def test_mille_horloges_contre_un_calcul_a_part():
             muets.append((aujourd_hui, dit, autre))
     assert not faux, f"{len(faux)} : {faux[:3]}"
     assert not muets, f"{len(muets)} : {muets[:3]}"
+
+
+@pytest.mark.parametrize(("dit", "mail", "doute"), [
+    ("qu'on rouvre lundi", "Réouverture le lundi 11 janvier 2027.", True), ("qu'on rouvre lundi prochain", "Réouverture le lundi 11 janvier 2027.", True),
+    ("que je suis fermé mardi", "Fermé mardi 12 janvier.", True), ("que je suis fermé mardi", "Fermé mardi 5 janvier.", True),
+    ("qu'on rouvre lundi", "Réouverture le lundi 4 janvier 2027.", False), ("qu'on rouvre lundi en huit", "Réouverture le lundi 11 janvier 2027.", False),
+    ("qu'on rouvre le lundi d'après", "Réouverture le lundi 11 janvier 2027.", False), ("qu'on rouvre mardi dans deux semaines", "Réouverture le mardi 12 janvier.", False),
+    ("que je ferme de lundi à vendredi", "Fermé du lundi 4 au vendredi 8 janvier.", False), ("que je ferme de mercredi à lundi", "Fermé du mercredi 30 décembre au lundi 4 janvier.", False),
+    ("que je ferme vendredi prochain", "Fermé vendredi 8 janvier.", False), ("que je ferme le deuxième lundi de janvier", "Fermé lundi 11 janvier.", False),
+    ("que je ferme tous les lundis", "Fermé lundi 4 janvier, lundi 11 janvier et lundi 25 janvier.", False),
+])
+def test_un_jour_nomme_est_le_premier_qui_vient(dit, mail, doute):
+    """« On rouvre lundi », et toute la clientèle lisait le lundi d'après, sans un mot sur la carte."""
+    assert bool(dates_du_mail.a_verifier(mail, None, f"Préviens tous mes clients {dit}", aujourd_hui=LUNDI_28)) is doute
