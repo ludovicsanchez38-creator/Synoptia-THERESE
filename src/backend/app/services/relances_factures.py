@@ -121,8 +121,19 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
     if not ouvertes or (references and len(ouvertes) < len(pieces)):
         raise Refus("Facture déjà payée. Ne réclame pas cette somme.")
     if len(ouvertes) != 1:
-        if any(p.status == "partial" for p in ouvertes):
-            raise Refus("Plusieurs factures dont une partiellement payée. Précise le numéro de chacune avant de relancer.")
+        if not references:
+            if any(p.status == "partial" or reglements.avoirs_emis(p) for p in ouvertes):
+                raise Refus("Plusieurs factures dont une partiellement payée. Précise le numéro de chacune avant de relancer.")
+            return
+        # « Relance Zoé pour ses deux factures » : chacune est citée, le mail réclame le reste de chacune, leur somme, ou aucun montant.
+        restes = {p.id: reglements.centimes(reglements.reste_du(p)) for p in ouvertes}
+        somme = sum(restes.values())
+        lus = reglements.MONTANTS.findall(texte)
+        dits = {reglements.centimes(brut.replace(" ", "")) for brut, _ in lus}
+        if (len({p.currency for p in ouvertes} | {reglements.devise_de(devise) for _, devise in lus}) != 1
+                or not (dits <= {somme} or {*restes.values()} <= dits <= {*restes.values(), somme})):
+            raise Refus("Relis ces factures avec search_invoices et réclame seulement le reste dû de chacune, ou leur total.")
+        mail[GARDE] = [Relance(fil, projet, p.id, p.contact_id, p.currency, restes[p.id], adresse) for p in ouvertes]
         return
     piece = ouvertes[0]
     if explicite and isinstance(pdf, pdf_au_mail.PdfConfirme) and pdf.identifiant != piece.id:
@@ -135,6 +146,10 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
 
 
 async def verifier(session: AsyncSession, garde: Any) -> None:
+    if isinstance(garde, list) and garde:
+        for une in garde:
+            await verifier(session, une)
+        return
     if not isinstance(garde, Relance):
         raise Refus(_REVOIR)
     client = await changements_factures._client(session, garde.projet, garde.fil)
