@@ -19,7 +19,7 @@ _CHAMP = re.compile(
 )
 
 
-#: Les crochets repris d'un mail reçu ou de la demande, gardés avec la carte pour être relus de même au clic.
+#: Les crochets de l'objet repris d'un mail reçu ou de la demande, gardés avec la carte pour être relus de même au clic.
 REPRIS = "_crochets_repris"
 
 
@@ -55,15 +55,16 @@ def _visible(mail: dict[str, Any]) -> tuple[str, str]:
     return str(mail.get("subject") or ""), texte_du_mail(corps) if mail.get("is_html") else corps
 
 
-def mail_incomplet(mail: dict[str, Any], sources: Iterable[str] = ()) -> bool:
-    sources = [*sources, *(mail.get(REPRIS) or ())]
-    return any(blanc(texte, sources) for texte in _visible(mail))
+def mail_incomplet(mail: dict[str, Any], objets: Iterable[str] = ()) -> bool:
+    """`objets` ne vaut que pour l'objet, que la réponse reprend tel quel. Dans le texte, « Bonjour [Prénom] »
+    reste un blanc même quand la personne ou un modèle de mail l'a écrit : c'était à remplir."""
+    objet, corps = _visible(mail)
+    return blanc(objet, [*objets, *(mail.get(REPRIS) or ())]) or blanc(corps)
 
 
-def crochets_repris(mail: dict[str, Any], sources: Iterable[str]) -> list[str]:
-    """Ceux du mail qui viennent d'une source."""
-    connus = {_dits(o) for source in sources for o in _CROCHETS.finditer(source)}
-    return sorted({f"[{_dits(o)}]" for texte in _visible(mail) for o in _CROCHETS.finditer(texte) if _dits(o) in connus})
+def crochets_repris(mail: dict[str, Any], objets: Iterable[str]) -> list[str]:
+    connus = {_dits(o) for objet in objets for o in _CROCHETS.finditer(objet)}
+    return sorted({f"[{_dits(o)}]" for o in _CROCHETS.finditer(_visible(mail)[0]) if _dits(o) in connus})
 
 
 REPRENDRE = (

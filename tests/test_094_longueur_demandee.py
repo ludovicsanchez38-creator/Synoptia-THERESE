@@ -82,6 +82,14 @@ def test_prefixe_de_reponse(prefixe):
     assert comparer(ancien, dict(actuel, subject=OBJET + " bis")) is None
 
 
+async def test_la_reprise_vaut_aussi_avec_le_nom_devant_l_adresse(client, monkeypatch, boite):
+    await proposer(client, monkeypatch, PRESSÉE)
+    qui = f"Côme Sangouard <{precedent.DESTINATAIRE}>"
+    appels, cartes, _ = await _jouer(client, monkeypatch, "Plus court.", [mail(PRESSÉE[3], raccourcir=True, to=qui), mail(BREVE, to=qui)])
+    vue = cartes["send_email"]["confirmation"]["arguments"]
+    assert len(appels) == 2 and vue["body"] == BREVE and vue["to"] == precedent.DESTINATAIRE
+
+
 async def test_une_reprise_toujours_plus_longue_se_dit(client, monkeypatch, boite):
     await proposer(client, monkeypatch, PRESSÉE)
     _, cartes, texte = await _jouer(client, monkeypatch, "Une phrase seulement.", [

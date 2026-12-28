@@ -126,6 +126,13 @@ def test_les_vrais_blancs_restent_refuses(texte):
     assert blancs.mail_incomplet({"subject": "Votre commande", "body": texte})
 
 
+def test_un_modele_de_mail_reste_a_remplir():
+    """« Envoie à Karim : Bonjour [Prénom], … » : le crochet est dans la demande, et c'est bien un blanc."""
+    demande = "Envoie à Karim mon mail habituel : Bonjour [Prénom], je passe le [date]"
+    assert blancs.mail_incomplet({"subject": "Passage", "body": "Bonjour [Prénom], je passe mardi"}, [demande])
+    assert blancs.mail_incomplet({"subject": "Passage", "body": "Bonjour Karim, je passe le [date]", blancs.REPRIS: ["[date]"]}, [demande])
+
+
 def test_un_blanc_neuf_reste_refuse_a_cote_d_un_crochet_recu():
     assert blancs.mail_incomplet({"subject": "Re: " + OBJET_RECU, "body": "Je viens le [date à préciser]"}, [OBJET_RECU])
     assert not blancs.mail_incomplet({"subject": "Re: " + OBJET_RECU, "body": "Je viens mardi"}, [OBJET_RECU])

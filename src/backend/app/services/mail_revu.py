@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from . import reglements
+from . import adresses_du_mail, reglements
 from .email_response_generator import texte_de_courriel
 from .html_sanitizer import texte_du_mail
 from .tool_confirmations import cartes_soeurs, tour_du_fil
@@ -74,7 +74,8 @@ def correction(mail: dict[str, Any], proposition: dict[str, Any], mesure: Mesure
     """La reprise n’a le droit de remplacer que le texte brut de la proposition."""
     if proposition.get("is_html") or set(proposition) - {"to", "cc", "subject", "body", "is_html", "raccourcir"}:
         return None
-    if any(proposition.get(k) != mail.get(k) for k in ("to", "cc", "subject")):
+    if proposition.get("subject") != mail.get("subject") or any(
+            adresses_du_mail.lire(proposition.get(k)) != adresses_du_mail.lire(mail.get(k)) for k in ("to", "cc")):
         return None
     contenu = proposition.get("body")
     if not isinstance(contenu, str):

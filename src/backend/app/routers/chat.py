@@ -7193,9 +7193,10 @@ async def _executer_outils_et_continuer(
                     pending_arguments["body"] = texte_de_courriel(pending_arguments["body"])
                 demande_mail = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 pending_arguments.pop(blancs.REPRIS, None)
-                # Un crochet déjà dans la demande, un mail lu ou l’objet auquel on répond n’est pas un blanc.
-                sources_du_mail = [*_messages_de_la_personne(context, 6), *(
-                    r.result for tour in prior_turns or [] for r in tour.tool_results if isinstance(r.result, str))]
+                # Un crochet déjà dans la demande ou dans l’objet auquel on répond n’est pas un blanc.
+                objets_connus = [*_messages_de_la_personne(context, 6), *(
+                    r.result for tour in prior_turns or [] for r in tour.tool_results if isinstance(r.result, str) and any(
+                        a.id == r.tool_call_id and a.name in ("read_emails", "search_emails") for a in tour.tool_calls))]
                 sources_de_l_annonce = _sources_de_l_annonce(context, conversation_id)
                 courrier = None
                 # Les adresses de la carte sont celles qui partiront : rien à refuser au clic.
@@ -7215,10 +7216,10 @@ async def _executer_outils_et_continuer(
                     if bref and ancien_mail is mail_revu.precedent(conversation_id):
                         pending_arguments["body"] = bref
                 try:
-                    if blancs.mail_incomplet(pending_arguments, sources_du_mail):
+                    if blancs.mail_incomplet(pending_arguments, objets_connus):
                         courrier = await lire_le_courrier(pending_arguments, session)
-                        sources_du_mail += _objets_du_courrier(courrier)
-                        if blancs.mail_incomplet(pending_arguments, sources_du_mail):
+                        objets_connus += _objets_du_courrier(courrier)
+                        if blancs.mail_incomplet(pending_arguments, objets_connus):
                             raise changements.Refus(blancs.REPRENDRE)
                     if a_corriger := adresse_a_corriger or mail_a_completer(pending_arguments):
                         raise changements.Refus(a_corriger)
@@ -7258,13 +7259,13 @@ async def _executer_outils_et_continuer(
                     consigne_suite += " Le PDF sera joint. Une seule carte, le brouillon éventuel sera émis avant l’envoi."
                 if courrier is None:
                     courrier = await lire_le_courrier(pending_arguments, session)
-                    sources_du_mail += _objets_du_courrier(courrier)
+                    objets_connus += _objets_du_courrier(courrier)
                 if courrier is not None:
                     pending_arguments.update(await reprendre_l_objet(pending_arguments, demande_mail, session, courrier))
                 for avis_du_mail in filter(None, (repondre_ailleurs(pending_arguments, courrier), pdf_au_mail.piece_restee_au_mail_d_origine(pending_arguments))):
                     pending_arguments["a_savoir"] = " ".join(filter(None, (pending_arguments.get("a_savoir"), avis_du_mail)))
                     consigne_suite += f" Sur la carte : {avis_du_mail} Dis-le à l’utilisateur."
-                if repris := blancs.crochets_repris(pending_arguments, sources_du_mail):
+                if repris := blancs.crochets_repris(pending_arguments, objets_connus):
                     pending_arguments[blancs.REPRIS] = repris
                 if blancs.mail_incomplet(pending_arguments):
                     # La reprise de l’objet peut elle-même avoir réintroduit un champ.
