@@ -205,7 +205,9 @@ def _demande_de_piece(demande: str, mail: dict[str, Any]) -> bool:
     return bool(re.search(r"\b(?:ci[- ]joint\w*|en piece jointe|en pj)\b", corps))
 
 
-async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None, demande: str) -> None:
+async def preparer(
+    mail: dict[str, Any], session: AsyncSession, fil: str | None, demande: str, *, brouillon_id: str | None = None,
+) -> None:
     """Remplace la référence du modèle par les seules données relues sur le poste."""
     from app.routers import invoices
 
@@ -233,7 +235,12 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
     if conversation is None or (conversation.memory_scope == "project" and not conversation.project_id):
         raise Refus("La conversation ou son dossier est introuvable.")
     projet = conversation.project_id
-    piece = await _piece(session, fil, projet, reference.strip())
+    if brouillon_id is not None:
+        piece = await _piece(session, fil, projet, brouillon_id, par_id=True)
+        if reference != "ce_brouillon" or piece.status != "draft":
+            raise Refus(_A_REFAIRE)
+    else:
+        piece = await _piece(session, fil, projet, reference.strip())
     genres = set(re.findall(r"\b(?:devis|facture)\b", normaliser(demande)))
     references = {ref.casefold() for ref in _REFERENCE.findall(demande)}
     if (len(genres) == 1 and piece.document_type not in genres) or (references and references != {piece.invoice_number.casefold()}):

@@ -181,9 +181,14 @@ def capacites_outils(
         capabilities += (
             "  Facture d’acompte sur devis : acompte_sur et pourcentage_acompte ou une ligne par taux de TVA. Pour facturer le solde, "
             "donne seulement document_type=facture et solde_devis avec la référence du devis, sans lines ni calcul.\n"
-            "  L’IBAN se saisit dans Paramètres, rubrique Profil. Il figure sur les prochaines factures, jamais sur un devis. "
+            "  Le logo du profil est imprimé automatiquement sur les devis et factures. Ne cherche pas de fichier. "
+            "Pour le logo et les coordonnées, reprends les mentions du PDF indiquées par l’outil. "
+            "L’IBAN se saisit dans Paramètres, rubrique Profil. Il figure sur les prochaines factures, jamais sur un devis. "
             "Ne le demande pas dans le fil et ne recopie aucun compte dans le brouillon ni dans le mail.\n"
         )
+        if "send_email" in tool_names:
+            capabilities += ("  Création et envoi au client demandés ensemble : donne preparer_envoi=true dans create_invoice. "
+                             "Après accord sur le brouillon, le mail et le PDF auront leur propre carte. Ne redemande pas l’envoi.\n")
         if "create_contact" in tool_names:
             capabilities += (
                 "  Client sans fiche : prépare create_contact et create_invoice dans le même tour, avec "
