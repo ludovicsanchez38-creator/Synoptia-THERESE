@@ -87,9 +87,32 @@ export const DEMANDE_LIEU = 'Où veux-tu créer ce dossier ? Ouvre le dossier vo
   + 'puis redemande, ou réponds « Bureau » ou « Documents ».';
 const LIEU_EN_REPONSE = /^(?:(?:ok|oui)[\s,]+)?(?:(?:sur|dans)\s+(?:(?:mon|le|mes|les)\s+)?)?(?:bureau|documents)[\s.!]*$/iu;
 
+// Questions entières sur l’application, comme dans chemin_du_reglage.
+// Une pièce, un autre objet ou une seconde demande gardent le parcours habituel.
+const SAUVEGARDE = new RegExp(
+  '^(?:(?:comment (?:je |puis-je )?|peux-tu |tu peux )?(?:fais|faire|créer|crée|lancer|lance) '
+  + '(?:une|la) sauvegarde(?: complète| de tout| de (?:mes données|thérèse))?'
+  + '|comment (?:je )?sauvegarder (?:mes données|thérèse|tout))$', 'u',
+);
+const RETRAIT_ACCORD = new RegExp(
+  "^(?:où|comment) (?:je |puis-je )?(?:retirer?|révoquer?|annuler?) (?:l'|mon )(?:accord|consentement)"
+  + "(?: donné| que j'ai donné)? à [\\p{L}\\d-]+(?: ai)?$", 'u',
+);
+const BILAN = new RegExp(
+  "^(?:qu'est-ce que tu as fait|qu'as-tu fait|tu as fait quoi|(?:où|comment) "
+  + "(?:je vois|voir|retrouver|je retrouve) ce que tu as fait)"
+  + "(?: pour moi)?(?: aujourd'hui| hier| cette semaine| ce mois-ci)$", 'u',
+);
+
+function cheminDuReglage(texte: string): boolean {
+  if (texte.length > 300) return false;
+  const question = texte.toLowerCase().replaceAll('’', "'").replace(/\s+/gu, ' ').replace(/[ .?!]+$/u, '');
+  return SAUVEGARDE.test(question) || RETRAIT_ACCORD.test(question) || BILAN.test(question);
+}
+
 export function demandeLocale(texte: string, dossierÀNommer = false, dossierÀPlacer = false): boolean {
   const message = texte.trim();
-  return RAPPEL_HORAIRE.test(message) || BRIEFING_RECURRENT.test(message) || demandeProgrammee(message) || demandeDeDossier(message)
+  return cheminDuReglage(message) || RAPPEL_HORAIRE.test(message) || BRIEFING_RECURRENT.test(message) || demandeProgrammee(message) || demandeDeDossier(message)
     || (dossierÀNommer && nomEnReponse(message))
     || (dossierÀPlacer && LIEU_EN_REPONSE.test(message));
 }

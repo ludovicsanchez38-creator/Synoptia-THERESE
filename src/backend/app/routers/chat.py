@@ -147,6 +147,7 @@ from app.services.performance import get_performance_monitor, get_search_index
 from app.services.premiers_gestes import (
     REPONSE_CONSIGNES_PROJET,
     REPONSE_RAPPEL,
+    chemin_du_reglage,
     demande_de_briefing_recurrent,
     demande_de_rappel_horaire,
     demande_de_sauvegarde_des_consignes,
@@ -2369,6 +2370,8 @@ async def send_message(
     await session.commit()
 
     if not (dossier or request.rfc_source_ids or request.file_paths or request.skill_id or reprise):
+        if chemin := chemin_du_reglage(request.message):
+            return await _reponse_premier_geste(session, user_message, chemin, request.stream)
         if demande_de_rappel_horaire(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream,
                                                 carte_locale=lire_un_rappel(request.message, datetime.now()))

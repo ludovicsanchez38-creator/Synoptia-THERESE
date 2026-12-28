@@ -134,6 +134,28 @@ describe('ChatInput sans modèle', () => {
     expect(apiMocks.streamMessage).not.toHaveBeenCalled();
   });
 
+  it.each([
+    'Comment je fais une sauvegarde ?',
+    'Comment révoquer mon consentement à Mistral ?',
+    'Qu’as-tu fait cette semaine ?',
+  ])('transmet au poste même sans modèle disponible la question « %s »', async message => {
+    apiMocks.streamMessage.mockImplementationOnce(async function* () {
+      yield { type: 'text', content: 'Voici où le vérifier.' };
+      yield { type: 'done' };
+    });
+    render(<ChatInput />);
+    await screen.findByTestId('chat-model-unavailable');
+    const saisie = screen.getByTestId('chat-message-input');
+    fireEvent.change(saisie, { target: { value: message } });
+    expect(screen.getByTestId('chat-send-btn')).toBeEnabled();
+    fireEvent.keyDown(saisie, { key: 'Enter' });
+    await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ message, locale_seulement: true }), expect.any(AbortSignal),
+    ));
+    await waitFor(() => expect(useChatStore.getState().currentConversation()?.messages.at(-1)?.content)
+      .toBe('Voici où le vérifier.'));
+  });
+
   it('adresse la demande de rappel au moteur local quand le modèle est indisponible', async () => {
     apiMocks.streamMessage.mockImplementationOnce(async function* () {
       yield { type: 'text', content: 'Je ne sais pas encore sonner à l’heure dite.' };

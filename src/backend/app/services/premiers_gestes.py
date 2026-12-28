@@ -69,3 +69,46 @@ REPONSE_CONSIGNES_PROJET = (
 
 def demande_de_sauvegarde_des_consignes(message: str) -> bool:
     return _SAUVEGARDE_CONSIGNES_PROJET.fullmatch(message.strip()) is not None
+
+
+# Les trois questions doivent tenir dans le message entier. Avec un autre objet,
+# un fichier ou un second ordre, la conversation garde tous ses outils.
+_SAUVEGARDE = re.compile(
+    r"(?:(?:comment (?:je |puis-je )?|peux-tu |tu peux )?(?:fais|faire|créer|crée|lancer|lance) "
+    r"(?:une|la) sauvegarde(?: complète| de tout| de (?:mes données|thérèse))?"
+    r"|comment (?:je )?sauvegarder (?:mes données|thérèse|tout))", re.IGNORECASE,
+)
+_RETRAIT_ACCORD = re.compile(
+    r"(?:où|comment) (?:je |puis-je )?(?:retirer?|révoquer?|annuler?) (?:l'|mon )(?:accord|consentement)"
+    r"(?: donné| que j'ai donné)? à (?P<fournisseur>[\w-]+(?: ai)?)", re.IGNORECASE,
+)
+_BILAN = re.compile(
+    r"(?:qu'est-ce que tu as fait|qu'as-tu fait|tu as fait quoi|(?:où|comment) "
+    r"(?:je vois|voir|retrouver|je retrouve) ce que tu as fait)"
+    r"(?: pour moi)?(?: aujourd'hui| hier| cette semaine| ce mois-ci)", re.IGNORECASE,
+)
+
+
+def chemin_du_reglage(message: str) -> str | None:
+    """Répondre sur le poste, sans ouvrir de réglage, consulter de données ou lancer d’action."""
+    question = " ".join(message.replace("’", "'").split()).rstrip(" .?!")
+    if _SAUVEGARDE.fullmatch(question):
+        return (
+            "Ouvre **Paramètres**, puis **Sécurité et confidentialité**. Dans **Export et sauvegardes**, "
+            "saisis une phrase secrète dans **Passphrase de chiffrement** et clique sur **Créer une sauvegarde**. "
+            "Garde cette phrase pour restaurer tes données, ne l’écris pas ici. "
+            "La copie se fait sur ton appareil, sans choix d’emplacement. Je ne l’ai pas lancée."
+        )
+    if accord := _RETRAIT_ACCORD.fullmatch(question):
+        return (
+            "Ouvre **Paramètres**, puis **Sécurité et confidentialité**. Sous **Consentements cloud**, "
+            f"repère la ligne de {accord['fournisseur']} pour l’usage concerné et clique sur **Révoquer**. "
+            "Chaque usage a son propre accord. Je n’ai changé aucun réglage."
+        )
+    if _BILAN.fullmatch(question):
+        return (
+            "Ce fil ne suffit pas pour dresser le bilan. Ouvre **Travaux** en bas à gauche pour les traitements récents. "
+            "Pour les actions et leur résultat, ouvre **Mémoire**, puis **Journal des actions confirmées et envois**. "
+            "Regarde les dates pour retrouver la période qui t’intéresse."
+        )
+    return None
