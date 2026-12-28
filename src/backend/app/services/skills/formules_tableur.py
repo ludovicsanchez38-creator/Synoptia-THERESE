@@ -472,6 +472,11 @@ _POURCENT = re.compile(rf"^([+-]?\d+(?:[.,]\d+)?){_ESPACES}?%$")
 _MONNAIE = re.compile(rf"^(?:€{_ESPACES}?)?(.+?)(?:{_ESPACES}?(?:€|EUR|euros?))?$", re.IGNORECASE)
 _NOMBRE_GROUPE = re.compile(rf"^[+-]?\d{{1,3}}(?:{_ESPACES}\d{{3}})+(?:[.,]\d+)?$")
 _NOMBRE_SIMPLE = re.compile(r"^[+-]?\d+(?:[.,]\d+)?$")
+#: « - 50 € », « −50 € » (signe typographique) : une remise, pas un texte.
+_SIGNE = re.compile(rf"^(€?{_ESPACES}?)([+\-\u2212\u2013]){_ESPACES}?(?=\d)")
+#: « 1.250,00 » et « 1,250.00 » : deux signes différents, aucun doute. « 1.250 » seul reste 1,25.
+_MILLIERS_A_POINT = re.compile(r"^[+-]?\d{1,3}(?:\.\d{3})+,\d{1,2}$|^[+-]?\d{1,3}(?:\.\d{3}){2,}$")
+_MILLIERS_A_VIRGULE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+\.\d{1,2}$|^[+-]?\d{1,3}(?:,\d{3}){2,}$")
 
 
 # L'espace est entre les guillemets : hors d'eux, LibreOffice en français l'enregistre comme un
@@ -496,7 +501,7 @@ def lire_nombre(texte: str) -> Nombre | None:
     """« 1 500 € » -> 1500 au format monétaire, « 50 % » -> 0,5 au format
     pourcentage, « 0,2 » -> 0.2. « 04100 » reste un texte (code postal,
     B-797). None si ce n'est pas un nombre."""
-    brut = texte.strip()
+    brut = _SIGNE.sub(lambda m: m[1] + ("+" if m[2] == "+" else "-"), texte.strip())
     if not brut:
         return None
     pourcent = _POURCENT.match(brut)
@@ -508,7 +513,9 @@ def lire_nombre(texte: str) -> Nombre | None:
     monnaie = _MONNAIE.match(brut)
     corps = monnaie.group(1).strip() if monnaie else brut
     est_monnaie = corps != brut
-    groupe = bool(_NOMBRE_GROUPE.match(corps))
+    if a_milliers := _MILLIERS_A_POINT.match(corps) or _MILLIERS_A_VIRGULE.match(corps):
+        corps = corps.replace("." if _MILLIERS_A_POINT.match(corps) else ",", "")
+    groupe = bool(a_milliers or _NOMBRE_GROUPE.match(corps))
     if not (groupe or _NOMBRE_SIMPLE.match(corps)):
         return None
     chiffres = re.sub(_ESPACES, "", corps).replace(",", ".")
@@ -1515,13 +1522,15 @@ def plage_tronquee(classeur: Any, feuille: Any, formule: str) -> str | None:
     return None
 
 
-def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
-    """Erreurs du classeur, en français, une par formule fautive.
+def verifier_classeur(chemin: Path | str | Any, *, limite: int = 2000) -> list[str]:
+    """Erreurs du classeur, en français, une par formule fautive. Un chemin, ou un classeur déjà ouvert.
 
     Liste vide : rien de faux n'a été trouvé (une formule que l'évaluateur
     ne sait pas calculer n'est jamais déclarée fausse).
     """
-    classeur = load_workbook(str(chemin))
+    from app.services.skills.quantites_ecrites import ce_qui_ne_se_calcule_pas
+
+    classeur = load_workbook(str(chemin)) if isinstance(chemin, (str, Path)) else chemin
     erreurs: list[str] = []
     evaluateur = _Evaluateur(classeur)
     try:
@@ -1568,6 +1577,9 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
                     continue
                 if tronquee := plage_tronquee(classeur, feuille, valeur):
                     erreurs.append(f"{adresse} {valeur} {tronquee}")
+                    continue
+                if en_texte := ce_qui_ne_se_calcule_pas(classeur, feuille, valeur):
+                    erreurs.append(f"{adresse} {valeur} {en_texte}")
                     continue
                 try:
                     evaluateur.cellule(feuille, cellule.row, cellule.column)
@@ -1860,6 +1872,15 @@ def _totaux_de_bloc_decales(
             if l2 < debut or l1 > fin or (l1 <= debut and l2 >= fin):
                 continue  # autre plage (total général), ou le bloc entier
             oubliees = [lig for lig in range(debut, fin + 1) if not l1 <= lig <= l2]
+            lues = [
+                (haut, bas)
+                for lig in range(max(l1, debut), min(l2, fin) + 1)
+                if isinstance(formule := feuille.cell(row=lig, column=cellule.column).value, str) and formule.startswith("=")
+                for nom, g, haut, dr, bas in references_de(formule, feuille.title)
+                if nom == feuille.title and g <= cellule.column <= dr
+            ]
+            if all(any(haut <= lig <= bas for haut, bas in lues) for lig in oubliees):
+                continue  # 0.94 : « Net HT + TVA » après une remise : le net l'a déjà comptée, rien n'est oublié.
             prend_le_texte = l1 == debut - 1 and not _nombre_ou_formule(
                 feuille.cell(row=l1, column=cellule.column).value
             )

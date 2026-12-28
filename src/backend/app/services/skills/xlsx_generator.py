@@ -57,11 +57,14 @@ from app.services.skills.habillage_classeur import (
 from app.services.skills.logo_office import logo_excel
 from app.services.skills.markdown_table import cellules_markdown
 from app.services.skills.prompts_de_code import PROMPTS
+from app.services.skills.quantites_ecrites import calculer_les_quantites
 from app.services.skills.tableau_sans_entete import rendre_l_entete_aux_formules
 from app.services.skills.taux_en_fraction import format_du_taux, fractions_des_taux
 from app.services.skills.tva_au_centime import tva_au_centime
 from app.services.style_document import palette_des_pages
 from openpyxl import Workbook
+from openpyxl.formula import Tokenizer
+from openpyxl.formula.tokenizer import Token
 from openpyxl.styles import (
     Alignment,
     Border,
@@ -268,6 +271,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         _reprendre_dates_de_facturation(wb, poses, params.metadata.get("_dates_facturation"))
         self._recaler_formules(wb, poses)
         _reprendre_montants_ht_de_facturation(wb, poses, params.metadata)
+        calculer_les_quantites(wb)
         self._nommer_l_onglet_des_donnees(wb, poses)
         self._formules_pour_les_totaux(wb, poses)
         _totaux_lus_dans_un_autre_onglet(wb, poses)
@@ -788,33 +792,31 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         if not formules:
             return
         donnees = _cellules_de_donnees(wb, poses)
-        # Mistral compte parfois le titre mais pas la ligne vide suivante.
-        # Essayer +1 si plusieurs fins de phase lisent systématiquement
-        # le début et la durée de la ligne précédente. En cas d’égalité,
-        # garder la priorité habituelle de +2 puis de 0.
-        fins = [
-            (cell.row, int(fin[1]))
-            for _, cell in formules
-            if (fin := re.fullmatch(r"=WORKDAY\([A-Z]{1,3}(\d{1,7}),[A-Z]{1,3}\1-1\)", _formule_compacte(cell.value)))
-        ]
-        intermediaire = len(fins) >= 2 and all(ligne == cible + 1 for ligne, cible in fins)
-        decalages: tuple[int, ...] = (2, 0, 1) if intermediaire else (2, 0)
+        # 0.94 : un modèle qui compte le titre comme ligne 1 met l'en-tête en ligne 2 (Mistral le fait). Sans le
+        # décalage de +1, chaque ligne calculait celle du dessous. À égalité, +2 puis 0 restent les premiers choix.
+        decalages: tuple[int, ...] = (2, 0, 1)
         if _echeances_et_total_une_ligne_trop_bas(formules):
             decalages = (2, 0, -1)
-        scores: dict[int, float] = {}
-        for decalage in decalages:
+        # Entre deux tableaux d'une même feuille, il compte la ligne vide, ne la compte pas, ou compte aussi le titre.
+        passages: list[tuple[int, int | None]] = [(decalage, None) for decalage in decalages]
+        if any(p.table for p in poses if p.markdown and p.genre == "entete"):
+            passages += [(decalage, ecart) for ecart in (0, 1, 2, 3) for decalage in decalages]
+        scores: dict[tuple[int, int | None], float] = {}
+        for passage in passages:
+            lignes = _lignes_du_modele(poses, *passage)
             score = 0.0
             for ws, cell in formules:
-                score += _score_des_references(
-                    decaler_lignes(cell.value, decalage), ws.title, cell.row,
-                    donnees, wb.sheetnames,
-                )
-            scores[decalage] = score
+                decalee = _renumeroter(cell.value, ws.title, lignes) if lignes else decaler_lignes(cell.value, passage[0])
+                score += _score_des_references(decalee, ws.title, cell.row, cell.column, donnees, wb.sheetnames)
+            scores[passage] = round(score, 6)
         choisi = max(scores, key=scores.__getitem__)
-        logger.info("[xlsx-pro] repli : formules recalées de %d ligne(s) (%s)", choisi, scores)
-        if choisi:
-            for _ws, cell in formules:
-                cell.value = decaler_lignes(cell.value, choisi)
+        logger.info("[xlsx-pro] repli : formules recalées de %s ligne(s) (%s)", choisi, scores)
+        lignes = _lignes_du_modele(poses, *choisi)
+        for ws, cell in formules:
+            if lignes:
+                cell.value = _renumeroter(cell.value, ws.title, lignes)
+            elif choisi[0]:
+                cell.value = decaler_lignes(cell.value, choisi[0])
 
     def _nommer_l_onglet_des_donnees(self, wb: Any, poses: list["_Pose"]) -> None:
         """Une plage sans nom d'onglet qui vise le tableau d'un autre onglet
@@ -3130,7 +3132,8 @@ def _format_du_resultat(wb: Any, feuille: str, formule: str) -> str | None:
         return None
     for cell in references:
         if "€" in cell.number_format:
-            return str(cell.number_format)
+            # « 48 €/h » multiplié par des heures donne des euros.
+            return str(cell.number_format) if re.search(r'€"$', cell.number_format) else FORMAT_EUROS_CENTIMES
     return None
 
 
@@ -3187,10 +3190,57 @@ def _echeances_et_total_une_ligne_trop_bas(formules: list[tuple[Any, Any]]) -> b
     return somme_circulaire
 
 
+def _lignes_du_modele(poses: list[_Pose], decalage: int, ecart: int | None) -> dict[str, dict[int, int]]:
+    """Pour chaque onglet, la ligne que le modèle a comptée -> celle de la feuille. Vide quand le décalage est le même partout."""
+    if ecart is None:
+        return {}
+    lignes: dict[str, dict[int, int]] = {}
+    for feuille in {p.feuille for p in poses}:
+        siennes = sorted((p for p in poses if p.feuille == feuille and p.markdown), key=lambda p: p.ligne)
+        comptees: dict[int, int] = {}
+        modele, precedente = 0, None
+        for pose in siennes:
+            if precedente is None:
+                modele = pose.ligne - decalage
+            elif pose.table == precedente.table:
+                modele += pose.ligne - precedente.ligne
+            elif pose.genre != "entete":
+                continue  # le titre posé entre deux tableaux n'a pas de numéro dans le Markdown
+            else:
+                modele += 1 + (ecart if pose.ligne > precedente.ligne + 1 else 0)
+            comptees[modele], precedente = pose.ligne, pose
+        lignes[feuille] = comptees
+    return lignes
+
+
+def _renumeroter(formule: str, feuille: str, lignes: dict[str, dict[int, int]]) -> str:
+    """Chaque ligne citée retrouve la sienne, sur l'onglet qu'elle nomme."""
+    try:
+        jetons = Tokenizer(formule).items
+    except Exception:  # noqa: BLE001 - une formule illisible se dira au contrôle
+        return formule
+
+    def remplacer(texte: str) -> str:
+        onglet, separe, plage = texte.rpartition("!")
+        nom = onglet[1:-1].replace("''", "'") if onglet.startswith("'") else onglet or feuille
+        comptees = lignes.get(nom)
+        if not comptees:
+            return texte
+
+        def ligne(m: re.Match[str]) -> str:
+            numero = int(m[2])
+            proche = max((c for c in comptees if c <= numero), default=min(comptees))
+            return f"{m[1]}{max(1, comptees[proche] + numero - proche)}"
+        return onglet + separe + re.sub(r"(\$?[A-Za-z]{1,3}\$?)(\d+)", ligne, plage)
+
+    return "=" + "".join(remplacer(j.value) if j.type == Token.OPERAND and j.subtype == Token.RANGE else j.value for j in jetons)
+
+
 def _score_des_references(
     formule: str,
     feuille: str,
     ligne: int,
+    colonne: int,
     donnees: set[tuple[str, int, int]],
     feuilles: list[str],
 ) -> float:
@@ -3201,6 +3251,8 @@ def _score_des_references(
         cellules = [(nom, lig, col) for lig in range(l1, l2 + 1) for col in range(c1, c2 + 1)]
         if not cellules or len(cellules) > 2000:
             continue
+        if (feuille, ligne, colonne) in cellules:
+            continue  # 0.94 : un total qui s'additionne lui-même ne vise jamais juste
         score += sum(1 for c in cellules if c in donnees) / len(cellules)
         if nom == feuille and l1 == l2 == ligne:
             score += 1
