@@ -123,8 +123,8 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
     from app.services.file_parser import extract_text
     from app.services.retouche.controle import verifier
 
-    droits = permis(message, passages, comprise)
     avant = extract_text(chemin) or ""
+    droits = replace(permis(message, passages, comprise), lignes=tuple(x for x in avant.split("\n") if x.strip()))
     contenu = rendre_les_mots_du_fichier(avant, contenu, droits)
     if fmt == "docx":
         from app.services.retouche.word import retoucher_word
