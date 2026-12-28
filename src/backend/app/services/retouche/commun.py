@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from functools import cached_property
 from typing import Any
 
 from app.services.demande_comprise import AUTRE_DESTINATAIRE, UN_ONGLET
@@ -23,11 +24,12 @@ AVIS_PRESENTATION = "Vérifie la mise en page de la copie."
 
 class NonRetouchable(ValueError):
     """Le texte proposé ne se reporte pas sûrement dans le fichier d'origine.
-    `part` : la part de l'original retrouvée dans ce texte."""
+    `part` : la part de l'original retrouvée dans ce texte. `lectrices` : les calculs qui se servent de ce que la personne enlève."""
 
-    def __init__(self, motif: str, part: float = 0.0) -> None:
+    def __init__(self, motif: str, part: float = 0.0, lectrices: Sequence[str] = ()) -> None:
         super().__init__(motif)
         self.part = part
+        self.lectrices = tuple(dict.fromkeys(lectrices))
 
 
 @dataclass
@@ -411,6 +413,8 @@ class Permis:
     a_retirer: tuple[str, ...] = ()
     #: Seuls les anciens appels sans consigne de reprise déduisent un retrait de la phrase.
     retrait_dans_la_phrase: bool = False
+    #: Les lignes du fichier, telles que le modèle les a lues : une citation se compare à elles toutes.
+    lignes: tuple[str, ...] = ()
 
     def retire(self, passage: str) -> bool:
         """« Enlève… », ou « remplace les volets par trois fenêtres » : la ligne des volets s'en va."""
@@ -428,7 +432,7 @@ class Permis:
         Le modèle l'a laissé hors de son texte et l'a cité. « Dépose du ballon | 145,00 € » pour une case qui contient 145, une diapositive citée
         d'un trait, un calendrier cité ligne à ligne : rien ne se retirait, et la copie sortait sans aucun changement."""
         lu = _pour_citer(passage)
-        cites = [cite for cite in map(_pour_citer, self.a_retirer) if cite]
+        cites = [_pour_citer(cite) for cite in self.a_retirer if _pour_citer(cite) and self._peut_designer(cite, passage)]
         if not lu or not cites:
             return False
         nom = _pour_citer(re.split(r"\s\|(?:\s|$)|\n", passage.strip(" |\n"))[0])
@@ -444,6 +448,29 @@ class Permis:
             if communs.total() >= 0.8 * min(dits.total(), siens.total()):
                 couverts = (couverts + communs) & siens
         return siens.total() >= 2 and couverts.total() >= 0.8 * siens.total()
+
+    @cached_property
+    def _lues(self) -> list[_Ligne]:
+        return [_ligne(x) for x in self.lignes if _en_morceaux(x)]
+
+    @cached_property
+    def _designees(self) -> dict[str, list[_Ligne]]:
+        """Pour chaque citation, les lignes du fichier dont elle est mot pour mot le nom, une suite de cases ou le tout."""
+        return {cite: [x for x in self._lues if _est_un_bout(_mots_et_valeurs(cite), x)] or [x for x in self._lues if _finit_par(x.texte, cite)] for cite in self.a_retirer}
+
+    def _peut_designer(self, cite: str, passage: str) -> bool:
+        """« Pose du parquet, chambre 1 » désigne une ligne du fichier, exactement : cette citation-là n'en retire qu'une. La « chambre 2 »,
+        que le modèle a oubliée en recopiant, reste."""
+        siens = _ligne(passage)
+        if exactes := self._designees[cite]:
+            sans_ligne = not any(siens.tout == x.tout for x in self._lues)
+            return any(_est_un_bout(siens.tout, x) or not x.tout - siens.tout or (sans_ligne and _finit_par(x.texte, passage)) or (
+                siens.nom == x.nom and sum(y.nom == x.nom for y in self._lues) == 1) for x in exactes)
+        # Pas mot pour mot : entre deux lignes jumelles, le chiffre du nom tranche, celui de la citation ou celui de la demande.
+        sien, jumelles = _nombres(siens.nom), [x.nom for x in self._lues if x.nom != siens.nom and x.nom - _nombres(x.nom) == siens.nom - _nombres(siens.nom)]
+        demande = _nombres(_mots_et_valeurs(self.message))
+        reperes = _nombres(_mots_et_valeurs(cite)) or (demande if any(_nombres(n) & demande for n in (*jumelles, sien)) else Counter[str]())
+        return not (jumelles and sien and reperes and sien - reperes)
 
     def sans(self, titre: str) -> bool:
         """« Sans les récoltes ni les remplissages » : ces colonnes-là, laissées vides par le modèle, se vident."""
@@ -482,6 +509,61 @@ def mots(texte: str) -> frozenset[str]:
 
 def _pour_citer(texte: str) -> str:
     return " ".join(re.findall(r"[\w%€]+", cle(texte).casefold()))
+
+
+def _mots_et_valeurs(texte: str) -> Counter[str]:
+    """Les mots et les nombres d'un passage, chaque nombre par sa valeur : « 1 200,00 € » et « 1200 » sont le même."""
+    lu = re.sub(r"(?<=\d)[ \u00a0\u202f](?=\d{3}(?!\d))", "", cle(texte).casefold())
+    return Counter(f"{float(x.replace(',', '.')):.10g}" if x[0].isdigit() else x for x in re.findall(r"\d+(?:[.,]\d+)?|[^\W\d_]+", lu))
+
+
+def _nombres(mots_: Counter[str]) -> Counter[str]:
+    return Counter({x: n for x, n in mots_.items() if x[0].isdigit()})
+
+
+def _en_morceaux(ligne: str) -> list[str]:
+    """Les cases d'une ligne de tableau, ou « Forfait 40 h » et « 2 090 € » de part et d'autre des deux-points."""
+    return [x for x in re.split(r"\t|\s*\|\s*|\s*:\s|\s{2,}|\n", ligne.strip(" |\t")) if x.strip()]
+
+
+@dataclass(frozen=True)
+class _Ligne:
+    """Une ligne du fichier, case par case, en mots et en valeurs."""
+
+    texte: str
+    cases: tuple[Counter[str], ...]
+    tout: Counter[str]
+
+    @property
+    def nom(self) -> Counter[str]:
+        return self.cases[0] if self.cases else Counter()
+
+
+def _ligne(texte: str) -> _Ligne:
+    cases = tuple(_mots_et_valeurs(x) for x in _en_morceaux(texte)[:12])
+    return _Ligne(texte, cases, sum(cases, Counter[str]()))
+
+
+def _finit_par(ligne: str, passage: str) -> bool:
+    """« Article 3 - La caution », « 2. Le compteur reste dehors » : Word calcule le numéro, le modèle le lit, le paragraphe ne le contient pas."""
+    lue, sien = _pour_citer(ligne), _pour_citer(passage)
+    devant = lue[:-len(sien)].split() if sien and lue.endswith(f" {sien}") else []
+    return 0 < len(devant) <= 4 and any(x.isdigit() or len(x) == 1 or re.fullmatch(r"[ivxl]+", x) for x in devant)
+
+
+def _est_un_bout(dite: Counter[str], ligne: _Ligne) -> bool:
+    """Le nom de la ligne, une suite de ses cases, ou toute la ligne : pas un mot de plus ni de moins. Un nombre seul ne nomme rien."""
+    if all(x[0].isdigit() for x in dite):
+        return False
+    for debut in range(len(ligne.cases)):
+        suite = Counter[str]()
+        for case in ligne.cases[debut:]:
+            suite = suite + case
+            if suite == dite:
+                return True
+            if suite - dite:
+                break
+    return False
 
 
 def _mots_ecrits(texte: str) -> Counter[str]:
