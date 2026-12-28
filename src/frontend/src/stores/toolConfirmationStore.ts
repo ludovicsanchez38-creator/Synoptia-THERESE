@@ -166,7 +166,19 @@ export const FIL_MIN_PX = 200;
 export const PILE_MIN_PX = 140;
 export const PILE_MAX_PX = 512;
 
-export function hauteurMaxDeLaPile(espace: number): number {
+/**
+ * 0.94 : une fenêtre basse (1 366 x 768 agrandi à 125 % ou 150 %) ne laisse pas les deux lisibles. À 150 %, la pile
+ * tombait à 78 px : ses boutons, et le titre coupé. Sous cette place, la carte passe avant le fil, qui garde une bande.
+ */
+export const PLACE_BASSE_PX = 300;
+export const BANDE_DU_FIL_PX = 40;
+/** Une carte qui tient presque se montre entière, tant que le fil garde de quoi lire la dernière phrase. */
+export const FIL_COURT_PX = 110;
+
+export function hauteurMaxDeLaPile(espace: number, contenu = 0): number {
+  if (espace < PLACE_BASSE_PX) return Math.max(Math.floor(espace / 2), Math.floor(espace - BANDE_DU_FIL_PX));
+  const entiere = contenu > 0 ? Math.ceil(contenu) + 1 : 0;
+  if (entiere > 0 && entiere <= Math.min(PILE_MAX_PX, espace - FIL_COURT_PX)) return Math.max(PILE_MIN_PX, entiere);
   const fil = Math.max(FIL_MIN_PX, Math.ceil(espace * 0.4));
   // Place trop courte pour les deux planchers (deux bannières, petit écran) :
   // le plancher de la pile descend jusqu'à la moitié de la place.

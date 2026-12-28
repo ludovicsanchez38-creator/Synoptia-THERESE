@@ -22,6 +22,7 @@ import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 import { usePanneauCouvrant } from '../../hooks/usePanneauCouvrant';
 import { parisDateKey } from '../../lib/civilDate';
 import { handleRovingFocus } from '../../lib/rovingFocus';
+import { toutLeCarnet } from '../../lib/toutLeCarnet';
 import { Alerte, Button, Carte, EtatVide, Input } from '../ui';
 import { Spinner } from '../ui/Spinner';
 import { BoutonFermerLePanneau } from './BoutonFermerLePanneau';
@@ -99,8 +100,8 @@ export function FollowUpsWorkspaceCanvas({
     setLoading(true);
     setError(null);
     // P-149 : lecture à part ; une fiche illisible n'empêche pas les relances d'e-mail.
-    void listContacts()
-      .then((fiches) => setRelancesDeFiche(
+    void toutLeCarnet(listContacts)
+      .then(({ contacts: fiches }) => setRelancesDeFiche(
         fiches
           .filter((fiche) => fiche.next_follow_up)
           .sort((a, b) => String(a.next_follow_up).localeCompare(String(b.next_follow_up))),

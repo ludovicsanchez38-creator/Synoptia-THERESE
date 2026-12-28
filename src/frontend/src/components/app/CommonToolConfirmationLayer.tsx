@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ToolConfirmationCard } from '../chat/ToolConfirmationCard';
 import {
   ANCRE_CALQUE_CONFIRMATION_PX,
@@ -67,6 +67,12 @@ export function CommonToolConfirmationLayer() {
     return () => observateur.disconnect();
   }, [pageOuverte, pending, setHauteurCalque, hauteurMax]);
 
+  // 0.94 : une carte tranchée laisse voir la suivante depuis son titre, pas depuis l'endroit où l'on lisait.
+  const premiere = pending.find((carte) => !carte.retiree)?.confirmation_id;
+  useLayoutEffect(() => {
+    if (carteRef.current) carteRef.current.scrollTop = 0;
+  }, [premiere]);
+
   // B-1437 : fixée à 96 px du bas, la carte recouvrait de 14 à 27 px le
   // composeur, plus haut. Elle se pose 8 px au-dessus de son bord haut réel,
   // suivi au redimensionnement ; sans composeur, le repli reste 96 px.
@@ -99,7 +105,7 @@ export function CommonToolConfirmationLayer() {
       const fil = document.querySelector<HTMLElement>('[data-testid="chat-message-list"]')?.getBoundingClientRect();
       const basDeLaPile = zone.top - 8;
       if (fil && fil.height > 0) {
-        setHauteurMax(hauteurMaxDeLaPile(basDeLaPile - fil.top));
+        setHauteurMax(hauteurMaxDeLaPile(basDeLaPile - fil.top, carteRef.current?.scrollHeight));
         setAncreCalque(Math.max(0, Math.round(fil.bottom - basDeLaPile)));
       } else {
         // 0.92 (N-05, 800 x 600) : un bandeau d'accord écrasait le fil à
@@ -132,6 +138,8 @@ export function CommonToolConfirmationLayer() {
       guetteur = null;
       observateur = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(placer);
       observateur?.observe(composeur);
+      // Un PDF ouvert sur la carte, une ligne de plus : la place se recalcule.
+      if (carteRef.current?.firstElementChild) observateur?.observe(carteRef.current.firstElementChild);
       placer();
     }
     brancher();

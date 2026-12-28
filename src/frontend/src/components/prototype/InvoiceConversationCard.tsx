@@ -20,7 +20,6 @@ import {
 import type { Contact, CreateInvoiceRequest, Invoice } from '../../services/api';
 import type { InvoiceWorkspaceData } from './usePrototypeInvoiceData';
 import { numeroAffiche, resteAMontrer } from '../invoices/presentationFacture';
-import { PLAFOND_CONTACTS } from '../../stores/contactsStore';
 import type { ReadResource } from './usePrototypeReadData';
 import { Spinner } from '../ui/Spinner';
 
@@ -603,7 +602,7 @@ function DevisDraftForm({
             </select>
             {data.contactsTronques && (
               <span role="alert" className="mt-1 block text-xs text-warning">
-                Liste incomplète : seuls les {PLAFOND_CONTACTS} contacts les plus récents sont proposés.
+                Liste incomplète : seuls les {data.contacts.length} contacts les plus récents sont proposés.
               </span>
             )}
           </label>

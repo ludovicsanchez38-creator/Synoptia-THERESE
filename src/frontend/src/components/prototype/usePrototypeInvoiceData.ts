@@ -11,7 +11,8 @@ import {
   type CreateInvoiceRequest,
   type Invoice,
 } from '../../services/api';
-import { PLAFOND_CONTACTS, useContactsStore } from '../../stores/contactsStore';
+import { rangerParNom, toutLeCarnet } from '../../lib/toutLeCarnet';
+import { useContactsStore } from '../../stores/contactsStore';
 import { useInvoiceStore } from '../../stores/invoiceStore';
 import type { ReadResource } from './usePrototypeReadData';
 
@@ -43,13 +44,14 @@ export function usePrototypeInvoiceData(enabled = true) {
       useInvoiceStore.getState().setInvoices(invoices);
 
       const [contactsResult, profileResult] = await Promise.allSettled([
-        listContacts(0, PLAFOND_CONTACTS),
+        toutLeCarnet(listContacts),
         getBillingProfileStatus(),
       ]);
       if (activeRequest !== requestId.current) return;
 
       const unavailableSources: string[] = [];
-      const contacts = contactsResult.status === 'fulfilled' ? contactsResult.value : [];
+      const carnet = contactsResult.status === 'fulfilled' ? contactsResult.value : { contacts: [], incomplet: false };
+      const contacts = rangerParNom(carnet.contacts);
       const billingProfile = profileResult.status === 'fulfilled' ? profileResult.value : null;
       if (contactsResult.status === 'rejected') unavailableSources.push('contacts');
       if (profileResult.status === 'rejected') unavailableSources.push('infos de ta société');
@@ -58,7 +60,7 @@ export function usePrototypeInvoiceData(enabled = true) {
         status: 'ready',
         data: {
           invoices, contacts, billingProfile, unavailableSources,
-          contactsTronques: contacts.length >= PLAFOND_CONTACTS,
+          contactsTronques: carnet.incomplet,
         },
         error: null,
       });

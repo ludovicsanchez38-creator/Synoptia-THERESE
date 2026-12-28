@@ -189,7 +189,7 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
         </p>
         {contactsTronques && (
           <p role="alert" data-testid="crm-troncature" className="text-sm text-warning bg-[var(--color-warning-tint)]">
-            Liste incomplète : le pipeline ne montre que les 200 contacts les plus récents.
+            Liste incomplète : le pipeline ne montre que les {contacts.length} contacts les plus récents.
           </p>
         )}
       </div>

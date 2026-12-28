@@ -10,7 +10,12 @@
  * NFD sépare la lettre de son signe, `\p{Mn}` retire les marques combinantes
  * ainsi dégagées. À appliquer des DEUX côtés de la comparaison : replier la
  * seule requête laisserait « tache » sans réponse face à « Tâches ».
+ *
+ * 0.94 : l'apostrophe du clavier trouve celle des fiches importées (« d'hauterive », « D’Hauterive »), « jean paul »
+ * trouve « Jean-Paul », et « soeur » trouve « sœur ».
  */
 export function replierPourRecherche(texte: string): string {
-  return texte.normalize('NFD').replace(/\p{Mn}/gu, '').toLowerCase();
+  return texte.normalize('NFD').replace(/\p{Mn}/gu, '').toLowerCase()
+    .replace(/[\u2018\u2019\u02bc\u0060\u00b4]/gu, "'").replace(/œ/gu, 'oe').replace(/æ/gu, 'ae')
+    .replace(/[\u00a0\u202f\u2010\u2011-]/gu, ' ');
 }

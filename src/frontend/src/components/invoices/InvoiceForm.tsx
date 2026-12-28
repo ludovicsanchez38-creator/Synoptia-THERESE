@@ -12,7 +12,7 @@ import { useState, useEffect, useRef, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { X, Plus, Trash2, Save, FileCheck, AlertTriangle } from '../../lib/icones';
 import { createInvoice, updateInvoice, convertDevisToInvoice, updateDevisStatus, type Invoice, type InvoiceLineRequest, listContacts, getContact, type Contact, markInvoicePaid, retirerVersement, listInvoices } from '../../services/api';
-import { PLAFOND_CONTACTS } from '../../stores/contactsStore';
+import { rangerParNom, toutLeCarnet } from '../../lib/toutLeCarnet';
 import { useStatusStore } from '../../stores/statusStore';
 import { useBillingProfileStore } from '../../stores/billingProfileStore';
 import { montantAvecDevise } from '../../lib/devise';
@@ -350,11 +350,12 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
 
   async function loadContacts(clientDeLaPiece?: string) {
     try {
-      const data = await listContacts(0, PLAFOND_CONTACTS);
+      const carnet = await toutLeCarnet(listContacts);
+      const data = rangerParNom(carnet.contacts);
       setContacts(data);
-      // Lot F : le devis n'offrait que 50 contacts. Même plafond que le
-      // carnet, et on le dit si on l'atteint.
-      setContactsTronques(data.length >= PLAFOND_CONTACTS);
+      // Lot F : le devis n'offrait que 50 contacts, puis 200. 0.94 : tout le
+      // carnet, par ordre alphabétique ; ce qui manquerait se dit.
+      setContactsTronques(carnet.incomplet);
       // B-568 : le client de la pièce en cours d'édition peut être hors de la
       // fenêtre des contacts récents ; on le charge à part pour le proposer,
       // sinon le sélecteur retombait sur « Sélectionner un contact ».
@@ -1033,7 +1034,7 @@ export function InvoiceForm({ invoice, factureACorriger, onClose, onSave, defaul
               </FormField>
               {contactsTronques && (
                 <p role="alert" className="mt-1 text-sm text-warning">
-                  Liste incomplète : seuls les {PLAFOND_CONTACTS} contacts les plus récents
+                  Liste incomplète : seuls les {contacts.length} contacts les plus récents
                   sont proposés.
                 </p>
               )}

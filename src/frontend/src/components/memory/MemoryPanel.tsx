@@ -18,6 +18,7 @@ import * as api from '../../services/api';
 import type { MemoryScope, RGPDStatsResponse } from '../../services/api';
 import { useDemoMask } from '../../hooks';
 import { useStatusStore } from '../../stores/statusStore';
+import { cn } from '../../lib/utils';
 import { PLAFOND_CONTACTS, useContactsStore } from '../../stores/contactsStore';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { pushEscapeHandler } from '../../lib/escapeStack';
@@ -419,6 +420,10 @@ export function MemoryPanel({ isOpen, onClose, onNewContact, onEditContact, stan
 
   // Mode démo : masquer les contacts affichés
   const displayContacts = demoEnabled ? scopedContacts.map(c => maskContact(c)) : scopedContacts;
+  // 0.94 : le carnet se lit en entier, l'écran en montre deux cents à la fois.
+  const [montres, setMontres] = useState(PLAFOND_CONTACTS);
+  useEffect(() => setMontres(PLAFOND_CONTACTS), [searchQuery, scopeFilter]);
+  const resteAMontrer = displayContacts.length - montres;
 
   // B-240 : la liste ne savait pas POURQUOI elle était vide. Les deux causes
   // possibles vivent ici ; on les descend au lieu de laisser l'écran affirmer
@@ -554,7 +559,8 @@ export function MemoryPanel({ isOpen, onClose, onNewContact, onEditContact, stan
             )}
 
             {/* Content */}
-            <div className="flex-1 overflow-y-auto">
+            {/* 0.94 : dans une fenêtre basse, la liste n'avait plus qu'une fente sous ses filtres. Toute la vue défile. */}
+            <div className={cn('flex-1 overflow-y-auto', standalone && '[@media(max-height:700px)]:flex-none [@media(max-height:700px)]:overflow-visible')}>
               {/* #149 : le store dit quand la lecture a échoué ; le panneau le montre,
                   sinon un carnet en panne passe pour un carnet vide. */}
               {contactsError && !loading && (
@@ -571,8 +577,9 @@ export function MemoryPanel({ isOpen, onClose, onNewContact, onEditContact, stan
               {loading || rechercheEnCours ? (
                 <Squelette lignes={4} className="px-4 py-4" />
               ) : (
+                <>
                 <ContactsList
-                  contacts={displayContacts}
+                  contacts={displayContacts.slice(0, montres)}
                   etatVide={etatVideContacts}
                   onLeverLesFiltres={leverLesFiltresContacts}
                   onNouveauContact={onNewContact}
@@ -597,6 +604,14 @@ export function MemoryPanel({ isOpen, onClose, onNewContact, onEditContact, stan
                     setRgpdAction({ type, contact });
                   }}
                 />
+                {resteAMontrer > 0 && (
+                  <div className="flex justify-center p-4">
+                    <Button variant="secondary" size="md" type="button" onClick={() => setMontres((n) => n + PLAFOND_CONTACTS)}>
+                      Afficher la suite ({resteAMontrer} contact{resteAMontrer > 1 ? 's' : ''})
+                    </Button>
+                  </div>
+                )}
+                </>
               )}
             </div>
 
@@ -897,7 +912,7 @@ export function MemoryPanel({ isOpen, onClose, onNewContact, onEditContact, stan
     // flex-1 min-h-0, pas h-full : la back-bar « Chat » du conteneur de vue
     // ferait déborder le panneau de sa hauteur (cf. bug EmailPanel 11/06).
     return (
-      <div className="relative flex-1 min-h-0 flex flex-col bg-bg" data-testid="memory-panel">
+      <div className="relative flex-1 min-h-0 flex flex-col bg-bg [@media(max-height:700px)]:overflow-y-auto" data-testid="memory-panel">
         {panelBody}
       </div>
     );
