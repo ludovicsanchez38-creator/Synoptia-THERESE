@@ -802,6 +802,10 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
     <dl className="space-y-1 text-xs text-text-muted">
       {/* N1 (Karim, 08/12) : la ligne Format ne disparaît jamais ; le moteur refuse déjà un appel sans format. */}
       <Detail label="Format">{FORMATS_DE_DOCUMENT[format] ?? (format ? format.toUpperCase() : 'non précisé')}</Detail>
+      {/* 0.94 : un total qui ne retombe pas sur ses lignes se lit avant l'accord. */}
+      {typeof confirmation.arguments.a_savoir === 'string' && confirmation.arguments.a_savoir && (
+        <Detail label="À savoir">{confirmation.arguments.a_savoir}</Detail>
+      )}
       {format === 'docx' && confirmation.arguments._affiche === true && typeof tailleAvant === 'string' && tailleAvant && (
         <Detail label="Affiche">
           Le titre mesure {tailleAvant}. {typeof avisAffiche === 'string' && avisAffiche ? avisAffiche : 'Sa taille sera vérifiée après la création de la copie.'}

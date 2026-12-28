@@ -173,7 +173,11 @@ from app.services.providers.base import (
 )
 from app.services.qdrant import get_qdrant_service
 from app.services.skills.base import SkillExecuteRequest
-from app.services.skills.demande_de_document import note_sur_l_aspect, poser_la_demande
+from app.services.skills.demande_de_document import (
+    ASPECT_INCHANGE,
+    note_sur_l_aspect,
+    poser_la_demande,
+)
 from app.services.skills.guides_de_format import guide_pour
 from app.services.slash_commands import (
     SlashCommandOutcome,
@@ -7387,6 +7391,7 @@ async def _executer_outils_et_continuer(
                 )
                 from app.services.retouche.annonce import MARQUE_A_REVOIR
                 from app.services.retouche.rang import rang_a_revoir
+                from app.services.skills import additions
                 from app.services.skills.apercu_classeur import (
                     CLE_APERCU,
                     CLE_GRILLE,
@@ -7425,7 +7430,8 @@ async def _executer_outils_et_continuer(
                     continue
                 formule_a_revoir = pending_arguments.pop(CLE_A_REVOIR, None) or affiche_en_pdf(pending_arguments, demande_document) or document_a_revoir(
                     demande_document, str(pending_arguments.get("title") or ""), str(pending_arguments.get("content") or "")
-                ) or await rang_a_revoir(pending_arguments, session, conversation_id, demande_document)
+                ) or await rang_a_revoir(pending_arguments, session, conversation_id, demande_document) or (
+                    None if CLE_RETOUCHE in pending_arguments else additions.addition_a_revoir(str(pending_arguments.get("content") or "")))
                 deja_rendus = [r.result for tour in prior_turns or [] for r in tour.tool_results
                                if isinstance(r.result, str) and r.result.startswith(MARQUE_A_REVOIR)]
                 if formule_a_revoir and remaining_iterations > 1 and len(deja_rendus) < 2 and formule_a_revoir not in deja_rendus:
@@ -7435,6 +7441,11 @@ async def _executer_outils_et_continuer(
                     tool_results.append(ToolResult(tool_call_id=tc.id, result=formule_a_revoir, is_error=True))
                     exec_records.append((tc.name, "document à revoir", True))
                     continue
+                if CLE_RETOUCHE not in pending_arguments and (reserve := additions.reserve_sur_les_additions(str(pending_arguments.get("content") or ""))):
+                    # 0.94 : le modèle garde ses montants. La personne le lit avant son oui, puis sur le reçu.
+                    pending_arguments["a_savoir"] = f"{reserve[:1].upper()}{reserve[1:]}"
+                    pending_arguments[ASPECT_INCHANGE] = " ".join(filter(None, (pending_arguments.get(ASPECT_INCHANGE), reserve)))
+                    note_d_aspect += f" À dire à l'utilisateur, {reserve}"
                 pending_arguments.pop("_filtres_colonnes", None)
                 pending_arguments.pop("_echeance_30_jours", None)
                 if str(pending_arguments.get("format", "")).strip().lower() == "xlsx":

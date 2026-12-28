@@ -86,6 +86,13 @@ class _Lue:
     multipliee: bool = False
 
 
+def nombre_avec_son_unite(texte: str) -> tuple[float, str] | None:
+    """« 85 m² » -> (85, « m² »), « 48 €/h » -> (48, « €/h »). None : autre chose, une heure comprise."""
+    lue = _QUANTITE.fullmatch(texte.strip())
+    nombre = lire_nombre(lue["n"]) if lue and not _heure(texte) else None
+    return (float(nombre.valeur), lue["u"].strip()) if lue and nombre else None
+
+
 def _heure(texte: str) -> tuple[float, bool] | None:
     lue = _HEURE.fullmatch(texte.strip())
     if lue is None:
