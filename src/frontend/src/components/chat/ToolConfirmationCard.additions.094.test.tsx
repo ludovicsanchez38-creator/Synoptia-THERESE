@@ -46,6 +46,14 @@ describe('0.94 : la carte d’un document dit ce qui ne tombe pas juste', () => 
     }
   });
 
+  it('réunit les doutes de date et de destinataire sous un seul titre', () => {
+    const date = 'mercredi 6 janvier 2027, tu parlais de : mardi 5 janvier 2027.';
+    const texte = carte({ a_savoir: 'À vérifier : ' + date, _a_verifier: ['Adresse inconnue.'] });
+    for (const mot of ['À vérifier', date, 'Adresse inconnue.']) {
+      expect(texte.split(mot)).toHaveLength(2);
+    }
+  });
+
   it('montre aussi les champs déclarés du connecteur dont le nom commence par un tiret bas', () => {
     useToolConfirmationStore.getState().add({
       confirmation_id: 'connecteur', conversationId: 'fil-test', tool_name: 'outil__publier',

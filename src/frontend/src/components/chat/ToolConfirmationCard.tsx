@@ -1075,6 +1075,9 @@ function ConfirmationItem({ confirmation, rang, combien, passerAuSecondAccord }:
   const tachePossible = confirmation.accord_tache_possible === true && OUTILS_QUI_OUVRENT.has(toolName);
   const poursuite = toolName === 'poursuivre_la_tache';
   const aVerifier = phrasesAVerifier(confirmation);
+  // Une date douteuse et une adresse inconnue partagent le même avertissement.
+  const doute = aVerifier.length > 0 && aSavoir.match(/^À vérifier\s*:\s*(.+)$/su);
+  if (doute) aVerifier.unshift(doute[1]);
   const idAVerifier = aVerifier.length > 0 ? `a-verifier-${confirmation.confirmation_id}` : undefined;
   const idLignesARelire = `lignes-a-relire-${confirmation.confirmation_id}`;
   const idPortee = tachePossible ? `portee-tache-${confirmation.confirmation_id}` : undefined;
@@ -1289,7 +1292,7 @@ function ConfirmationItem({ confirmation, rang, combien, passerAuSecondAccord }:
           {combien > 1 && <span className="ml-auto shrink-0 pl-2 text-xs text-text-muted">{rang + 1} sur {combien}</span>}
         </div>
         {choixEnEntete && choix}
-        {aSavoir && <ASavoir phrase={aSavoir} />}
+        {aSavoir && !doute && <ASavoir phrase={aSavoir} />}
       </div>
       {aVerifier.length > 0 && <AVerifier id={idAVerifier} phrases={aVerifier} />}
       {gesteLocal ? (
