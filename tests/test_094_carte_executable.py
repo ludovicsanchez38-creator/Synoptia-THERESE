@@ -36,7 +36,7 @@ FAUX = {
     "tâche, échéance française": (("create_task", {"title": "Commander", "due_date": "31/01/2027"}), "AAAA-MM-JJ"),
     "tâche, priorité française": (("create_task", {"title": "Commander", "priority": "haute"}), "medium"),
     "contact, adresse incomplète": (("create_contact", {"first_name": "Luc", "last_name": "Petit", "email": "luc@exemple"}), "nom@domaine"),
-    "rendez-vous, sans fin": (rendez_vous(end=""), "la fin"),
+    "rendez-vous, sans titre": (rendez_vous(summary=""), "le titre"),
     "rendez-vous, fin avant début": (rendez_vous(end=DEMAIN + "T09:00:00"), "après son début"),
     "devis, validité française": (("create_invoice", {"document_type": "devis", "lines": LIGNES, "due_date": "31/01/2027"}), "AAAA-MM-JJ"),
     "facture, prestation en lettres": (("create_invoice", {"document_type": "facture", "lines": LIGNES, "service_date": "décembre 2026"}), "AAAA-MM-JJ"),
@@ -82,6 +82,21 @@ async def test_ce_que_le_clic_accepte_garde_sa_carte(client, poste_a_paris, monk
     avant = await compter()
     rendu = (await accord(client, fil, carte)).json()
     assert rendu["status"] == "executed" and await compter() == avant + 1, rendu
+
+
+@pytest.mark.parametrize("debut,duree", [(DEMAIN + "T10:00:00", "10:00"), (DEMAIN, "la journée")])
+async def test_un_rendez_vous_sans_fin_en_recoit_une_sur_la_carte(client, poste_a_paris, monkeypatch, boite, debut, duree):  # noqa: F811
+    nom, champs = rendez_vous(start=debut)
+    champs.pop("end")
+    fil, (carte,), _, appels = await jouer(client, monkeypatch, [(nom, champs)])
+    assert carte["arguments"]["end"] and "Aucune fin donnée" in appels[1]["messages"][-1]["content"]
+    assert "Événement créé" in (await accord(client, fil, carte)).json()["result"]
+    async with get_session_context() as session:
+        evenement, = (await session.execute(select(CalendarEvent))).scalars().all()
+    if duree == "la journée":
+        assert evenement.all_day
+    else:
+        assert (evenement.end_datetime - evenement.start_datetime) == timedelta(hours=1)
 
 
 async def test_le_modele_corrige_et_la_carte_s_execute(client, poste_a_paris, monkeypatch, boite):  # noqa: F811

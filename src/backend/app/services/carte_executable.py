@@ -10,7 +10,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from fastapi import HTTPException
@@ -24,12 +24,30 @@ CREATIONS = frozenset({"create_contact", "create_project", "create_task", "creat
 _FORMES = {"le": "date (AAAA-MM-JJ)", "heure": "heure (HH:MM)", "priority": "priority (low, medium, high ou urgent)"}
 
 
-def mettre_en_forme(nom: str, arguments: dict[str, Any]) -> None:
-    """Ce que le modèle écrit presque juste : « 9:00 » pour 09:00, une liste de participants."""
+def mettre_en_forme(nom: str, arguments: dict[str, Any]) -> str:
+    """Ce que le modèle écrit presque juste : « 9:00 » pour 09:00, des participants en liste, un rendez-vous sans fin.
+
+    Rend ce que le modèle doit savoir de la carte, ou une chaîne vide."""
     if nom == "programmer" and isinstance(heure := arguments.get("heure"), str) and re.fullmatch(r"\d:[0-5]\d", heure.strip()):
         arguments["heure"] = "0" + heure.strip()
-    if nom == "create_calendar_event" and isinstance(participants := arguments.get("attendees"), list):
+    if nom != "create_calendar_event":
+        return ""
+    if isinstance(participants := arguments.get("attendees"), list):
         arguments["attendees"] = ", ".join(str(p) for p in participants)
+    if arguments.get("end") or not isinstance(arguments.get("start"), str):
+        return ""
+    from app.services.workspace_tools import _instant_dit, a_l_heure_du_poste
+
+    try:
+        debut = _instant_dit(arguments["start"], datetime.now().astimezone())
+    except ValueError:
+        return ""
+    if a_l_heure_du_poste(debut).time() == time.min:
+        arguments["end"] = arguments["start"]
+        return " Aucune fin donnée : la carte prend la journée."
+    # Même durée par défaut que le déplacement d'un rendez-vous (`changements._nouveau_creneau`).
+    arguments["end"] = (debut + timedelta(hours=1)).astimezone(UTC).isoformat().replace("+00:00", "Z")
+    return " Aucune fin donnée : la carte prévoit une heure."
 
 
 def motif(nom: str, arguments: dict[str, Any]) -> str | None:

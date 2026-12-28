@@ -7421,7 +7421,7 @@ async def _executer_outils_et_continuer(
                         yield _evenement_du_compte(compte, conversation_id)
                     continue
                 logger.info("Accord de tâche : %s garde sa carte (%s)", tc.name, motif_carte)
-            carte_executable.mettre_en_forme(tc.name, pending_arguments)
+            consigne_suite += carte_executable.mettre_en_forme(tc.name, pending_arguments)
             if (impossible := carte_executable.motif(tc.name, pending_arguments)) is not None:
                 logger.info("%s écarté avant la carte : le clic le refuserait", tc.name)
                 refus_impossible = f"Aucune carte posée, {impossible} Corrige et rappelle {tc.name}, ou demande la précision à la personne."
