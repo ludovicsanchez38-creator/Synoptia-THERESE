@@ -3,7 +3,7 @@ import { MemoryReceipt } from '../memory/MemoryReceipt';
 import { BoutonEcouterReponse } from './LectureDesReponses';
 import { useAgentMemoryStore } from '../../stores/agentMemoryStore';
 import { CharacterPortrait } from '../prototype/DecisionMissionPrototype';
-import { memo, useRef, useState, useCallback, useMemo, useEffect } from 'react';
+import { Children, isValidElement, memo, useRef, useState, useCallback, useMemo, useEffect, type ReactNode } from 'react';
 import { texteContexteTransmis } from '../../lib/contexteTransmis';
 import { formaterCout } from '../../lib/coutAffiche';
 import { motion } from 'framer-motion';
@@ -137,6 +137,26 @@ function encadrerDestinationsAEspaces(texte: string): string {
     if (/^\S+\s+(?:"[^"]*"|'[^']*')$/.test(destination.trim())) return brut;
     return `](<${destination.trim()}>)`;
   });
+}
+
+function texteDuLibelle(contenu: ReactNode): string {
+  return Children.toArray(contenu).map(enfant => (
+    isValidElement<{ children?: ReactNode }>(enfant) ? texteDuLibelle(enfant.props.children) : String(enfant)
+  )).join('');
+}
+
+/**
+ * 0.94 : « Voir ta facture » ne dit pas où il mène. Un modèle qui obéit à un mail reçu peut y glisser une adresse ; le site s'écrit
+ * donc à côté d'un libellé qui ne le montre pas. Rien de plus quand le libellé le dit déjà, ou pour un lien de l'application.
+ */
+function siteDuLien(href: string, libelle: ReactNode): string | null {
+  try {
+    const { protocol, hostname, pathname } = new URL(href);
+    const mene = protocol === 'mailto:' ? decodeURIComponent(pathname) : /^https?:$/.test(protocol) ? hostname.replace(/^www\./, '') : '';
+    return mene && !texteDuLibelle(libelle).toLowerCase().includes(mene.toLowerCase()) ? mene : null;
+  } catch {
+    return null; // Un chemin de l'application, ou une adresse que le navigateur ne lit pas non plus.
+  }
 }
 
 function useCopie(ecrire: () => Promise<void>) {
@@ -606,15 +626,19 @@ export const MessageBubble = memo(function MessageBubble({
                 if (!href) {
                   return <span className="text-text-muted">{children}</span>;
                 }
+                const site = siteDuLien(href, children);
                 return (
-                  <a
-                    href={href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-accent-cyan-ink hover:underline"
-                  >
-                    {children}
-                  </a>
+                  <>
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-accent-cyan-ink hover:underline"
+                    >
+                      {children}
+                    </a>
+                    {site && <span className="text-text-muted [overflow-wrap:anywhere]"> ({site})</span>}
+                  </>
                 );
               },
               img({ src, alt }) {
@@ -636,8 +660,11 @@ export const MessageBubble = memo(function MessageBubble({
                     </span>
                   );
                 }
-                if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(src)) {
-                  return <LocalMarkdownImage src={src} alt={alt || 'Image'} />;
+                // 0.94 : une image créée ici, et rien d'autre de l'ordinateur. La requête porte le jeton de
+                // l'application : elle ne part qu'au moteur, jamais au port ou au chemin écrit par le modèle.
+                const creee = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/api\/images\/download\/([\w-]+)$/i.exec(src);
+                if (creee) {
+                  return <LocalMarkdownImage src={getImageDownloadUrl(creee[1])} alt={alt || 'Image'} />;
                 }
                 return (
                   <span className="my-1 inline-block rounded-md border border-border bg-surface-2 px-2 py-1 text-xs text-text-muted">

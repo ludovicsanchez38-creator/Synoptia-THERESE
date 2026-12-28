@@ -4,7 +4,7 @@ import re
 
 import nh3
 from bs4 import BeautifulSoup
-from bs4.element import NavigableString
+from bs4.element import NavigableString, Tag
 
 ALLOWED_TAGS = {
     "p", "br", "a", "img", "strong", "em", "b", "i", "u", "span", "div",
@@ -36,6 +36,41 @@ def sanitize_html(html: str) -> str:
     )
 
 
+_CACHE = re.compile(
+    r"display\s*:\s*none|visibility\s*:\s*hidden|(?:opacity|max-height)\s*:\s*0(?:\.0+)?(?:px|em|%)?\s*(?:;|!|$)", re.IGNORECASE)
+_TAILLE = re.compile(r"font-size\s*:\s*(\d*\.?\d+)", re.IGNORECASE)
+
+
+def _sans_ce_qui_est_cache(page: BeautifulSoup) -> None:
+    """0.94 : un bloc invisible à l'ouverture du mail (« display:none ») portait une consigne que seul le modèle lisait.
+
+    Une grille à « font-size:0 » dont les cases reprennent une vraie taille reste : beaucoup de lettres sont construites ainsi."""
+    def taille(balise: Tag) -> float | None:
+        lue = _TAILLE.search(str(balise.get("style") or ""))
+        return float(lue[1]) if lue else None
+
+    for balise in page.find_all(True):
+        if balise.decomposed:
+            continue
+        minuscule = (t := taille(balise)) is not None and t < 2 and not any((taille(b) or 0) >= 2 for b in balise.find_all(True))
+        if balise.has_attr("hidden") or minuscule or _CACHE.search(str(balise.get("style") or "")):
+            balise.decompose()
+
+
+def texte_lisible(simple: str | None, html: str | None) -> str:
+    """Ce que la personne lit en ouvrant le mail. Un mail porte souvent deux textes, le simple et le mis en page : l'écran montre
+    le second, le modèle lisait le premier, où n'importe quoi pouvait s'écrire."""
+    simple = simple.strip() if isinstance(simple, str) else ""
+    if not isinstance(html, str) or not html:
+        return simple
+    vu = texte_du_mail(html)
+
+    def mots(texte: str) -> set[str]:
+        return set(re.findall(r"[^\W_]{3,}", re.sub(r"\S*(?:://|www\.|@)\S*", " ", texte).casefold()))
+
+    return vu if vu and (not simple or len(mots(simple) - mots(vu)) > 8) else simple
+
+
 def texte_du_mail(html: str, *, separateur: str | None = None) -> str:
     """Lire le texte visible. Dans une grille, seule une case sépare deux valeurs.
 
@@ -43,6 +78,7 @@ def texte_du_mail(html: str, *, separateur: str | None = None) -> str:
     tableau, couper à chaque balise casserait les chiffres mis en gras en partie.
     """
     page = BeautifulSoup(html, "html.parser")
+    _sans_ce_qui_est_cache(page)
     if separateur is not None and page.find(["td", "th"]) is None:
         return page.get_text(separator=separateur, strip=separateur == " ").strip()
 

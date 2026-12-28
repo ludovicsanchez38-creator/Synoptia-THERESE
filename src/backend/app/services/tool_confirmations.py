@@ -377,6 +377,9 @@ def _arguments_de_la_carte(nom: str, arguments: dict[str, Any]) -> dict[str, Any
     # 0.93 : ce qui change dans le fichier de la personne, sans son chemin.
     if isinstance(arguments.get("_retouche_ecran"), dict):
         carte["_retouche_ecran"] = deepcopy(arguments["_retouche_ecran"])
+    # 0.94 : une adresse, un compte ou un lien que la personne n'a pas donné (`venu_d_ailleurs`).
+    if isinstance(arguments.get("_a_verifier"), list):
+        carte["_a_verifier"] = list(arguments["_a_verifier"])
     if isinstance(carte.get("recherches"), list):
         carte["recherches"] = [
             {cle: valeur for cle, valeur in recherche.items() if not str(cle).startswith("_")}
@@ -515,7 +518,7 @@ def empreinte_action(tool_name: str, arguments: dict[str, Any]) -> str | None:
         "_compte_ecran", "_confirmation_destination", "_ai_provenance", "_provenance_documents",
         "prevenir_sans_reponse_le",
         # Ce que le moteur ajoute à la carte ne change pas l'envoi : le même mail redemandé reste le même.
-        "a_savoir", "_crochets_repris",
+        "a_savoir", "_crochets_repris", "_a_verifier",
     }
     if arguments.keys() - connus:
         # Une copie cachée, une pièce jointe ou tout autre champ inconnu peut

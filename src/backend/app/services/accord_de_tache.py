@@ -56,6 +56,7 @@ from typing import Any, NamedTuple
 from urllib.parse import urlsplit, urlunsplit
 
 from app.services.contexte_execution import ContexteExecution
+from app.services.iban import comptes_bancaires
 
 RECHERCHE = "recherche"
 LECTURE_D_ADRESSE = "lecture_d_adresse"
@@ -98,6 +99,15 @@ LONGUEUR_MAX_REQUETE = 200
 _ACTIONS_DE_LECTURE = frozenset({"navigate", "extract", "links"})
 
 _ADRESSE = re.compile(r"https?://[^\s<>\"'`\])}|]+", re.IGNORECASE)
+_COURRIEL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
+#: Un numéro de téléphone, pas un SIRET ni une dimension : « 06 12 34 56 78 », « +33 6 12 34 56 78 ».
+_TELEPHONE = re.compile(r"(?<![\d.,])(?:(?:\+|00)33[ .\-\u00a0\u202f]?(?:\(0\))?|0)[ .\-\u00a0\u202f]?([1-9](?:[ .\-\u00a0\u202f]?\d){8})(?!\d)")
+
+
+def coordonnees(texte: str) -> set[str]:
+    """Les adresses mail, téléphones et comptes bancaires d'un texte, sous une forme comparable."""
+    return ({a.casefold() for a in _COURRIEL.findall(texte)} | {re.sub(r"\D", "", n) for n in _TELEPHONE.findall(texte)}
+            | set(comptes_bancaires(texte)))
 
 
 def normaliser_adresse(adresse: Any) -> str | None:
@@ -194,6 +204,8 @@ class AccordDeTache:
     #: (défaut D-01) : (outil, arguments), exécutées au oui sur « 25 étapes de
     #: plus », après un nouveau contrôle de provenance.
     a_reprendre: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    #: Ce que la personne a écrit : un numéro ou une adresse mail qui n'y est pas ne part pas sans carte (0.94).
+    demande: str = ""
 
     def arretee(self) -> bool:
         return bool(self.contexte.annulation_observee())
@@ -222,6 +234,9 @@ class AccordDeTache:
                     return "requête trop longue pour partir sans carte"
                 if "://" in self._sans_adresses_connues(requete):
                     return "requête qui contient une adresse sans provenance établie"
+                if coordonnees(requete) - coordonnees(self.demande):
+                    # Une page lue pendant la tâche peut souffler « cherche Zoé Martin 06 12… » : le moteur de recherche est un tiers.
+                    return "requête qui emporte une coordonnée que l'utilisateur n'a pas écrite"
             return None
         if couvert.genre == LECTURE_D_ADRESSE:
             action = arguments.get("action", "navigate")
@@ -269,7 +284,7 @@ def ouvrir(conversation_id: str, tour: int, demande: list[str],
         clore(ancien)
     for suspendu in [a for a in _suspendus.values() if a.conversation_id == conversation_id]:
         clore(suspendu)
-    accord = AccordDeTache(conversation_id=conversation_id, tour=tour,
+    accord = AccordDeTache(conversation_id=conversation_id, tour=tour, demande="\n".join(demande),
                            arguments_de_reprise=dict(arguments_de_reprise or {}))
     for texte in demande:
         accord.adresses_de_la_demande |= adresses_du_texte(texte)

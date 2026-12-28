@@ -21,6 +21,7 @@ from app.services import (
     pdf_au_mail,
     reglements,
     relances_factures,
+    venu_d_ailleurs,
 )
 from app.services.changements import OUTIL, Refus
 from app.services.changements_factures import MAILS, CorrectionsDuTour
@@ -411,6 +412,7 @@ async def _proposer_chacun(
             prets[meme] = envoi
     for envoi in prets.values():
         await _dans_son_echange(envoi, session)
+        await venu_d_ailleurs.poser("send_email", envoi.mail, session, fil)
         try:
             propositions.append(_proposer(envoi, carte, fil))
         except Exception as erreur:

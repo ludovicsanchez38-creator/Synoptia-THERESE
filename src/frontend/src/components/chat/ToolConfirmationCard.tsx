@@ -59,6 +59,22 @@ export function ToolConfirmationCard() {
   );
 }
 
+function phrasesAVerifier(carte: PendingConfirmation): string[] {
+  const phrases = carte.arguments._a_verifier;
+  return Array.isArray(phrases) ? phrases.filter((phrase): phrase is string => typeof phrase === 'string' && phrase !== '') : [];
+}
+
+/** 0.94 : une adresse, un compte bancaire ou un lien que la personne n'a pas donné. Le moteur seul écrit ces phrases, jamais le modèle. */
+function AVerifier({ id, phrases }: { id?: string; phrases: string[] }) {
+  return (
+    <div id={id} data-testid="a-verifier"
+      className="mb-3 rounded-md border border-agent-amber/40 bg-agent-amber/10 p-2 text-xs text-text [overflow-wrap:anywhere]">
+      <p className="font-semibold">À vérifier</p>
+      {phrases.map(phrase => <p key={phrase} className="mt-1">{phrase}</p>)}
+    </div>
+  );
+}
+
 function baseToolName(toolName: string): string {
   return toolName.includes('__') ? toolName.split('__', 2)[1] : toolName;
 }
@@ -397,6 +413,12 @@ const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   value: 'Valeur',
 };
 
+/** Jumeau de OUTILS_LECTURE_ODOO (services/mcp_odoo.py). Un nom inconnu passe pour une écriture : son détail reste ouvert. */
+const LECTURES_ODOO = new Set([
+  'search_records', 'get_record', 'get_fields', 'get_current_context', 'list_models', 'list_resource_templates', 'read_attachment',
+  'list_record_attachments', 'aggregate_records',
+]);
+
 function estOutilDeConnecteur(toolName: string): boolean {
   return toolName.includes('__');
 }
@@ -549,7 +571,8 @@ function GenericDetails({ confirmation }: { confirmation: PendingConfirmation })
     // Lot odoo4 : la phrase est dans le titre ; tout ce qui part reste lisible, replié.
     if (!resumeDeCarte(confirmation)) return brut;
     return (
-      <details className="mb-3 text-xs text-text-muted">
+      // 0.94 : « Publier un message sur le contact n° 12 » ne dit pas le message. Ce qui s'écrit dans Odoo se lit sans un clic.
+      <details className="mb-3 text-xs text-text-muted" open={!LECTURES_ODOO.has(baseToolName(confirmation.tool_name))}>
         <summary className="cursor-pointer">Détail technique</summary>
         <div className="mt-1">{brut}</div>
       </details>
@@ -1015,6 +1038,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   // 0.92 : seule une carte que le moteur marque peut ouvrir un accord de tâche.
   const tachePossible = confirmation.accord_tache_possible === true && OUTILS_QUI_OUVRENT.has(toolName);
   const poursuite = toolName === 'poursuivre_la_tache';
+  const aVerifier = phrasesAVerifier(confirmation);
+  const idAVerifier = aVerifier.length > 0 ? `a-verifier-${confirmation.confirmation_id}` : undefined;
   const idLignesARelire = `lignes-a-relire-${confirmation.confirmation_id}`;
   const idPortee = tachePossible ? `portee-tache-${confirmation.confirmation_id}` : undefined;
 
@@ -1191,7 +1216,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         onClick={(event) => void handle(true, event.currentTarget)}
         disabled={(busy !== null && !choixEnCours) || champsIncomplets || choixManquant || accordManquant}
         aria-disabled={choixEnCours || undefined}
-        aria-describedby={idBilan ?? idEcriture ?? idListe}
+        aria-describedby={[idBilan ?? idEcriture ?? idListe, idAVerifier].filter(Boolean).join(' ') || undefined}
         className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
       >
         {busy === 'approve' && !dUnSeulGeste ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : champsIncomplets ? null /* à 800 px, tout le pied tient sur une ligne */ : <Check className="mr-1 h-4 w-4" />}
@@ -1229,6 +1254,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         </div>
         {choixEnEntete && choix}
       </div>
+      {aVerifier.length > 0 && <AVerifier id={idAVerifier} phrases={aVerifier} />}
       {gesteLocal ? (
         <dl id={idChemin} className="mb-3 text-sm [overflow-wrap:anywhere]">
           {nomACreer && <Detail label="Dossier à créer">{nomACreer}</Detail>}

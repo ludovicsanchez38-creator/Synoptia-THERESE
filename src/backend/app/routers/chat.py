@@ -59,6 +59,7 @@ from app.services import (
     relances_factures,
     resultats_fichiers,
     taches_du_projet,
+    venu_d_ailleurs,
 )
 from app.services.accord_de_tache import (
     LIMITE_APPELS,
@@ -74,11 +75,7 @@ from app.services.adresse_web_fichiers import (
 )
 from app.services.appel_de_document import FiltreAppelDeDocument
 from app.services.calcul_exact import OUTIL_CALCULER, OUTIL_TOTAUX, outils_de_calcul
-from app.services.champs_presque_justes import (
-    champs_d_un_outil,
-    redresser_les_champs,
-    valeurs_en_texte,
-)
+from app.services.champs_presque_justes import arguments_recus, valeurs_en_texte
 from app.services.chat_actions import (
     ParsedChatAction,
     available_actions_text,
@@ -6804,7 +6801,7 @@ async def _executer_outils_et_continuer(
         # Le mail dépend de la pièce créée ou changée, même si le modèle l'a nommé en premier.
         allowed_calls = sorted(allowed_calls, key=lambda a: a.name == "send_email")
     for tc in allowed_calls:
-        tc.arguments = valeurs_en_texte(tc.name, redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name)))
+        tc.arguments = valeurs_en_texte(tc.name, arguments_recus(tc.arguments, tools or [], tc.name))
         lecture = tc.arguments.pop(CLE_LECTURE, None)
         if lecture is not None and (mal_lu := lecture_a_revoir(next(iter(_messages_de_la_personne(context, 1)), ""), lecture)) and remaining_iterations > 1 and not any(
                 isinstance(r.result, str) and r.result.startswith(MARQUE_LECTURE) for tour in prior_turns or [] for r in tour.tool_results):
@@ -7620,6 +7617,9 @@ async def _executer_outils_et_continuer(
                 consigne_suite += f" {date_de_la_carte.pour_la_carte(doute)} Dis-le."
             if session is not None:
                 consigne_suite += await carte_executable.avis(tc.name, pending_arguments, session, conversation_id)
+            # 0.94 : une adresse, un compte ou un lien que la personne n'a pas donné se dit sur la carte.
+            consigne_suite += await venu_d_ailleurs.poser(
+                tc.name, pending_arguments, session, conversation_id, courrier if tc.name == "send_email" and session is not None else None)
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
                 "(NON exécuté), clés d'arguments : %s",
@@ -8689,7 +8689,9 @@ def _carte_de_recherches(lot: list[dict[str, Any]]) -> dict[str, Any]:
             retenus.append(arguments)
     if len(requetes) <= 1:
         return (retenus or lot)[0]
-    internes = {k: v for k, v in lot[0].items() if k.startswith("_")}
+    internes = {k: v for k, v in lot[0].items() if k.startswith("_") and k != venu_d_ailleurs.CLE}
+    if doutes := list(dict.fromkeys(phrase for recherche in retenus for phrase in recherche.get(venu_d_ailleurs.CLE, []))):
+        internes[venu_d_ailleurs.CLE] = doutes
     return {"recherches": requetes, **internes}
 
 
