@@ -587,7 +587,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   // bas (« Générer une réponse » invisible, prouvé par repro 11/06/2026).
   if (standalone) {
     return (
-      <div data-testid="email-panel" className="flex-1 min-h-0 flex flex-col bg-bg">
+      <div data-testid="email-panel" className="flex-1 min-h-0 flex flex-col bg-bg [@media(max-height:480px)]:overflow-y-auto">
         {/* Header ; dans le volet (0.90, lot 4), l'en-tête du volet porte déjà
             « Mail » : la vue garde le compte et ses commandes, sans titre. */}
         <div className={`flex flex-wrap items-center justify-between gap-3 border-b border-border ${dansLeVolet ? 'px-4 py-2' : 'px-6 py-4'}`}>
@@ -718,7 +718,9 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
         )}
 
         {/* Content */}
-        <div className="@container flex min-h-0 flex-1 overflow-hidden">
+        {/* En fenêtre basse, laisser défiler le compte avec la liste pour
+            que la ligne qui reçoit le focus puisse apparaître en entier. */}
+        <div className={`@container flex min-h-0 flex-1 overflow-hidden ${isConnected && !lectureCourante && !isComposing && !showAddAccount ? '[@media(max-height:480px)]:min-h-72' : ''}`}>
           {loading ? (
             <div className="flex-1 flex items-center justify-center">
               <Spinner taille="zone" className="text-accent-cyan-ink" />
