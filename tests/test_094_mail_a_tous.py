@@ -28,7 +28,7 @@ from tests.test_093_changer_depuis_la_conversation import outils, ranger
 from tests.test_094_pdf_au_mail import accord
 
 DEMANDE = "Préviens tous mes clients que la boutique sera fermée lundi."
-MAIL = {"to": "tous_mes_clients", "subject": "Fermeture de la boutique", "body": "Bonjour, la boutique sera fermée lundi."}
+MAIL = {"to": "tous_mes_clients", "portee_clients": "tous", "subject": "Fermeture de la boutique", "body": "Bonjour, la boutique sera fermée lundi."}
 MOI = "boutique@exemple.test"
 DESTINATAIRES = ["alix@exemple.test", "lila@exemple.test", "noe@exemple.test"]
 
@@ -146,9 +146,9 @@ async def test_la_carte_perimee_ne_part_pas(client, carnet, monkeypatch, changem
 
 
 @pytest.mark.parametrize(("demande", "options"), [
-    ("Écris seulement à Noé", {}), ("Écris à tous mes clients de Volx", {}),
-    ("Préviens tous mes clients sauf Noé", {}), ("Quels sont tous mes clients ?", {}),
-    ("N'écris pas à tous mes clients", {}), ("Envoie le devis à tous mes clients", {"piece_facturation": "ce_brouillon"}),
+    ("Écris seulement à Noé", {"portee_clients": "selection"}), ("Écris à tous mes clients de Volx", {"portee_clients": "selection"}),
+    ("Préviens tous mes clients sauf Noé", {"portee_clients": "selection"}), ("Quels sont tous mes clients ?", {"portee_clients": "aucun"}),
+    ("N'écris pas à tous mes clients", {"portee_clients": "aucun"}), ("Envoie le devis à tous mes clients", {"piece_facturation": "ce_brouillon"}),
     (DEMANDE, {"cc": "copie@exemple.test"}), (DEMANDE, {"bcc": DESTINATAIRES}),
     (DEMANDE, {"_cci_ecran": {"adresses": ["autre@exemple.test"]}}), (DEMANDE, {"_cci_confirmee": {}}),
     (DEMANDE, {"to": ", ".join(DESTINATAIRES)}), (DEMANDE, {"subject": "Fermeture\nTo: autre@exemple.test"}),
