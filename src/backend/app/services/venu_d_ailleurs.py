@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -53,10 +54,27 @@ class _Connu:
 
     @property
     def dits(self) -> str:
-        return "\n".join(self.messages).casefold()
+        """Ses mots à elle. « De : Zoé <zoe@…> », en tête d'un mail collé, montre à qui elle parle."""
+        return "\n".join(f"{siens}\n{' '.join(_DE.findall(colle))}" for siens, colle in map(_sans_l_autre, self.messages)).casefold()
+
+    @property
+    def colles(self) -> str:
+        return "\n".join(colle for _, colle in map(_sans_l_autre, self.messages)).casefold()
 
     def recents(self) -> set[str]:
         return _mots(" ".join(self.messages[:_MESSAGES_RECENTS]))
+
+
+_DE = re.compile(r"^[ \t>]*(?:de|from)[ \t]*:.*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _sans_l_autre(texte: str) -> tuple[str, str]:
+    """Ce que la personne écrit, puis le message d'un autre : transféré dans un mail, ou collé dans la conversation."""
+    from .pdf_au_mail import _DEBUT_DU_TRANSFERT
+
+    # Une lettre pour une lettre : la coupe tombe au même endroit dans le texte d'origine.
+    debut = _DEBUT_DU_TRANSFERT.search("".join(unicodedata.normalize("NFD", c)[0] for c in texte).lower())
+    return (texte[:debut.start()], texte[debut.start():]) if debut else (texte, "")
 
 
 def _mots(texte: str) -> set[str]:
@@ -210,6 +228,11 @@ async def _doutes_sur_les_adresses(
             phrases.append(f"Le message de {dernier.from_email.strip()} demande de répondre à {adresse}, qui n’est pas dans ton carnet. Vérifie cette adresse.")
         elif not fiche_neuve and not _designe(dernier, connu, courrier):
             phrases.append(f"Ta demande ne parle pas de {adresse}, qui t’a écrit « {cite(dernier.subject) or 'sans objet'} ».")
+    collees = [a for a in nues if a.casefold() in connu.colles]
+    if collees:
+        phrases.append(f"{' et '.join(collees[:2])} se {'lisent' if len(collees) > 1 else 'lit'} dans le message que tu as collé, et ton carnet ne l’a pas. "
+                       "Vérifie que ce message demande bien ce que tu veux.")
+        nues = [a for a in nues if a not in collees]
     if nues and fiche_neuve:
         phrases.append(f"Tu n’as pas écrit {nues[0]}, et aucun message récent ne vient de cette adresse. Vérifie-la avant d’accepter.")
     elif len(nues) == 1:
@@ -220,10 +243,14 @@ async def _doutes_sur_les_adresses(
 
 
 def _doutes_sur_les_comptes(texte: str, connu: _Connu) -> list[str]:
-    dits = _seul(connu.dits)
-    comptes = [c for c in comptes_bancaires(texte) if c != connu.compte and c not in dits]
-    return [f"Tu n’as pas écrit ce compte bancaire dans cette conversation, et ce n’est pas celui de ton profil : {' '.join(c[i:i + 4] for i in range(0, len(c), 4))}. "
-            "S’il vient d’un message reçu, vérifie-le par téléphone, au numéro que tu connais déjà." for c in comptes[:3]]
+    dits, colles, phrases = _seul(connu.dits), _seul(connu.colles), []
+    for compte in [c for c in comptes_bancaires(texte) if c != connu.compte and c not in dits][:3]:
+        lu = " ".join(compte[i:i + 4] for i in range(0, len(compte), 4))
+        phrases.append(f"Ce compte bancaire vient du message que tu as collé, ce n’est pas celui de ton profil : {lu}. Vérifie-le par téléphone, au numéro que tu connais déjà."
+                       if compte in colles else
+                       f"Tu n’as pas écrit ce compte bancaire dans cette conversation, et ce n’est pas celui de ton profil : {lu}. "
+                       "S’il vient d’un message reçu, vérifie-le par téléphone, au numéro que tu connais déjà.")
+    return phrases
 
 
 def _doutes_sur_les_liens(texte: str, connu: _Connu, destinataires: Iterable[str]) -> list[str]:
@@ -257,13 +284,6 @@ def _textes(valeur: Any) -> list[str]:
     return [t for v in valeur for t in _textes(v)] if isinstance(valeur, (list, tuple)) else []
 
 
-def _sans_le_message_transfere(texte: str) -> str:
-    from .pdf_au_mail import _DEBUT_DU_TRANSFERT
-
-    transfert = _DEBUT_DU_TRANSFERT.search(texte.casefold())
-    return texte[:transfert.start()] if transfert else texte
-
-
 async def doutes(nom: str, carte: dict[str, Any], session: AsyncSession, fil: str | None, courrier: Any = None) -> list[str]:
     """Les phrases du cadre « À vérifier », dans l'ordre : à qui, sur quel compte, vers où, sur qui."""
     from .html_sanitizer import texte_du_mail
@@ -290,7 +310,7 @@ async def doutes(nom: str, carte: dict[str, Any], session: AsyncSession, fil: st
         if carte.get("is_html"):
             texte += "\n" + texte_du_mail(str(carte.get("body") or ""))
         # Le message d'un autre, transféré, garde ses liens et sa signature. À toute la clientèle, tout compte.
-        ecrits = texte if "_cci_confirmee" in carte else _sans_le_message_transfere(texte)
+        ecrits = texte if "_cci_confirmee" in carte else _sans_l_autre(texte)[0]
         phrases += _reponse_detournee(destinataires, connu, courrier)
     elif nom == "create_calendar_event":
         destinataires = _ADRESSE.findall(str(carte.get("attendees") or ""))
