@@ -27,6 +27,7 @@ LUNDI_28 = date(2026, 12, 28)
     ("Je ferme du 24 au 2 janvier", "Fermé du 24 décembre au 2 janvier 2027 inclus."), ("Je ferme la semaine prochaine", "Fermé du lundi 4 au dimanche 10 janvier."),
     ("Marché ce week-end", "Marché samedi 2 et dimanche 3 janvier."), ("Je reviens dans deux semaines", "De retour lundi 11 janvier."),
     ("Je ferme de lundi à vendredi", "Fermé du lundi 4 au vendredi 8 janvier."), ("Je ferme le 02/01", "Fermé le samedi 2 janvier."),
+    ("Je déménage", "Manosque, le 28 décembre 2026. L'atelier déménage."),
 ])
 def test_le_calendrier_explique_la_date(demande, mail):
     assert dates_du_mail.a_verifier(mail, None, demande, aujourd_hui=LUNDI_28) == []
@@ -36,7 +37,7 @@ def test_le_calendrier_explique_la_date(demande, mail):
     ("Je ferme le 15 janvier", "Fermé jeudi 15 janvier.", ["jeudi 15 janvier"]),
     ("Je ferme le 15 janvier", "Fermé le 15 janvier, réouverture le 18 janvier.", ["18 janvier"]),
     ("Je ferme lundi", "Fermé le 15 février.", ["15 février"]), ("Je ferme bientôt", "Fermé du 1er au 3 mars 2027.", ["1er mars 2027", "3 mars 2027"]),
-    ("Je ferme le 15 janvier", "Fermé le 15 janvier 2028.", ["15 janvier 2028"]),
+    ("Je ferme le 15 janvier", "Fermé le 15 janvier 2028.", ["15 janvier 2028"]), ("Je ferme le 15 mars", "Fermé le 15 janvier.", ["15 janvier"]),
 ])
 def test_une_date_que_rien_n_explique_se_dit(demande, mail, doute):
     assert dates_du_mail.a_verifier(mail, None, demande, aujourd_hui=LUNDI_28) == doute
@@ -94,3 +95,32 @@ async def test_la_description_du_rendez_vous(client, monkeypatch, description, l
     appels, _, _ = await _jouer(client, monkeypatch, "J'ai quoi demain ?", [outils(("list_calendar_events", {"days": 3})), flux_texte("Une pose.")])
     ligne = next(li for m in appels[1]["messages"] if m.get("role") == "tool" for li in m["content"].splitlines() if "Delorme" in li)
     assert (lue in ligne) if lue else ("dates dans la description" not in ligne)
+
+
+def test_mille_horloges_contre_un_calcul_a_part():
+    """La personne dit le jour à sa façon, le mail l'écrit en entier. Juste, rien ne se dit ; décalé, le doute se dit. Graine 94."""
+    import random
+
+    mois = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+    semaine = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+    tirage, faux, muets = random.Random(94), [], []
+
+    def ecrire(jour, forme):
+        un = "1er" if jour.day == 1 else str(jour.day)
+        return {"tout": f"{semaine[jour.weekday()]} {un} {mois[jour.month - 1]} {jour.year}", "sans an": f"{semaine[jour.weekday()]} {un} {mois[jour.month - 1]}",
+                "chiffres": f"le {jour.day:02d}/{jour.month:02d}/{jour.year}"}[forme]
+
+    for _ in range(1000):
+        aujourd_hui = date(2026, 1, 1) + timedelta(days=tirage.randrange(730))
+        genre = tirage.choice(["demain", "semaine", "date", "jours"])
+        ecart = {"demain": 1, "semaine": tirage.randrange(1, 8), "date": tirage.randrange(1, 300), "jours": tirage.randrange(2, 60)}[genre]
+        cible = aujourd_hui + timedelta(days=ecart)
+        dit = {"demain": "demain", "semaine": semaine[cible.weekday()], "date": f"le {cible.day} {mois[cible.month - 1]}", "jours": f"dans {ecart} jours"}[genre]
+        mail = f"Bonjour, l'atelier sera fermé {ecrire(cible, tirage.choice(['tout', 'sans an', 'chiffres']))}."
+        if dates_du_mail.a_verifier(mail, None, f"Préviens tous mes clients que je ferme {dit}", aujourd_hui=aujourd_hui):
+            faux.append((aujourd_hui, dit, mail))
+        autre = cible + timedelta(days=tirage.randrange(15, 40))
+        if genre == "date" and not dates_du_mail.a_verifier(f"Fermé {ecrire(autre, 'tout')}.", None, f"Je ferme {dit}", aujourd_hui=aujourd_hui):
+            muets.append((aujourd_hui, dit, autre))
+    assert not faux, f"{len(faux)} : {faux[:3]}"
+    assert not muets, f"{len(muets)} : {muets[:3]}"

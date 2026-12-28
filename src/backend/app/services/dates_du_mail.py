@@ -140,7 +140,8 @@ def _dits(demande: str, aujourd_hui: date) -> Iterator[date]:
         combien = int(nombre) if nombre.isdigit() else {"un": 1, "une": 1}.get(nombre) or _JOURS_ECRITS[nombre]
         yield from dans(combien * (7 if unite == "semaine" else 1))
     # « Je ferme le 15 », sans mois : le prochain 15.
-    for quantieme in re.findall(r"\b(?:le|du|au) (premier|\d{1,2})(?:er)?\b(?! ?(?:h\b|heures?|euros?|€|%|ans|[./-]?\d))", texte):
+    suivi = "|".join(_MOIS_LUS)
+    for quantieme in re.findall(rf"\b(?:le|du|au) (premier|\d{{1,2}})(?:er)?\b(?! ?(?:h\b|heures?|euros?|€|%|ans|[./-]?\d|(?:{suivi})\b))", texte):
         numero = _jour(quantieme)
         yield from [j for j in dans(*range(0, 62)) if j.day == numero][:1]
 
@@ -164,15 +165,16 @@ def a_verifier(
     annonces = list(_dates(texte))
     if not annonces:
         return []
+    jour_meme = aujourd_hui or date.today()
     bornes = jours.bornes if isinstance(jours, DatesAgenda) else jours or set()
-    sources = set(bornes)
+    sources = {jour_meme, *bornes}  # « Manosque, le 28 décembre » : le jour où le mail s’écrit.
     if isinstance(jours, DatesAgenda):
         # Si le mail situe déjà l’événement, le titre d’un autre rendez-vous
         # ne peut pas lui attribuer une date supplémentaire.
         cites = {j for j in bornes if any(m.designe(j) for m in annonces)}
         sources.update(j for j, origine in jours.ecrites.items() if not cites or cites & origine)
     for demande in (demandes,) if isinstance(demandes, str) else demandes:
-        sources.update(_dits(demande, aujourd_hui or date.today()))
+        sources.update(_dits(demande, jour_meme))
     return list(dict.fromkeys(m.en_clair() for m in annonces if not any(m.designe(j) for j in sources)))
 
 
