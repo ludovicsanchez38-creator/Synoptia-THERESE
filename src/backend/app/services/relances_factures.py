@@ -98,9 +98,13 @@ async def preparer(mail: dict[str, Any], session: AsyncSession, fil: str | None,
     adresse = str(cible or "").strip().lower()
     texte = _texte(mail)
     # Seuls les numéros servent encore à vérifier l’identité d’une relance.
-    references = set(_REFERENCE.findall(f"{normaliser(demande)} {texte}"))
+    references = set(_REFERENCE.findall(texte))
     if isinstance(pdf, pdf_au_mail.PdfConfirme):
         references.update(_REFERENCE.findall(pdf.nom.lower()))
+    # « Elle m'a versé 120 € sur FACT-…-001, relance-la pour FACT-…-002 » : le mail dit laquelle, parmi celles de la phrase.
+    dites = set(_REFERENCE.findall(normaliser(demande)))
+    if not references or not references <= dites:
+        references |= dites
     explicite = CHAMP in mail
     if explicite:
         numero = str(mail.pop(CHAMP)).strip().lower()

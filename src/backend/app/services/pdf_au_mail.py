@@ -185,8 +185,11 @@ def _piece_demandee(
 ) -> bool:
     """Une référence désigne sa pièce. Le lien en base seul ne permet pas de lui en substituer une autre."""
     numero = piece.invoice_number.casefold()
-    if references - {numero, origine}:
+    autres = references - {numero, origine}
+    if autres and numero not in references:
         return False
+    # « Envoie FACT-…-001 et FACT-…-002 à Zoé » : l'autre numéro désigne une autre pièce, il ne refuse pas celle-ci.
+    references = references - autres
     texte = " ".join(normaliser(demande).split())
     devis = numero if piece.document_type == "devis" else origine
     if devis and devis in references:
