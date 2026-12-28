@@ -17,6 +17,7 @@ from app.services.skills.markdown_table import sans_balises_de_retour
 PART_RETROUVEE = 0.5
 #: Deux passages de cette ressemblance sont le même, modifié.
 RESSEMBLANCE = 0.55
+AVIS_PRESENTATION = "Vérifie la mise en page de la copie."
 
 
 class NonRetouchable(ValueError):

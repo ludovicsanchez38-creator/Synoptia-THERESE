@@ -23,6 +23,7 @@ from app.services.demande_comprise import (
     retour_demande,
 )
 from app.services.retouche.commun import (
+    AVIS_PRESENTATION,
     Bilan,
     NonRetouchable,
     blocs,
@@ -235,6 +236,15 @@ async def _suite_des_couleurs(session: AsyncSession, conversation_id: str, messa
     return suite_de_couleur(message, precedents, fichiers)
 
 
+def _note_presentation(carte: dict[str, Any]) -> str:
+    """Dire les changements lus sur la carte, sans garantir le placement de chaque élément."""
+    avis = carte.setdefault("avis", [])
+    avis.append(AVIS_PRESENTATION)
+    reserves = " ".join([*carte.get("gardees", []), *avis])
+    return (f" Le fichier « {carte['nom']} » est repris en copie avec {carte['bilan']}. L’original est intact. "
+            f"Dis aussi « {reserves} »")
+
+
 async def _couleurs_d_avant(
     arguments: dict[str, Any], session: AsyncSession, conversation_id: str, message: str, fmt: str, contenu: str, retour: str,
 ) -> str | None:
@@ -282,6 +292,8 @@ async def _couleurs_d_avant(
         **({"avis": [avis]} if avis else {}),
     }
     arguments.pop(ASPECT_INCHANGE, None)
+    if fmt == "pptx":
+        return _note_presentation(arguments[CLE_ECRAN])
     return (f" Le fichier « {source.nom} » de l'utilisateur est rendu avec {arguments[CLE_ECRAN]['bilan']}. Sa mise en page est gardée. N'annonce que cela."
             + (f" À dire à l'utilisateur : {avis}" if avis else ""))
 
@@ -496,6 +508,10 @@ async def _poser_les_couleurs(
         if a_lire := [x for x in (avis_des_montants(absents, bilan), bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
             arguments[CLE_ECRAN]["avis"] = a_lire
             arguments[CLE_RETOUCHE]["avis"] = " ".join(a_lire)
+    if fmt == "pptx":
+        if bilan and bilan.avis:
+            arguments[CLE_ECRAN].setdefault("avis", []).extend(bilan.avis)
+        return _note_presentation(arguments[CLE_ECRAN])
     if demande.fond or demande.grand:
         return (f" Le fichier « {source.nom} » est repris en copie avec {en_clair(demande, rendu, bilan, fmt)}. "
                 f"L'original est intact. {' '.join(reserves(rendu, fmt))} N'annonce que cela.")
@@ -655,7 +671,7 @@ async def poser_la_retouche(
             "ajouts": [x[:200] for x in bilan.ajoutes[:8]], "retires": [x[:200] for x in bilan.retires[:8]],
             "aspects": bilan.aspects if fmt == "xlsx" else [x[:200] for x in bilan.aspects[:8]],
         }
-        if fmt == "docx" and bilan.gardes:
+        if fmt in ("docx", "pptx") and bilan.gardes:
             bilan.avis.append("Ces passages de l’original restent dans la copie : " + " / ".join(bilan.gardes))
         # Ce qui contredit la réponse se lit sur la carte, pas seulement sous le fichier une fois créé.
         if a_lire := [x for x in (couleurs_refusees, avis_annonce, bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "", *bilan.avis) if x]:
@@ -670,6 +686,8 @@ async def poser_la_retouche(
             return (f" Attention : ce contenu est identique à « {source.nom} », le fichier ne changera pas. "
                     f"{bilan.perdus_en_clair() + ' ' if bilan.perdus else ''}Si une "
                     "modification était demandée, rappelle l'outil avec le contenu modifié.")
+        if fmt == "pptx":
+            return _note_presentation(arguments[CLE_ECRAN])
         note = (f" Le fichier « {source.nom} » de l'utilisateur est repris tel quel, avec : {bilan.en_clair()}. Sa mise en page "
                 "est gardée et l'original n'est pas touché. N'annonce que cela.")
         if bilan.gardes:
@@ -792,11 +810,13 @@ async def _deposer_les_couleurs(
 
 def recu(nom: str, bilan: Bilan, couleurs: str = "") -> str:
     """Ce que la personne lit sous son fichier. `couleurs` : « ses couleurs d'avant », quand c'est la demande."""
+    suite = (f"L’original est intact. {AVIS_PRESENTATION}" if Path(nom).suffix.lower() == ".pptx"
+             else "Le reste n'a pas bougé et l'original est intact.")
     if couleurs and not bilan.change():
-        return " ".join([f"c'est ton fichier « {nom} », avec {couleurs}. Le reste n'a pas bougé et l'original est intact.", *bilan.avis])
+        return " ".join([f"c'est ton fichier « {nom} », avec {couleurs}. {suite}", *bilan.avis])
     if not bilan.change():
         return " ".join([f"c'est une copie de « {nom} », sans aucun changement.", *([bilan.perdus_en_clair()] if bilan.perdus else [])])
-    phrase = f"c'est ton fichier « {nom} », avec {couleurs + ' et ' if couleurs else ''}{bilan.en_clair()}. Le reste n'a pas bougé et l'original est intact."
+    phrase = f"c'est ton fichier « {nom} », avec {couleurs + ' et ' if couleurs else ''}{bilan.en_clair()}. {suite}"
     if bilan.gardes:
         extrait = " ".join(bilan.gardes[0].split())
         phrase += f" Gardé aussi, faute de demande de retrait : « {extrait[:80]}{'…' if len(extrait) > 80 else ''} »"
