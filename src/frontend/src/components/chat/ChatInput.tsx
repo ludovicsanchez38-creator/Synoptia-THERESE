@@ -131,6 +131,14 @@ interface PendingCloudConsent {
   dataCategories: string[];
 }
 
+type RepriseMemoire = { message: string; id: string; conversationId: string; bulle?: string; mail?: ReturnType<typeof selectionMail> };
+
+// L’attente suit la bulle d’origine pendant la session. Ni les pièces ni
+// l’accord ne sont sérialisés. Retirer la bulle libère aussi cette attente.
+const accordsParMessage = new WeakMap<Message, {
+  accord: PendingCloudConsent; reprise: RepriseMemoire; fichiers: AttachedFile[];
+}>();
+
 interface AttachedFile extends DroppedFile {
   indexStatus: 'indexing' | 'ready' | 'error';
   indexError?: string;
@@ -299,7 +307,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   // Mémorise le FOURNISSEUR accordé dans la session : changer de fournisseur
   // redemande un accord (consentement par fournisseur, revue 0.40).
   const cloudConsentGrantedRef = useRef<string | null>(null);
-  const repriseMemoireRef = useRef<{ message: string; id: string; conversationId: string; bulle?: string; mail?: ReturnType<typeof selectionMail> } | null>(null);
+  const repriseMemoireRef = useRef<RepriseMemoire | null>(null);
   const [repriseFournisseur, setRepriseFournisseur] = useState<RepriseFournisseur | null>(null);
   const repriseActive = repriseFournisseur?.conversationId === currentConversationId
     && repriseFournisseur.message === input.trim() ? repriseFournisseur : null;
@@ -879,49 +887,38 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     setStreaming(true);
     setActivity('thinking', 'Envoi en cours...');
     let assistantMessageId = '';
+    let filEnvoi = useChatStore.getState().currentConversationId;
     let bulleUtilisateurId = reprise && 'bulle' in reprise ? reprise.bulle ?? '' : '';
     let refusFournisseur: RepriseFournisseur | null = null;
     const accepterMessage = () => {
       if (assistantMessageId) return;
       // Point 13 : le texte quitte le champ, un nouvel envoi redevient possible.
       texteEnVolRef.current = null;
-    // Add user message
-    // Revue Soso, passe 3 : le message ajouté localement doit porter le drapeau,
-    // sinon changer de fournisseur en cours de conversation ne redemande pas le
-    // consentement documentaire — le backend rejoue pourtant bien le document.
-    // Le drapeau n'était posé qu'au rechargement depuis le backend, or la
-    // synchronisation préserve les messages locaux et ne recharge pas une
-    // conversation déjà remplie.
-    if (!reprise) bulleUtilisateurId = addMessage({
-      role: 'user',
-      content: messageContent,
-      ...(sentFiles.length > 0 ? { hasAttachments: true } : {}),
-    });
-    // Suggestion Dr_logic 20/07 : l'ENVOI ramène toujours en bas de la
-    // conversation (le scroll manuel reste respecté PENDANT la réponse).
-    window.dispatchEvent(new CustomEvent('therese:scroll-chat-bottom'));
-    setInput('');
-    // B-1509 : le brouillon s'efface quand son texte quitte le champ, jamais
-    // à la fin de la réponse (un texte tapé entre-temps y serait perdu).
-    clearDraft();
-    setAttachedFiles([]); // Clear attached files after sending
-    attachedPathsRef.current.clear();
-
-    // Reset textarea height
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-    }
-
-    // Start streaming
-
-    // Create placeholder assistant message for streaming
-    assistantMessageId = addMessage({
-      role: 'assistant',
-      content: '',
-      isStreaming: true,
-      ...(envoyerLocalement && { gesteLocal: true }),
-    });
-
+      // Le premier événement peut arriver après le passage à un autre fil.
+      // Les deux bulles appartiennent au fil qui a demandé cet envoi.
+      // Le drapeau des pièces permet de redemander l’accord documentaire
+      // en cas de changement de fournisseur sans recharger les messages.
+      if (!reprise) bulleUtilisateurId = addMessage({
+        role: 'user',
+        content: messageContent,
+        ...(sentFiles.length > 0 ? { hasAttachments: true } : {}),
+      }, filEnvoi ?? undefined);
+      if (useChatStore.getState().currentConversationId === filEnvoi) {
+        window.dispatchEvent(new CustomEvent('therese:scroll-chat-bottom'));
+        setInput('');
+        // B-1509 : effacer au départ du texte pour conserver ce qui est
+        // saisi pendant la réponse.
+        clearDraft();
+        setAttachedFiles([]);
+        attachedPathsRef.current.clear();
+        if (textareaRef.current) textareaRef.current.style.height = 'auto';
+      }
+      assistantMessageId = addMessage({
+        role: 'assistant',
+        content: '',
+        isStreaming: true,
+        ...(envoyerLocalement && { gesteLocal: true }),
+      }, filEnvoi ?? undefined);
     };
 
     let accumulatedContent = '';
@@ -967,6 +964,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       // l'attente, et le rattachement vient peut-être de le remplacer. Envoyer
       // l'ancien, c'est un identifiant que le serveur ne connaît pas.
       const conversation = currentConversation();
+      if (conversation?.id !== filEnvoi && useChatStore.getState().conversations.some(c => c.id === filEnvoi)) return;
       const idCourant = conversation?.id ?? currentConversationId;
       // Revue 30/08 : si l'envoi part AVANT le rattachement, partir sans id
       // faisait créer une seconde conversation. On persiste ici, le
@@ -976,6 +974,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         syncedConversationId = await assurerConversationPersistee(idCourant);
       }
       let idDeLaCarte = syncedConversationId ?? idCourant;
+      filEnvoi = idDeLaCarte;
       // 0.90.2 : les cartes nées de cet envoi retirent celles des envois précédents.
       const tourEcran = prochainTourEcran();
 
@@ -1073,18 +1072,12 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
               MEMORY_CARDS_CATEGORY] });
         } else if (chunk.type === 'memory_consent_required' && chunk.provider && chunk.message_id && chunk.conversation_id) {
           accordMemoireEnAttente = true;
-          repriseMemoireRef.current = { message: trimmed, id: chunk.message_id, conversationId: chunk.conversation_id,
+          const source = useChatStore.getState().conversations
+            .find(c => c.id === chunk.conversation_id)?.messages.find(m => m.id === bulleUtilisateurId);
+          const repriseEnAttente = { message: trimmed, id: chunk.message_id, conversationId: chunk.conversation_id,
             bulle: bulleUtilisateurId || undefined, mail };
-          setInput(trimmed);
-          // B-1837 : accepterMessage a déjà vidé la liste. Sans remise, la
-          // reprise part sans file_paths. Même geste que l'échec d'envoi.
-          setAttachedFiles((current) => {
-            const fichiers = current.length > 0 ? current : sentFiles;
-            for (const file of fichiers) attachedPathsRef.current.add(file.path);
-            return fichiers;
-          });
           const service = consentLabel || libelleDuFournisseur(chunk.provider);
-          setPendingCloudConsent({ action: 'message', purpose: chunk.purpose ?? 'llm',
+          const accord: PendingCloudConsent = { action: 'message', purpose: chunk.purpose ?? 'llm',
             pieceRecue: chunk.piece_recue,
             provider: chunk.provider, providerLabel: service,
             memoryOrigin: `${currentProvider}:${currentModel}`,
@@ -1105,7 +1098,19 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
               ...(chunk.purpose === 'documents'
                 ? ['texte des documents joints ou relus à chaque message, éventuellement tronqué']
                 : []),
-              MEMORY_CARDS_CATEGORY] });
+              MEMORY_CARDS_CATEGORY] };
+          if (source) accordsParMessage.set(source, { accord, reprise: repriseEnAttente, fichiers: sentFiles });
+          if (useChatStore.getState().currentConversationId === chunk.conversation_id) {
+            repriseMemoireRef.current = repriseEnAttente;
+            setInput(trimmed);
+            // B-1837 : remettre les pièces du premier envoi pour la reprise.
+            setAttachedFiles((current) => {
+              const fichiers = current.length > 0 ? current : sentFiles;
+              for (const file of fichiers) attachedPathsRef.current.add(file.path);
+              return fichiers;
+            });
+            setPendingCloudConsent(accord);
+          }
           removeMessage(assistantMessageId);
         } else if (chunk.type === 'notice' && chunk.content) {
           // Tour 11 (relecture 10) : un avis système est rangé à part. Il
@@ -1423,6 +1428,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   deepResearchRef.current = handleDeepResearch;
 
   const confirmCloudConsent = useCallback(() => {
+    const fil = pendingCloudConsent?.retirerSiAnnule?.conversationId;
+    if (fil && fil !== useChatStore.getState().currentConversationId) return;
     if (!pendingCloudConsent || (pendingCloudConsent.pieceRecue && destinationAccord !== pendingCloudConsent.provider)
       || (pendingCloudConsent.memoryOrigin
       ? pendingCloudConsent.memoryOrigin !== `${currentProvider}:${currentModel}`
@@ -1448,6 +1455,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     const { action, dossier } = pendingCloudConsent;
     setPendingCloudConsent(null);
     window.setTimeout(() => {
+      if (fil && fil !== useChatStore.getState().currentConversationId) return;
       if (action === 'message') void sendMessageRef.current(dossier);
       else if (action === 'deep-research') void deepResearchRef.current();
     }, 0);
@@ -1634,12 +1642,29 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   useEffect(() => {
     const precedente = conversationPrecedenteRef.current;
     conversationPrecedenteRef.current = currentConversationId;
+    const derniere = useChatStore.getState().currentConversation()?.messages.at(-1);
+    const attente = derniere && accordsParMessage.get(derniere);
+    if (attente && attente.reprise.conversationId === currentConversationId) {
+      repriseMemoireRef.current = attente.reprise;
+      setPendingCloudConsent(attente.accord);
+      setInput(attente.reprise.message);
+      setAttachedFiles(attente.fichiers);
+      attachedPathsRef.current = new Set(attente.fichiers.map(f => f.path));
+      return;
+    }
+    const quitteAccord = repriseMemoireRef.current && repriseMemoireRef.current.conversationId !== currentConversationId;
+    if (quitteAccord) {
+      repriseMemoireRef.current = null;
+      setPendingCloudConsent(null);
+      setAttachedFiles([]);
+      attachedPathsRef.current.clear();
+    }
     const draft = restoreDraft();
     const vraieBascule =
       precedente !== null
       && precedente !== currentConversationId
       && useChatStore.getState().conversations.some((c) => c.id === precedente);
-    if (vraieBascule || (draft && !input)) {
+    if (quitteAccord || vraieBascule || (draft && !input)) {
       setInput(draft);
       // Resize textarea pour le brouillon restauré
       setTimeout(() => {
