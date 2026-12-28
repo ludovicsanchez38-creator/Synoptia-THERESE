@@ -48,3 +48,18 @@ async def test_accord_apres_payload_et_reprise_sans_dupliquer_la_source(client, 
     assert rep.status_code == 200 and len(fournisseur[2]) == 1
     messages = (await db_session.execute(select(Message).where(Message.role == 'user'))).scalars().all()
     assert len(messages) == 1
+
+
+@pytest.mark.asyncio
+async def test_seuls_les_horaires_corriges_repartent_dans_le_fil(client, db_session, fournisseur):  # noqa: F811
+    fiche = await memory_cards.ecrire(action(subject='horaires de travail', title='Non-travail le lundi',
+                                             content='Je ne travaille pas le lundi.'))
+    texte = 'Je ne travaille pas le mercredi.'
+    rep = await client.patch(f"/api/memory/cards/{fiche['id']}", json={
+        'version': 1, 'title': texte, 'content': texte, 'reason': '',
+    })
+    assert rep.status_code == 200 and rep.json()['protected']
+    rep = await client.post('/api/chat/send', json={'message': 'Quel jour est-ce que je ne travaille pas ?', 'stream': True})
+    assert rep.status_code == 200 and len(fournisseur[2]) == 1
+    contexte = fournisseur[2][0]['system']
+    assert texte in contexte and 'Non-travail le lundi' not in contexte and 'Je ne travaille pas le lundi.' not in contexte
