@@ -15,8 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 _HEURE = r'^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'
-#: Au-delà, un rappel est presque toujours une faute d'année.
-RAPPELS_AU_PLUS = 50
 
 
 class ReglagePoint(BaseModel):
@@ -107,9 +105,8 @@ async def poser_un_rappel(demande: DemandeRappel, session: AsyncSession = Depend
     maintenant = datetime.now()
     if datetime.combine(demande.le, time.fromisoformat(demande.heure)) <= maintenant:
         raise HTTPException(422, 'Choisis une date et une heure à venir.')
-    actives = await programmations.programmations_actives(session)
-    if sum(p.genre == programmations.RAPPEL for p in actives) >= RAPPELS_AU_PLUS:
-        raise HTTPException(409, f'Tu as déjà {RAPPELS_AU_PLUS} rappels en attente.')
+    if limite := await programmations.limite_des_rappels(session):
+        raise HTTPException(409, limite)
     prog = Programmation(
         genre=programmations.RAPPEL, texte=demande.texte, heure=demande.heure, le=demande.le.isoformat(),
         derniere_echeance=maintenant.strftime('%Y-%m-%dT%H:%M'),
