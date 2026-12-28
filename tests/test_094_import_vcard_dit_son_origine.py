@@ -45,6 +45,27 @@ async def test_un_couple_a_une_adresse_reste_deux_personnes(client, mettre_a_jou
     assert bilan["created"] == 2 and {n: c.phone for n, c in fiches.items()} == {"Anne": "0600000001", "Paul": "0600000002"}
 
 
+TELEPHONE = (
+    "BEGIN:VCARD\r\nVERSION:3.0\r\nN:;Papa;;;\r\nFN:Papa\r\nTEL:0600000010\r\nEND:VCARD\r\n"
+    "BEGIN:VCARD\r\nVERSION:3.0\r\nN:;Paul;;;\r\nFN:Paul\r\nTEL:0600000011\r\nEND:VCARD\r\n"
+    "BEGIN:VCARD\r\nVERSION:3.0\r\nN:;Paul;;;\r\nFN:Paul\r\nTEL:0600000012\r\nEND:VCARD\r\n"
+    "BEGIN:VCARD\r\nVERSION:3.0\r\nN:;;;;\r\nFN:Matériaux du Verdon\r\nORG:Matériaux du Verdon;\r\nTEL:0492000001\r\nX-ABShowAs:COMPANY\r\nEND:VCARD\r\n"
+    "BEGIN:VCARD\r\nVERSION:3.0\r\nN:;;;;\r\nFN:Lina Roche\r\nTEL:0600000013\r\nEND:VCARD\r\n").encode()
+
+
+async def test_le_carnet_d_un_telephone_garde_ses_entreprises_et_ne_double_rien(client):
+    """« Papa », deux Paul, un fournisseur sans nom de personne : importés une fois, puis une seconde."""
+    async def lire():
+        async with get_session_context() as session:
+            return sorted((c.display_name, c.phone) for c in (await session.execute(select(Contact))).scalars().all())
+
+    premier, _ = await _importer(client, TELEPHONE)
+    attendu = [("Lina Roche", "0600000013"), ("Matériaux du Verdon", "0492000001"), ("Papa", "0600000010"), ("Paul", "0600000011"), ("Paul", "0600000012")]
+    assert premier["created"] == 5 and not premier["ecartees"] and await lire() == attendu
+    second, _ = await _importer(client, TELEPHONE, mettre_a_jour=True)
+    assert second["created"] == 0 and await lire() == attendu
+
+
 async def test_le_meme_fichier_deux_fois_ne_double_rien(client):
     contenu = _vcf(("Anne", "Martin", "0600000001", "martin@exemple.test"), ("Paul", "Martin", "0600000002", "martin@exemple.test"), ("Jean Pierre", "Roy", "0600000003", "jp@exemple.test"))
     await _importer(client, contenu)

@@ -10,6 +10,7 @@ délèguent ici : une règle, un bilan.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from app.models.entities import Contact
 from app.services.civil_time import date_civile_paris
 from app.services.import_service import parse_vcf_avec_ecarts, resume_des_ecarts
 from app.services.scoring import calculate_base_score
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -82,6 +84,16 @@ async def _fiche_existante(
             return _NomAmbigu()
         if homonymes:
             return homonymes[0]
+        return None
+    # 0.94 : « Papa », « Point P ». Un seul nom ne dit pas qui c'est, le numéro si ; sans cela, le même carnet importé deux fois doublait ces fiches.
+    prenom, nom, societe = (str(carte.get(champ) or "").strip() for champ in ("first_name", "last_name", "company"))
+    if prenom or nom or societe:
+        proches = (await session.execute(select(Contact).where(
+            func.coalesce(Contact.first_name, "") == prenom, func.coalesce(Contact.last_name, "") == nom,
+            *([] if prenom or nom else [Contact.company == societe])))).scalars().all()
+        for fiche in proches:
+            if re.sub(r"\D", "", fiche.phone or "") == re.sub(r"\D", "", str(carte.get("phone") or "")):
+                return fiche
     return None
 
 
