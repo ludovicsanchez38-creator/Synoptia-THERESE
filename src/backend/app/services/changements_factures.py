@@ -334,8 +334,8 @@ def _mentions(arguments: dict[str, Any]) -> dict[str, str]:
 
     resultat: dict[str, str] = {}
     for cle in ("date", *_MENTIONS):
-        if cle not in arguments:
-            continue
+        if cle not in arguments or (cle == "due_date" and arguments.get("echeance_choisie") is False):
+            continue  # Une échéance tirée de la note se recalcule avec elle, elle n'a pas été demandée.
         valeur = arguments[cle]
         if not isinstance(valeur, str) or not (valeur := valeur.strip()):
             raise Refus(f"Le champ {cle} est vide ou illisible. Précise la valeur à inscrire sur le brouillon.")
@@ -559,19 +559,21 @@ class CorrectionsDuTour:
         return carte
 
 
-async def _verifier_l_acompte(piece: Invoice, lignes: list[InvoiceLineRequest], session: AsyncSession) -> None:
-    """Le contrôle du clic, fait avant la carte : une carte affichée s'exécute."""
+async def _verifier_le_lien_au_devis(piece: Invoice, lignes: list[InvoiceLineRequest], session: AsyncSession) -> None:
+    """Le contrôle du clic, fait avant la carte, même pour une simple note : une carte affichée s'exécute."""
     from app.routers import invoices
     from app.services.changements import Refus
     from app.services.solde_devis import verifier_facture
 
-    if not piece.acompte_sur_id:
+    if not (piece.acompte_sur_id or piece.solde_devis):
         return
-    corrigee = Invoice(**piece.model_dump())
-    corrigee.lines = invoices._lignes_calculees(corrigee, lignes)
-    corrigee.subtotal_ht, corrigee.total_tax, corrigee.total_ttc = invoices._calculate_invoice_totals(corrigee.lines)
+    visee = piece
+    if lignes:
+        visee = Invoice(**piece.model_dump())
+        visee.lines = invoices._lignes_calculees(visee, lignes)
+        visee.subtotal_ht, visee.total_tax, visee.total_ttc = invoices._calculate_invoice_totals(visee.lines)
     try:
-        await verifier_facture(session, corrigee)
+        await verifier_facture(session, visee)
     except HTTPException as erreur:
         raise Refus(str(erreur.detail)) from erreur
 
@@ -625,7 +627,7 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
     # Une ligne simplement redite ne doit pas recréer les lignes de la pièce.
     if lignes and (not valeurs or lignes != [InvoiceLineRequest.model_validate(ligne, from_attributes=True) for ligne in piece.lines]):
         valeurs["lines"] = [ligne.model_dump() for ligne in lignes]
-        await _verifier_l_acompte(piece, lignes, session)
+    await _verifier_le_lien_au_devis(piece, lignes if "lines" in valeurs else [], session)
     avis = []
     if piece.document_type == "facture" and "notes" in valeurs and "due_date" not in valeurs and (delai := delai_dit(valeurs["notes"])) is not None:
         # « Paiement à réception » au-dessus d'une échéance à trente jours : le papier dirait deux choses.
@@ -660,7 +662,8 @@ async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], cart
             raise Refus("Ce brouillon n’est plus accessible. Rien n’a été fait.")
         _verifier_brouillon(piece, lignes="lines" in valeurs)
         verifier_champs(valeurs.keys() - {"lines", "echeance_choisie", *_MENTIONS}, "sur la carte")
-        if _mentions(valeurs) != {cle: valeur for cle, valeur in valeurs.items() if cle not in ("lines", "echeance_choisie")}:
+        lues = {cle: valeur for cle, valeur in valeurs.items() if cle not in ("lines", "echeance_choisie")}
+        if _mentions(lues) != lues:
             raise Refus("Les mentions du brouillon ont changé. Vérifie une nouvelle carte.")
         demande = UpdateInvoiceRequest.model_validate(valeurs)
         avant, apres = _apercus(piece, demande)

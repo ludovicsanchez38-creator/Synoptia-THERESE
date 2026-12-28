@@ -76,3 +76,22 @@ async def test_une_note_de_paiement_emmene_l_echeance(atelier):
     autre = await creer(atelier, await client_fictif())
     la_carte = await carte(quoi="facture", geste="modifier", cible=autre["id"], notes="Accès par la cour")
     assert "Échéance" not in la_carte["apres"]
+
+
+async def test_une_note_de_delai_puis_un_prix_dans_la_meme_reponse(atelier):
+    """Deux corrections groupées sur une carte : l'échéance tirée de la note reste un délai, elle se recompte à l'envoi."""
+    from app.services.changements_factures import CorrectionsDuTour
+
+    from tests.argent_094.gestes import get_session_context
+
+    piece = await creer(atelier, await client_fictif())
+    lot, base = CorrectionsDuTour(), {"quoi": "facture", "geste": "modifier", "cible": piece["id"]}
+    async with get_session_context() as session:
+        premiere = await lot.preparer({**base, "notes": "Payable à 45 jours"}, session, None, "global", None)
+        lot.cartes[premiere["_cible"]["id"]] = premiere
+        groupee = await lot.preparer({**base, "ligne": "1", "unit_price_ht": 900}, session, None, "global", None)
+    assert "Échéance : 11/02/2027" in groupee["apres"] and "1\u00a0080,00" in groupee["apres"]
+    assert (await oui(groupee))["success"]
+    assert (await lire(atelier, piece))["echeance_choisie"] is False
+    horloge.regler(2027, 1, 5)
+    assert (await emettre(atelier, piece))["due_date"][:10] == "2027-02-19"
