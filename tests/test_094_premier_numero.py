@@ -235,11 +235,19 @@ def test_migration_et_demarrage_conservent_le_choix(tmp_path):
     "Commence une facture à 42 euros pour Estelle.",
     "Démarre ma facture à 42 € pour la pose.",
     "Ma première facture pour Noé, 42 € au forfait.",
+    # Relecture du 28/12 : ces phrases interdisaient toute pièce, la garde lisait les mots et non les champs.
+    "Fais les deux factures du chantier qui a commencé lundi : Zoé 42 €, Paul 30 €",
+    "Prépare les factures du début du mois, 42 € pour Zoé",
+    "C’est la première facture de Zoé, elle me donnera son numéro de TVA, 42 €",
 ])
-def test_la_creation_d_une_facture_reste_possible(demande):
-    from app.services.changements_factures import refus_de_double
+async def test_la_creation_d_une_facture_reste_possible(demande):
+    from app.services.brouillon_facture import preparer_dans_le_fil
 
-    assert not refus_de_double(demande, {"document_type": "facture"})
+    piece = {"document_type": "facture", "lines": [{"description": "Pose", "quantity": 1, "unit_price_ttc": 42, "tva_rate": 20}]}
+    prets, refus = await preparer_dans_le_fil(piece, None, demande, None)
+    assert refus is None and prets["lines"]
+    for champ in ("premier_numero", "invoice_number"):
+        assert "premier numéro" in (await preparer_dans_le_fil({**piece, champ: 42}, None, demande, None))[1]
 
 
 @pytest.mark.parametrize("demande", [

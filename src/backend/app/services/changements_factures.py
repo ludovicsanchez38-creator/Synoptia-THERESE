@@ -62,16 +62,6 @@ _CHAMPS = {"description", "quantity", "unit_price_ht", "unit_price_ttc", "tva_ra
 _CENTIME = Decimal("0.01")
 
 
-_REPRISE = re.compile(
-    r"\b(?:premier numero (?:de |des |de mes |de nos )?factur|numerotation (?:de |des |de mes |de nos )?factur|"
-    r"premiere facture.{0,42}(?:numero|\bn[°o]\s*\d|fact-)|"
-    r"(?:commenc|demarr|debut)\w*.{0,35}factures?\b.{0,20}(?:numero|n[°o]\s*\d|fact-)|"
-    r"(?:commenc|demarr|debut)\w*.{0,35}factures\b +a +\d|"
-    r"(?:commenc|demarr|debut)\w* a (?:partir de )?\d+ .{0,18}factures\b|"
-    r"factures\b.{0,35}(?:commenc|demarr|debut|a partir du numero))"
-)
-
-
 def verifier_numero_demande(arguments: dict[str, Any], message: str) -> None:
     """Le dernier message fixe le départ. Ni un montant ni une ancienne référence ne le fixent."""
     from app.services.changements import Refus
@@ -98,12 +88,12 @@ def verifier_numero_demande(arguments: dict[str, Any], message: str) -> None:
         raise Refus("Précise un seul numéro de départ en chiffres pour cette année, sans le numéro précédent.")
 
 
-def refus_de_double(message: str, arguments: dict[str, Any]) -> str | None:
-    """Le choix du premier numéro ne crée jamais de pièce."""
+def refus_de_double(arguments: dict[str, Any]) -> str | None:
+    """Le choix du premier numéro ne crée jamais de pièce. Les champs le disent, pas la phrase :
+    « les factures du début du mois » n'a rien à voir avec la numérotation."""
     if arguments.get("document_type") not in ("devis", "facture"):
         return None
-    plat = normaliser(message).strip()
-    if "premier_numero" in arguments or "invoice_number" in arguments or _REPRISE.search(plat):
+    if "premier_numero" in arguments or "invoice_number" in arguments:
         return ("Le premier numéro se choisit avant la première émission de chaque année. Aucune pièce créée. Pour un choix explicite, "
                 "utilise modifier_ou_annuler, geste=modifier, quoi=facture, cible=numerotation, premier_numero en chiffres.")
     return None
