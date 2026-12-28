@@ -520,11 +520,16 @@ class _Copie:
         paires = [(a, b) for a, b in aligner(vieilles, neuves, reconnue, score) if any(neuves[b])]
         # Entre deux lignes retrouvées, autant d'anciennes que de nouvelles, et une valeur
         # commune : la même ligne, renommée (« Remise 5,5 % » devenue « Rabais 5,5 % »).
+        def a_la_meme_place(ancienne: list[str], nouvelle: list[str]) -> bool:
+            """« 5 quai Bessières », seul sous le nom du client, laisse sa place à l'adresse du suivant : elle restait dessous, sur le devis d'un autre."""
+            pleines = [[c for c, x in enumerate(y) if x] for y in (ancienne, nouvelle)]
+            return pleines[0] == pleines[1] and (self.permis.autre or (len(pleines[0]) == 1 and lire_un_nombre(ancienne[pleines[0][0]]) is None))
+
         bornes = [(-1, -1), *paires, (len(vieilles), len(neuves))]
         for (a0, b0), (a1, b1) in zip(bornes, bornes[1:], strict=False):
             if a1 - a0 == b1 - b0:
                 paires += [(a, b) for a, b in zip(range(a0 + 1, a1), range(b0 + 1, b1), strict=True)
-                           if {x.casefold() for x in vieilles[a] if x} & {x.casefold() for x in neuves[b] if x}]
+                           if {x.casefold() for x in vieilles[a] if x} & {x.casefold() for x in neuves[b] if x} or a_la_meme_place(vieilles[a], neuves[b])]
         # « Trie du plus gros au plus petit » : les mêmes lignes dans un autre ordre. Chaque place reçoit
         # les valeurs de la ligne qui y vient, et les formules, qui lisent leur ligne, ne bougent pas.
         prises, posees = {a for a, _ in paires}, {b for _, b in paires}
