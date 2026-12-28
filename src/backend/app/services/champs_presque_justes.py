@@ -10,6 +10,7 @@ quand un seul lui ressemble et qu'il est encore vide.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterable
 from difflib import get_close_matches
 from typing import Any
@@ -31,6 +32,54 @@ def redresser_les_champs(arguments: dict[str, Any], champs: Iterable[str]) -> di
             logger.info("Champ d'outil redressé : %s lu comme %s", cle, proches[0])
             redresses[proches[0]] = redresses.pop(cle)
     return redresses
+
+
+#: Les champs de texte des outils de mémoire. Un modèle y met une liste, un objet ou un nombre : la carte s'affichait, et la base
+#: refusait après le oui (0.94, relecture du 28/12).
+_TEXTES: dict[str, tuple[str, ...]] = {
+    "create_contact": ("first_name", "last_name", "company", "email", "phone", "address", "notes"),
+    "create_project": ("name", "description", "status"),
+    "read_contact": ("query",), "search_files": ("query",), "read_file": ("file_id",),
+    "upsert_memory_card": ("kind", "subject", "relecture", "title", "content", "reason", "contact_id", "project_id", "id"),
+}
+_LONGS = frozenset(("notes", "description", "content", "reason"))
+
+
+def _en_texte(champ: str, valeur: Any) -> str | None:
+    if valeur is None or isinstance(valeur, bool):
+        return None
+    if isinstance(valeur, str):
+        return None if valeur.strip().casefold() in ("null", "none", "undefined") else valeur
+    if isinstance(valeur, (int, float)):
+        texte = str(int(valeur)) if float(valeur).is_integer() else str(valeur)
+        # Un téléphone écrit comme un nombre a perdu son zéro.
+        return f"0{texte}" if champ == "phone" and re.fullmatch(r"[1-9]\d{8}", texte) else texte
+    if isinstance(valeur, dict):
+        morceaux = [lu if champ == "address" else f"{cle} : {lu}" for cle, v in valeur.items() if (lu := _en_texte(champ, v))]
+    elif isinstance(valeur, (list, tuple)):
+        morceaux = [lu for v in valeur if (lu := _en_texte(champ, v))]
+    else:
+        return str(valeur)
+    return ("\n" if champ in _LONGS else ", ").join(morceaux) or None
+
+
+def valeurs_en_texte(nom: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Les valeurs d'un outil de mémoire telles que sa carte les montrera et que la base les gardera."""
+    champs = _TEXTES.get(nom)
+    if champs is None:
+        return arguments
+    propres = {cle: lu for cle, valeur in arguments.items() if (lu := _en_texte(cle, valeur) if cle in champs else valeur) is not None}
+    if nom == "upsert_memory_card" and isinstance(version := propres.get("version"), str) and version.strip().isdigit():
+        propres["version"] = int(version)  # « 3 » n'était pas 3 : « cette fiche a changé ».
+    if nom == "create_contact" and (prenom := " ".join(propres.get("first_name", "").split())) and (famille := " ".join(propres.get("last_name", "").split())):
+        # Le nom entier dans les deux champs, ou répété dans l'un : « Lina Roche Lina Roche ».
+        if prenom.casefold() == famille.casefold() and " " in prenom:
+            propres["first_name"], propres["last_name"] = prenom.split(" ", 1)
+        elif prenom.casefold().endswith(f" {famille.casefold()}"):
+            propres["first_name"] = prenom[:-len(famille) - 1]
+        elif famille.casefold().startswith(f"{prenom.casefold()} "):
+            propres["last_name"] = famille[len(prenom) + 1:]
+    return propres
 
 
 def champs_d_un_outil(outils: Iterable[dict[str, Any]], nom: str) -> list[str]:

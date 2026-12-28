@@ -310,6 +310,13 @@ def _statut_de_projet(valeur: Any) -> str | None:
 def _budget_de_projet(valeur: Any) -> float | None:
     """B-1219 : un budget illisible, négatif ou infini n'est pas enregistré
     (un budget infini faisait tomber la liste des projets en erreur 500)."""
+    if isinstance(valeur, str):
+        # 0.94 : « 3 600 € », « 3.600,50 » et « 3.600 » se lisent comme la personne les dit.
+        from app.services.calcul_exact import _nombres_de_la_colonne
+
+        ecrit = re.sub(r"(?i)\b(?:euros?|eur|ht|ttc)\b", "", valeur).strip()
+        lu = _nombres_de_la_colonne([ecrit.replace(".", "") if re.fullmatch(r"\d{1,3}(?:\.\d{3})+\s*€?", ecrit) else ecrit])[0]
+        valeur = valeur if lu is None else lu
     try:
         nombre = float(valeur)
     except (TypeError, ValueError):
