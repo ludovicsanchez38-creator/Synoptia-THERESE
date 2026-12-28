@@ -2276,6 +2276,30 @@ async def reprendre_l_objet(
     return {**arguments, "subject": f"Re: {_PREFIXE_DE_REPONSE_RE.sub('', origine.subject).strip()}"}
 
 
+def mail_a_completer(arguments: dict[str, Any]) -> str | None:
+    """Ce que le clic refuserait ou laisserait de côté, dit avant la carte. Range la date de surveillance au bon format."""
+    for champ, nom in (("subject", "l’objet"), ("body", "le texte")):
+        if not str(arguments.get(champ) or "").strip():
+            return f"Il manque {nom} du mail. Aucune carte. Rappelle send_email avec un mail complet."
+    voulue = arguments.get("prevenir_sans_reponse_le")
+    if voulue in (None, ""):
+        arguments.pop("prevenir_sans_reponse_le", None)
+        return None
+    from app.services.courrier_en_attente import HORIZON_JOURS
+
+    aujourd_hui = date.today()
+    for forme in ("%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            jour = datetime.strptime(str(voulue).strip()[:10], forme).date()
+        except ValueError:
+            continue
+        if aujourd_hui < jour <= aujourd_hui + timedelta(days=HORIZON_JOURS):
+            arguments["prevenir_sans_reponse_le"] = jour.isoformat()
+            return None
+    return (f"« {voulue} » ne peut pas servir à surveiller la réponse. Aucune carte. Donne prevenir_sans_reponse_le au format AAAA-MM-JJ, "
+            f"à partir de demain et dans les {HORIZON_JOURS} jours, ou omets-le.")
+
+
 def repondre_ailleurs(arguments: dict[str, Any], courrier: _Courrier | None) -> str:
     """La carte répond à l'adresse d'un robot : elle le dit, avec celle où la personne attend la réponse."""
     if courrier is None:

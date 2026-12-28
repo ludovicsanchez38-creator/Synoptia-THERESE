@@ -5,7 +5,7 @@ refusée par le serveur s'annonçait « envoyée ». La réponse à une demande 
 """
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import aiosmtplib
@@ -83,6 +83,24 @@ async def test_la_carte_affichee_part_a_ces_adresses(client, boite, monkeypatch,
 async def test_pas_de_carte_vouee_au_refus(client, boite, monkeypatch, champs):
     carte, retours = await carte_du_mail(client, monkeypatch, "Écris à Paul que je passe mardi", **champs)
     assert carte is None and "adresse" in retours[0] and "Aucune carte" in retours[0]
+
+
+HIER, DEMAIN = date.today() - timedelta(days=1), date.today() + timedelta(days=1)
+
+
+@pytest.mark.parametrize(("champs", "motif"), [
+    ({"subject": ""}, "l’objet"), ({"subject": None}, "l’objet"), ({"body": "  "}, "le texte"),
+    ({"prevenir_sans_reponse_le": HIER.isoformat()}, "à partir de demain"), ({"prevenir_sans_reponse_le": "vendredi"}, "AAAA-MM-JJ"),
+])
+async def test_un_mail_incomplet_se_complete_avant_la_carte(client, boite, monkeypatch, champs, motif):
+    carte, retours = await carte_du_mail(client, monkeypatch, "Écris à Karim", to="karim@exemple.test", **champs)
+    assert carte is None and motif in retours[0] and "Aucune carte" in retours[0]
+
+
+@pytest.mark.parametrize(("voulue", "rangee"), [(DEMAIN.strftime("%d/%m/%Y"), DEMAIN.isoformat()), (DEMAIN.isoformat(), DEMAIN.isoformat()), ("", None)])
+async def test_la_date_de_surveillance_se_range(client, boite, monkeypatch, voulue, rangee):
+    carte, _ = await carte_du_mail(client, monkeypatch, "Écris à Karim, préviens-moi sans réponse demain", to="karim@exemple.test", prevenir_sans_reponse_le=voulue)
+    assert carte["confirmation"]["arguments"].get("prevenir_sans_reponse_le") == rangee
 
 
 @pytest.fixture

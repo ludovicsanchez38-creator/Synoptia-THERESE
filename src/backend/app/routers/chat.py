@@ -7183,6 +7183,7 @@ async def _executer_outils_et_continuer(
                 from app.services.workspace_tools import (
                     MAIL_A_REVOIR,
                     lire_le_courrier,
+                    mail_a_completer,
                     message_laisse_sans_reponse,
                     repondre_ailleurs,
                     reprendre_l_objet,
@@ -7219,8 +7220,8 @@ async def _executer_outils_et_continuer(
                         sources_du_mail += _objets_du_courrier(courrier)
                         if blancs.mail_incomplet(pending_arguments, sources_du_mail):
                             raise changements.Refus(blancs.REPRENDRE)
-                    if adresse_a_corriger:
-                        raise changements.Refus(adresse_a_corriger)
+                    if a_corriger := adresse_a_corriger or mail_a_completer(pending_arguments):
+                        raise changements.Refus(a_corriger)
                     cci = await mail_aux_clients.preparer(
                         pending_arguments, session, conversation_id, carnet_offert="read_contact" in noms_offerts,
                         autres=[a.arguments for a in allowed_calls if a.name == "send_email" and a is not tc],

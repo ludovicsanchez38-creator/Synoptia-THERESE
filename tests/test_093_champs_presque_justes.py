@@ -1,5 +1,7 @@
 """0.93 (Plateau, passe 1) : `preven_sans_reponse_le`, l'alerte annoncée et jamais posée."""
 
+from datetime import date, timedelta
+
 import pytest
 from app.models.database import get_session_context
 from app.models.entities import EmailAccount
@@ -11,6 +13,8 @@ from tests.test_092_relance_annoncee_sans_outil import _jouer, flux_texte
 from tests.test_chat_contact_puis_tache import flux_outils
 
 CHAMPS = champs_d_un_outil([SEND_EMAIL_TOOL], "send_email")
+#: Une date passée n'a plus de carte : le clic ne poserait aucune surveillance.
+BIENTOT = (date.today() + timedelta(days=3)).isoformat()
 
 
 def test_le_champ_mal_ecrit_rejoint_le_bon():
@@ -36,8 +40,8 @@ async def test_l_alerte_demandee_est_sur_la_carte(client, monkeypatch):
                                  imap_password="factice", smtp_host="s.test"))
     appels, cartes, texte = await _jouer(client, monkeypatch, "Envoie un mail à luc@clients.test et préviens-moi s'il ne répond pas d'ici mercredi.", [
         flux_outils(LLMProvider.SYNTHETIC, [("send_email", {
-            "to": "luc@clients.test", "subject": "Devis", "body": "Bonjour", "preven_sans_reponse_le": "2026-12-23"})]),
+            "to": "luc@clients.test", "subject": "Devis", "body": "Bonjour", "preven_sans_reponse_le": BIENTOT})]),
         flux_texte("Le mail est prêt."),
     ])
     assert "send_email" in cartes, (texte, [o["function"]["name"] for o in appels[0]["tools"]])
-    assert cartes["send_email"]["confirmation"]["arguments"]["prevenir_sans_reponse_le"] == "2026-12-23"
+    assert cartes["send_email"]["confirmation"]["arguments"]["prevenir_sans_reponse_le"] == BIENTOT
