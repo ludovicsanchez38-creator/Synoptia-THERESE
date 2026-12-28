@@ -43,21 +43,21 @@ def entetes_du_contenu(contenu: str) -> list[list[str]]:
             if r and re.match(r"^\s*\|?\s*:?-{2,}", ligne) and "|" in lignes[r - 1]]
 
 
-def colorer_l_etat(feuille: Any, entete: int, lignes: list[int], mot: dict[str, Any], couleur: str) -> bool:
+def colorer_l_etat(feuille: Any, entete: int, lignes: list[int], colonnes: range, mot: dict[str, Any], couleur: str) -> bool:
     """Pose la règle sur les lignes du tableau. Faux si aucune colonne ne porte cet état."""
-    titres = [str(feuille.cell(entete, c).value or "") for c in range(1, feuille.max_column + 1)]
+    titres = [str(feuille.cell(entete, c).value or "") for c in colonnes]
     vise = etat_vise(mot["texte"], titres)
     if vise is None or not lignes or not mot.get("couleur"):
         return False
     rang, nie, etat = vise
     premiere, derniere = min(lignes), max(lignes)
-    case = f"LOWER(TRIM(${get_column_letter(rang + 1)}{premiere}))"
+    case = f"LOWER(TRIM(${get_column_letter(rang + colonnes.start)}{premiere}))"
     valeurs = ["non", f"im{etat}" if etat == "payé" else f"non {etat}", f"pas {etat}", "à payer"] if nie else ["oui", etat]
     regle = FormulaRule(formula=["OR(" + ",".join(f'{case}="{v}"' for v in valeurs) + ")"],
                         **({"fill": PatternFill("solid", bgColor=mot["couleur"])} if mot.get("case") else
                            {"font": Font(color=couleur, bold=True)}))
-    colonne = get_column_letter(rang + 1)
+    colonne = get_column_letter(rang + colonnes.start)
     plage = f"{colonne}{premiere}:{colonne}{derniere}" if mot.get("case") else (
-        f"A{premiere}:{get_column_letter(max(c for c, t in enumerate(titres, 1) if t))}{derniere}")
+        f"{get_column_letter(colonnes.start)}{premiere}:{get_column_letter(colonnes[-1])}{derniere}")
     feuille.conditional_formatting.add(plage, regle)
     return True
