@@ -2101,10 +2101,15 @@ def _citer_les_onglets(tables: list[dict[str, Any]], titres: list[str], noms: li
             for j, valeur in enumerate(rang):
                 if not (isinstance(valeur, str) and valeur.startswith("=") and "!" in valeur):
                     continue
-                for titre, nom in apostrophes.items():
-                    for ecrit in {titre, titre.replace("’", "'"), titre.replace("'", "’")}:
-                        valeur = valeur.replace(f"'{ecrit}'!", ecrire(nom))
-                rang[j] = _ONGLET_CITE.sub(retrouver, valeur)
+                # Dans « =IF(Stocks!B2=0,"Rupture de stock!","OK") », seul le premier ! vise une feuille.
+                morceaux = re.split(r'("(?:[^"]|"")*")', valeur)
+                for i in range(0, len(morceaux), 2):
+                    code = morceaux[i]
+                    for titre, nom in apostrophes.items():
+                        for ecrit in {titre, titre.replace("’", "'"), titre.replace("'", "’")}:
+                            code = code.replace(f"'{ecrit}'!", ecrire(nom))
+                    morceaux[i] = _ONGLET_CITE.sub(retrouver, code)
+                rang[j] = "".join(morceaux)
 
 
 def _borne_ouvree(cellule: str) -> tuple[datetime.date, int] | None:
