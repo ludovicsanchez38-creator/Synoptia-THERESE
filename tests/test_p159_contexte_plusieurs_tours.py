@@ -145,7 +145,8 @@ async def test_le_bilan_de_la_fenetre_survit_aux_tours_et_au_rechargement(
     precedent = fournisseur.tours_precedents[1]
     assert len(precedent) == 1
     assert precedent[0].tool_calls[0].id == "lecture-a"
-    assert precedent[0].tool_results[0].result == "Résultat du premier tour"
+    # 0.94 : une lecture arrive au modèle dans l'enveloppe des contenus venus d'ailleurs.
+    assert precedent[0].tool_results[0].result == "[Source: tache]\nRésultat du premier tour\n[End tache]"
     for (appels, resultats), identifiant, resultat in zip(
         fournisseur.lectures_courantes,
         ("lecture-a", "lecture-b"),
@@ -154,7 +155,7 @@ async def test_le_bilan_de_la_fenetre_survit_aux_tours_et_au_rechargement(
     ):
         assert len(appels) == len(resultats) == 1
         assert appels[0].id == resultats[0].tool_call_id == identifiant
-        assert resultats[0].result == resultat
+        assert resultats[0].result == f"[Source: tache]\n{resultat}\n[End tache]"
 
     done = next(e for e in evenements if e.get("type") == "done")
     attendu = {"messages_relus": 3, "messages_transmis": transmis}

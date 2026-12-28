@@ -89,7 +89,8 @@ async def test_la_photo_reste_visible_et_legere(client, tmp_path):
     photo = _photo(tmp_path / "facade.jpg", (4000, 3000))
     images, note = await _remontrer(await _fil(("Combien de fenêtres ?", [photo], "Quatre fenêtres.")))
     [image] = images
-    with Image.open(BytesIO(base64.b64decode(image.donnees_base64))) as lue:
+    ouvrir = Image.open
+    with ouvrir(BytesIO(base64.b64decode(image.donnees_base64))) as lue:
         assert max(lue.size) == 1600
     assert "montrées de nouveau à la fin de ce message : « facade.jpg »" in note
 

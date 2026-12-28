@@ -1,4 +1,5 @@
 """R1-3 : les outils intégrés écrivent uniquement après la carte confirmée."""
+from datetime import date, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -22,7 +23,7 @@ def test_outils_integres_et_classes():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('nom,args,collection', [
-    ('create_task', {'title': 'Rappeler Marie', 'due_date': '2026-10-23T10:00:00'}, '/api/tasks/'),
+    ('create_task', {'title': 'Rappeler Marie', 'due_date': f'{date.today() + timedelta(days=9)}T10:00:00'}, '/api/tasks/'),
     ('create_invoice', {'document_type': 'facture', 'lines': [{'description': 'Acompte', 'quantity': 1, 'unit_price_ht': 540, 'tva_rate': 20}]}, '/api/invoices'),
     ('create_invoice', {'document_type': 'devis', 'lines': [{'description': 'Conseil', 'quantity': 1, 'unit_price_ht': 100, 'tva_rate': 20}]}, '/api/invoices'),
 ])

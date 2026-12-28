@@ -317,7 +317,7 @@ async def test_gemini_remonte_usage_reel():
         "usageMetadata": {"promptTokenCount": 42, "candidatesTokenCount": 3},
     }
     chunk2 = {
-        "candidates": [{"content": {"parts": [{"text": " !"}]}}],
+        "candidates": [{"content": {"parts": [{"text": " !"}]}, "finishReason": "STOP"}],
         "usageMetadata": {"promptTokenCount": 42, "candidatesTokenCount": 7},
     }
     client = _FakeClient([f"data: {json.dumps(chunk1)}", f"data: {json.dumps(chunk2)}"])
@@ -332,7 +332,7 @@ async def test_gemini_remonte_usage_reel():
 
 @pytest.mark.asyncio
 async def test_gemini_usage_absent_reste_none():
-    chunk = {"candidates": [{"content": {"parts": [{"text": "Bonjour"}]}}]}
+    chunk = {"candidates": [{"content": {"parts": [{"text": "Bonjour"}]}, "finishReason": "STOP"}]}
     client = _FakeClient([f"data: {json.dumps(chunk)}"])
 
     events = await _collect(_gemini(client).stream(None, [{"role": "user", "parts": [{"text": "salut"}]}]))
@@ -544,7 +544,7 @@ async def test_anthropic_continuation_remonte_usage_reel():
 @pytest.mark.asyncio
 async def test_gemini_continuation_remonte_usage_reel():
     chunk = {
-        "candidates": [{"content": {"parts": [{"text": "Contact créé."}]}}],
+        "candidates": [{"content": {"parts": [{"text": "Contact créé."}]}, "finishReason": "STOP"}],
         "usageMetadata": {"promptTokenCount": 42, "candidatesTokenCount": 7},
     }
     client = _FakeClient([f"data: {json.dumps(chunk)}"])

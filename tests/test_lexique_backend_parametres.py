@@ -17,7 +17,8 @@ def _chaines_avec_reglages() -> list[str]:
     for fichier in RACINE.rglob("*.py"):
         with fichier.open(mode="rb") as flux:
             for jeton in tokenize.tokenize(flux.readline):
-                if jeton.type == tokenize.STRING and re.search(r"R[ée]glages", jeton.string):
+                # « Réglages » est le vrai nom de l'application de l'iPhone : la phrase qui y envoie la personne le garde.
+                if jeton.type == tokenize.STRING and re.search(r"R[ée]glages", jeton.string) and "iPhone" not in jeton.string:
                     fautes.append(f"{fichier.relative_to(RACINE)}:{jeton.start[0]}")
     return fautes
 

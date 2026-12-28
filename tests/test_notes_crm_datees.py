@@ -95,7 +95,7 @@ async def test_note_annulee_avec_la_transaction_appelante(db_session):
         ("fiche-existante", {"prochaines_etapes": ["Il souffre de diabète"]}, 422),
     ],
 )
-async def test_refus_sans_trace(db_session, fiche_id, champs, statut):
+async def test_refus_sans_trace(db_session, caplog, fiche_id, champs, statut):
     from app.services.notes_crm import NoteDatee, enregistrer_note_datee
 
     db_session.add(Contact(id="fiche-existante", company="Pompes Exemple"))
@@ -105,7 +105,9 @@ async def test_refus_sans_trace(db_session, fiche_id, champs, statut):
     with pytest.raises(HTTPException) as refus:
         await enregistrer_note_datee(db_session, NoteDatee(fiche_id=fiche_id, **(NOTE | champs)))
     assert refus.value.status_code == statut
-    assert "diabète" not in refus.value.detail
+    # 0.94 : le refus nomme le mot à la personne qui vient de l'écrire. Ni la base ni le journal ne le gardent.
+    assert ("diabète" in refus.value.detail) == (statut == 422)
+    assert "diabète" not in caplog.text
     assert (await db_session.execute(select(Activity))).scalars().all() == []
 
 
