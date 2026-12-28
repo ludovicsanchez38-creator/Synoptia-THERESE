@@ -30,6 +30,7 @@ from app.services.civil_time import (
     heure_en_clair,
     jour_en_clair,
 )
+from app.services.civilite_contact import est_civilite
 from app.services.cloisonnement import cloison_contacts
 from app.services.memory_cards import normaliser
 from app.services.origines_documentaires import noter_lecture
@@ -157,6 +158,25 @@ def _se_ressemblent(a: str, b: str) -> bool:
     return a == b or (racine >= 4 and not a.isdigit() and a[:max(4, racine - 1)] == b[:max(4, racine - 1)])
 
 
+def _voisin_de_nom(cible: Any, element: _Element) -> str:
+    """« Laurent » a trouvé « Laurence », « François » « Françoise » : un indice, pas une identité. La carte le dit."""
+    if not isinstance(cible, str) or cible.strip() == element.identifiant:
+        return ''
+    siens = _mots(f'{element.nom} {element.quand} {element.mots_en_plus}')
+    pluriels = {m.rstrip('sx') for m in siens}
+    if any(m.rstrip('sx') not in pluriels and any(_se_ressemblent(m, s) for s in siens) for m in _mots(cible)):
+        return f'Tu as dit « {_court(cible)} » : vérifie que c’est bien {element.en_clair()}.'
+    return ''
+
+
+def _bien_nomme(cible: Any, contact: Contact) -> bool:
+    """« Jean Morel » n'est pas Jean Duval : le prénom seul ne suffit pas quand la personne a dit autre chose avec."""
+    voulus = {m for m in _mots(str(cible or '')) if not est_civilite(m)}
+    prenom, reste = _mots(contact.first_name or ''), _mots(f'{contact.last_name or ""} {contact.company or ""} {contact.email or ""} {contact.phone or ""}')
+    return str(cible).strip() == contact.id or any(_se_ressemblent(m, s) for m in voulus for s in reste) or all(
+        any(_se_ressemblent(m, s) for s in prenom) for m in voulus)
+
+
 def _lire_moment(texte: Any) -> tuple[date, time | None] | None:
     if not isinstance(texte, str) or not texte.strip():
         return None
@@ -206,7 +226,7 @@ def _un_seul(elements: list[_Element], arguments: dict[str, Any], noms: tuple[st
     trouves, ecart = _designes(
         _choisir(elements, arguments.get('cible'), arguments.get('moment_actuel')), arguments, str(arguments.get('geste') or ''))
     choisi = _departager(elements, trouves, noms, genre)
-    return choisi, [ecart] if ecart else []
+    return choisi, [avis for avis in (_voisin_de_nom(arguments.get('cible'), choisi), ecart) if avis]
 
 
 def _departager(elements: list[_Element], trouves: list[_Element], noms: tuple[str, str], genre: str) -> _Element:
@@ -790,7 +810,7 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
         raise Refus(f'{choisi.en_clair()} se répète. Pour une suppression ou une date non identifiable, ouvre l’agenda d’origine.')
     carte = _Carte(_nomme('Rendez-vous' if isinstance(debut, datetime) else 'Dans ton agenda,', choisi.nom), {
         'id': str(dto.id), 'agenda': destination['calendar_id'], 'compte': source.compte, 'destination': destination,
-        'debut': debut.isoformat(), 'fin': fin.isoformat()}, avant=choisi.quand, a_savoir=[ecart] if ecart else [])
+        'debut': debut.isoformat(), 'fin': fin.isoformat()}, avant=choisi.quand, a_savoir=[avis for avis in (_voisin_de_nom(cible, choisi), ecart) if avis])
     if serie or not local or len(agendas) > 1 or destination.get('par_defaut'):
         libelle = 'Agenda par défaut' if destination.get('par_defaut') else 'Agenda'
         nom = _court(destination['calendar_name'], 80)
@@ -846,11 +866,14 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
 async def _preparer_contact(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
     contacts = (await session.execute(cloison_contacts(
         select(Contact), perimetre.scope, perimetre.scope_id, perimetre.conversation_id))).scalars().all()
-    choisi, _ = _un_seul([_Element(c.id, c.display_name, '', None, c, f'{c.company or ""} {c.email or ""}') for c in contacts],
-                         arguments, ('Aucun contact', 'Plusieurs contacts'), 'contact')
+    elements = [_Element(c.id, c.display_name, '', None, c, f'{c.company or ""} {c.email or ""}') for c in contacts]
+    noms = ('Aucun contact', 'Plusieurs contacts')
+    choisi, a_savoir = _un_seul(elements, arguments, noms, 'contact')
     contact: Contact = choisi.objet
+    if not _bien_nomme(arguments.get('cible'), contact):
+        _departager(elements, [], noms, 'contact')
     carte = _Carte(f'Fiche de {_court(contact.display_name)}', {
-        'id': contact.id, 'version': contact.updated_at.isoformat(), 'nom': contact.display_name})
+        'id': contact.id, 'version': contact.updated_at.isoformat(), 'nom': contact.display_name}, a_savoir=a_savoir)
     avant, apres = [], []
     for champ, libelle in CHAMPS_DU_CONTACT.items():
         nouveau = _nouveau_texte(arguments, champ)
