@@ -95,7 +95,8 @@ if (scenario === 'amorcage-refuse') {
 } else if (scenario === 'controle-annexe-refuse') {
   const app = readFileSync(racine + 'App.tsx', 'utf8');
   const debut = app.indexOf('void (async () => {');
-  const fin = app.indexOf('\n  }, [backendReady]);', debut);
+  // 0.94 : le contrôle attend aussi le profil retenu.
+  const fin = app.indexOf('\n  }, [backendReady, checkingOnboarding]);', debut);
   assert.ok(debut >= 0 && fin > debut, 'Contrôle réel de démarrage introuvable');
   const callback = transformer(app.slice(debut, fin)
     .replace("await import('./lib/capacites/generation')", 'await chargerControle()'))
