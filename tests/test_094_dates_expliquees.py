@@ -46,12 +46,23 @@ def test_une_date_que_rien_n_explique_se_dit(demande, mail, doute):
 
 @pytest.mark.parametrize("texte", [
     "Appelez-moi au 06.12.34.56.78.", "Tél : 06.12.11.10.09 ou 04-92-12-10-11", "Atelier pour les 8-12 ans.", "Comptez 2-3 semaines de délai.",
-    "Joignables 24/7.", "Tube cuivre 10/12, raccords 12/14.", "Rendez-vous mardi 9 heures.", "Rempli aux 3/4, prix 12.05 €.", "Code du portail 04-12",
-    "Ouvert 9-12 h et 14-18 h.",
+    "Joignables 24/7.", "Rendez-vous mardi 9 heures.", "Rempli aux 3/4, prix 12.05 €.", "Code du portail 04-12",
+    "Ouvert 9-12 h et 14-18 h.", "Une demi-journée, 1/2 tarif.", "Tél. 06/12/11/10/09",
 ])
 def test_ce_qui_n_est_pas_une_date(texte):
     assert dates_du_mail.a_verifier(texte, None, "", aujourd_hui=LUNDI_28) == []
     assert dates_du_mail.dates_ecrites(texte, {LUNDI_28}) == set()
+
+
+@pytest.mark.parametrize(("texte", "doute"), [
+    ("Fermeture exceptionnelle : 04/01.", ["4 janvier"]), ("Fermé les 04/01 et 06/01.", ["4 janvier", "6 janvier"]), ("Réouverture 11/01 à 8 h.", ["11 janvier"]),
+    ("Fermeture 04/01-08/01.", ["4 janvier", "8 janvier"]), ("Fermeture exceptionnelle : 05/01.", []),
+    # Un tube de cuivre compte aussi pour une date : une remarque de trop sur la carte, jamais une date fausse passée sous silence.
+    ("Tube cuivre 10/12.", ["10 décembre"]),
+])
+def test_deux_chiffres_de_chaque_cote_d_une_barre_sont_une_date(texte, doute):
+    """« Fermeture : 04/01 » au lieu du 5 : sans « le » devant, la date fausse ne se disait plus."""
+    assert dates_du_mail.a_verifier(texte, None, "Préviens tous mes clients que je ferme le 5 janvier", aujourd_hui=LUNDI_28) == doute
 
 
 async def test_la_carte_ne_dit_que_ce_qui_a_ete_lu(client, monkeypatch, carnet):  # noqa: F811
@@ -104,7 +115,7 @@ async def test_plus_court_garde_les_dates_de_l_annonce(client, carnet, monkeypat
 
 
 @pytest.mark.parametrize(("description", "lue"), [
-    ("Tél 06.12.34.56.78, sonner au portail", None), ("Prévoir 2-3 ouvriers et du cuivre 10/12", None), ("Reprise le 15 janvier 2027", "15/01/2027"),
+    ("Tél 06.12.34.56.78, sonner au portail", None), ("Prévoir 2-3 ouvriers", None), ("Reprise le 15 janvier 2027", "15/01/2027"),
 ])
 async def test_la_description_du_rendez_vous(client, monkeypatch, description, lue):
     """« Pose chez Mme Delorme (dates dans la description : mercredi 06/12/2034) » : c'était son téléphone."""

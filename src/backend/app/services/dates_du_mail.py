@@ -60,14 +60,17 @@ def _jour(valeur: str) -> int:
 
 
 def _date_en_chiffres(lu: re.Match[str]) -> bool:
-    """« Le 8/2 », « du 11-01-2027 ». Ni « 8-12 ans », ni « 2-3 semaines », ni « 24/7 », ni « 06.12.34.56.78 »."""
+    """« Le 8/2 », « 04/01 », « du 11-01-2027 ». Ni « 8-12 ans », ni « 2-3 semaines », ni « 24/7 », ni « 06.12.34.56.78 »."""
     avant, apres = lu.string[:lu.start("j")], lu.string[lu.end():]
     if not (1 <= int(lu["m"]) <= 12 and 1 <= int(lu["j"]) <= 31):
         return False
-    if re.search(r"\d\s?[./-]$", avant) or re.match(r"[./-]?\d|\s*(?:h\b|:\d)", apres):
+    # « 18/01-31/01 » : le tiret relie deux dates.
+    suivi = re.match(r"[./-]?\d|\s*(?:h\b|:\d)", apres) and not re.match(r"-\d\d/\d\d\b", apres)
+    if suivi or (re.search(r"\d\s?[./-]$", avant) and not re.search(r"\b\d\d/\d\d-$", avant)):
         return False  # Un numéro de téléphone, des horaires.
-    # Sans année, il faut un repère de date : seuls, ces chiffres disent aussi un prix, un âge, une cote.
-    return bool(lu["a"] or lu["jour1"] or lu["debut"] or re.search(r"\b(?:le|du|au)\s+$", avant))
+    # Deux chiffres de chaque côté d'une barre s'écrivent pour une date. Sinon il faut un repère : « 1/2 », « 8-12 » disent aussi un prix, un âge, une cote.
+    entier = re.fullmatch(r"\d\d/\d\d", lu.string[lu.start("j"):lu.end("m")])
+    return bool(entier or lu["a"] or lu["jour1"] or lu["debut"] or re.search(r"\b(?:le|du|au)\s+$", avant))
 
 
 def _dates(texte: str) -> Iterator[_Mention]:
