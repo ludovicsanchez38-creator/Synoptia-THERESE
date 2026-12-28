@@ -7268,6 +7268,9 @@ async def _executer_outils_et_continuer(
                             raise changements.Refus(blancs.REPRENDRE)
                     if a_corriger := adresse_a_corriger or mail_a_completer(pending_arguments):
                         raise changements.Refus(a_corriger)
+                    # Avant de l'attacher à une pièce : le mail qui attend garde aussi les crochets de l'objet repris.
+                    if repris := blancs.crochets_repris(pending_arguments, objets_connus):
+                        pending_arguments[blancs.REPRIS] = repris
                     cci = await mail_aux_clients.preparer(
                         pending_arguments, session, conversation_id, carnet_offert="read_contact" in noms_offerts,
                         autres=[a.arguments for a in allowed_calls if a.name == "send_email" and a is not tc],
