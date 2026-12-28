@@ -6590,9 +6590,9 @@ async def _executer_outils_et_continuer(
 
     def evenement_confirmation(
         nom: str, arguments: dict[str, Any], *, arguments_publics: dict[str, Any] | None = None,
-        tache: dict[str, Any] | None = None,
+        tache: dict[str, Any] | None = None, documents: list[str] | None = None,
     ) -> str:
-        origines_documentaires.poser_les_champs(nom, arguments, documents_d_origine)
+        origines_documentaires.poser_les_champs(nom, arguments, documents_d_origine if documents is None else documents)
         if nom == "create_contact" and tache is None and len(appels_tache_liee) == 1 and origine_contexte(context) == "sans_document":
             # 0.93 : la limite du jour ou une panne arrête la réponse ici ; la
             # tâche déjà préparée suit quand même la fiche.
@@ -7399,7 +7399,9 @@ async def _executer_outils_et_continuer(
                         "Ne demande pas à nouveau la création du contact."
                     )
             elif tc.name == "create_invoice" and "send_email" in noms_offerts:
-                brouillons.cartes.append(pending_arguments)
+                # La carte peut être publiée par un autre tour, après l'ajout
+                # du mail. Garder ses propres sources pour valider ses champs finaux.
+                brouillons.cartes.append((pending_arguments, documents_d_origine))
             elif tc.name == changements.OUTIL and changements_factures.est_correction(tc.arguments):
                 corrections.cartes[pending_arguments["_cible"]["id"]] = pending_arguments
             elif tc.name == "web_search":
@@ -8329,8 +8331,8 @@ async def _executer_outils_et_continuer(
         yield evenement_confirmation("create_contact", contact_differe)
 
     if premier_tour and not annulation_observee():
-        for creation in brouillons.propositions():
-            yield evenement_confirmation("create_invoice", creation)
+        for creation, origines in brouillons.propositions():
+            yield evenement_confirmation("create_invoice", creation, documents=origines)
         for correction in corrections.cartes.values():
             yield evenement_confirmation(changements.OUTIL, correction)
 
@@ -9601,13 +9603,14 @@ def _recu_de_creation(tool_name: str, resultat: Any, arguments: dict[str, Any], 
 
 
 def _recu_a_garder(tool_name: str, arguments: dict[str, Any], resultat: Any) -> dict[str, Any] | None:
-    """Le reçu d'une action du poste née sans document : ses marques, ou None s'il n'y en a pas à écrire.
+    """Les marques du reçu local, y compris le brouillon corrigé après lecture d'un document.
 
     Le résultat d'un connecteur peut porter n'importe quel texte : il garde son
     propre chemin, comme les créations (`_recu_de_creation`). Un échec est marqué, pour n'être relu ni comme un succès ni
     comme un refus de la personne."""
     if ("__" in tool_name or tool_name in _RECUS_DE_CREATION or tool_name in ("web_search", "browser_navigate", "telecharger_donnees_web")
-            or arguments.get("_provenance_documents") != "sans_document"):
+            or (arguments.get("_provenance_documents") != "sans_document"
+                and not (tool_name == changements.OUTIL and arguments.get("_provenance_documents") == "documents"))):
         return None
     issue = getattr(resultat, "issue", None)
     if issue is None:
@@ -9914,11 +9917,6 @@ async def _executer_action_confirmee(
                        model=MODELE_RECU_CONFIRME)
         if await _ecrire_reponse(session, recu, {"sans_document": False, "documents": True}.get(origine_page)):
             payload["message_id"] = recu.id
-    elif conversation_id is not None and tool_name == changements.OUTIL and arguments.get("_provenance_documents") == "documents":
-        # La fiche nommée peut venir d'un document : le reçu en garde l'origine, comme celui d'un fichier.
-        recu = Message(conversation_id=conversation_id, role="assistant", content=payload["result"], model=MODELE_RECU_CONFIRME)
-        if await _ecrire_reponse(session, recu, True):
-            payload["message_id"] = recu.id
     elif conversation_id is not None and (extra := _recu_a_garder(tool_name, arguments, resultat_brut)) is not None:
         # 0.93 : sans reçu écrit ici, l'interface importait sa copie, d'origine
         # inconnue. Au message suivant, « je n'ai pas relu une partie de cette
@@ -9926,7 +9924,7 @@ async def _executer_action_confirmee(
         # après un simple mail et sans aucun document.
         recu = Message(conversation_id=conversation_id, role="assistant", content=payload["result"],
                        model=MODELE_RECU_CONFIRME, extra_data=json.dumps(extra) if extra else None)
-        if await _ecrire_reponse(session, recu, False):
+        if await _ecrire_reponse(session, recu, arguments.get("_provenance_documents") == "documents"):
             payload["message_id"] = recu.id
     if tool_name == "create_contact" and (tache := arguments.get("_tache_apres_contact")):
         suite = _confirmation_tache_apres_contact(

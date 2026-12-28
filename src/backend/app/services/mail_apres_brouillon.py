@@ -86,7 +86,7 @@ async def prevoir(
 class BrouillonsDuTour:
     """Finir les appels du même tour avant de rendre le brouillon cliquable."""
 
-    cartes: list[dict[str, Any]] = field(default_factory=list)
+    cartes: list[tuple[dict[str, Any], list[str]]] = field(default_factory=list)
     creation_demandee: bool = False
 
     def rattacher(self, mail: dict[str, Any], fil: str, demande: str) -> bool:
@@ -94,9 +94,9 @@ class BrouillonsDuTour:
             return False
         if not self.cartes:
             raise Refus("La pièce demandée n’est pas encore prête. Aucun mail préparé.")
-        if len(self.cartes) != 1 or self.cartes[0].get("document_type") not in ("devis", "facture"):
+        carte, _ = self.cartes[0]
+        if len(self.cartes) != 1 or carte.get("document_type") not in ("devis", "facture"):
             raise Refus("Plusieurs pièces ou un avoir. Précise la pièce à envoyer après sa création.")
-        carte = self.cartes[0]
         carte.pop(CLE, None)
         acceptes = {"to", "subject", "body", "is_html", "cc", pdf_au_mail.CHAMP, pdf_au_mail.GENRE,
                     pdf_au_mail.ECRAN, pdf_au_mail.PRIVE,
@@ -106,8 +106,8 @@ class BrouillonsDuTour:
         carte[CLE] = Envoi(dict(mail), demande, tour_du_fil(fil))
         return True
 
-    def propositions(self) -> list[dict[str, Any]]:
-        for carte in self.cartes:
+    def propositions(self) -> list[tuple[dict[str, Any], list[str]]]:
+        for carte, _ in self.cartes:
             if isinstance(carte.get(CLE), Envoi):
                 carte["a_savoir"] = (carte.get("a_savoir", "") + " " + SUITE).strip()
         return self.cartes
