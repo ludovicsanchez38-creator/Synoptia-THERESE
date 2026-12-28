@@ -6648,10 +6648,10 @@ async def _executer_outils_et_continuer(
     result: _ResultatOutil
     refus_du_brouillon: str | None = None
     lignes_ecrites: list[tuple[ToolCall, dict[str, Any]]] = []
-    if "create_invoice" in tool_names:
-        brouillons.creation_demandee = True
-        # Ces appels ont besoin du nouveau brouillon, même si le modèle a nommé le mail en premier.
-        allowed_calls = sorted(allowed_calls, key=lambda a: a.name == "send_email" and a.arguments.get(pdf_au_mail.CHAMP) == "ce_brouillon")
+    brouillons.creation_demandee = brouillons.creation_demandee or "create_invoice" in tool_names
+    if {"create_invoice", changements.OUTIL}.intersection(tool_names):
+        # Le mail dépend de la pièce créée ou changée, même si le modèle l'a nommé en premier.
+        allowed_calls = sorted(allowed_calls, key=lambda a: a.name == "send_email")
     for tc in allowed_calls:
         tc.arguments = redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name))
         lecture = tc.arguments.pop(CLE_LECTURE, None)
@@ -6920,8 +6920,9 @@ async def _executer_outils_et_continuer(
                     else:
                         arguments_appel = await changements.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
                         changements.verifier_heure_arret(arguments_appel)
-                    if any(changements.meme_cible(arguments_appel, deja_posee) for _, outil, deja_posee in
-                           cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
+                    if any(changements.meme_cible(arguments_appel, deja_posee) for deja_posee in [
+                            *corrections.paiements.values(),
+                            *(carte for _, outil, carte in cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name)]):
                         raise changements.Refus("Ce changement attend DÉJÀ la validation de l'utilisateur sur sa carte. Ne le redemande pas.")
                 except changements.Refus as refus_du_changement:
                     logger.info("modifier_ou_annuler sans carte : %s", str(refus_du_changement)[:60])
@@ -7223,6 +7224,11 @@ async def _executer_outils_et_continuer(
                         tool_results.append(ToolResult(tool_call_id=tc.id, result=mail_apres_brouillon.SUITE))
                         exec_records.append((tc.name, mail_apres_brouillon.SUITE, False))
                         continue
+                    if await mail_apres_brouillon.rattacher_au_changement(pending_arguments, corrections, session, conversation_id, demande_mail):
+                        tool_results.append(ToolResult(tool_call_id=tc.id, result=mail_apres_brouillon.SUITE_DU_CHANGEMENT))
+                        exec_records.append((tc.name, mail_apres_brouillon.SUITE_DU_CHANGEMENT, False))
+                        continue
+                    mail_demande = mail_apres_brouillon.Envoi(dict(pending_arguments), demande_mail, tour_du_fil(conversation_id))
                     if not pdf_au_mail.noms_en_attente(pending_arguments):
                         await pdf_au_mail.preparer(pending_arguments, session, conversation_id, demande_mail)
                     await relances_factures.preparer(pending_arguments, session, conversation_id, demande_mail)
@@ -7446,6 +7452,10 @@ async def _executer_outils_et_continuer(
                 brouillons.cartes.append((pending_arguments, documents_d_origine))
             elif tc.name == changements.OUTIL and changements_factures.est_correction(tc.arguments):
                 corrections.cartes[pending_arguments["_cible"]["id"]] = pending_arguments
+            elif tc.name == changements.OUTIL and "send_email" in noms_offerts and pending_arguments["_cible"]["quoi"] == "paiement":
+                corrections.paiements[pending_arguments["_cible"]["id"]] = pending_arguments
+            elif tc.name == "send_email" and {pdf_au_mail.PRIVE, relances_factures.GARDE}.intersection(pending_arguments):
+                brouillons.envois.append((pending_arguments, mail_demande))
             elif tc.name == "web_search":
                 # 0.91 (17 duodecies, cartes empilées) : les recherches d'un
                 # même tour forment un seul lot, une carte et une reprise.
@@ -9644,6 +9654,17 @@ def _recu_de_creation(tool_name: str, resultat: Any, arguments: dict[str, Any], 
     return _RECUS_DE_CREATION[tool_name]
 
 
+def _issue(resultat: Any) -> Any:
+    """Ce que l'outil dit de son issue, à côté de sa phrase ou dans son JSON."""
+    issue = getattr(resultat, "issue", None)
+    if issue is None:
+        try:
+            issue = json.loads(resultat) if isinstance(resultat, str) else resultat
+        except (ValueError, TypeError):
+            issue = None
+    return issue
+
+
 def _recu_a_garder(tool_name: str, arguments: dict[str, Any], resultat: Any) -> dict[str, Any] | None:
     """Les marques du reçu local, y compris le brouillon corrigé après lecture d'un document.
 
@@ -9654,12 +9675,7 @@ def _recu_a_garder(tool_name: str, arguments: dict[str, Any], resultat: Any) -> 
             or (arguments.get("_provenance_documents") != "sans_document"
                 and not (tool_name == changements.OUTIL and arguments.get("_provenance_documents") == "documents"))):
         return None
-    issue = getattr(resultat, "issue", None)
-    if issue is None:
-        try:
-            issue = json.loads(resultat) if isinstance(resultat, str) else resultat
-        except (ValueError, TypeError):
-            issue = None
+    issue = _issue(resultat)
     echec = isinstance(issue, dict) and (issue.get("success") is False or bool(issue.get("error")))
     if tool_name == changements.OUTIL and isinstance(issue, dict) and issue.get("success") is True and not echec:
         cible = arguments.get("_cible") or {}
@@ -9928,6 +9944,13 @@ async def _executer_action_confirmee(
         payload["result"] += message_mail
         if carte_mail:
             payload.setdefault("confirmations", []).append(carte_mail)
+    if tool_name == changements.OUTIL and conversation_id and mail_apres_brouillon.MAILS in arguments:
+        issue = _issue(resultat_brut)
+        cartes_mail, message_mail = await mail_apres_brouillon.apres_le_changement(
+            arguments, isinstance(issue, dict) and issue.get("success") is True, conversation_id, session)
+        payload["result"] += message_mail
+        if cartes_mail:
+            payload.setdefault("confirmations", []).extend(cartes_mail)
     if conversation_id is not None and (texte_recu := _recu_de_creation(tool_name, result, arguments, payload["result"])):
         # 0.91 (lot phrases, Nadia) : le reçu d'une création confirmée n'était
         # que dans l'interface. Au tour suivant, le modèle relisait sa

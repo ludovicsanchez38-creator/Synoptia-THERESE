@@ -524,7 +524,13 @@ class CorrectionsDuTour:
 
     def __init__(self) -> None:
         self.cartes: dict[str, dict[str, Any]] = {}
+        #: Les versements attendent aussi la fin : un mail de la même réponse peut en dépendre.
+        self.paiements: dict[str, dict[str, Any]] = {}
         self._lots: dict[str, list[dict[str, Any]]] = {}
+
+    def par_piece(self) -> dict[str, dict[str, Any]]:
+        """Les cartes de cette réponse qui changent une pièce, une par pièce : un brouillon se corrige, une facture émise se règle."""
+        return {**self.cartes, **self.paiements}
 
     async def preparer(
         self, arguments: dict[str, Any], session: AsyncSession, fil: str, scope: str | None, projet: str | None,

@@ -1,4 +1,9 @@
-"""Le mail demandé avec la pièce attend sa création puis son propre accord."""
+"""Le mail demandé avec la pièce attend ce qui la crée ou la change, puis son propre accord.
+
+« Mets 10 % de remise et envoie-le-lui » posait deux cartes, celle du mail la première, avec l'ancien prix : le client
+le recevait, puis la remise acceptée était refusée. « Il m'a versé 120 €, relance-le pour le reste » : le reste juste
+était refusé au modèle, la base ne connaissant pas encore le versement. Le mail se prépare donc après le oui sur le
+changement, avec la pièce à jour."""
 
 from __future__ import annotations
 
@@ -6,7 +11,14 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.services import origines_documentaires, pdf_au_mail
+from app.models.entities import Invoice
+from app.models.schemas import InvoiceLineRequest
+from app.services import (
+    changements_factures,
+    origines_documentaires,
+    pdf_au_mail,
+    relances_factures,
+)
 from app.services.changements import OUTIL, Refus
 from app.services.changements_factures import CorrectionsDuTour
 from app.services.tool_confirmations import (
@@ -16,10 +28,15 @@ from app.services.tool_confirmations import (
 )
 from app.services.user_profile import ProfilIllisible, get_cached_profile, get_user_profile
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+from sqlmodel import col, select
 
 CLE = "_mail_apres_brouillon"
+#: Sur la carte d'une correction ou d'un versement : les mails à préparer après elle.
+MAILS = "_mails_apres_changement"
 SUITE = ("Le mail avec le PDF sera proposé après confirmation du brouillon. "
          "Il faudra un autre accord pour émettre la pièce et l’envoyer.")
+SUITE_DU_CHANGEMENT = "Le mail au client sera proposé après ce changement, avec la pièce à jour. Il aura son propre accord."
 
 
 @dataclass
@@ -90,6 +107,8 @@ class BrouillonsDuTour:
 
     cartes: list[tuple[dict[str, Any], list[str]]] = field(default_factory=list)
     creation_demandee: bool = False
+    #: Le mail prêt à montrer, et le même avant sa préparation : un changement de sa pièce peut encore arriver.
+    envois: list[tuple[dict[str, Any], Envoi]] = field(default_factory=list)
 
     def rattacher(self, mail: dict[str, Any], fil: str, demande: str) -> bool:
         if mail.get(pdf_au_mail.CHAMP) != "ce_brouillon" or not self.creation_demandee:
@@ -113,10 +132,85 @@ class BrouillonsDuTour:
         for carte, _ in self.cartes:
             if isinstance(carte.get(CLE), Envoi):
                 carte["a_savoir"] = (carte.get("a_savoir", "") + " " + SUITE).strip()
+        changements = corrections.par_piece()
+        seuls = []
+        for mail, envoi in self.envois:
+            pdf = mail.get(pdf_au_mail.PRIVE)
+            piece = pdf.identifiant if isinstance(pdf, pdf_au_mail.PdfConfirme) else mail[relances_factures.GARDE].facture
+            if carte := changements.get(piece):
+                _attendre(carte, envoi)
+            else:
+                seuls.append(mail)
+        for carte in changements.values():
+            if carte.get(MAILS):
+                carte["a_savoir"] = (carte.get("a_savoir", "") + " " + SUITE_DU_CHANGEMENT).strip()
         restantes = [("create_invoice", carte, documents) for carte, documents in self.cartes]
-        restantes += [(OUTIL, carte, []) for carte in corrections.cartes.values()]
-        self.cartes, corrections.cartes = [], {}
+        restantes += [(OUTIL, carte, []) for carte in changements.values()]
+        restantes += [("send_email", mail, []) for mail in seuls]
+        self.cartes, self.envois, corrections.cartes, corrections.paiements = [], [], {}, {}
         return restantes
+
+
+def _attendre(carte: dict[str, Any], envoi: Envoi) -> None:
+    mails = carte.setdefault(MAILS, [])
+    if all((e.mail.get("to"), e.mail.get("subject"), e.mail.get("body")) != (
+            envoi.mail.get("to"), envoi.mail.get("subject"), envoi.mail.get("body")) for e in mails):
+        mails.append(envoi)
+
+
+async def rattacher_au_changement(
+    mail: dict[str, Any], corrections: CorrectionsDuTour, session: AsyncSession, fil: str, demande: str,
+) -> bool:
+    """Vrai si une carte de cette réponse change la pièce de ce mail : il attend avec elle.
+
+    Les sommes du mail se lisent déjà sur la pièce changée, pour que le modèle les corrige tant qu'il le peut."""
+    changements = corrections.par_piece()
+    if not changements:
+        return False
+    reference = str(mail.get(pdf_au_mail.CHAMP) or mail.get(relances_factures.CHAMP) or "").strip()
+    pieces = (await session.execute(select(Invoice).where(col(Invoice.id).in_(changements)).options(
+        selectinload(Invoice.lines), selectinload(Invoice.contact)))).scalars().all()
+    if reference == "ce_brouillon":
+        siennes = [p for p in pieces if p.id in corrections.cartes]
+        siennes = siennes if len(siennes) == 1 else []
+    elif reference:
+        siennes = [p for p in pieces if reference.casefold() in (p.id, p.invoice_number.casefold())]
+    elif relances_factures.est_une_relance(demande, mail):
+        vers = str(mail.get("to") or "").strip().casefold()
+        siennes = [p for p in pieces if vers and vers == pdf_au_mail._adresse_du_client(p).casefold()]
+    else:
+        siennes = []
+    if len(siennes) != 1:
+        return False
+    piece, carte = siennes[0], changements[siennes[0].id]
+    _verifier_les_sommes(mail, demande, piece, carte.get("_valeurs") or {})
+    _attendre(carte, Envoi(dict(mail), demande, tour_du_fil(fil)))
+    return True
+
+
+def _verifier_les_sommes(mail: dict[str, Any], demande: str, piece: Invoice, valeurs: dict[str, Any]) -> None:
+    from app.routers import invoices
+    from app.services import reglements
+
+    if "centimes" in valeurs:
+        if not relances_factures.est_une_relance(demande, mail):
+            return
+        reste = valeurs["avant"] - valeurs["centimes"]
+        if not reste:
+            raise Refus("Ce versement solde la facture. Il n’y a plus rien à réclamer.")
+        for brut, devise in reglements.MONTANTS.findall(relances_factures._texte(mail)):
+            if reglements.centimes(brut.replace(" ", "")) != reste or reglements.devise_de(devise) != piece.currency:
+                dit = changements_factures._montant(reste / 100, piece)
+                raise Refus(f"Après ce versement, il restera {dit} à régler. Réclame seulement cette somme, sans autre montant.")
+    elif valeurs.get("lines"):
+        corrigee = Invoice(**piece.model_dump())
+        corrigee.lines = invoices._lignes_calculees(piece, [InvoiceLineRequest.model_validate(ligne) for ligne in valeurs["lines"]])
+        corrigee.subtotal_ht, corrigee.total_tax, corrigee.total_ttc = invoices._calculate_invoice_totals(corrigee.lines)
+        try:
+            pdf_au_mail._montants_du_premier_envoi(mail, corrigee)
+        except Refus:
+            dit = changements_factures._montant(corrigee.total_ttc, piece)
+            raise Refus(f"Après ce changement, la pièce fera {dit} TTC. Réécris le mail avec ce seul montant, ou sans montant.") from None
 
 
 async def apres_creation(
@@ -140,10 +234,36 @@ async def apres_creation(
         )
         if envoi.tour != tour_du_fil(fil):
             raise Refus("La conversation a continué. Redemande le mail pour ce brouillon.")
-        origines_documentaires.poser_les_champs("send_email", mail, carte.get(origines_documentaires.DOCUMENTS, []))
-        arguments = _arguments_de_la_carte("send_email", mail)
-        identifiant = register_pending("send_email", mail, fil, tour=envoi.tour)
+        proposition = _proposer(envoi, carte, fil)
     except Exception as erreur:
         return None, " Aucun mail préparé. " + pdf_au_mail.explication(erreur)
-    return {"confirmation_id": identifiant, "tool_name": "send_email", "arguments": arguments}, (
-        " Vérifie le destinataire, le mail et le PDF avant de confirmer l’envoi.")
+    return proposition, " Vérifie le destinataire, le mail et le PDF avant de confirmer l’envoi."
+
+
+def _proposer(envoi: Envoi, carte: dict[str, Any], fil: str) -> dict[str, Any]:
+    origines_documentaires.poser_les_champs("send_email", envoi.mail, carte.get(origines_documentaires.DOCUMENTS, []))
+    arguments = _arguments_de_la_carte("send_email", envoi.mail)
+    identifiant = register_pending("send_email", envoi.mail, fil, tour=envoi.tour)
+    return {"confirmation_id": identifiant, "tool_name": "send_email", "arguments": arguments}
+
+
+async def apres_le_changement(
+    carte: dict[str, Any], reussi: bool, fil: str, session: AsyncSession,
+) -> tuple[list[dict[str, Any]], str]:
+    """La correction ou le versement est enregistré : chaque mail se prépare sur la pièce telle qu'elle est maintenant."""
+    envois = [e for e in carte.get(MAILS) or [] if isinstance(e, Envoi)]
+    if not envois:
+        return [], ""
+    if not reussi:
+        return [], " Aucun mail préparé."
+    propositions, motifs = [], []
+    for envoi in envois:
+        try:
+            await pdf_au_mail.preparer(envoi.mail, session, fil, envoi.demande, piece_id=carte["_cible"]["id"])
+            await relances_factures.preparer(envoi.mail, session, fil, envoi.demande)
+            propositions.append(_proposer(envoi, carte, fil))
+        except Exception as erreur:
+            motifs.append(" Aucun mail préparé. " + pdf_au_mail.explication(erreur))
+    if propositions:
+        motifs.append(" Vérifie le mail avant de confirmer l’envoi.")
+    return propositions, "".join(dict.fromkeys(motifs))

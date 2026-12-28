@@ -176,3 +176,107 @@ async def test_la_limite_du_jour_ne_perd_pas_la_carte_prete(client, monkeypatch,
     async with get_session_context() as session:
         pieces = (await session.execute(select(Invoice))).scalars().all()
     assert len(pieces) == (2 if quoi == "devis" else 1) and (quoi == "devis" or pieces[0].total_ttc == 198)
+
+
+# --- Le mail attend le changement de sa pièce ----------------------------------------------------------
+
+
+def remise_sur(piece):
+    return (OUTIL, {"quoi": piece.document_type, "geste": "modifier", "cible": piece.invoice_number, "remise_pourcent": 10})
+
+
+def versement_de(piece, montant=120):
+    return (OUTIL, {"quoi": "paiement", "geste": "modifier", "cible": piece.invoice_number, "montant": montant, "date": date.today().isoformat()})
+
+
+@pytest.mark.parametrize("ordre", ["correction puis mail", "mail puis correction", "mail au tour suivant", "correction au tour suivant"])
+@pytest.mark.parametrize("genre", ["devis", "facture"])
+async def test_corriger_et_envoyer_ne_montre_jamais_l_ancien_prix(client, monkeypatch, boite, genre, ordre):  # noqa: F811
+    piece = await piece_de(await client_de(), genre)
+    corriger, envoyer = remise_sur(piece), mail_de(piece, "Zoé")
+    flux = {"correction puis mail": [outils(corriger, envoyer)], "mail puis correction": [outils(envoyer, corriger)],
+            "mail au tour suivant": [outils(corriger), outils(envoyer)], "correction au tour suivant": [outils(envoyer), outils(corriger)]}[ordre]
+    fil, cartes, _, _ = await demander(client, monkeypatch, f"Mets 10 % de remise sur le {genre} de Zoé et envoie-le-lui", *flux)
+    carte, = cartes
+    assert carte["tool_name"] == OUTIL and "proposé après ce changement" in carte["arguments"]["a_savoir"]
+    assert "_mails_apres_changement" not in str(carte)
+    reprise = (await client.get(f"/api/chat/conversations/{fil}/confirmations")).json()["confirmations"]
+    assert [c["arguments"] for c in reprise] == [carte["arguments"]]
+    boite.send_message.assert_not_called()
+    mail, = (await accord(client, fil, carte)).json()["confirmations"]
+    assert "198,00" in mail["arguments"]["_piece_ecran"]["montant"]
+    assert "198,00" in texte_du_pdf((await client.get(url(fil, mail))).content)
+    boite.send_message.assert_not_called()
+    assert "198,00" in (await accord(client, fil, mail)).json()["result"]
+    boite.send_message.assert_awaited_once()
+    assert "198,00" in texte_du_pdf(boite.send_message.await_args.args[0].attachments[0][1])
+    emise = await lire(piece.id)
+    assert (emise.status, emise.total_ttc) == ("sent", 198)
+
+
+async def test_un_non_a_la_correction_ne_propose_pas_le_mail(client, monkeypatch, boite):  # noqa: F811
+    piece = await piece_de(await client_de(), "devis")
+    fil, (carte,), _, _ = await demander(client, monkeypatch, "Mets 10 % sur le devis de Zoé et envoie-le", outils(remise_sur(piece), mail_de(piece, "Zoé")))
+    assert not (await accord(client, fil, carte, False)).json().get("confirmations")
+    assert not (await client.get(f"/api/chat/conversations/{fil}/confirmations")).json()["confirmations"]
+    assert (await lire(piece.id)).total_ttc == 220
+    boite.send_message.assert_not_called()
+
+
+async def test_l_ancien_prix_ecrit_dans_le_mail_revient_au_modele(client, monkeypatch, boite):  # noqa: F811
+    piece = await piece_de(await client_de(), "devis")
+    faux = mail_de(piece, "Zoé", body="Bonjour Zoé,\n\nVotre devis de 220,00 € TTC est joint.\n\nAda Fictive")
+    juste = mail_de(piece, "Zoé", body="Bonjour Zoé,\n\nVotre devis de 198,00 € TTC est joint.\n\nAda Fictive")
+    fil, (carte,), _, appels = await demander(
+        client, monkeypatch, "Mets 10 % de remise sur le devis de Zoé et envoie-le-lui", outils(remise_sur(piece), faux), outils(juste))
+    assert "198,00" in appels[1]["messages"][-1]["content"] and "seul montant" in appels[1]["messages"][-1]["content"]
+    mail, = (await accord(client, fil, carte)).json()["confirmations"]
+    assert "198,00" in mail["arguments"]["body"]
+    assert "E-mail envoyé" in (await accord(client, fil, mail)).json()["result"]
+
+
+@pytest.mark.parametrize("avec_la_facture", [False, True], ids=["mail simple", "avec la facture"])
+@pytest.mark.parametrize("mail_d_abord", [False, True], ids=["versement d’abord", "mail d’abord"])
+async def test_noter_un_versement_et_reclamer_le_reste(client, monkeypatch, boite, avec_la_facture, mail_d_abord):  # noqa: F811
+    piece = await emettre(await piece_de(await client_de()))
+    relance = {"to": "client" if avec_la_facture else ZOE, "subject": f"Facture {piece.invoice_number}", "relance_facture": piece.invoice_number,
+               "body": f"Bonjour Zoé,\n\nMerci pour votre versement. Il reste 100,00 € à régler sur la facture {piece.invoice_number}.\n\nAda Fictive"}
+    if avec_la_facture:
+        relance["piece_facturation"] = piece.invoice_number
+    gestes = [versement_de(piece), ("send_email", relance)]
+    fil, (carte,), _, _ = await demander(client, monkeypatch, f"Zoé m'a versé 120 € aujourd'hui sur {piece.invoice_number}, note-le et relance-la pour le reste",
+                                         outils(*(gestes[::-1] if mail_d_abord else gestes)))
+    assert carte["tool_name"] == OUTIL and "100,00" in carte["arguments"]["apres"]
+    mail, = (await accord(client, fil, carte)).json()["confirmations"]
+    assert "100,00" in mail["arguments"]["body"] and ("_piece_ecran" in mail["arguments"]) is avec_la_facture
+    assert "E-mail envoyé" in (await accord(client, fil, mail)).json()["result"]
+    boite.send_message.assert_awaited_once()
+    assert (await lire(piece.id)).reste_du == 100
+
+
+async def test_l_ancien_reste_n_a_jamais_sa_carte(client, monkeypatch, boite):  # noqa: F811
+    piece = await emettre(await piece_de(await client_de()))
+    relance = ("send_email", {"to": ZOE, "subject": "Votre facture", "relance_facture": piece.invoice_number,
+                              "body": "Bonjour Zoé,\n\nIl reste 220,00 € à régler.\n\nAda Fictive"})
+    fil, (carte,), _, appels = await demander(client, monkeypatch, "Zoé m'a versé 120 € aujourd'hui, note-le et relance-la pour le reste",
+                                              outils(versement_de(piece), relance))
+    assert "restera 100,00" in " ".join(appels[-1]["messages"][-1]["content"].split())
+    assert not (await accord(client, fil, carte)).json().get("confirmations")
+    boite.send_message.assert_not_called()
+
+
+async def test_un_mail_sans_rapport_garde_sa_carte_tout_de_suite(client, monkeypatch, boite):  # noqa: F811
+    piece = await piece_de(await client_de(), "devis")
+    fil, cartes, _, _ = await demander(client, monkeypatch, "Mets 10 % sur le devis de Zoé et dis-lui que je passe jeudi", outils(
+        remise_sur(piece), ("send_email", {"to": ZOE, "subject": "Jeudi", "body": "Bonjour Zoé,\n\nJe passe jeudi.\n\nAda Fictive"})))
+    assert sorted(c["tool_name"] for c in cartes) == sorted([OUTIL, "send_email"])
+    for carte in cartes:
+        assert (await accord(client, fil, carte)).json()["status"] == "executed"
+    boite.send_message.assert_awaited_once()
+    assert (await lire(piece.id)).total_ttc == 198
+
+
+async def test_deux_versements_de_la_meme_facture_ne_font_qu_une_carte(client, monkeypatch, boite):  # noqa: F811
+    piece = await emettre(await piece_de(await client_de()))
+    _, cartes, _, appels = await demander(client, monkeypatch, "Zoé m'a versé 120 € aujourd'hui", outils(versement_de(piece), versement_de(piece)))
+    assert len(cartes) == 1 and "attend DÉJÀ" in str(appels[-1]["messages"])

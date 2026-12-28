@@ -314,9 +314,11 @@ def _montants_du_premier_envoi(mail: dict[str, Any], piece: Invoice) -> None:
 
 async def preparer(
     mail: dict[str, Any], session: AsyncSession, fil: str | None, demande: str, *, brouillon_id: str | None = None,
-    signer: bool = False,
+    signer: bool = False, piece_id: str | None = None,
 ) -> None:
-    """Remplace la référence du modèle par les seules données relues sur le poste."""
+    """Remplace la référence du modèle par les seules données relues sur le poste.
+
+    `piece_id` : la pièce que la personne vient de changer, dont le mail attendait ce oui."""
     from app.routers import invoices
 
     if any(cle in mail for cle in (PRIVE, ECRAN, "attachments", "attachment", "piece_jointe")):
@@ -346,7 +348,7 @@ async def preparer(
         if reference != "ce_brouillon" or piece.status != "draft":
             raise Refus(_A_REFAIRE)
     else:
-        piece = await _piece(session, fil, projet, reference.strip())
+        piece = await _piece(session, fil, projet, piece_id or reference.strip(), par_id=piece_id is not None)
     if mail.pop(GENRE, piece.document_type) != piece.document_type:
         raise Refus("Le PDF ne correspond pas au type de pièce annoncé. Vérifie la référence avec search_invoices.")
     genres = set(re.findall(r"\b(?:devis|facture)\b", normaliser(demande)))
