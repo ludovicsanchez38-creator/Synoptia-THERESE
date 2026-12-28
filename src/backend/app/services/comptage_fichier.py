@@ -314,11 +314,13 @@ _RECAPITULATIF_RE = re.compile(r"\b(?:recap\w*|synthese|total|totaux|bilan|annee
 def _recapitulatifs(memes: list[tuple[str, dict[str, Any]]]) -> set[str]:
     """La feuille qui reprend les autres ne s'ajoute pas à elles : son nom le dit, ou son total est exactement le leur."""
     par_nom = {nom for nom, _ in memes if _RECAPITULATIF_RE.search(_cle(nom))}
-    if len(par_nom) == len(memes):
-        par_nom = set()
+    if par_nom and len(par_nom) < len(memes):
+        # Après un filtre, un mois peut porter à lui seul tout le bilan. Garder ce mois.
+        return par_nom
     sommes = {nom: _nombres_de_la_colonne([str(rendu["somme"])])[0] or Decimal(0) for nom, rendu in memes if "somme" in rendu}
     entier = sum(sommes.values(), Decimal(0))
-    return par_nom | ({nom for nom, somme in sommes.items() if somme and 2 * somme == entier} if len(sommes) > 2 else set())
+    candidats = {nom for nom, somme in sommes.items() if somme and 2 * somme == entier}
+    return candidats if len(sommes) > 2 and len(candidats) == 1 else set()
 
 
 def _sur_les_feuilles(compte: dict[str, Any], tableaux: list[tuple[str, list[str], list[list[str]]]]) -> dict[str, Any]:
