@@ -21,8 +21,8 @@ PROPRIETES = {
         "Paiement effectivement reçu sur une facture émise. Montant TTC de ce seul versement, jamais le total ou le reste promis. "
         "Date du paiement dans date, par défaut aujourd’hui.")},
     "extrait_versement": {"type": "string", "description": (
-        "Quand plusieurs sommes se complètent, cite mot pour mot la proposition entière de la personne "
-        "qui indique la somme effectivement reçue, avec son contexte et ce seul montant. Ne cite pas le reste.")},
+        "Si plusieurs sommes se complètent ou si plusieurs dates sont indiquées, cite mot pour mot la proposition entière "
+        "qui indique la somme reçue, avec son contexte, sa date et ce seul montant. Ne cite pas le reste.")},
     "reglement_integral": {"type": "boolean", "description": (
         "Vrai seulement si la personne confirme le règlement de tout le solde sans en chiffrer le montant. "
         "Ne jamais enregistrer une promesse de paiement.")},
@@ -93,19 +93,26 @@ def _montants_du_message(texte: str) -> tuple[list[tuple[str, str]], set[int]]:
     return montants, restes
 
 
-def _source_du_versement(message: str, extrait: Any, montant: int) -> str:
+def _source_du_versement(message: str, extrait: Any, montant: int, jour: date, *, plusieurs_jours: bool) -> str:
     """L'extrait doit être une proposition entière, pas un nombre isolé ou réécrit par le modèle."""
     from app.services.changements import Refus
 
     def comparer(texte: str) -> str:
         return " ".join(normaliser(texte).replace("’", "'").split()).strip(" .;,:!?")
 
-    if isinstance(extrait, str) and 0 < len(extrait) <= 320:
+    # À défaut de citation, retrouver la proposition datée sans mélanger deux jours.
+    chercher = extrait is None and plusieurs_jours
+    if chercher or (isinstance(extrait, str) and 0 < len(extrait) <= 320):
         # Conserver la virgule décimale, les apostrophes et les mots autour du montant.
         for morceau in re.split(r"[;!?\n]|[.,](?!\d)", message):
             texte = comparer(morceau)
-            if not texte or texte != comparer(extrait):
+            if not texte or len(morceau.strip()) > 320 or (not chercher and texte != comparer(extrait)):
                 continue
+            jours = {_jour_lu(d, jour.year) for d in _JOUR.findall(texte)}
+            if (jours or plusieurs_jours) and jours != {jour}:
+                if chercher:
+                    continue
+                raise Refus("La date de l’extrait ne correspond pas au versement. Vérifie la date et la somme ensemble.")
             montants, restes = _montants_du_message(texte)
             if len(montants) != 1 or restes:
                 continue
@@ -135,9 +142,9 @@ def verifier_demande(arguments: dict[str, Any], message: str) -> None:
     arguments.pop("_source_verifiee", None)
     try:
         jour = reglements.jour_du_paiement(arguments.get("date"))
-        dates = _JOUR.findall(texte)
-        if dates:
-            if all(_jour_lu(d, jour.year) != jour for d in dates):
+        jours = {_jour_lu(d, jour.year) for d in _JOUR.findall(texte)}
+        if jours:
+            if jour not in jours:
                 raise Refus("La date ne correspond pas à la demande. Vérifie la date du versement.")
         elif not re.search(r"\b(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|semaine|mois|le \d{1,2}\b)", texte):
             if jour != date.today():
@@ -160,8 +167,10 @@ def verifier_demande(arguments: dict[str, Any], message: str) -> None:
             sommes.remove(montant)
             if sommes:
                 arguments["_autres_sommes"] = sommes
-                if "extrait_versement" in arguments:
-                    arguments["_source_verifiee"] = _source_du_versement(message, arguments["extrait_versement"], montant)
+            if "extrait_versement" in arguments or len(jours) > 1:
+                arguments["_source_verifiee"] = _source_du_versement(
+                    message, arguments.get("extrait_versement"), montant, jour, plusieurs_jours=len(jours) > 1,
+                )
         elif "montant" in arguments or arguments.get("reglement_integral") is True:
             arguments["_sans_montant"] = True
         else:
