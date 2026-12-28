@@ -271,14 +271,26 @@ def tenir_sur_une_page(document: Any, *, echelle: float = 1.0) -> str | None:
     return TROP_LONG.format(pages=max(2, math.ceil(pages)))
 
 
+def _largeur_du_mot_le_plus_long(texte: str, taille: float, metriques_connues: bool) -> float:
+    reserve = 1.02 if metriques_connues else 1.10
+    return max((float(stringWidth(mot, "Helvetica-Bold", taille)) * reserve for mot in re.split(r"[ \n\t]+", texte)), default=0.0)
+
+
+def mot_trop_large(document: Any, texte: str, taille: float) -> bool:
+    """Vérifier le gain souhaité avec les marges et la police de la copie."""
+    section = document.sections[0]
+    largeur: float = (section.page_width - section.left_margin - section.right_margin) / Length._EMUS_PER_PT
+    return _largeur_du_mot_le_plus_long(texte, taille, _metriques_connues(document)) > largeur
+
+
 def _garder_les_mots_entiers(document: Any, largeur: float) -> list[tuple[Any, Any]]:
     """Une adresse e-mail plus large que la feuille baisse seule, pas toute l'affiche. Rend ce qui a changé, pour pouvoir revenir."""
     changes = []
-    reserve = 1.02 if _metriques_connues(document) else 1.10
+    connues = _metriques_connues(document)
     for paragraphe in document.paragraphs:
         for run in paragraphe.runs:
             taille = _taille(run, paragraphe)
-            long = max((stringWidth(mot, "Helvetica-Bold", taille) * reserve for mot in re.split(r"[ \n\t]+", run.text)), default=0.0)
+            long = _largeur_du_mot_le_plus_long(run.text, taille, connues)
             if long > largeur:
                 changes.append((run, run.font.size))
                 run.font.size = Pt(max(_PLUS_PETIT, math.floor(taille * largeur / long)))

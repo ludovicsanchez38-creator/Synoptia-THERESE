@@ -380,7 +380,7 @@ def _mesurer_affiche(rendu: Path, arguments: dict[str, Any], message: str) -> st
     """Relire chaque ligne de l’affiche précédente et de la mise en page proposée."""
     from app.services.skills.base import SkillParams
     from app.services.skills.docx_generator import DocxSkill
-    from app.services.skills.une_page import _taille
+    from app.services.skills.une_page import _taille, mot_trop_large
     from docx import Document
 
     def lignes(doc: Any) -> list[tuple[str, float]]:
@@ -394,10 +394,19 @@ def _mesurer_affiche(rendu: Path, arguments: dict[str, Any], message: str) -> st
                              metadata={"_affiche": True, "_style_demande": arguments["_style_demande"]})
         copie, avis = DocxSkill(rendu.parent).composer(params)
         apres = lignes(copie)
-        if not avis and avant and len(avant) == len(apres) and all(b >= a * 1.25 for (_, a), (_, b) in zip(avant, apres, strict=True)):
-            return "Toutes les lignes peuvent gagner au moins un quart sur une page."
+        gain = ""
+        if not avis and avant and len(avant) == len(apres):
+            tailles = [(a, b, texte) for (_, a), (texte, b) in zip(avant, apres, strict=True)]
+            if all(b > a > 0 for a, b, _ in tailles):
+                depart, arrivee, ligne = min(tailles, key=lambda paire: paire[1] / paire[0])
+                if arrivee >= depart * 1.25:
+                    return "Toutes les lignes peuvent gagner au moins un quart sur une page."
+                points = f"de {depart:g} pt à {arrivee:g} pt".replace(".", ",")
+                gain = f"Toutes les lignes grandissent. « {ligne[:90]} » passe {points}. "
+                if mot_trop_large(copie, ligne, depart * 1.25):
+                    return gain + "Un mot long limite l’agrandissement de cette ligne."
         extrait = max(apres[1:] or apres, key=lambda ligne: len(ligne[0]))[0]
-        return f"La feuille est pleine. Pour gagner un quart sur chaque ligne, raccourcis la ligne « {extrait[:90]} »."
+        return gain + f"La feuille est pleine. Pour gagner un quart sur chaque ligne, raccourcis la ligne « {extrait[:90]} »."
     except Exception:  # noqa: BLE001 - une mesure indisponible ne doit pas interdire la copie
         return "Je n’ai pas pu vérifier avant la copie si tout pouvait être agrandi sur une page."
 
