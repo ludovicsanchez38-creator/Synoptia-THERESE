@@ -36,14 +36,18 @@ export function useAlertesDemandees(actif: boolean) {
     if (!actif || demonstration) return;
     let vivant = true;
     let lectureEnCours = false;
+    const visible = () => vivant && document.visibilityState !== 'hidden';
 
     async function lire() {
-      if (lectureEnCours || document.visibilityState === 'hidden') return;
+      if (lectureEnCours || !visible()) return;
       lectureEnCours = true;
       try {
         const alertes = await alertesAMontrer();
-        if (!vivant || !Array.isArray(alertes)) return;
+        if (!Array.isArray(alertes)) return;
         for (const alerte of alertes) {
+          // La fenêtre peut se masquer pendant la lecture du lot ou
+          // l’acquittement de l’alerte précédente. Reprendre au retour.
+          if (!visible()) return;
           if (!montrees.current.has(alerte.id)) {
             montrees.current.add(alerte.id);
             const ouvrir = ouvrirDepuisLAlerte(alerte);

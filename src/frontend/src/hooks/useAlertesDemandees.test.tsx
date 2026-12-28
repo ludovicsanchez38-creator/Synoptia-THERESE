@@ -38,3 +38,35 @@ it('une adresse inconnue ne propose aucun bouton', () => {
   expect(ouvrirDepuisLAlerte({ action_url: 'https://exemple.test' })).toBeNull();
   expect(ouvrirDepuisLAlerte({ action_url: null })).toBeNull();
 });
+
+it.each([false, true])('le rappel tardif attend le retour de la fenêtre masquée pendant la lecture (autre alerte avant : %s)', async (avant) => {
+  const visibilite = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const rappel: AppNotification = {
+    ...alerte, id: 'pain', title: 'Rappel', source: 'rappel', action_url: null, action_label: null,
+    message: 'Le pain (Prévu à 8 h 05, repris à 10 h 25.)',
+  };
+  try {
+    vi.mocked(alertesAMontrer).mockResolvedValueOnce(avant ? [alerte, rappel] : [rappel])
+      .mockResolvedValueOnce([rappel]).mockResolvedValue([]);
+    if (avant) {
+      vi.mocked(markNotificationRead).mockImplementationOnce(async () => {
+        visibilite.mockReturnValue('hidden');
+        return alerte;
+      });
+    }
+    renderHook(() => useAlertesDemandees(true));
+    if (!avant) visibilite.mockReturnValue('hidden');
+    await act(async () => {});
+    expect(alertesAMontrer).toHaveBeenCalledOnce();
+    expect(markNotificationRead).not.toHaveBeenCalledWith('pain');
+    expect(useStatusStore.getState().notifications).toHaveLength(avant ? 1 : 0);
+
+    visibilite.mockReturnValue('visible');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(useStatusStore.getState().notifications.filter(n => n.message === rappel.message)).toHaveLength(1);
+    expect(vi.mocked(markNotificationRead).mock.calls.filter(([id]) => id === 'pain')).toHaveLength(1);
+  } finally {
+    visibilite.mockRestore();
+  }
+});
