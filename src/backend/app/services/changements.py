@@ -594,11 +594,34 @@ async def _rappels(session: AsyncSession) -> list[_Element]:
     return sorted(elements, key=lambda e: str(e.moment))
 
 
+async def _deja_sonne(session: AsyncSession, arguments: dict[str, Any]) -> str:
+    """« Redis-le-moi demain », juste après qu'il a sonné : la réponse était qu'il n'existe aucun rappel."""
+    from app.services import programmations
+
+    depuis = datetime.now(UTC) - timedelta(days=7)
+    passes = (await session.execute(select(Programmation).where(
+        col(Programmation.genre) == programmations.RAPPEL, col(Programmation.actif).is_(False), col(Programmation.dernier_passage) >= depuis,
+    ).order_by(col(Programmation.dernier_passage).desc()).limit(LISTES_AU_PLUS))).scalars().all()
+    elements = [_Element(p.id, p.texte or 'Rappel', '', datetime.fromisoformat(p.derniere_echeance), p, 'dernier') for p in passes if p.derniere_echeance]
+    trouves = _choisir(elements, arguments.get('cible'), arguments.get('moment_actuel'))
+    if not trouves:
+        return ''
+    noter_lecture('programmation', [e.identifiant for e in trouves[:3]])
+    quand = '\n'.join(f'- {e.en_clair()}, {_jour(_en_date(e.moment or datetime.now()))} à {heure_en_clair(datetime.fromisoformat(e.objet.derniere_echeance))}'
+                       for e in trouves[:3])
+    suite = ('Il n’y a plus rien à annuler : dis-le.' if arguments.get('geste') == 'annuler' else
+             'Pour le redonner, appelle programmer, type rappel, avec ce texte et le nouveau moment. S’il n’y a pas d’heure, demande-la.')
+    return f'Ce rappel a déjà sonné, aucune carte n’est posée :\n{_donnees(quand)}\n{suite}'
+
+
 async def _preparer_rappel(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
     from app.routers.programmations import DemandeRappel
     from app.services import programmations
 
-    choisi, a_savoir = _un_seul(await _rappels(session), arguments, ('Aucun rappel', 'Plusieurs rappels'), 'programmation')
+    a_venir = await _rappels(session)
+    if not _choisir(a_venir, arguments.get('cible'), arguments.get('moment_actuel')) and (sonne := await _deja_sonne(session, arguments)):
+        raise Refus(sonne)
+    choisi, a_savoir = _un_seul(a_venir, arguments, ('Aucun rappel', 'Plusieurs rappels'), 'programmation')
     prog: Programmation = choisi.objet
     carte = _Carte(_nomme('Rappel', choisi.nom), {'id': prog.id, 'version': f'{prog.le} {prog.heure} {prog.texte}'}, avant=choisi.quand, a_savoir=a_savoir)
     if geste == 'annuler':
