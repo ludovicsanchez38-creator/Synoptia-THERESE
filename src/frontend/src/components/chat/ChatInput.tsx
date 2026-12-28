@@ -46,7 +46,7 @@ import { decorer, DECORATIONS } from '../../lib/catalogueModeles';
 import { estUneImage } from '../../lib/pieceJointeImage';
 import { useFileDrop, type DroppedFile } from '../../hooks/useFileDrop';
 import { SelecteurModele } from './SelecteurModele';
-import { getWorkingDirectory } from '../../services/api/config';
+import { getWorkingDirectory, setWorkingDirectory, type WorkingDirectory } from '../../services/api/config';
 import { copyToWorkingDirectory } from '../../services/api/files';
 import { streamMessage, streamDeepResearch, indexFile, cancelGeneration, annulerTraitement, ApiError, getEmailAuthStatus, getLLMConfig, setLLMConfig, retirerMessageSansReponse, type LLMProvider } from '../../services/api';
 import type { StreamChunk } from '../../services/api/chat';
@@ -213,6 +213,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   const [slashMenuIndex, setSlashMenuIndex] = useState(0);
   const [inputRect, setInputRect] = useState<DOMRect | null>(null);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
+  const [dossierCopie, setDossierCopie] = useState<WorkingDirectory | null>(null);
+  const [erreurDossier, setErreurDossier] = useState<string | null>(null);
   const attachedPathsRef = useRef(new Set<string>());
   // Reflet de la liste courante : permet à removeFile de lire le fichier retiré
   // sans effet de bord dans l'updater de setState (double appel en StrictMode).
@@ -428,6 +430,20 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     };
   }, []);
 
+  const verifierDossierCopie = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const dossier = await getWorkingDirectory();
+      if (signal?.aborted) return;
+      setDossierCopie(dossier);
+      setErreurDossier(null);
+      return dossier;
+    } catch {
+      if (signal?.aborted) return;
+      setDossierCopie(null);
+      setErreurDossier('Je n’ai pas pu vérifier où copier ce fichier.');
+    }
+  }, []);
+
   const indexAttachment = useCallback(async (path: string) => {
     const controller = new AbortController();
     indexControllersRef.current.get(path)?.abort();
@@ -454,14 +470,19 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       // Un abandon volontaire n'est pas un échec : la pièce jointe a été
       // retirée (ou le composant démonté), il n'y a rien à signaler.
       if (controller.signal.aborted || (reason as Error)?.name === 'AbortError') return;
+      const outsideWorkspace = reason instanceof Error && reason.message.includes('hors des dossiers choisis');
+      if (outsideWorkspace) {
+        await verifierDossierCopie(controller.signal);
+        if (controller.signal.aborted) return;
+      }
       setAttachedFiles((current) => current.map((file) => (
         file.path === path
           ? {
               ...file,
               indexStatus: 'error',
               indexError: reason instanceof Error ? reason.message : 'Indexation impossible.',
-              outsideWorkspace: reason instanceof Error && reason.message.includes('hors des dossiers choisis'),
-              retryable: !(reason instanceof ApiError && [400, 403, 404, 413, 422].includes(reason.status)) && !(reason instanceof Error && reason.message.includes('hors des dossiers choisis')),
+              outsideWorkspace,
+              retryable: !(reason instanceof ApiError && [400, 403, 404, 413, 422].includes(reason.status)) && !outsideWorkspace,
             }
           : file
       )));
@@ -470,11 +491,20 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         indexControllersRef.current.delete(path);
       }
     }
-  }, []);
+  }, [verifierDossierCopie]);
 
+  const copiesEnCours = useRef(new Set<string>());
   const confirmerCopie = useCallback(async (file: AttachedFile) => {
+    if (copiesEnCours.current.has(file.path)) return;
+    copiesEnCours.current.add(file.path);
     try {
+      if (dossierCopie?.path) {
+        // Un choix fait ailleurs depuis l’affichage demande un nouvel accord.
+        const actuel = await verifierDossierCopie();
+        if (!attachedPathsRef.current.has(file.path) || !actuel?.exists || actuel.path !== dossierCopie.path) return;
+      }
       const copie = await copyToWorkingDirectory(file.path);
+      if (!attachedPathsRef.current.has(file.path)) return;
       attachedPathsRef.current.delete(file.path);
       attachedPathsRef.current.add(copie.path);
       setAttachedFiles((current) => current.map((f) => f.path === file.path
@@ -483,8 +513,10 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     } catch (reason) {
       setAttachedFiles((current) => current.map((f) => f.path === file.path
         ? { ...f, outsideWorkspace: false, retryable: false, indexError: reason instanceof Error ? reason.message : 'Copie impossible.' } : f));
+    } finally {
+      copiesEnCours.current.delete(file.path);
     }
-  }, [indexAttachment]);
+  }, [dossierCopie, indexAttachment, verifierDossierCopie]);
 
   const handleFilesDropped = useCallback(async (files: DroppedFile[]) => {
     const newFiles = files.filter((file) => {
@@ -548,6 +580,21 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
 
   const [avisSelecteurFichier, setAvisSelecteurFichier] = useState<string | null>(null);
   const selecteurFichierOuvert = useRef(false);
+
+  const choisirDossierCopie = useCallback(async (fichier: string) => {
+    if (selecteurFichierOuvert.current) return;
+    selecteurFichierOuvert.current = true;
+    setErreurDossier(null);
+    try {
+      const choix = await open({ title: 'Choisir mon dossier de travail', directory: true, multiple: false });
+      if (!choix || typeof choix !== 'string' || !attachedPathsRef.current.has(fichier)) return;
+      setDossierCopie(await setWorkingDirectory(choix));
+    } catch (erreur) {
+      setErreurDossier(erreur instanceof Error ? erreur.message : 'Choisis un autre dossier de travail.');
+    } finally {
+      selecteurFichierOuvert.current = false;
+    }
+  }, []);
 
   const handleAttachClick = useCallback(async () => {
     if (isDisabled || selecteurFichierOuvert.current) return;
@@ -1892,8 +1939,24 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
               )}
               {file.indexStatus === 'error' && file.outsideWorkspace && (
                 <div className="w-full text-xs text-text-muted">
-                  Ce fichier n’est pas dans ton dossier de travail. Pour le lire, THÉRÈSE en fait une copie dedans ; l’original ne bouge pas.
-                  <button type="button" onClick={() => void confirmerCopie(file)} className="min-h-11 px-2 font-semibold text-accent-cyan-ink">Confirmer la copie dans le dossier de travail</button>
+                  {!dossierCopie && erreurDossier ? (
+                    <>
+                      <p role="alert" className="text-error">{erreurDossier}</p>
+                      <button type="button" onClick={() => void verifierDossierCopie()} className="min-h-11 px-2 font-semibold text-accent-cyan-ink">Vérifier le dossier de travail</button>
+                    </>
+                  ) : dossierCopie?.exists === false ? (
+                    <>
+                      <p>Choisis un dossier de travail pour la copie. THÉRÈSE le gardera pour tes fichiers et le connecteur Fichiers.</p>
+                      {erreurDossier && <p role="alert" className="text-error">{erreurDossier}</p>}
+                      <button type="button" onClick={() => void choisirDossierCopie(file.path)} className="min-h-11 px-2 font-semibold text-accent-cyan-ink">Choisir mon dossier de travail</button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="break-all">Pour lire le fichier, THÉRÈSE en fait une copie dans {dossierCopie?.path || 'ton dossier de travail'}. Le contenu de l’original ne bouge pas.</p>
+                      {dossierCopie?.avertissement_facturation && <p role="alert" className="text-error">{dossierCopie.avertissement_facturation}</p>}
+                      <button type="button" onClick={() => void confirmerCopie(file)} className="min-h-11 px-2 font-semibold text-accent-cyan-ink">Confirmer la copie dans le dossier de travail</button>
+                    </>
+                  )}
                   <button type="button" onClick={() => removeFile(index)} className="min-h-11 px-2">Annuler</button>
                 </div>
               )}

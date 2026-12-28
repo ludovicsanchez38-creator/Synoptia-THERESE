@@ -18,6 +18,7 @@ import { ChatInput } from './ChatInput';
 
 const apiMocks = vi.hoisted(() => ({
   getWorkingDirectory: vi.fn(),
+  setWorkingDirectory: vi.fn(),
   copyToWorkingDirectory: vi.fn(),
   getLLMConfig: vi.fn(),
   setLLMConfig: vi.fn(),
@@ -26,7 +27,7 @@ const apiMocks = vi.hoisted(() => ({
   indexFile: vi.fn(),
 }));
 
-vi.mock('../../services/api/config', () => ({ getWorkingDirectory: apiMocks.getWorkingDirectory }));
+vi.mock('../../services/api/config', () => ({ getWorkingDirectory: apiMocks.getWorkingDirectory, setWorkingDirectory: apiMocks.setWorkingDirectory }));
 vi.mock('../../services/api/files', () => ({ copyToWorkingDirectory: apiMocks.copyToWorkingDirectory }));
 vi.mock('../../lib/utils', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../lib/utils')>(),
@@ -227,4 +228,95 @@ it('R1-6 : confirme la copie puis indexe le nouveau chemin', async () => {
   fireEvent.click(await screen.findByRole('button', { name: /Confirmer la copie dans le dossier de travail/ }));
   await waitFor(() => expect(apiMocks.copyToWorkingDirectory).toHaveBeenCalledWith('/tmp/rapport.pdf'));
   await waitFor(() => expect(apiMocks.indexFile).toHaveBeenLastCalledWith('/travail/rapport-copie.pdf', expect.any(AbortSignal), undefined, true));
+});
+
+describe('Pièce hors du projet sans dossier de travail disponible', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.getWorkingDirectory.mockResolvedValue({ path: null, exists: false });
+    apiMocks.indexFile.mockRejectedValueOnce(new Error('Ce fichier est hors des dossiers choisis.'));
+    apiMocks.getLLMConfig.mockResolvedValue({ provider: 'ollama', model: 'local', available_models: ['local'] });
+    useStatusStore.setState({ connectionState: 'connected' });
+    useChatStore.setState({ conversations: [], currentConversationId: null, isStreaming: false });
+  });
+
+  async function choisir() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Choisir mon dossier de travail' }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(expect.objectContaining({ directory: true, multiple: false })));
+  }
+
+  it('propose le choix ici, puis laisse la copie à confirmer sur le dossier choisi', async () => {
+    vi.mocked(open).mockResolvedValueOnce('/atelier');
+    apiMocks.setWorkingDirectory.mockImplementationOnce(async () => {
+      const dossier = { path: '/atelier', exists: true };
+      apiMocks.getWorkingDirectory.mockResolvedValue(dossier);
+      return dossier;
+    });
+    apiMocks.copyToWorkingDirectory.mockResolvedValueOnce({ path: '/atelier/rapport-copie.pdf' });
+    apiMocks.indexFile.mockResolvedValueOnce({ chunk_count: 1 });
+    render(<ChatInput />);
+    await joindreFichier();
+    expect(await screen.findByText(/connecteur Fichiers/)).toBeInTheDocument();
+    expect(apiMocks.setWorkingDirectory).not.toHaveBeenCalled();
+    await choisir();
+    expect(await screen.findByText(/\/atelier/)).toBeInTheDocument();
+    expect(apiMocks.setWorkingDirectory).toHaveBeenCalledWith('/atelier');
+    expect(apiMocks.copyToWorkingDirectory).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: /Confirmer la copie dans le dossier de travail/ }));
+    expect(await screen.findByText('Prêt')).toBeInTheDocument();
+    expect(apiMocks.copyToWorkingDirectory).toHaveBeenCalledWith('/tmp/rapport.pdf');
+    expect(apiMocks.indexFile).toHaveBeenLastCalledWith('/atelier/rapport-copie.pdf', expect.any(AbortSignal), undefined, true);
+  });
+
+  it('annuler le choix garde la pièce en attente sans changer de dossier', async () => {
+    vi.mocked(open).mockResolvedValueOnce(null);
+    render(<ChatInput />);
+    await joindreFichier();
+    await choisir();
+    expect(await screen.findByRole('button', { name: 'Choisir mon dossier de travail' })).toBeEnabled();
+    expect(screen.getByText('À confirmer')).toBeInTheDocument();
+    expect(apiMocks.setWorkingDirectory).not.toHaveBeenCalled();
+    expect(apiMocks.copyToWorkingDirectory).not.toHaveBeenCalled();
+  });
+
+  it('un dossier inaccessible ou refusé se remplace sur place et conserve les avertissements', async () => {
+    apiMocks.getWorkingDirectory.mockResolvedValue({ path: '/ancien', exists: false });
+    vi.mocked(open).mockResolvedValueOnce('/inaccessible').mockResolvedValueOnce('/atelier');
+    apiMocks.setWorkingDirectory.mockRejectedValueOnce(new Error('Choisis un dossier dédié.'))
+      .mockResolvedValueOnce({ path: '/atelier', exists: true, avertissement_facturation: 'Les PDF de devis peuvent échouer.' });
+    render(<ChatInput />);
+    await joindreFichier();
+    await choisir();
+    expect(await screen.findByText('Choisis un dossier dédié.')).toBeInTheDocument();
+    await choisir();
+    expect(await screen.findByText('Les PDF de devis peuvent échouer.')).toBeInTheDocument();
+    expect(screen.queryByText('Choisis un dossier dédié.')).toBeNull();
+    expect(apiMocks.copyToWorkingDirectory).not.toHaveBeenCalled();
+  });
+});
+
+it('un changement de dossier avant le clic demande un nouvel accord sur le bon chemin', async () => {
+  vi.clearAllMocks();
+  apiMocks.getWorkingDirectory.mockResolvedValueOnce({ path: '/premier', exists: true })
+    .mockResolvedValue({ path: '/second', exists: true });
+  apiMocks.indexFile.mockRejectedValueOnce(new Error('Ce fichier est hors des dossiers choisis.'));
+  render(<ChatInput />);
+  await joindreFichier();
+  expect(await screen.findByText(/\/premier/)).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: /Confirmer la copie dans le dossier de travail/ }));
+  expect(await screen.findByText(/\/second/)).toBeInTheDocument();
+  expect(apiMocks.copyToWorkingDirectory).not.toHaveBeenCalled();
+  expect(screen.getByText('À confirmer')).toBeInTheDocument();
+});
+
+it('si le dossier ne peut pas être vérifié, aucune copie ne part à l’aveugle', async () => {
+  vi.clearAllMocks();
+  apiMocks.getWorkingDirectory.mockRejectedValueOnce(new Error('Lecture indisponible'))
+    .mockResolvedValue({ path: '/retrouve', exists: true });
+  apiMocks.indexFile.mockRejectedValueOnce(new Error('Ce fichier est hors des dossiers choisis.'));
+  render(<ChatInput />);
+  await joindreFichier();
+  fireEvent.click(await screen.findByRole('button', { name: /Vérifier le dossier de travail/ }));
+  expect(await screen.findByText(/\/retrouve/)).toBeInTheDocument();
+  expect(apiMocks.copyToWorkingDirectory).not.toHaveBeenCalled();
 });
