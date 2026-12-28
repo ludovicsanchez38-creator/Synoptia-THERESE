@@ -137,7 +137,7 @@ SEND_EMAIL_TOOL = {
         "name": "send_email",
         "description": (
             "Prépare le mail à confirmer depuis le compte connecté. Pour joindre un devis ou une facture locale, "
-            "donne piece_facturation. Aucun autre fichier ne peut être joint. N’annonce aucun envoi avant le reçu."
+            "donne joindre_pdf et piece_facturation. Aucun autre fichier ne peut être joint. N’annonce aucun envoi avant le reçu."
         ),
         "parameters": {
             "type": "object",
@@ -165,6 +165,14 @@ SEND_EMAIL_TOOL = {
                 "is_html": {
                     "type": "boolean",
                     "description": "Si true, le body est du HTML (defaut: false)",
+                },
+                "joindre_pdf": {
+                    "type": "string",
+                    "enum": ["devis", "facture"],
+                    "description": (
+                        "Pour envoyer une pièce locale, indique son type même si sa référence manque encore. "
+                        "Pour faire suivre le texte d’un mail reçu ou demander un document, omets les deux champs PDF."
+                    ),
                 },
                 "piece_facturation": {
                     "type": "string",
@@ -2310,7 +2318,7 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
         return ResultatOutil(emission + message, {'success': None if indetermine else False})
 
     pdf = args.get(pdf_au_mail.PRIVE)
-    if (any(cle in args for cle in (pdf_au_mail.CHAMP, "attachments", "attachment", "piece_jointe"))
+    if (any(cle in args for cle in (pdf_au_mail.CHAMP, pdf_au_mail.GENRE, "attachments", "attachment", "piece_jointe"))
             or ((pdf_au_mail.ECRAN in args or pdf_au_mail.PRIVE in args) and not isinstance(pdf, pdf_au_mail.PdfConfirme))):
         return echec("PDF non vérifié. Aucun mail envoyé. Demande une nouvelle carte.")
 
