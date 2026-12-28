@@ -539,6 +539,11 @@ def apply_adhoc_migrations(db_path) -> None:
                 "Migration auto : colonne 'reminders' ajoutee a calendar_events"
             )
 
+        # Pas de référence inventée pour un rendez-vous déjà dans l'agenda.
+        if cal_columns and "horaire_ics" not in cal_columns:
+            conn.execute("ALTER TABLE calendar_events ADD COLUMN horaire_ics TEXT")
+            conn.commit()
+
         # j-microsoft-005 : une heure murale historique peut désigner deux instants.
         # La prochaine lecture Graph renseigne les colonnes, laissées à NULL ici.
         colonnes_outlook_manquantes = [

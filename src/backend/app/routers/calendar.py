@@ -2330,6 +2330,28 @@ async def import_ics_file(
         return await _importer_evenements_ics(session, calendar_id, events, invitation=invitation)
 
 
+def _horaire_ics(event: CalendarEvent) -> str:
+    return json.dumps([event.start_date, event.end_date, event.start_datetime, event.end_datetime, event.recurrence], default=str)
+
+
+def _reprendre_horaire_ics(actuel: CalendarEvent, lu: CalendarEvent) -> bool:
+    """Un nouvel horaire du même rendez-vous, sans écraser un changement local ou rétablir une séance retirée."""
+    if not lu.horaire_ics or actuel.horaire_ics != _horaire_ics(actuel):
+        return False
+    if any(getattr(actuel, cle) != getattr(lu, cle) for cle in ("summary", "status", "all_day", "location", "attendees", "description")):
+        return False
+    if actuel.recurrence or lu.recurrence:
+        regles = set(json.loads(actuel.recurrence or "[]"))
+        nouvelles = set(json.loads(lu.recurrence or "[]"))
+        if not regles <= nouvelles or any(not r.startswith("EXDATE") for r in nouvelles - regles):
+            return False
+    actuel.start_date, actuel.end_date = lu.start_date, lu.end_date
+    actuel.start_datetime, actuel.end_datetime = lu.start_datetime, lu.end_datetime
+    actuel.recurrence, actuel.horaire_ics = lu.recurrence, lu.horaire_ics
+    actuel.synced_at = datetime.now(UTC)
+    return True
+
+
 async def _importer_evenements_ics(
     session: AsyncSession, calendar_id: str | None, events: list[dict[str, Any]], *, invitation: bool,
 ) -> dict[str, int | str]:
@@ -2363,11 +2385,23 @@ async def _importer_evenements_ics(
     # Importer les événements
     imported = 0
     skipped = 0
-    for event_data in events:
+    ajustes = conflits = 0
+    conserves: set[str] = set()
+    vus: set[str] = set()
+    # La série doit être traitée avant ses séances détachées, même si le fichier les inverse.
+    for event_data in sorted(events, key=lambda e: bool(e.get("_serie"))):
+        if event_data.get("_serie") in conserves:
+            conflits += 1
+            continue
         # Vérifier si l'événement existe déjà (par UID)
         uid = event_data.get("uid", "")
         identifiant = uid or generate_uuid()
+        actuel = None
         if uid:
+            if uid in vus:
+                skipped += 1
+                continue
+            vus.add(uid)
             # B-196 : la garde anti-doublon porte sur (calendrier, UID) alors
             # que l'UID servait de CLE PRIMAIRE GLOBALE - la contrainte etait
             # donc plus large que la garde censee la proteger, et le meme
@@ -2385,16 +2419,11 @@ async def _importer_evenements_ics(
             # desormais sur DEUX identifiants candidats, et deux lignes
             # trouvees feraient lever `MultipleResultsFound` a une garde dont
             # le seul travail est de dire « ca existe deja ».
-            if existing.first() is not None:
-                skipped += 1
-                continue
-
-            # NB : cette requete-ci ne filtre PAS par calendrier - c'est tout
-            # son objet, verifier que l'UID est libre dans TOUTE la table.
-            deja_pris = await session.execute(
-                select(CalendarEvent).where(CalendarEvent.id == uid)
-            )
-            identifiant = uid if deja_pris.first() is None else derive
+            actuel = existing.scalars().first()
+            if actuel is None:
+                # L'UID peut être pris dans un autre calendrier.
+                deja_pris = await session.execute(select(CalendarEvent).where(CalendarEvent.id == uid))
+                identifiant = uid if deja_pris.first() is None else derive
 
         event = CalendarEvent(
             id=identifiant,
@@ -2415,6 +2444,17 @@ async def _importer_evenements_ics(
             event.start_datetime = datetime.fromisoformat(event_data["start"])
             event.end_datetime = datetime.fromisoformat(event_data["end"])
 
+        if uid and cal.provider == "local" and not invitation:
+            event.horaire_ics = _horaire_ics(event)
+        if actuel is not None:
+            if not event.horaire_ics or event.horaire_ics == _horaire_ics(actuel):
+                skipped += 1
+            elif _reprendre_horaire_ics(actuel, event):
+                ajustes += 1
+            else:
+                conserves.add(uid)
+                conflits += 1
+            continue
         session.add(event)
         imported += 1
 
@@ -2422,12 +2462,17 @@ async def _importer_evenements_ics(
 
     logger.info(f"ICS import: {imported} imported, {skipped} skipped (duplicates)")
 
+    message = f"{imported} événement(s) importé(s)"
+    if ajustes:
+        message += f", {ajustes} horaire(s) mis à jour"
+    if conflits:
+        message += f", {conflits} différence(s) à vérifier dans Agenda. Horaires locaux conservés."
     return {
         "imported": imported,
-        "skipped": skipped,
+        "skipped": skipped + conflits,
         "calendar_id": cal.id,
         "calendar_name": cal.summary,
-        "message": f"{imported} événement(s) importé(s){f', {skipped} doublon(s) ignoré(s)' if skipped else ''}",
+        "message": message + (f", {skipped} doublon(s) ignoré(s)" if skipped else ""),
     }
 
 
