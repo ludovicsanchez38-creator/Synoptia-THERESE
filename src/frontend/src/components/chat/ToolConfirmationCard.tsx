@@ -339,6 +339,11 @@ const TITRES_DES_OUTILS: Record<string, string> = {
   poursuivre_la_tache: 'Continuer la tâche : 25 étapes de plus',
 };
 
+/** 0.94 : la carte sait quelle pièce elle prépare, son titre aussi. */
+const TITRES_DES_PIECES: Record<string, string> = {
+  devis: 'Confirmer le brouillon de devis', facture: 'Confirmer le brouillon de facture', avoir: 'Confirmer le brouillon d’avoir',
+};
+
 const GESTES_QUI_CHANGENT_UNE_LISTE = new Set(['modifier_ou_annuler', 'create_task', 'create_calendar_event', 'programmer', 'create_invoice']);
 
 /** 0.93 : changer ou annuler ce qui existe. Le titre dit le geste, la carte dit l'élément, avant et après. */
@@ -471,7 +476,7 @@ function detailDuBrouillon(args: Record<string, unknown>, avecCases: boolean) {
   const lignes = lues.map((ligne, i) => {
     const prix = montants[i];
     return (
-      <Ligne key={i}>
+      <Ligne key={i} className={avecCases ? undefined : 'mt-1 border-l-2 border-border pl-2'}>
         {String(ligne.description ?? '')} : {args.solde_devis
           ? <>{montant(prix.ttc, args.currency)} TTC ({montant(prix.ht, args.currency)} HT)</>
           : <>{String(ligne.quantity ?? 1).replace('.', ',')} × {montant(ligne.unit_price_ht ?? 0, args.currency)} HT</>}
@@ -498,6 +503,9 @@ function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>):
     return [libelle, nom];
   }
   if (key.endsWith('_id') || key === 'geste') return null;
+  // Un devis n'est pas dû : sa date dit jusqu'à quand il vaut.
+  if (key === 'due_date' && args.document_type === 'devis' && typeof raw === 'string') return ['Valable jusqu’au', dateDeConfirmation(raw)];
+  if (key === 'budget' && typeof raw === 'number') return [libelle, montant(raw, 'EUR')];
   if (key === 'etape' && raw === 'client actif') return ['Rangement', 'Dans tes clients : elle recevra tes mails à tous.'];
   if (key === 'tva_applicable') {
     if (raw === false) return ['TVA', 'non applicable'];
@@ -716,7 +724,8 @@ function grilleDuClasseur(brut: unknown): DonneesApercuClasseur | null {
 }
 
 function ApercuClasseur({ feuilles, tronque, constats = [] }: DonneesApercuClasseur) {
-  const styleCellule = 'border border-border px-2 py-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]';
+  // 0.94 : sept colonnes coupaient les mots en deux (« Quant ité ») ; un tableau large défile, ses mots restent entiers.
+  const styleCellule = 'border border-border px-2 py-0.5 whitespace-pre-wrap [overflow-wrap:break-word]';
   return (
     <div>
       <dt className="sr-only">Contenu :</dt>
@@ -728,7 +737,8 @@ function ApercuClasseur({ feuilles, tronque, constats = [] }: DonneesApercuClass
           const largeur = Math.max(entetes.length, ...donnees.map(ligne => ligne.length));
           const colonnes = Array.from({ length: largeur }, (_, i) => i);
           return (
-            <table key={index} className="w-full border-collapse text-left">
+            <div key={index} className="overflow-x-auto" tabIndex={0}>
+            <table className="w-full border-collapse text-left">
               <caption className="text-left font-semibold">{nom}</caption>
               <thead>
                 <tr>
@@ -743,6 +753,7 @@ function ApercuClasseur({ feuilles, tronque, constats = [] }: DonneesApercuClass
                 ))}
               </tbody>
             </table>
+            </div>
           );
         })}
         {tronque && <p>…</p>}
@@ -1004,8 +1015,8 @@ function ConfirmationItem({ confirmation, rang, combien, passerAuSecondAccord }:
     : ouvrirDossier ? 'Ouvrir ce dossier à THÉRÈSE ?' : 'Confirmer la création du dossier';
   const Titre = creerDossier ? 'h2' : 'span';
   const idChemin = creerDossier ? `chemin-confirmation-${confirmation.confirmation_id}` : undefined;
-  const titreSolde = toolName === 'create_invoice' && confirmation.arguments.solde_devis
-    ? 'Confirmer le brouillon de facture de solde' : null;
+  const titreSolde = toolName !== 'create_invoice' ? null
+    : confirmation.arguments.solde_devis ? 'Confirmer le brouillon de facture de solde' : TITRES_DES_PIECES[value(confirmation.arguments, 'document_type')] ?? null;
   const title = cheminPage
     ? 'Enregistrer la page du projet'
     : isCalendar
