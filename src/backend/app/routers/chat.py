@@ -4471,7 +4471,10 @@ async def _do_stream_response(
     context.system_prompt = (context.system_prompt or "") + note_du_mode_d_emploi(derniere) + note_des_donnees(
         derniere, getattr(llm_service, "config", None))
     if dossier is None:
-        context.system_prompt = (context.system_prompt or "") + note_de_lecture(_messages_de_la_personne(context, 2))
+        context.system_prompt = (context.system_prompt or "") + note_de_lecture(
+            _messages_de_la_personne(context, 2),
+            document="generate_document" in noms_offerts and _document_joint_dans_le_fil(context),
+        )
     if changements.OUTIL in noms_offerts and dossier is None:
         from app.services.taches_evoquees import note_des_taches
 
