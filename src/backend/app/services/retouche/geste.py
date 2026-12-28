@@ -592,6 +592,8 @@ async def poser_la_retouche(
             "ajouts": [x[:200] for x in bilan.ajoutes[:8]], "retires": [x[:200] for x in bilan.retires[:8]],
             "aspects": bilan.aspects if fmt == "xlsx" else [x[:200] for x in bilan.aspects[:8]],
         }
+        if fmt == "docx" and bilan.gardes:
+            bilan.avis.append("Ces passages de l’original restent dans la copie : " + " / ".join(bilan.gardes))
         # Ce qui contredit la réponse se lit sur la carte, pas seulement sous le fichier une fois créé.
         if a_lire := [x for x in (couleurs_refusees, avis_annonce, bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "", *bilan.avis) if x]:
             arguments[CLE_ECRAN]["avis"] = a_lire

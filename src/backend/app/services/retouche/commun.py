@@ -478,6 +478,6 @@ def permis(message: str, passages: Sequence[dict[str, Any]] = (), comprise: dict
         feuille=bool(_FEUILLE_DE_PLUS_RE.search(lu)) or reprise == UN_ONGLET,
         vide=reprise == "vider" or (ancien and bool(_VIDE_RE.search(lu))),
         message=lu, mots=mots(lu), passages=tuple(passages),
-        autre=bool(_POUR_UN_AUTRE_RE.search(lu)) or reprise == AUTRE_DESTINATAIRE,
+        autre=reprise == AUTRE_DESTINATAIRE or (ancien and bool(_POUR_UN_AUTRE_RE.search(lu))),
         a_retirer=tuple(dit.get("a_retirer") or ()), retrait_dans_la_phrase=ancien,
     )
