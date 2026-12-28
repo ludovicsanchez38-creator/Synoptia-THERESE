@@ -364,8 +364,8 @@ def morceaux_en_gras(texte: str) -> list[tuple[str, bool]]:
 #: « Remplace 200 par 300 » ou « le prix sans la TVA » ne retirent rien : un passage que le
 #: modèle oublie alors reste dans le fichier.
 _RETRAIT_RE = re.compile(
-    r"\b(?:version|copie|exemplaire)\b[^.;\n]{0,60}\b(?:uniquement|seulement)\b|\b(?:enl[eè]v|supprim|retir(?:e|es|ez|er|ons)\b|efface|ôte|vire[rz]?\b|garde\w*\s+(?:que|seulement|uniquement)|raccourci|"
-    r"(?:vide[rz]?|sors|sortez|sortir|raye[rz]?|barre[rz]?|élimine[rz]?)\s+(?:le|la|les|ce|cette|ces|tou\w+)\b|n['’]y a plus|plus besoin d|"
+    r"\b(?:version|copie|exemplaire)\b[^.;\n]{0,60}\b(?:uniquement|seulement)\b|\b(?:enl[eè]v|supprim|retir(?:e|es|ez|er|ons)\b|efface|ôte|garde\w*\s+(?:que|seulement|uniquement)|raccourci|"
+    r"(?:vide[rz]?|vire[rz]?|sors|sortez|sortir|raye[rz]?|barre[rz]?|élimine[rz]?)\s+(?:le|la|les|ce|cette|ces|tou\w+)\b|n['’]y a plus|plus besoin d|"
     r"all[eè]g|condens|résum|resum|coupe[rz]?\s+(?:le|la|les|ce|cette|ces|dans|au|un peu)\b|plus\s+court|fusionn|regroup)",
     re.IGNORECASE,
 )
@@ -377,7 +377,7 @@ _REMPLACE_RE = re.compile(
 #: « Le même devis, sans la chambre » : la chambre s'en va, et elle seule.
 _SANS_RE = re.compile(r"\b(?:sans|ni)\s+(?:l[ea]s?\s+|l['’]|cet(?:te)?\s+|ces?\s+|aucune?\s+)((?:(?!ni\b)[\w’'-]+\s*){1,3})", re.IGNORECASE)
 #: « La même pour janvier, vide » : les lignes restent, prêtes à remplir.
-_VIDE_RE = re.compile(r"\b(?:vide[rsz]?|vidée?s?|vierges?|à\s+(?:re)?remplir|remets?\w*\s+à\s+zéro)\b", re.IGNORECASE)
+_VIDE_RE = re.compile(r"\b(?:vide[rsz]?|vierges?|à\s+(?:re)?remplir|remets?\w*\s+à\s+zéro)\b", re.IGNORECASE)
 _MOTS_VIDES = {"dans", "avec", "pour", "tout", "toute", "tous", "cette", "leur", "leurs", "notre", "votre"}
 _FEUILLE_DE_PLUS_RE = re.compile(r"\b(?:r?ajout|nouvel|autre|second|deuxi[èe]me|cr[ée]e|dans une?)\w*\b[^.;\n]{0,30}\b(?:feuille|onglet)\b", re.IGNORECASE)
 _REECRITURE_RE = re.compile(r"\b(?:r[ée][ée]cri|reformul|simplifi|remplac|corrig|am[ée]lior|adoucis|raccourci|condens)", re.IGNORECASE)
@@ -406,11 +406,15 @@ class Permis:
     autre: bool = False
     #: Les passages que le modèle dit vouloir retirer, recopiés du fichier (champ `a_retirer`).
     a_retirer: tuple[str, ...] = ()
+    #: Seuls les anciens appels sans consigne de reprise déduisent un retrait de la phrase.
+    retrait_dans_la_phrase: bool = False
 
     def retire(self, passage: str) -> bool:
         """« Enlève… », ou « remplace les volets par trois fenêtres » : la ligne des volets s'en va."""
         if self.retrait or self._cite(passage):
             return True
+        if not self.retrait_dans_la_phrase:
+            return False
         dits = " ".join([*(x or y for x, y in _REMPLACE_RE.findall(self.message)), *_SANS_RE.findall(self.message)])
         racines = {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(dits).casefold())} - _MOTS_VIDES
         return bool(racines) and bool(racines & {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(passage).casefold())})
@@ -423,11 +427,15 @@ class Permis:
 
     def sans(self, titre: str) -> bool:
         """« Sans les récoltes ni les remplissages » : ces colonnes-là, laissées vides par le modèle, se vident."""
+        if not self.retrait_dans_la_phrase:
+            return False
         dits = {x[:5] for y in _SANS_RE.findall(self.message) for x in re.findall(r"[^\W\d_]{4,}", cle(y).casefold())} - _MOTS_VIDES
         return bool(dits & {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(titre).casefold())})
 
     def remplace(self, valeur: str) -> bool:
         """« 100 € au lieu des 5 % » : ce « 5 % »-là s'en va."""
+        if not self.retrait_dans_la_phrase:
+            return False
         dits = [cle(x or y).casefold() for x, y in _REMPLACE_RE.findall(self.message)]
         return bool(valeur.strip()) and any(re.search(rf"(?<!\w){re.escape(cle(valeur).casefold())}(?!\w)", x) for x in dits)
 
@@ -460,8 +468,16 @@ def permis(message: str, passages: Sequence[dict[str, Any]] = (), comprise: dict
     `comprise` : ce que le modèle a compris de la même demande (`demande_comprise`), quels que soient ses mots."""
     lu, dit = message or "", comprise or {}
     reprise = dit.get("reprise")
-    return Permis(bool(_RETRAIT_RE.search(lu)) or reprise == "raccourcir",
-                  bool(_REECRITURE_RE.search(lu)) or reprise in ("reecrire", "raccourcir"),
-                  bool(_TRADUCTION_RE.search(lu)) or reprise == "traduire",
-                  bool(_FEUILLE_DE_PLUS_RE.search(lu)) or reprise == UN_ONGLET, bool(_VIDE_RE.search(lu)) or reprise == "vider", lu, mots(lu), tuple(passages),
-                  bool(_POUR_UN_AUTRE_RE.search(lu)) or reprise == AUTRE_DESTINATAIRE, tuple(dit.get("a_retirer") or ()))
+    # Une couleur ou une correction ne donne aucun droit de vider une case oubliée.
+    # Le modèle désigne les retraits dans a_retirer ou demande un document vierge.
+    ancien = not (reprise or dit.get("a_retirer") or dit.get("a_colorer") or passages)
+    return Permis(
+        retrait=reprise == "raccourcir" or (ancien and bool(_RETRAIT_RE.search(lu))),
+        reecriture=bool(_REECRITURE_RE.search(lu)) or reprise in ("reecrire", "raccourcir"),
+        traduction=bool(_TRADUCTION_RE.search(lu)) or reprise == "traduire",
+        feuille=bool(_FEUILLE_DE_PLUS_RE.search(lu)) or reprise == UN_ONGLET,
+        vide=reprise == "vider" or (ancien and bool(_VIDE_RE.search(lu))),
+        message=lu, mots=mots(lu), passages=tuple(passages),
+        autre=bool(_POUR_UN_AUTRE_RE.search(lu)) or reprise == AUTRE_DESTINATAIRE,
+        a_retirer=tuple(dit.get("a_retirer") or ()), retrait_dans_la_phrase=ancien,
+    )
