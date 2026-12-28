@@ -17,6 +17,7 @@ from app.services.error_handler import ErreurPourEcran
 
 from .base import (
     BaseProvider,
+    LignesDuFlux,
     StreamEvent,
     ToolCall,
     ToolResult,
@@ -163,7 +164,7 @@ class OpenRouterProvider(BaseProvider):
                 # erreur déjà émise).
                 stream_finished = False
 
-                async for line in response.aiter_lines():
+                async for line in LignesDuFlux(response, surveiller=not self.debat, pannes=False):
                     if line.startswith("data: "):
                         data = line[6:]
                         if data.strip() == "[DONE]":
@@ -172,7 +173,7 @@ class OpenRouterProvider(BaseProvider):
                                 yield StreamEvent(
                                     type="error",
                                     content="Le modèle n'a produit aucune réponse. "
-                                    "Essayez un autre modèle ou vérifiez votre clé API OpenRouter.",
+                                    "Essaie un autre modèle ou vérifie ta clé API OpenRouter.",
                                 )
                             else:
                                 yield StreamEvent(
@@ -302,7 +303,7 @@ class OpenRouterProvider(BaseProvider):
                     yield StreamEvent(
                         type="error",
                         content="Le modèle n'a produit aucune réponse. "
-                        "Essayez un autre modèle ou vérifiez votre clé API OpenRouter.",
+                        "Essaie un autre modèle ou vérifie ta clé API OpenRouter.",
                     )
                 else:
                     yield StreamEvent(

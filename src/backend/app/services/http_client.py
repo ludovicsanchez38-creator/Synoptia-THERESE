@@ -17,11 +17,28 @@ Usage:
 
 import logging
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator
 
 import httpx
 
 logger = logging.getLogger(__name__)
+
+
+class CertificatRefuse(httpx.ConnectError):
+    """L'adresse répond, son certificat est refusé : horloge de l'ordinateur fausse, antivirus ou réseau qui s'interpose."""
+
+
+class _Client(httpx.AsyncClient):
+    """Un certificat refusé se nomme : « vérifie ta connexion Internet » envoyait chercher une panne de box."""
+
+    async def send(self, request: httpx.Request, **options: Any) -> httpx.Response:
+        try:
+            return await super().send(request, **options)
+        except httpx.ConnectError as erreur:
+            if "certificate" not in str(erreur).lower():
+                raise
+            raise CertificatRefuse(str(erreur), request=request) from erreur
+
 
 # Global client instance
 _http_client: httpx.AsyncClient | None = None
@@ -53,7 +70,7 @@ async def get_http_client(
     global _http_client
 
     if _http_client is None:
-        _http_client = httpx.AsyncClient(
+        _http_client = _Client(
             timeout=httpx.Timeout(DEFAULT_TIMEOUT),
             limits=DEFAULT_LIMITS,
             follow_redirects=True,

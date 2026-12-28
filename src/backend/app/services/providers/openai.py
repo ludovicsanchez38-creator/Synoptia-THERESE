@@ -15,6 +15,7 @@ from app.services.error_handler import ErreurPourEcran
 
 from .base import (
     BaseProvider,
+    LignesDuFlux,
     LLMProvider,
     StreamEvent,
     ToolCall,
@@ -434,7 +435,7 @@ class OpenAIProvider(BaseProvider):
             # attente indéfiniment de ce signal).
             done_emitted = False
 
-            async for line in response.aiter_lines():
+            async for line in LignesDuFlux(response, surveiller=not self.debat):
                 if line.startswith("data: "):
                     data = line[6:]
                     if data.strip() == "[DONE]":

@@ -1298,8 +1298,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           else if (error.status >= 500) errorMessage = 'L’analyse du dossier est indisponible. Réessaie dans un instant.';
         }
 
-        // Une réponse du forfait peut s’arrêter après les premiers mots.
-        if (currentProvider === 'chatgpt' && accumulatedContent && !isConversationGhost) {
+        // Une réponse peut s’arrêter après les premiers mots, quel que soit le service : le texte déjà lu ne s’efface pas de l’écran.
+        if (accumulatedContent.trim() && !isConversationGhost) {
           errorMessage = `${accumulatedContent}\n\n${errorMessage}`;
         }
 

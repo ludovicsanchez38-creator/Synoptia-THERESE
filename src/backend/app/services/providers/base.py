@@ -555,18 +555,114 @@ class BaseProvider(ABC):
         return None
 
 
+class FluxInterrompu(httpx.RemoteProtocolError):
+    """Le flux s'est fermé après du texte sans annoncer sa fin : la réponse n'est pas entière."""
+
+
+#: Du texte affichable, et l'annonce d'une fin, dans une ligne de flux (OpenAI et héritiers, Anthropic, Gemini, Ollama).
+_DU_TEXTE = re.compile(r'"(?:content|text)"\s*:\s*"[^"]')
+_LA_FIN = re.compile(r'\[DONE\]|"(?:finish_reason|finishReason|stop_reason|done_reason)"\s*:\s*"|"type"\s*:\s*"message_stop"|"done"\s*:\s*true')
+#: Les pannes qu'Anthropic nomme sans les numéroter, dans un flux ouvert en 200.
+_CODES_NOMMES = {
+    "overloaded_error": 529, "api_error": 500, "timeout_error": 504, "rate_limit_error": 429, "billing_error": 402,
+    "authentication_error": 401, "permission_error": 403, "not_found_error": 404, "invalid_request_error": 400, "request_too_large": 413,
+}
+
+
+def code_de_la_panne(event: dict[str, Any]) -> int:
+    """Le code HTTP que porte une erreur rendue dans le flux ; 502 quand elle n'en dit pas."""
+    detail = event.get("error") if isinstance(event.get("error"), dict) else event
+    for cle in ("status", "status_code", "raw_status_code", "code"):
+        brut = str((detail or {}).get(cle) or "")
+        if brut.isdigit() and 400 <= int(brut) < 600:
+            return int(brut)
+    return _CODES_NOMMES.get(str((detail or {}).get("type") or ""), 502)
+
+
+class LignesDuFlux:
+    """Les lignes d'une réponse en flux, avec les deux pannes qui passaient pour une réponse entière.
+
+    Un service surchargé en cours de route le dit dans le flux, puis ferme ; une passerelle ferme parfois sans rien dire. Le texte déjà
+    écrit s'affichait alors comme complet : « voici tes impayés : Martin, Vidal », coupé avant le troisième (relecture des pannes, 28/12/2026).
+    Les deux deviennent les erreurs que chaque fournisseur sait déjà rendre."""
+
+    def __init__(self, reponse: Any, *, surveiller: bool = True, pannes: bool = True) -> None:
+        self._lignes = aiter(reponse.aiter_lines())
+        self._surveiller, self._pannes = surveiller, pannes
+        self._du_texte = self._fini = False
+
+    def __aiter__(self) -> "LignesDuFlux":
+        return self
+
+    async def __anext__(self) -> str:
+        try:
+            ligne: str = await anext(self._lignes)
+        except StopAsyncIteration:
+            if self._surveiller and self._du_texte and not self._fini:
+                raise FluxInterrompu("flux fermé sans annoncer sa fin") from None
+            raise
+        if self._surveiller and isinstance(ligne, str):
+            if self._pannes and '"error"' in ligne:
+                self._lever_la_panne(ligne)
+            self._du_texte = self._du_texte or _DU_TEXTE.search(ligne) is not None
+            self._fini = self._fini or _LA_FIN.search(ligne) is not None
+        return ligne
+
+    @staticmethod
+    def _lever_la_panne(ligne: str) -> None:
+        try:
+            event = json.loads(ligne.removeprefix("data:"))
+        except ValueError:
+            return
+        if not isinstance(event, dict) or event.get("choices") or not (event.get("type") == "error" or event.get("error")):
+            return
+        code = code_de_la_panne(event)
+        raise httpx.HTTPStatusError(
+            f"panne annoncée dans le flux ({code})", request=httpx.Request("POST", "https://service"), response=httpx.Response(code, text=json.dumps(event)))
+
+
 _CODE_HTTP_NU = re.compile(r"^\s*API error:\s*(\d{3})\s*$")
+_REFUS_NU = re.compile(r"^Requête refusée par le service d'IA \((\d{3})\)\.$")
+_PANNE_NUE = re.compile(r"^Erreur (réseau|interne)\b[^()]*\(([\w ]+)\)")
+_INJOIGNABLE = "Le service d’IA est injoignable. Vérifie ta connexion Internet, puis réessaie."
+_TROP_LENT = "Le service d’IA met trop de temps à répondre. Réessaie dans un instant ou choisis un autre modèle."
+_SUITE_DU_REFUS = {
+    402: "Le crédit de ton compte chez ce service d’IA est épuisé, ou son paiement a échoué. Recharge-le, ou choisis un autre modèle.",
+    408: _TROP_LENT,
+    413: "Ta demande est trop longue pour ce modèle. Retire une pièce jointe ou ouvre une nouvelle conversation.",
+}
+
+
+def _panne_en_clair(genre: str, classe: str, locale: bool) -> str:
+    if genre == "interne":
+        return "La réponse du service d’IA est illisible. Réessaie ; si cela recommence, choisis un autre modèle."
+    if locale:
+        return ("Ollama ne répond pas. Vérifie qu’il est lancé, puis réessaie." if classe.startswith("Connect")
+                else "La connexion à Ollama a été interrompue. Vérifie que le service est lancé.")
+    if classe == "CertificatRefuse":
+        return ("La connexion sécurisée au service d’IA est refusée. Vérifie d’abord la date et l’heure de ton ordinateur ; "
+                "si elles sont justes, ton antivirus ou ton réseau la bloque.")
+    if classe.startswith("Connect"):
+        return _INJOIGNABLE
+    return _TROP_LENT if "Timeout" in classe else "La connexion au service d’IA a été interrompue. Réessaie dans un instant."
 
 
 def message_fournisseur_pour_ecran(texte: str) -> str:
     """B-1147 : le code nu « API error: NNN » est gardé dans les événements pour
     que le disjoncteur (`_is_provider_outage`) compte les pannes. Il ne doit
     jamais atteindre l'écran : on le traduit au moment de lever l'erreur, une
-    fois la panne comptée. La classe de l’erreur de connexion reste aussi interne."""
-    if texte == "Erreur réseau vers le service d'IA (ConnectError)":
-        return "Le service d’IA est injoignable. Vérifie ta connexion Internet, puis réessaie."
+    fois la panne comptée. La classe de l’erreur de connexion reste aussi interne,
+    et un refus nu (« 402 ») dit ce qu'il y a à faire."""
+    if nue := _PANNE_NUE.match(texte or ""):
+        return _panne_en_clair(nue[1], nue[2], "Ollama" in texte)
+    if refus := _REFUS_NU.match(texte or ""):
+        return _SUITE_DU_REFUS.get(int(refus[1]), (
+            f"Le service d’IA a refusé cette demande (erreur {refus[1]}). Réessaie ; si cela recommence, "
+            "ouvre une nouvelle conversation ou choisis un autre modèle."))
     correspondance = _CODE_HTTP_NU.match(texte or "")
     if not correspondance:
+        if texte and "(API error:" in texte:
+            return re.sub(r"\s*\(API error: \d+\)\.?", ".", texte) + " Réessaie dans un moment ou choisis un autre modèle."
         return texte
     code = int(correspondance.group(1))
     if code >= 500:
