@@ -52,15 +52,28 @@ llama-server --host 127.0.0.1 --port 8080 \
   --cache-type-k q4_0 --cache-type-v q4_0 --flash-attn on
 ```
 
-Dans un second terminal, sélectionne le profil dédié et donne au petit modèle un accès direct aux huit outils du Bot. `OPENAI_BASE_URL` indique l’adresse du modèle local dès le démarrage, y compris lors de la toute première utilisation du profil. La valeur `local` est une clé factice pour le serveur de l’exemple. Si tu as déjà un serveur de modèles compatible, utilise son adresse locale sous `/v1` et le nom qu’il publie. Le modèle doit prendre en charge les appels d’outils et servir le contexte requis. [Hermes avec un serveur local](https://hermes-agent.nousresearch.com/docs/guides/local-ollama-setup)
+Si tu as déjà appliqué le réglage de l’ancienne notice sur le profil du Bot et que la vérification échoue, arrête le Bot. Dans `~/.local/share/therese-bot/hermes/`, conserve `config.yaml` sous un autre nom libre. Relance l’installation avec ton fichier de réglages conservé. Vérifie les huit outils avec `~/.local/bin/therese-hermes verifier` avant de continuer.
+
+Dans un second terminal, copie le bloc entier, parenthèses comprises. Il crée un dossier privé sous `~/.local/share/therese-bot/` pour cet essai. Seul le fichier de réglages y est copié. Hermes réécrit cette copie pour donner au modèle un accès direct aux huit outils. Le Bot vérifie son propre fichier au démarrage et ne reconnaîtrait plus le format réécrit.
+
+`OPENAI_BASE_URL` indique l’adresse du modèle local dès le démarrage, y compris lors de la toute première utilisation du profil. La valeur `local` est une clé factice pour le serveur de l’exemple. Si tu as déjà un serveur de modèles compatible, utilise son adresse locale sous `/v1` et le nom qu’il publie. Le modèle doit prendre en charge les appels d’outils et servir le contexte requis. [Hermes avec un serveur local](https://hermes-agent.nousresearch.com/docs/guides/local-ollama-setup)
 
 ```bash
-export HERMES_HOME="$HOME/.local/share/therese-bot/hermes"
-/chemin/vers/hermes/bin/hermes config set tools.tool_search.enabled off
-OPENAI_BASE_URL=http://127.0.0.1:8080/v1 /chemin/vers/hermes/bin/hermes chat \
-  --provider custom --base-url http://127.0.0.1:8080/v1 --api-key local \
-  --model qwen3.5:2b --toolsets mcp-therese --reasoning none
+(
+  set -eu
+  umask 077
+  base="$HOME/.local/share/therese-bot"
+  HERMES_HOME=$(mktemp -d "$base/essai.XXXXXXXX")
+  export HERMES_HOME
+  cp "$base/hermes/config.yaml" "$HERMES_HOME/config.yaml"
+  /chemin/vers/hermes/bin/hermes config set tools.tool_search.enabled off
+  OPENAI_BASE_URL=http://127.0.0.1:8080/v1 /chemin/vers/hermes/bin/hermes chat \
+    --provider custom --base-url http://127.0.0.1:8080/v1 --api-key local \
+    --model qwen3.5:2b --toolsets mcp-therese --reasoning none
+)
 ```
+
+Si la copie échoue, reprends la préparation du Bot. Chaque lancement conserve un dossier distinct dont le nom commence par `essai.`. L’historique de la conversation peut y rester.
 
 1. Dans THÉRÈSE, crée une fiche fictive **Camille Exemple** dans le carnet général. Demande à Hermes « Appelle `mcp__therese__chercher_contact` pour Camille Exemple et donne-moi le nom et l’identifiant retournés ». Vérifie le nom et la société si plusieurs fiches apparaissent.
 2. Dans un deuxième message, demande à Hermes d’utiliser `mcp__therese__proposer_note` avec l’identifiant confirmé, la date de la visite, le titre, le texte et la prochaine étape. Hermes prépare la proposition dans la salle. Pour ouvrir la salle d’un pilote fraîchement installé, pose le mot de passe dans le terminal avec `~/.local/bin/therese salle mot-de-passe`, puis démarre la salle avec `~/.local/bin/therese salle servir`. Ouvre l’adresse locale annoncée et contrôle la fiche, la date, le texte et les prochaines étapes. Avant ton accord, la note est encore en attente.

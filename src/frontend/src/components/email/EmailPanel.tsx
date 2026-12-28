@@ -35,6 +35,7 @@ import { useDansLeVolet } from '../../lib/dansLeVolet';
 import { EmailList } from './EmailList';
 import { EmailDetail } from './EmailDetail';
 import { EmailCompose } from './EmailCompose';
+import { ConfirmationDeconnexion } from './ConfirmationDeconnexion';
 import { EmailSetupWizard } from './wizard';
 import { SignatureEditorModal } from './SignatureEditorModal';
 import { TriMultiBoitesDialog } from './TriMultiBoitesDialog';
@@ -95,6 +96,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   // celui capturé au démarrage (l'utilisateur peut changer de compte pendant les 5 min).
   const compteCourantRef = useRef(currentAccountId);
   compteCourantRef.current = currentAccountId;
+  const lectureComptesRef = useRef<symbol | null>(null);
   const lectureDossiersRef = useRef<symbol | null>(null);
   const [loading, setLoading] = useState(!hasCachedAccounts);
   const [error, setError] = useState<string | null>(null);
@@ -104,6 +106,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   // Détail de la carte des personas (05/12) : l'assistant prend le nom du
   // bouton qui l'ouvre.
   const [titreDeLAssistant, setTitreDeLAssistant] = useState('Brancher mes mails');
+  const [aDeconnecter, setADeconnecter] = useState<api.EmailAccount | null>(null);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showSignatureEditor, setShowSignatureEditor] = useState(false);
   const [triMultiBoitesOuvert, setTriMultiBoitesOuvert] = useState(false);
@@ -132,7 +135,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     if (showSetupWizard || !rendreLeFocusAuBoutonRef.current) return;
     rendreLeFocusAuBoutonRef.current = false;
     boutonConfigurerRef.current?.focus();
-  }, [showSetupWizard]);
+  }, [showSetupWizard, accounts.length]);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const boutonMessageRef = useRef<HTMLButtonElement>(null);
   const boutonRetourRef = useRef<HTMLButtonElement>(null);
@@ -223,6 +226,8 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   }, [standalone, isEmailPanelOpen]);
 
   async function loadAccounts() {
+    const lecture = Symbol();
+    lectureComptesRef.current = lecture;
     // Si on a des données en cache, ne pas bloquer l'affichage
     if (!hasCachedAccounts) {
       setLoading(true);
@@ -232,6 +237,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     // Tenter de rafraîchir les comptes depuis l'API
     try {
       const status = await api.getEmailAuthStatus();
+      if (lectureComptesRef.current !== lecture) return;
       setAccounts(status.accounts);
       const compte = compteCourantRef.current;
       if (compte && status.accounts.some((a) => a.id === compte)) {
@@ -243,6 +249,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
         await loadLabels(premierCompte);
       }
     } catch (err) {
+      if (lectureComptesRef.current !== lecture) return;
       console.error('Failed to load accounts from API:', err);
 
       // Fallback : utiliser les comptes déjà dans le store (cache localStorage)
@@ -253,7 +260,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
         setError('Impossible de charger les comptes email');
       }
     } finally {
-      setLoading(false);
+      if (lectureComptesRef.current === lecture) setLoading(false);
     }
   }
 
@@ -328,13 +335,25 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     loadLabels(accountId);
   }
 
-  async function handleDisconnectAccount(accountId: string) {
-    try {
-      await api.disconnectEmailAccount(accountId);
-      setShowAccountMenu(false);
-      await loadAccounts();
-    } catch (err) {
-      console.error('Failed to disconnect account:', err);
+  function apresDeconnexion(id: string) {
+    // Une réponse commencée avant le clic peut encore citer ce compte.
+    lectureComptesRef.current = null;
+    setLoading(false);
+    setADeconnecter(null);
+    setShowAccountMenu(false);
+    const restantes = accounts.filter(c => c.id !== id);
+    setAccounts(restantes);
+    if (!restantes.length) {
+      rendreLeFocusAuBoutonRef.current = true;
+      setShowAddAccount(false);
+      setShowSetupWizard(false);
+    }
+    if (compteCourantRef.current === id) {
+      if (restantes.length) switchAccount(restantes[0].id);
+      else {
+        compteCourantRef.current = null;
+        setCurrentAccount(null);
+      }
     }
   }
 
@@ -402,6 +421,18 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
 
   const currentAccount = accounts.find((a) => a.id === currentAccountId);
   const isConnected = accounts.length > 0;
+  const questionDeconnexion = aDeconnecter && !demonstration && accounts.some(c => c.id === aDeconnecter.id && c.email === aDeconnecter.email)
+    ? <ConfirmationDeconnexion compte={aDeconnecter} annuler={() => setADeconnecter(null)} terminer={() => apresDeconnexion(aDeconnecter.id)} />
+    : null;
+  const sansCompte = (
+    <EtatVide className="flex-1 self-center" titre="Aucun compte email configuré" action={
+      <Button ref={boutonConfigurerRef} variant="primary" size="sm" onClick={() => {
+        rendreLeFocusAuBoutonRef.current = true;
+        setTitreDeLAssistant('Configurer un compte');
+        setShowSetupWizard(true);
+      }}>Configurer un compte</Button>
+    }>Connecte un compte Gmail, Microsoft ou IMAP/SMTP pour commencer.</EtatVide>
+  );
   const boutonTri = accounts.length > 1 && !isComposing && (
     <Button variant="ghost" size="sm" onClick={() => setTriMultiBoitesOuvert(true)}>Suggestions de tri</Button>
   );
@@ -595,7 +626,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                             {acc.email}
                           </button>
                           <button
-                            onClick={() => handleDisconnectAccount(acc.id)}
+                            disabled={demonstration} onClick={() => setADeconnecter(acc)}
                             className="min-h-9 min-w-9 px-2 py-2 text-sm text-text-muted transition-colors hover:bg-[var(--color-error-tint)] hover:text-error focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             title="Déconnecter ce compte"
                           >
@@ -618,7 +649,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                 <div className="flex items-center gap-2">
                   <p className="text-xs text-text-muted">{currentAccount.email}</p>
                   <button
-                    onClick={() => handleDisconnectAccount(currentAccount.id)}
+                    disabled={demonstration} onClick={() => setADeconnecter(currentAccount)}
                     className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-sm text-sm text-text-muted transition-colors hover:bg-[var(--color-error-tint)] hover:text-error focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     title="Déconnecter ce compte"
                   >
@@ -709,7 +740,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
               />
             </div>
           ) : !isConnected ? (
-            <EtatVide className="flex-1 self-center" titre="Aucun compte email configuré" action={<Button ref={boutonConfigurerRef} variant="primary" size="sm" onClick={() => { rendreLeFocusAuBoutonRef.current = true; setTitreDeLAssistant('Configurer un compte'); setShowSetupWizard(true); }}>Configurer un compte</Button>}>Connecte un compte Gmail, Microsoft ou IMAP/SMTP pour commencer.</EtatVide>
+            sansCompte
           ) : isComposing && !redactionDansLesOnglets ? (
             <EmailCompose />
           ) : (
@@ -725,6 +756,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
             </div>
           )}
         </div>
+        {questionDeconnexion}
         {signatureModal}
         {dialogueTri}
         {dialogueEnAttente}
@@ -785,7 +817,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                             {acc.email}
                           </button>
                           <button
-                            onClick={() => handleDisconnectAccount(acc.id)}
+                            disabled={demonstration} onClick={() => setADeconnecter(acc)}
                             className="min-h-9 min-w-9 px-2 py-2 text-sm text-text-muted transition-colors hover:bg-[var(--color-error-tint)] hover:text-error focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             title="Déconnecter ce compte"
                           >
@@ -808,7 +840,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                 <div className="flex items-center gap-2">
                   <p className="text-xs text-text-muted">{currentAccount.email}</p>
                   <button
-                    onClick={() => handleDisconnectAccount(currentAccount.id)}
+                    disabled={demonstration} onClick={() => setADeconnecter(currentAccount)}
                     className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-sm text-sm text-text-muted transition-colors hover:bg-[var(--color-error-tint)] hover:text-error focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     title="Déconnecter ce compte"
                   >
@@ -907,6 +939,8 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                 }}
               />
             </div>
+          ) : !isConnected ? (
+            sansCompte
           ) : isComposing ? (
             <EmailCompose />
           ) : (
@@ -917,6 +951,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
           )}
         </div>
       </motion.div>
+      {questionDeconnexion}
       {signatureModal}
       {dialogueTri}
       {dialogueEnAttente}

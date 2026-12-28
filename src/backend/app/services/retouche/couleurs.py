@@ -325,6 +325,17 @@ def _emploi(fmt: str, parties: dict[str, str], themes: dict[str, list[str]], ind
     return (Counter({c: n for c, n in directes.items() if _vive(c)}), Counter({c: n for c, n in du_theme.items() if _vive(c)}))
 
 
+def _bandeaux_word(texte: str) -> set[str]:
+    """Fonds de cellule portant du texte blanc, quelle que soit la fréquence des filets."""
+    fonds = set()
+    for case in re.finditer(r"<w:tc\b.*?</w:tc>", texte, re.DOTALL):
+        if not re.search(r'<w:color\b[^>]*\bw:val="FFFFFF"', case[0], re.IGNORECASE):
+            continue
+        if fond := re.search(r'<w:shd\b[^>]*\bw:fill="([0-9A-Fa-f]{6})"', case[0]):
+            fonds.add(fond[1].upper())
+    return fonds
+
+
 def _dominante(emploi: Counter[str]) -> str:
     """La couleur la plus employée de la famille de teintes la plus employée. À égalité, la première rencontrée."""
     familles: Counter[int] = Counter()
@@ -425,6 +436,8 @@ def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], ancie
     dominante = _dominante(emploi)
     donner = _remplacante(cibles, dominante, _accent(directes or emploi, dominante), nuance=nuance)
     famille = _tsl(dominante)[0]
+    bandeaux = _bandeaux_word(parties.get("word/document.xml", "")) if fmt == "docx" and len(cibles) == 1 else set()
+    bandeau = _lisible_avec_le_blanc(cibles[0]) if bandeaux else ""
 
     def de_la_dominante(couleur: str) -> bool:
         return abs(_ecart_de_teinte(_tsl(couleur)[0], famille)) <= 20
@@ -464,7 +477,7 @@ def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], ancie
         if directe and not anciennes and dit_un_etat(brut):
             rendu.etats_gardes = rendu.etats_gardes or brut in directes
             return couleur
-        changes[brut] = donner(brut)
+        changes[brut] = bandeau if brut in bandeaux else donner(brut)
         return changes[brut]
 
     def fond_garde(m: re.Match[str]) -> str:

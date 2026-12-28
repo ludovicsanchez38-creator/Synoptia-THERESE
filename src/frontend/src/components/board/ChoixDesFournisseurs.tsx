@@ -98,7 +98,7 @@ export function ChoixDesFournisseurs({ fournisseurs }: { fournisseurs: Fournisse
                     />
                   </div>
                   {!c.disponible && c.fournisseur && (
-                    <p id={`${idChamp}-manque`} className="w-full text-sm text-error-ink">
+                    <p id={`${idChamp}-manque`} className="w-full text-sm text-error">
                       La clé {libelleDuFournisseur(c.fournisseur)} n’est plus saisie : choisis un autre fournisseur.
                     </p>
                   )}

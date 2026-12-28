@@ -40,7 +40,7 @@ def _outil(nom: str, description: str, proprietes: dict[str, Any], requis: list[
 
 
 OUTILS_METIER = [
-    _outil('list_tasks', 'Lire les tâches du module Tâches (pas les rendez-vous), dans le projet courant si choisi, les rappels, les points programmés et les projets en cours.', {
+    _outil('list_tasks', 'Lire les tâches du module Tâches (pas les rendez-vous), dans le projet courant si choisi, les rappels, les points programmés, les suivis de réponses et les projets en cours.', {
         'status': {'type': 'string', 'enum': ['todo', 'in_progress', 'done', 'cancelled']},
         'priority': {'type': 'string', 'enum': ['low', 'medium', 'high', 'urgent']},
     }, []),
@@ -207,7 +207,15 @@ async def executer_outil_metier(
                 project_id=project_id, contact_id=None, limit=200, offset=0, session=session,
             )
             noter_lecture('task', [t.id for t in lignes])
+            # Une liste vide dans le projet ne dit rien des tâches de l'accueil.
+            portee = {}
+            if project_id:
+                limite = "Je consulte seulement les tâches de ce projet."
+                if not lignes and not arguments.get('status') and not arguments.get('priority'):
+                    limite = "Je ne trouve aucune tâche dans ce projet."
+                portee['portee_des_taches'] = f"{limite} Pour les voir toutes, ouvre « Tâches »."
             return json.dumps({
+                **portee,
                 'tasks': [t.model_dump() | _jour_de_l_echeance(t.due_date) for t in lignes], 'limit': 200, **await _programme(session, arguments.get('status')),
                 **(await _projets_en_cours(session, project_id) if arguments.get('status') in (None, 'todo', 'in_progress') else {}),
             }, ensure_ascii=False)
@@ -280,10 +288,22 @@ async def _programme(session: AsyncSession, statut: str | None) -> dict[str, Any
     maintenant = datetime.now()
     rappels = await programmations.rappels_a_venir(session, maintenant)
     points = await programmations.points_actifs(session)
-    if not rappels and not points:
+    # Une date et un compte suffisent ici. Le contenu du mail, ses adresses
+    # et son objet restent dans le volet Mail.
+    from app.models.entities import EmailFollowUp
+    from sqlmodel import col, select
+
+    dates = (await session.execute(select(EmailFollowUp.due_date).where(
+        col(EmailFollowUp.attend_reponse).is_(True), col(EmailFollowUp.status) == 'pending',
+    ).order_by(col(EmailFollowUp.due_date)))).scalars().all()
+    if not rappels and not points and not dates:
         return {}
     noter_lecture('programmation', [p.id for p in points])
     resultat: dict[str, Any] = {'ou_les_changer': programmations.OU_LES_CHANGER}
+    if dates:
+        resultat['reponses_attendues'] = {
+            'nombre': len(dates), 'echeances': [d[:10] for d in dates[:20]], 'detail': 'Mail, « En attente »',
+        }
     if rappels:
         resultat['rappels_poses'] = rappels
     if points:

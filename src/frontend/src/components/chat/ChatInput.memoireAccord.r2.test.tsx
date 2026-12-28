@@ -4,7 +4,7 @@
  * fournisseur (« ollama » = local), pas le modèle. L'accord porte désormais
  * sur la destination réelle, sous la clé « ollama-cloud ».
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PLACEHOLDER_COMPOSEUR } from '../../lib/etabli';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -65,6 +65,84 @@ describe('R2 : accord mémoire sur le payload effectif', () => {
     usePanelStore.setState({ showSettings: false });
     apiMocks.getLLMConfig.mockResolvedValue({ provider: 'openai', model: 'factice', available_models: ['factice'], available: true });
     grantCloudConsent('llm', 'openai', ['message saisi']);
+  });
+
+
+  it('retrouve l’accord et la demande de la fleuriste uniquement dans son fil', async () => {
+    const texte = 'Que la liste tienne sur une page et que je n’oublie aucune commande.';
+    apiMocks.streamMessage.mockImplementation(() => (async function* () {
+      if (apiMocks.streamMessage.mock.calls.length === 1) {
+        yield { type: 'memory_consent_required', conversation_id: 'conv-serveur', message_id: 'source-serveur',
+          demande_envoyee: true, provider: 'openai', purpose: 'llm', content: 'Accord requis.' };
+      } else {
+        yield { type: 'text', conversation_id: 'conv-serveur', content: 'Voici la liste.' };
+        yield { type: 'done', conversation_id: 'conv-serveur' };
+      }
+    })());
+    const autre = useChatStore.getState().createConversation(false, { naviguer: false });
+    useChatStore.getState().loadConversation('conv-serveur');
+    const vue = render(<ChatInput />);
+    const input = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+    await waitFor(() => expect(apiMocks.getLLMConfig).toHaveBeenCalled());
+    fireEvent.change(input, { target: { value: texte } });
+    fireEvent.click(screen.getByTestId('chat-send-btn'));
+    await screen.findByTestId('chat-cloud-consent');
+    await act(async () => useChatStore.getState().loadConversation(autre));
+    expect(screen.queryByTestId('chat-cloud-consent')).toBeNull();
+    expect(input).toHaveValue('');
+    fireEvent.change(input, { target: { value: 'Le devis du plombier' } });
+    vue.unmount();
+    useChatStore.getState().loadConversation('conv-serveur');
+    render(<ChatInput />);
+    const accord = await screen.findByTestId('chat-cloud-consent');
+    expect(accord).toHaveTextContent('déjà partie une fois');
+    expect(screen.getByPlaceholderText(PLACEHOLDER_COMPOSEUR)).toHaveValue(texte);
+    expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Autoriser et envoyer' }));
+    await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledTimes(2));
+    expect(apiMocks.streamMessage.mock.calls[1][0]).toMatchObject({
+      message: texte, conversation_id: 'conv-serveur', resume_message_id: 'source-serveur',
+    });
+    await waitFor(() => expect(useChatStore.getState().currentConversation()?.messages.map(m => m.content))
+      .toEqual([texte, 'Voici la liste.']));
+  });
+
+
+  it.each([
+    [true, 'Retiens le format des commandes.'],
+    [false, 'Et pour les livraisons du matin ?'],
+    [false, 'Redonne-moi mes préférences pour la carte de juin.'],
+    [true, 'Refais-moi le bon en suivant mes habitudes.'],
+  ] as const)('un accord arrivé en retard conserve le brouillon et le fil en cours (%s, %s)', async (debut, demande) => {
+    let transmettre!: () => void;
+    const attente = new Promise<void>((resolve) => { transmettre = resolve; });
+    apiMocks.streamMessage.mockImplementation(() => (async function* () {
+      if (debut) yield { type: 'generation', conversation_id: 'conv-serveur', generation_id: 'exemple' };
+      await attente;
+      yield { type: 'memory_consent_required', conversation_id: 'conv-serveur', message_id: 'source-serveur',
+        demande_envoyee: true, provider: 'openai', purpose: 'llm', content: 'Accord requis.' };
+    })());
+    render(<ChatInput />);
+    const input = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+    await waitFor(() => expect(apiMocks.getLLMConfig).toHaveBeenCalled());
+    fireEvent.change(input, { target: { value: demande } });
+    fireEvent.click(screen.getByTestId('chat-send-btn'));
+    await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1));
+    if (debut) await waitFor(() => expect(input).toHaveValue(''));
+    await act(async () => { useChatStore.getState().createConversation(); });
+    fireEvent.change(input, { target: { value: 'Une autre demande.' } });
+    await act(async () => transmettre());
+    await waitFor(() => expect(useChatStore.getState().isStreaming).toBe(false));
+    expect(screen.queryByTestId('chat-cloud-consent')).toBeNull();
+    expect(input).toHaveValue('Une autre demande.');
+    expect(useChatStore.getState().currentConversation()?.messages).toEqual([]);
+    await act(async () => useChatStore.getState().loadConversation('conv-serveur'));
+    await screen.findByTestId('chat-cloud-consent');
+    expect(input).toHaveValue(demande);
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('chat-cloud-consent')).toBeNull();
+    expect(hasCloudConsent('llm', 'openai', [MEMORY_CARDS_CATEGORY])).toBe(false);
   });
 
   it('demande l’accord sur le texte de la pièce reçue puis reprend le message ouvert', async () => {

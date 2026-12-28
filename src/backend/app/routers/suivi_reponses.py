@@ -6,7 +6,7 @@ from typing import Any
 
 from app.models.database import get_session
 from app.models.entities import EmailAccount, EmailFollowUp, EmailMessage
-from app.services import courrier_en_attente, suivi_reponses
+from app.services import courrier_en_attente, programmations, suivi_reponses
 from app.services.civil_time import (
     date_civile_paris,
     echeance_de_relance,
@@ -49,6 +49,7 @@ class DemandeSuivi(BaseModel):
     message_id: str = Field(max_length=1000)
     message_rfc: str | None = Field(default=None, max_length=1000, pattern=_RFC)
     echeance: date
+    carte_message_id: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class DemandeReport(BaseModel):
@@ -209,6 +210,8 @@ async def suivre_une_reponse(demande: DemandeSuivi, session: AsyncSession = Depe
     suivi.message_rfc = demande.message_rfc or suivi.message_rfc
     suivi.issue = suivi.issue_detail = suivi.verifie_le = None
     session.add(suivi)
+    if demande.carte_message_id:
+        await programmations.lier_la_carte(session, demande.carte_message_id, suivi.id, type_carte='suivi')
     await session.commit()
     await session.refresh(suivi)
     return _resume_suivi(suivi, message)

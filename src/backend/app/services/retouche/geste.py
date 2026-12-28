@@ -548,10 +548,14 @@ async def poser_la_retouche(
             demande.dites == "à ces couleurs" and (arguments.get("_style_demande") or {}).get("mots"))):
         # « Mets-les-moi d'une couleur qui se remarque, du rouge » : le modèle, qui sait dire « tout le document », a cité trois lignes (passe 9).
         demande = None
-    if demande is None and siens and (couleur := couleur_demandee(comprise)):
-        # « Met sa dan les ton vert », « assorti à mes étiquettes » : le modèle a compris la couleur. Le texte qu'il écrit est essayé aussi.
-        demande = suite_de_couleur(f"un {couleur}", [], noms) or demande_de_couleur(f"Mets tout en {couleur}", None, noms)
-        demande = replace(demande, seule=False) if demande is not None else None
+    if siens and (couleur := couleur_demandee(comprise)):
+        # Le champ rempli lève aussi une ambiguïté de nuance dans la phrase.
+        lue = suite_de_couleur(f"un {couleur}", [], noms) or demande_de_couleur(f"Mets tout en {couleur}", None, noms)
+        if demande is None and lue is not None:
+            demande = replace(lue, seule=False)
+        elif (demande and lue and len(lue.cibles) == 1 and len(demande.cibles) > 1
+              and lue.cibles[0] in demande.cibles and all(meme_teinte(c, lue.cibles[0]) for c in demande.cibles)):
+            demande = replace(demande, cibles=lue.cibles, dites=lue.dites)
     if demande is not None and await _redemande_sa_couleur(siens, demande, fmt) and (
             note := await _couleurs_d_avant(arguments, session, conversation_id, message, fmt, contenu, "origine")) is not None:
         return note

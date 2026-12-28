@@ -2959,6 +2959,7 @@ async def _create_calendar_event(
     et restent visibles partout.
     """
     from app.services.calendar.base_provider import CreateEventRequest
+    from app.services.tool_result import ResultatOutil
 
     destination = args.get("_confirmation_destination")
     cible = _id_agenda_demande(args=args)
@@ -3023,14 +3024,16 @@ async def _create_calendar_event(
             if await get_calendar_confirmation_destination(session, cible) != destination:
                 return agenda_par_defaut.CARTE_PERIMEE
         event = await provider.create_event(request)
-        return (
+        recu: str = ResultatOutil(
             # B-1431 : accents rétablis (le message part tel quel à l'écran).
             f"Événement créé : **{event.summary}** "
             + (_jours_en_clair(*journees) if journees else f"le {heure_agenda_au_poste(event.start).strftime('%d/%m/%Y %H:%M') if event.start else ''}")
             + (f" dans l’agenda « {destination['calendar_name']} »" if destination else "")
             + await _rendez_vous_du_meme_nom(provider, cal_id, event)
-            + await _deja_pris(provider, cal_id, event)
+            + await _deja_pris(provider, cal_id, event),
+            {"success": True},
         )
+        return recu
     except Exception:
         logger.exception("Erreur creation evenement")
         return "Erreur lors de la création de l'événement. Le détail est au journal."

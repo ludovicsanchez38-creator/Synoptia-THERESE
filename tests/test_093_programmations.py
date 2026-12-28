@@ -104,7 +104,7 @@ async def test_le_rattrapage_le_dit_et_n_arrive_qu_une_fois(client):
     assert await programmations.passer_les_echeances(a(heure=11)) == 1
     assert await programmations.passer_les_echeances(a(heure=11, minute=1)) == 0
     reponse, = [m for m in await lignes(Message) if m.role == 'assistant']
-    assert reponse.content.startswith('Préparé à l’ouverture : THÉRÈSE était fermée à 8\u00a0h.')
+    assert reponse.content.startswith('Point prévu à 8\u00a0h, préparé à 11\u00a0h.')
 
 
 async def test_un_fil_supprime_n_empeche_pas_le_point_suivant(client):
@@ -257,7 +257,7 @@ async def test_un_rappel_manque_s_affiche_a_l_ouverture_avec_son_heure(client):
         session.add(Programmation(genre='rappel', texte='Fermer le four', heure='18:00', le='2026-12-18', derniere_echeance=''))
     assert await programmations.passer_les_echeances(a(heure=9)) == 1
     alerte, = await lignes(Notification)
-    assert 'Prévu vendredi 18 décembre à 18\u00a0h, THÉRÈSE était fermée' in alerte.message
+    assert alerte.message == 'Fermer le four (Prévu vendredi 18 décembre à 18\u00a0h, repris à 9\u00a0h.)'
 
 
 async def test_un_rappel_passe_est_refuse(client):

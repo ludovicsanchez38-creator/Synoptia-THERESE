@@ -64,7 +64,7 @@ export function formatMessageFromResponse(msg: MessageResponse): Message {
         if (typeof parsed.image_id === 'string') imageId = parsed.image_id;
         if (typeof parsed.dossier_cree === 'string') dossierCree = parsed.dossier_cree;
         if (['point', 'rappel', 'suivi'].includes(parsed.carte_locale?.type)) {
-          carteLocale = parsed.carte_locale.type === 'point' ? { ...parsed.carte_locale, message_id: msg.id } : parsed.carte_locale;
+          carteLocale = (parsed.carte_locale.type === 'point' || parsed.carte_locale.type === 'suivi') ? { ...parsed.carte_locale, message_id: msg.id } : parsed.carte_locale;
         }
         hasAttachments = Array.isArray(parsed.attachments) && parsed.attachments.length > 0;
         // Tour 11 : avis système conservés à part, jamais dans le contenu.

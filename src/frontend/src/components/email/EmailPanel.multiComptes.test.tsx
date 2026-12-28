@@ -3,11 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '../../services/api';
 import type { EmailAccount, EmailLabel } from '../../services/api';
 import { useEmailStore } from '../../stores/emailStore';
+import { runTopEscapeHandler } from '../../lib/escapeStack';
 import { EmailPanel } from './EmailPanel';
 
 vi.mock('../../services/api', () => ({
   getEmailAuthStatus: vi.fn(),
   listEmailLabels: vi.fn(),
+  disconnectEmailAccount: vi.fn(),
 }));
 vi.mock('./EmailList', () => ({ EmailList: () => null }));
 
@@ -119,5 +121,73 @@ describe('dossiers du compte mail sélectionné', () => {
     expect(retour).toHaveFocus();
     expect(useEmailStore.getState().currentAccountId).toBe(atelier.id);
     expect(useEmailStore.getState().currentMessageId).toBe('message-atelier');
+  });
+});
+
+describe('Déconnexion du courrier', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    useEmailStore.setState(useEmailStore.getInitialState(), true);
+    useEmailStore.setState({ accounts: [atelier], currentAccountId: atelier.id, isEmailPanelOpen: true });
+    vi.mocked(api.getEmailAuthStatus).mockResolvedValue({ connected: true, accounts: [atelier] });
+    vi.mocked(api.listEmailLabels).mockResolvedValue([dossier('devis', 'Devis du jour')]);
+    vi.mocked(window.matchMedia).mockReturnValue({ matches: false, addListener: vi.fn(), removeListener: vi.fn() } as unknown as MediaQueryList);
+    vi.mocked(api.disconnectEmailAccount).mockResolvedValue(undefined);
+  });
+
+  it.each([true, false])('la dernière boîte attend le choix, puis reste débranchée (vue seule %s)', async (standalone) => {
+    render(<EmailPanel standalone={standalone} />);
+    await screen.findByRole('button', { name: 'Devis du jour' });
+    fireEvent.click(screen.getByTitle('Déconnecter ce compte'));
+    expect(api.disconnectEmailAccount).not.toHaveBeenCalled();
+    const question = await screen.findByRole('alertdialog');
+    expect(question).toHaveTextContent(atelier.email);
+    expect(question).toHaveTextContent(/messages/i);
+    expect(question).toHaveTextContent(/suivis/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(api.disconnectEmailAccount).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTitle('Déconnecter ce compte'));
+    vi.mocked(api.getEmailAuthStatus).mockResolvedValue({ connected: false, accounts: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Déconnecter' }));
+    await screen.findByRole('button', { name: 'Configurer un compte' });
+    expect(api.disconnectEmailAccount).toHaveBeenCalledTimes(1);
+    expect(api.disconnectEmailAccount).toHaveBeenCalledWith(atelier.id);
+    expect(screen.queryByText('Brancher mes mails')).toBeNull();
+    expect(useEmailStore.getState().currentAccountId).toBeNull();
+    expect(useEmailStore.getState().labels).toEqual([]);
+  });
+
+  it('ne retire que la boîte choisie et rend la main si la requête échoue', async () => {
+    const outlook = { ...bureau, provider: 'microsoft' };
+    useEmailStore.setState({ accounts: [atelier, outlook] });
+    vi.mocked(api.getEmailAuthStatus).mockResolvedValue({ connected: true, accounts: [atelier, outlook] });
+    vi.mocked(api.disconnectEmailAccount).mockRejectedValueOnce(new Error('Coupure'));
+    render(<EmailPanel standalone />);
+    fireEvent.click(await screen.findByRole('button', { name: atelier.email }));
+    fireEvent.click(screen.getAllByTitle('Déconnecter ce compte')[1]);
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(bureau.email);
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(/calendriers/);
+    act(() => { runTopEscapeHandler(); });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(api.disconnectEmailAccount).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByTitle('Déconnecter ce compte')[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Déconnecter' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Réessaie/);
+    expect(useEmailStore.getState().accounts).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Déconnecter' }));
+    await vi.waitFor(() => expect(useEmailStore.getState().accounts).toEqual([atelier]));
+    expect(useEmailStore.getState().currentAccountId).toBe(atelier.id);
+    expect(vi.mocked(api.disconnectEmailAccount).mock.calls).toEqual([[bureau.id], [bureau.id]]);
+  });
+
+  it('une lecture commencée avant la déconnexion ne remet pas la boîte', async () => {
+    let terminer!: (valeur: { connected: boolean; accounts: EmailAccount[] }) => void;
+    vi.mocked(api.getEmailAuthStatus).mockReturnValueOnce(new Promise(resolve => { terminer = resolve; }));
+    render(<EmailPanel standalone />);
+    fireEvent.click(await screen.findByTitle('Déconnecter ce compte'));
+    fireEvent.click(screen.getByRole('button', { name: 'Déconnecter' }));
+    await screen.findByRole('button', { name: 'Configurer un compte' });
+    await act(async () => terminer({ connected: true, accounts: [atelier] }));
+    expect(useEmailStore.getState().accounts).toEqual([]);
   });
 });

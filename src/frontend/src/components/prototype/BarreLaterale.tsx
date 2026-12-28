@@ -363,7 +363,7 @@ function FilDeLaBarre({
       <li className="mx-1 my-0.5 rounded-sm border border-error/30 bg-[var(--color-error-tint)] p-2" role="group" aria-label={`Supprimer ${titreAffiche}`}>
         <p className="text-xs font-semibold text-text">Supprimer définitivement cette conversation ?</p>
         <div className="mt-1.5 flex gap-1.5">
-          <button type="button" onClick={() => void confirmerLaSuppression()} className="rounded-sm border border-error/40 bg-surface px-2 py-1 text-sm font-semibold text-error-ink hover:bg-error/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Supprimer</button>
+          <button type="button" onClick={() => void confirmerLaSuppression()} className="rounded-sm border border-error/40 bg-surface px-2 py-1 text-sm font-semibold text-error hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Supprimer</button>
           <button type="button" autoFocus onClick={() => setMode('repos')} className="rounded-sm border border-border px-2 py-1 text-sm font-semibold text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Annuler</button>
         </div>
       </li>

@@ -1,3 +1,4 @@
+import { useRechercheModeles } from '../llm/RechercheModeles';
 import { ConnexionChatGPT } from '../llm/ConnexionChatGPT';
 import { GuidePremierServiceIA } from '../llm/GuidePremierServiceIA';
 /**
@@ -248,6 +249,7 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
 
   const currentProviderConfig = PROVIDERS.find(p => p.id === selectedProvider);
   const hasApiKey = apiKeys[selectedProvider] === true;
+  const cleOpenRouter = selectedProvider === 'openrouter' && hasApiKey;
   const needsApiKey = selectedProvider !== 'ollama' && selectedProvider !== 'chatgpt';
 
   useLayoutEffect(() => {
@@ -274,6 +276,8 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
         motif: m.motif,
       }))
     : catalogueDynamique ?? (currentProviderConfig?.models || []);
+
+  const { champ, visibles } = useRechercheModeles(selectedProvider, availableModels, selectedModel);
 
   async function handleSaveApiKey() {
     const fournisseur = selectedProvider;
@@ -350,7 +354,7 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
       if (!annule) setCatalogueEnChargement(false);
     });
     return () => { annule = true; };
-  }, [selectedProvider, needsApiKey]);
+  }, [selectedProvider, needsApiKey, cleOpenRouter]);
 
   // B-1211 : Ollama choisi avant que ses modèles ne soient chargés (sonde
   // lente puis « Réessayer la vérification ») : le modèle retenu restait
@@ -783,6 +787,7 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
       {availableModels.length > 0 && (
         <div className="mb-6">
           <label htmlFor="llm-model" className="text-sm text-text-muted mb-2 block">Modèle</label>
+          {champ}
           <select
             id="llm-model"
             value={selectedModel}
@@ -793,7 +798,7 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
             className="w-full px-4 py-2.5 bg-background/60 border border-border/50 rounded-md text-sm text-text focus:outline-none focus:ring-2 focus:ring-ring transition-colors"
           >
             {selectedModel === '' && <option value="" disabled>Choisis un modèle</option>}
-            {availableModels.map((model) => (
+            {visibles.map((model) => (
               <option key={model.id} value={model.id} disabled={model.indisponible}>
                 {model.name} {model.badge ? `(${model.badge})` : ''}
               </option>

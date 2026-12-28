@@ -135,3 +135,55 @@ describe('La réponse attendue', () => {
     expect(envoiVise([envoi], null)).toBe(envoi);
   });
 });
+
+describe('Retour sur la carte de suivi', () => {
+  it('rattache le suivi au message qui portait le choix', async () => {
+    render(<CarteLocaleDuMessage carte={{ type: 'suivi', message_id: 'carte', destinataire: 'Mme Garcia', echeance: '2026-12-25' }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Me prévenir sans réponse/ }));
+    await screen.findByText(/je regarde ta boîte/);
+    expect(corps('/api/email/suivis').carte_message_id).toBe('carte');
+  });
+
+  it('relit la bonne échéance sans reproposer le dernier mail', async () => {
+    vi.mocked(request).mockResolvedValueOnce([
+      { id: 's2', statut: 'pending', objet: 'Un autre devis', destinataires: [] },
+      { id: 's1', statut: 'pending', objet: 'Location', echeance_en_clair: 'mercredi à 9 h', destinataires: envoi.destinataires },
+    ]);
+    const carte = { type: 'suivi' as const, message_id: 'carte', suivi_id: 's1' };
+    render(<CarteLocaleDuMessage carte={carte} />);
+    expect(await screen.findByText(/mercredi à 9 h pour « Location »/)).toBeVisible();
+    expect(vi.mocked(request).mock.calls.map(([url]) => url)).toEqual(['/api/email/suivis']);
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler le suivi' }));
+    expect(await screen.findByText(/suivi arrêté/i)).toBeVisible();
+    expect(screen.queryByText('Un autre mail')).toBeNull();
+  });
+});
+
+it('un ancien suivi arrêté ne propose aucun nouvel envoi à surveiller', async () => {
+  vi.mocked(request).mockResolvedValueOnce([]);
+  render(<CarteLocaleDuMessage carte={{ type: 'suivi', message_id: 'carte', suivi_id: 's1' }} />);
+  expect(await screen.findByText(/Ce suivi n’est plus en cours/)).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(vi.mocked(request).mock.calls.map(([url]) => url)).toEqual(['/api/email/suivis']);
+});
+
+it('rattache le suivi au retour dans le fil en mémoire et après lecture sur disque', async () => {
+  const { formatMessageFromResponse } = await import('../../hooks/useConversationSync');
+  const { useChatStore } = await import('../../stores/chatStore');
+  const source = { id: 'm', conversation_id: 'fil', role: 'assistant' as const, model: 'action-deterministe',
+    content: 'Choisis le mail.', created_at: '2026-12-24T11:00:00Z', tokens_in: null, tokens_out: null };
+  const choix = { type: 'suivi', destinataire: 'Mme Garcia', echeance: '2026-12-25' };
+  const bulle = formatMessageFromResponse({ ...source, extra_data: JSON.stringify({ carte_locale: choix }) });
+  expect(bulle.carteLocale).toEqual({ ...choix, message_id: 'm' });
+  useChatStore.setState({ currentConversationId: 'fil', conversations: [{
+    id: 'fil', messages: [{ ...bulle, id: 'locale' }], title: 'Rendez-vous', createdAt: new Date(), updatedAt: new Date(),
+  }] });
+  render(<CarteLocaleDuMessage carte={bulle.carteLocale!} />);
+  fireEvent.click(await screen.findByRole('button', { name: /Me prévenir sans réponse/ }));
+  await screen.findByText(/je regarde ta boîte/);
+  const relue = formatMessageFromResponse({ ...source,
+    extra_data: JSON.stringify({ carte_locale: { ...choix, suivi_id: 's1' } }),
+  });
+  expect(relue.carteLocale?.suivi_id).toBe('s1');
+  expect(useChatStore.getState().currentConversation()?.messages[0].carteLocale).toEqual(relue.carteLocale);
+});

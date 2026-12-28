@@ -481,7 +481,7 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
                 </p>
               )}
               {fiche?.etat === 'erreur' && (
-                <p role="alert" className="mt-1 text-xs text-error-ink">La fiche n’a pas pu être cherchée. Réessaie dans un instant.</p>
+                <p role="alert" className="mt-1 text-xs text-error">La fiche n’a pas pu être cherchée. Réessaie dans un instant.</p>
               )}
               <p className="text-xs text-text-muted mt-1">{formatDate(message.date)}</p>
             </div>

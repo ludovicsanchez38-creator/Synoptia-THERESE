@@ -513,8 +513,14 @@ async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, s
         raise RefusMemoire('Choisis un dossier pour cette portée.')
     if not f.subject or len(f.subject) > 120 or not f.title.strip() or not f.content.strip():
         raise RefusMemoire('Sujet, titre et contenu sont nécessaires.')
-    if len(f.title) > 120 or len(f.content) > 1200 or len(f.reason) > 600 or (f.kind == 'decision' and not f.reason.strip()):
-        raise RefusMemoire('Cette fiche dépasse les limites ou la décision manque de raison.')
+    if len(f.title) > 120:
+        raise RefusMemoire('Pour enregistrer cette fiche, limite le titre à 120 caractères.')
+    if len(f.content) > 1200:
+        raise RefusMemoire('Pour enregistrer cette fiche, limite le contenu à 1 200 caractères.')
+    if len(f.reason) > 600:
+        raise RefusMemoire('Pour enregistrer cette fiche, limite la raison à 600 caractères.')
+    if f.kind == 'decision' and not f.reason.strip():
+        raise RefusMemoire('Pour enregistrer cette fiche, indique pourquoi tu as pris cette décision.')
     await _liens(session, f, automatique, scope, scope_id, conversation_id)
     await _verifier_textes(session, [f.title, f.content, f.reason, f.subject], scope, scope_id, conversation_id)
     if automatique:

@@ -19,6 +19,14 @@ const PAGE = 25;
 const ORIGINES = { inconnue: 'Origine à confirmer', documents: 'Issue d’un document' } as const;
 const classe = 'rounded-sm border border-border bg-surface px-3 py-2 text-sm text-text';
 
+function titreDuTexte(texte: string) {
+  const ligne = texte.trim().split(/\r?\n/, 1)[0].replace(/\s+/g, ' ');
+  if (ligne.length <= 120) return ligne;
+  const debut = ligne.slice(0, 119).replace(/[\uD800-\uDBFF]$/, '');
+  const espace = debut.lastIndexOf(' ');
+  return (espace > 0 ? debut.slice(0, espace) : debut) + '…';
+}
+
 function Confirmation({ titre, onConfirm, onCancel, busy }: { titre: string; onConfirm: () => void; onCancel: () => void; busy: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useDialogFocusTrap(ref, { active: true });
@@ -52,6 +60,13 @@ export function AgentMemoryPanel() {
   const [card, setCard] = useState<MemoryCard | null>(null);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ title: '', content: '', reason: '' });
+  const [lierTitre, setLierTitre] = useState(false);
+  // Une fiche documentaire ne perd son origine qu’après une réécriture
+  // volontaire. Ne jamais en réécrire le titre à la place de la personne.
+  const originePersonnelle = card?.provenance_documents === 'sans_document';
+  const contenuModifie = card && form.content.trim() && form.content.trim() !== card.content.trim();
+  const titrePropose = originePersonnelle && contenuModifie && lierTitre;
+  const titre = titrePropose ? titreDuTexte(form.content) : form.title;
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const retourFocus = useRef<HTMLButtonElement>(null);
@@ -178,14 +193,28 @@ export function AgentMemoryPanel() {
         </div>}
         {card.provenance_documents === 'documents' && <p><strong>{ORIGINES.documents}.</strong> Elle a été écrite pendant un échange avec un document : elle ne part qu’avec ton accord « documents ». Réécris son titre et son contenu pour qu’elle ne dépende plus de lui.</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={classe} disabled={busy || demo.enabled} onClick={() => { if (gesteBloqueEnDemo()) return; setForm({ title: card.title, content: card.content, reason: card.reason }); setEditing(true); }}>Modifier</button>
+          <button type="button" className={classe} disabled={busy || demo.enabled} onClick={() => { if (gesteBloqueEnDemo()) return;
+            setForm({ title: card.title, content: card.content, reason: card.reason });
+            setLierTitre(card.last_author === 'therese' || card.title === titreDuTexte(card.content));
+            setEditing(true); }}>Modifier</button>
           <button type="button" className={classe} disabled={busy || demo.enabled} onClick={() => void muter(() => patchMemoryCard(card.id, { version: card.version, state: card.state === 'active' ? 'archivee' : 'active' }))}>{card.state === 'active' ? 'Archiver' : 'Réactiver'}</button>
           {card.protected && <button type="button" className={classe} disabled={busy || demo.enabled} onClick={() => void muter(() => releaseMemoryCard(card.id, card.version))}>Rendre la main à Thérèse</button>}
           <button ref={retourFocus} type="button" className={classe} disabled={busy || demo.enabled} onClick={() => { if (!gesteBloqueEnDemo()) setConfirm(true); }}>Effacer</button>
         </div>
-        {editing && !demo.enabled && <form className="space-y-2" onSubmit={e => { e.preventDefault(); void muter(() => patchMemoryCard(card.id, { ...form, version: card.version })); }}>
-          <label className="block">Titre<input autoFocus required maxLength={120} className={classe} value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></label>
+        {editing && !demo.enabled && <form className="space-y-2" onSubmit={e => { e.preventDefault(); void muter(() => patchMemoryCard(card.id, { ...form, title: titre, version: card.version })); }}>
+          <label className="block">Titre<input autoFocus required maxLength={120} className={classe} value={titre} onChange={e => {
+            setLierTitre(false);
+            setForm({ ...form, title: e.target.value });
+          }} /></label>
           <label className="block">Contenu<textarea required maxLength={1200} className={classe} value={form.content} onChange={e => setForm({ ...form, content: e.target.value })} /></label>
+          {contenuModifie && (titrePropose || titre === card.title) && (
+            <div className="flex flex-wrap items-center gap-2 text-sm text-text">
+              <span role="status">{titrePropose ? 'Le titre reprend le début du texte. Tu peux le modifier.' : 'Vérifie aussi le titre avant d’enregistrer.'}</span>
+              {originePersonnelle && <button type="button" className={classe} onClick={() => setLierTitre(!lierTitre)}>
+                {titrePropose ? 'Garder l’ancien titre' : 'Actualiser le titre'}
+              </button>}
+            </div>
+          )}
           <label className="block">Raison<textarea required={card.kind === 'decision'} maxLength={600} className={classe} value={form.reason} onChange={e => setForm({ ...form, reason: e.target.value })} /></label>
           <button type="submit" className={classe} disabled={busy}>Enregistrer</button>{' '}<button type="button" className={classe} disabled={busy} onClick={() => setEditing(false)}>Annuler</button>
         </form>}

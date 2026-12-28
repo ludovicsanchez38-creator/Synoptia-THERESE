@@ -100,7 +100,7 @@ def valeur_affichee(valeur: Any, format_: str | None) -> str:
     return texte + suffixe
 
 
-def _lire_cellules(wb: Any) -> tuple[str, GrilleApercu]:
+def _lire_cellules(wb: Any, limite: int = _LIMITE_APERCU) -> tuple[str, GrilleApercu]:
     blocs: list[str] = []
     feuilles: list[FeuilleApercu] = []
     caracteres = 0
@@ -120,7 +120,7 @@ def _lire_cellules(wb: Any) -> tuple[str, GrilleApercu]:
                 lignes.append(ligne)
                 # La limite porte sur les lignes visibles. Une colonne qui
                 # franchit la limite reste dans sa cellule.
-                if caracteres < _LIMITE_APERCU:
+                if caracteres < limite:
                     grille.append([
                         cellule if len(cellule) <= _LIMITE_APERCU else cellule[:_LIMITE_APERCU] + "…"
                         for cellule in cellules
@@ -197,7 +197,7 @@ def _construire_apercu(
     montants_ht_facturation: dict[str, int | float] | None = None,
     taux_tva_facturation: str | None = None, formules_facturation: bool = False,
     filtres_colonnes: bool = False, reglement_inconnu: bool = False,
-    graphiques_demandes: bool = False,
+    graphiques_demandes: bool = False, tableau_du_fil: str = "",
 ) -> tuple[tuple[str, GrilleApercu] | None, tuple[str, ...]]:
     try:
         from app.services.skills.base import SkillParams
@@ -235,9 +235,16 @@ def _construire_apercu(
             from app.services.skills.xlsx_generator import constats_graphiques_du_classeur
 
             constats = _constats_du_classeur(wb, constats_graphiques_du_classeur(wb), graphiques_demandes)
+            if tableau_du_fil:
+                from app.services.skills.lignes_montrees import ecarts_avec_le_fil
+
+                ecarts = ecarts_avec_le_fil(wb, tableau_du_fil)
+                constats.extend(ecarts)
+            else:
+                ecarts = []
             if not (dates_facturation or montants_ht_facturation or constats) and not _merite_un_apercu(wb):
                 return None, filtres
-            texte, grille = _lire_cellules(wb)
+            texte, grille = _lire_cellules(wb, 4000 if ecarts else _LIMITE_APERCU)
             if not texte:
                 return None, filtres
             if constats:
@@ -372,7 +379,7 @@ def _reprendre_planning_ouvre(contenu: str, demande: str) -> str:
 
 
 def poser_apercu_du_classeur(
-    arguments: dict[str, Any], *, demande: str = "", premiere_demande: bool = False,
+    arguments: dict[str, Any], *, demande: str = "", premiere_demande: bool = False, tableau_du_fil: str = "",
 ) -> tuple[str, ...]:
     """Pose l’aperçu et rend les plages des filtres posés sur toutes les feuilles."""
     arguments.pop("_dates_facturation", None)
@@ -420,7 +427,7 @@ def poser_apercu_du_classeur(
         taux_tva_facturation=taux,
         formules_facturation=arguments.get("_formules_facturation") is True,
         reglement_inconnu=arguments.get("_reglement_inconnu") is True,
-        graphiques_demandes=arguments.get("_graphiques_demandes") is True,
+        graphiques_demandes=arguments.get("_graphiques_demandes") is True, tableau_du_fil=tableau_du_fil,
     )
     if apercu:
         arguments[CLE_APERCU], arguments[CLE_GRILLE] = apercu

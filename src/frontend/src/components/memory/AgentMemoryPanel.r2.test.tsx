@@ -94,3 +94,61 @@ it('le reçu relit le titre en base et ne conserve pas le titre d’une fiche ef
   expect(await screen.findByText('Fiche effacée')).toBeVisible();
   expect(screen.queryByText('Acompte décidé')).not.toBeInTheDocument();
 });
+
+const horaires = { ...fiche, kind: 'preference' as const, title: 'Non-travail le lundi', content: 'Je ne travaille pas le lundi.',
+  reason: '', last_author: 'therese', protected: false, provenance_documents: 'sans_document' as const };
+
+async function ouvrirHoraires(source: api.MemoryCard = horaires) {
+  vi.mocked(api.getMemoryCards).mockResolvedValue({ items: [source], total: 1 });
+  vi.mocked(api.getMemoryCard).mockResolvedValue(source);
+  render(<AgentMemoryPanel />);
+  fireEvent.click(await screen.findByRole('button', { name: source.title }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Modifier' }));
+  return screen.getByLabelText('Contenu');
+}
+
+it('corrige le titre de Thérèse avec le contenu, avant de sauver la fiche', async () => {
+  const contenu = await ouvrirHoraires();
+  const texte = 'Je ne travaille pas le mercredi.';
+  fireEvent.change(contenu, { target: { value: texte } });
+  expect(screen.getByLabelText('Titre')).toHaveValue(texte);
+  expect(api.patchMemoryCard).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' })); });
+  expect(api.patchMemoryCard).toHaveBeenCalledWith('c', { title: texte, content: texte, reason: '', version: 1 });
+});
+
+it.each([
+  'Je reste fermée le vendredi.',
+  'Les rendez-vous se prennent le matin uniquement.',
+  'J’utilise des enveloppes en papier recyclé.',
+])('la proposition se lit et le titre reste modifiable pour « %s »', async texte => {
+  const contenu = await ouvrirHoraires();
+  fireEvent.change(contenu, { target: { value: texte } });
+  expect(screen.getByLabelText('Titre')).toHaveValue(texte);
+  fireEvent.click(screen.getByRole('button', { name: 'Garder l’ancien titre' }));
+  expect(screen.getByLabelText('Titre')).toHaveValue(horaires.title);
+  fireEvent.change(screen.getByLabelText('Titre'), { target: { value: 'Règles de l’atelier' } });
+  fireEvent.change(contenu, { target: { value: texte + ' Sauf en août.' } });
+  expect(screen.getByLabelText('Titre')).toHaveValue('Règles de l’atelier');
+});
+
+it.each(['documents', 'inconnue'] as const)('le contenu seul ne change pas le titre de provenance %s', async origine => {
+  const contenu = await ouvrirHoraires({ ...horaires, provenance_documents: origine });
+  fireEvent.change(contenu, { target: { value: 'Ouverture sur rendez-vous.' } });
+  expect(screen.getByLabelText('Titre')).toHaveValue(horaires.title);
+  expect(screen.getByText(/Vérifie aussi le titre/)).toBeVisible();
+  expect(api.patchMemoryCard).not.toHaveBeenCalled();
+});
+
+it('respecte le titre déjà choisi par la personne et la limite du champ', async () => {
+  const contenu = await ouvrirHoraires({ ...horaires, last_author: 'utilisateur' });
+  fireEvent.change(contenu, { target: { value: 'Fermeture le jeudi.' } });
+  expect(screen.getByLabelText('Titre')).toHaveValue(horaires.title);
+  fireEvent.click(screen.getByRole('button', { name: 'Actualiser le titre' }));
+  fireEvent.change(contenu, { target: { value: 'Fermeture en janvier. '.repeat(15) } });
+  const titre = (screen.getByLabelText('Titre') as HTMLInputElement).value;
+  expect(titre).toMatch(/^Fermeture en janvier/);
+  expect(titre.length).toBeLessThanOrEqual(120);
+  fireEvent.change(contenu, { target: { value: horaires.content } });
+  expect(screen.getByLabelText('Titre')).toHaveValue(horaires.title);
+});

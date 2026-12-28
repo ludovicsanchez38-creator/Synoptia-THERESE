@@ -72,3 +72,28 @@ describe('contraste des couleurs d’agent sur leur propre teinte', () => {
     expect(jetonsDAgent().length).toBe(10);
   });
 });
+
+describe('Le rouge reste lisible sur une surface ordinaire', () => {
+  it.each([
+    ['prototype/BarreLaterale', 'Supprimer</button>'],
+    ['email/EmailDetail', 'La fiche n’a pas pu être cherchée'],
+    ['crm/ListeDesPrestations', '>{erreur}</p>'],
+    ['board/ChoixDesFournisseurs', 'La clé {libelleDuFournisseur'],
+  ])('%s utilise une couleur lisible dans les trois thèmes', (composant, libelle) => {
+    const source = readFileSync(join(__dirname, '../components', composant + '.tsx'), 'utf-8');
+    const debut = source.indexOf(libelle);
+    expect(debut).toBeGreaterThan(0);
+    const balise = source.slice(source.lastIndexOf('className="', debut), debut);
+    const couleur = balise.match(/\btext-(error(?:-ink)?)\b/)?.[1];
+    if (!couleur) throw new Error(`Couleur absente sur ${libelle}`);
+    const themes = [...CSS.matchAll(/--color-error:\s*#[\da-f]{6}/gi)];
+    expect(themes.length).toBeGreaterThanOrEqual(3);
+    for (const { index } of themes) {
+      const bloc = CSS.slice(CSS.lastIndexOf('{', index), CSS.indexOf('\n}', index));
+      const jetons = Object.fromEntries([...bloc.matchAll(/--color-([\w-]+):\s*(#[\da-f]{6})/gi)].map((m) => [m[1], m[2]]));
+      for (const fond of ['surface', 'surface-2', 'bg']) {
+        expect(contraste(hex(jetons[couleur]), hex(jetons[fond]))).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+});

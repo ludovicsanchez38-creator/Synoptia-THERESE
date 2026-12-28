@@ -120,7 +120,7 @@ export function ListeDesPrestations({ contactId }: { contactId: string }) {
       {chargement ? (
         <p className="text-sm text-text-muted">Lecture des prestations…</p>
       ) : erreur ? (
-        <p role="alert" className="text-sm text-error-ink">{erreur}</p>
+        <p role="alert" className="text-sm text-error">{erreur}</p>
       ) : prestations.length === 0 ? (
         <p className="text-sm text-text-muted">
           Aucune prestation enregistrée pour cette personne.

@@ -40,6 +40,7 @@ from app.models.schemas import (
 from app.services import (
     accord_de_tache,
     brouillon_facture,
+    cartes_au_retour,
     changements,
     changements_factures,
     changements_paiements,
@@ -69,6 +70,7 @@ from app.services.adresse_web_fichiers import (
     adresse_web_donnee_a_un_outil_de_fichiers,
     consigne_pour_le_modele,
 )
+from app.services.appel_de_document import FiltreAppelDeDocument
 from app.services.calcul_exact import OUTIL_CALCULER, OUTIL_TOTAUX, outils_de_calcul
 from app.services.champs_presque_justes import champs_d_un_outil, redresser_les_champs
 from app.services.chat_actions import (
@@ -146,6 +148,7 @@ from app.services.performance import get_performance_monitor, get_search_index
 from app.services.premiers_gestes import (
     REPONSE_CONSIGNES_PROJET,
     REPONSE_RAPPEL,
+    chemin_du_reglage,
     demande_de_briefing_recurrent,
     demande_de_rappel_horaire,
     demande_de_sauvegarde_des_consignes,
@@ -200,6 +203,7 @@ from app.services.tool_confirmations import (
     fichiers_a_refaire,
     heriter_du_tour,
     nouveau_tour,
+    plusieurs_adresses_visibles,
     pop_pending,
     proposition_d_accord_de_tache,
     rattacher_la_tache_au_contact,
@@ -227,7 +231,7 @@ from app.services.workspace_tools import (
 )
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 from sqlalchemy import func
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -2159,6 +2163,8 @@ async def _reponse_premier_geste(
         role="assistant", content=contenu, model="action-deterministe",
         extra_data=json.dumps(attente) if attente else None,
     )
+    if carte:
+        cartes_au_retour.noter(assistant, [carte['confirmation_id']])
     session.add(assistant)
     await session.commit()
 
@@ -2327,6 +2333,12 @@ async def send_message(
     for msg, origine in zip(history_rejouee, origines_historique, strict=True):
         relu = LLMMessage(role=msg.role, content=relues.get(msg.id) or _contenu_rejoue(msg, relire_contenu=msg is dernier_document),
                           contient_documents=origine != "sans_document")
+        # Le repère reste solidaire de la réponse. Si l'accord documents
+        # manque, le filtre écarte les deux, sans révéler le nom des sources.
+        if not dossier and msg.role == "assistant" and msg.extra_data and '"references_dossier"' in msg.extra_data:
+            with contextlib.suppress(ValueError, TypeError, AttributeError):
+                if json.loads(msg.extra_data).get("references_dossier"):
+                    relu.content = dossier_projet.REPRISE_ANALYSE + relu.content
         # Fil 3 : texte fixe qui le remplace si le filtre le retire.
         setattr(relu, "trace_si_retire", _trace_si_retire(msg))  # noqa: B010
         history.append(relu)
@@ -2366,6 +2378,8 @@ async def send_message(
     await session.commit()
 
     if not (dossier or request.rfc_source_ids or request.file_paths or request.skill_id or reprise):
+        if chemin := chemin_du_reglage(request.message):
+            return await _reponse_premier_geste(session, user_message, chemin, request.stream)
         if demande_de_rappel_horaire(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream,
                                                 carte_locale=lire_un_rappel(request.message, datetime.now()))
@@ -2598,6 +2612,8 @@ async def send_message(
             content=confirmation,
             model="commande-deterministe",
         )
+        if command_outcome.confirmation is not None:
+            cartes_au_retour.noter(assistant_message, [command_outcome.confirmation["confirmation_id"]])
         session.add(assistant_message)
         await session.commit()
 
@@ -2708,6 +2724,7 @@ async def send_message(
                 content=inline_block,
                 model="commande-deterministe",
             )
+            cartes_au_retour.noter(assistant_message, (c["confirmation_id"] for c in inline_pending_confirmations))
             session.add(assistant_message)
             await session.commit()
 
@@ -3173,6 +3190,7 @@ async def send_message(
         confirmations=inline_pending_confirmations or None,
         references_dossier=dossier.references if dossier else None,
     )
+    cartes_au_retour.noter(assistant_message, (c["confirmation_id"] for c in inline_pending_confirmations))
     await _ecrire_reponse(session, assistant_message)
     return response
 
@@ -3908,6 +3926,7 @@ async def _do_stream_response(
             return bool(contexte.annulation_observee())
         return _is_cancelled(conversation_id)
 
+    cartes_presentees = [c["confirmation_id"] for c in pending_confirmations or []]
     for pending_confirmation in pending_confirmations or []:
         confirm_chunk = StreamChunk(
             type="confirmation_required",
@@ -4617,7 +4636,7 @@ async def _do_stream_response(
     reponse_complete = False
     # 0.91 (lot ecran6, Bruno) : une note interne imitée par le modèle
     # (« [Trace du logiciel : …] ») ne s'affiche ni ne s'enregistre.
-    filtre_notes = _filtre_de_reponse(context, tableur_demande)
+    filtre_notes = FiltreAppelDeDocument(_filtre_de_reponse(context, tableur_demande), tool_calls_collected)
 
     # B-482 / B-486 : les plafonds s'appliquent AVANT l'appel au modèle.
     # La taille du message et le coût du prompt préparé sont deux mesures.
@@ -4752,6 +4771,10 @@ async def _do_stream_response(
                             # Parse the content to accumulate full response
                             try:
                                 event_data = json.loads(continued_event[6:].strip())
+                                if event_data.get("type") == "confirmation_required":
+                                    reference = (event_data.get("confirmation") or {}).get("confirmation_id")
+                                    if isinstance(reference, str):
+                                        cartes_presentees.append(reference)
                                 if event_data.get("type") in ("status", "tool_result"):
                                     reprise_apres_outil = True
                                 if event_data.get("type") == "text":
@@ -5015,6 +5038,17 @@ async def _do_stream_response(
         elif (tools and dossier is None and "generate_document" in noms_offerts and not en_attente_du_fil(conversation_id)
               and _OUTIL_DE_FICHIER_DIT_ABSENT.search(contenu_modele.replace("’", "'"))):
             outils_relance, consigne_relance = tools, _RELANCE_OUTIL_DIT_ABSENT
+        elif (tools and dossier is None and filtre_notes.recu_repris and "generate_document" in noms_offerts
+              and not en_attente_du_fil(conversation_id)
+              and await _documents_crees_dans_la_conversation(session, conversation_id)):
+            # Le reçu recopié n’est pas une nouvelle carte. Ne jamais exécuter
+            # le texte affiché. Redemander une proposition au seul outil de document.
+            outils_relance = [outil for outil in tools if _nom_d_outil(outil) == "generate_document"]
+            consigne_relance = (
+                "\nTu as recopié un reçu de fichier sans préparer de carte. Si la personne demande une nouvelle "
+                "version, appelle generate_document avec cette version complète, sans les notes du logiciel. "
+                "N’annonce pas de fichier créé avant son accord."
+            )
         elif tools and dossier is None and _annonce_sans_outil(contenu_modele):
             outils_relance = _outils_pour_relancer_l_annonce(
                 tools, en_attente_du_fil(conversation_id), contenu_modele, user_message,
@@ -5233,6 +5267,7 @@ async def _do_stream_response(
         dossier.consigner_references(assistant_message)
 
     # B-1494 : conversation supprimée pendant la réponse, aucun effet de plus.
+    cartes_au_retour.noter(assistant_message, cartes_presentees)
     if not await _ecrire_reponse(session, assistant_message):
         return
     if tableur_a_confirmer and not _annulation_observee():
@@ -5264,6 +5299,7 @@ async def _do_stream_response(
             for cle_d_apercu in ("_apercu_ecran", "_apercu_classeur"):
                 arguments.pop(cle_d_apercu, None)
         confirmation_id = register_pending("generate_document", arguments, conversation_id)
+        cartes_au_retour.noter(assistant_message, [*cartes_presentees, confirmation_id])
         confirmation_tableur = StreamChunk(
             type="confirmation_required", conversation_id=conversation_id, tool_name="generate_document",
             confirmation={
@@ -5615,6 +5651,13 @@ def _annonce_sans_outil(texte: str) -> bool:
     """Vrai si le texte annonce un appel d'outil ou une carte en attente."""
     texte = (texte or "").replace("’", "'")
     for annonce in _MOTIFS_ANNONCE_SANS_OUTIL.finditer(texte):
+        if annonce[0].startswith("```") and "```questions" in texte:
+            from app.services.questions_cliquables import questions_en_texte
+
+            # Une vraie demande de précision attend la personne. Un exemple
+            # de JSON à côté ne justifie pas de relancer une action.
+            if questions_en_texte(texte) != texte:
+                continue
         if annonce["attente"] and _PROPOSITION_AU_FUTUR.search(texte, max(0, annonce.start() - 260), annonce.start()):
             continue
         return True
@@ -6243,7 +6286,7 @@ def _message_documents_crees(fichiers: list[dict[str, Any]]) -> str:
 
 def _messages_recherche_partielle(nom: str, resultat: str) -> list[str]:
     """Signale les limites certaines sans masquer les autres résultats du tour."""
-    if nom != "search_files":
+    if nom not in ("search_files", "list_tasks"):
         return []
     try:
         valeur = json.loads(resultat)
@@ -6251,6 +6294,9 @@ def _messages_recherche_partielle(nom: str, resultat: str) -> list[str]:
         return []
     if not isinstance(valeur, dict) or valeur.get("error"):
         return []
+    if nom == "list_tasks":
+        portee = valeur.get("portee_des_taches")
+        return [portee] if isinstance(portee, str) and portee else []
     messages = []
     if (valeur.get("hors_perimetre") and valeur.get("found") is False
             and valeur.get("documents") == []):
@@ -7246,6 +7292,7 @@ async def _executer_outils_et_continuer(
                         pending_arguments["_echeance_30_jours"] = True
                 plages = poser_apercu_du_classeur(
                     pending_arguments, demande=demande_document,
+                    tableau_du_fil=next((m.content for m in reversed(context.messages) if m.role == "assistant"), ""),
                     premiere_demande=not prior_turns and sum(m.role == "user" for m in context.messages) == 1,
                 )
                 if CLE_RETOUCHE in pending_arguments:
@@ -7965,7 +8012,7 @@ async def _executer_outils_et_continuer(
     new_assistant_brut: list[Any] | None = None
     continued_content = ""
     texte_en_attente = ""
-    filtre_notes = _filtre_de_reponse(context, tableur_demande)
+    filtre_notes = FiltreAppelDeDocument(_filtre_de_reponse(context, tableur_demande), new_tool_calls)
     # 0.92 (défauts du 14/12, point 5) : le paragraphe d'avant l'outil, redit
     # mot pour mot en tête de la suite, ne s'affiche ni ne s'enregistre deux fois.
     filtre_redite = FiltreRediteDeJonction(assistant_content)
@@ -8804,6 +8851,7 @@ class ConfirmToolRequest(BaseModel):
     #: 0.93 : les champs cochés un à un, sur la carte d'une écriture née d'un document.
     champs_valides: list[str] | None = None
     portee_rendez_vous: str | None = None
+    accord_adresses_visibles: StrictBool = False
 
 
 def _confirmation_tache_apres_contact(
@@ -8886,6 +8934,10 @@ async def confirm_tool(
     if request.approved and origines_documentaires.CHAMPS in en_attente and not champs_verifies:
         # 0.93 : la carte reste là, rien n'est consommé ni enregistré.
         raise HTTPException(status_code=422, detail=origines_documentaires.REFUS_CHAMPS_NON_VALIDES)
+    if request.approved and not request.accord_adresses_visibles and plusieurs_adresses_visibles(
+        request.confirmation_id, fil=request.conversation_id,
+    ):
+        raise HTTPException(422, "Vérifie sur la carte que chaque destinataire peut voir les autres adresses.")
     choix_serie = en_attente.get("_choix_serie")
     if request.approved and choix_serie:
         if request.portee_rendez_vous != "jour" and not (request.portee_rendez_vous == "serie" and choix_serie.get("ensemble")):
@@ -10380,6 +10432,7 @@ async def get_conversation_messages(
             and_(col(Message.created_at) == cible.created_at, col(Message.id) <= cible.id)))
     result = await session.execute(requete.order_by(col(Message.created_at).desc(), col(Message.id).desc()).limit(limit))
     messages = list(reversed(result.scalars().all()))
+    cartes_perdues, metadonnees = await cartes_au_retour.relire(session, conversation_id, messages)
 
     return [
         MessageResponse(
@@ -10388,12 +10441,13 @@ async def get_conversation_messages(
             role=msg.role,
             # 0.91 (lot ecran6) : une note interne enregistrée avant le filtre
             # ne réapparaît pas au rechargement (le texte gardé n'est pas réécrit).
-            content=retirer_notes_du_logiciel(msg.content) if msg.role == "assistant" else msg.content,
+            content=(retirer_notes_du_logiciel(msg.content) if msg.role == "assistant" else msg.content)
+            + ("\n\n" + cartes_au_retour.AVIS if msg.id in cartes_perdues else ""),
             tokens_in=msg.tokens_in,
             tokens_out=msg.tokens_out,
             model=msg.model,
             provider=msg.provider,
-            extra_data=msg.extra_data,
+            extra_data=metadonnees.get(msg.id, msg.extra_data),
             created_at=msg.created_at,
         )
         for msg in messages
