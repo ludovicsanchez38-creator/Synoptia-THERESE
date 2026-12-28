@@ -3,6 +3,21 @@
 
 type Taille = (u32, u32);
 
+// Le greffon restaure la position dès qu'un seul coin touche l'écran.
+// Si le cadre tient déjà, ne déplacer que les bords qui dépassent.
+fn deplacement(
+    (x, y): (i32, i32),
+    cadre: Taille,
+    (gauche, haut): (i32, i32),
+    zone: Taille,
+) -> Option<(i32, i32)> {
+    let position = (
+        x.clamp(gauche, gauche.saturating_add_unsigned(zone.0.checked_sub(cadre.0)?)),
+        y.clamp(haut, haut.saturating_add_unsigned(zone.1.checked_sub(cadre.1)?)),
+    );
+    (position != (x, y)).then_some(position)
+}
+
 fn taille_utile(interieur: Taille, exterieur: Taille, zone: Taille) -> Option<Taille> {
     let largeur = zone.0.checked_sub(exterieur.0.checked_sub(interieur.0)?)?;
     let hauteur = zone.1.checked_sub(exterieur.1.checked_sub(interieur.1)?)?;
@@ -22,11 +37,20 @@ pub(crate) fn ajuster(fenetre: &tauri::WebviewWindow, premier: bool) -> tauri::R
     let zone = moniteur.work_area();
     let interieur = fenetre.inner_size()?;
     let exterieur = fenetre.outer_size()?;
+    let cadre = (exterieur.width, exterieur.height);
+    let disponible = (zone.size.width, zone.size.height);
     let Some((largeur, hauteur)) = taille_utile(
         (interieur.width, interieur.height),
-        (exterieur.width, exterieur.height),
-        (zone.size.width, zone.size.height),
+        cadre,
+        disponible,
     ) else {
+        if !premier && !fenetre.is_maximized()? {
+            let p = fenetre.outer_position()?;
+            let origine = (zone.position.x, zone.position.y);
+            if let Some((x, y)) = deplacement((p.x, p.y), cadre, origine, disponible) {
+                fenetre.set_position(tauri::PhysicalPosition::new(x, y))?;
+            }
+        }
         return Ok(());
     };
 
@@ -59,7 +83,20 @@ pub(crate) fn ajuster(fenetre: &tauri::WebviewWindow, premier: bool) -> tauri::R
 
 #[cfg(test)]
 mod tests {
-    use super::taille_utile;
+    use super::{deplacement, taille_utile};
+
+    #[test]
+    fn retour_avec_un_seul_coin_sur_le_portable() {
+        let corriger = |p, taille| deplacement(p, taille, (0, 0), (1366, 720));
+        assert_eq!(corriger((1180, 210), (916, 640)), Some((450, 80)));
+        assert_eq!(corriger((1180, 40), (916, 640)), Some((450, 40)));
+        assert_eq!(corriger((450, 80), (916, 640)), None);
+        assert_eq!(corriger((0, 0), (916, 741)), None);
+        assert_eq!(
+            deplacement((-1430, 0), (916, 640), (-1366, 48), (1366, 720)),
+            Some((-1366, 48))
+        );
+    }
 
     #[test]
     fn portable_1366_par_768_a_125_et_150_pour_cent() {
