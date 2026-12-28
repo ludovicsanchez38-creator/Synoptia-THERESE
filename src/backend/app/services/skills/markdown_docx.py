@@ -226,6 +226,8 @@ def _render_blocks(
             _flush_table(doc, table_buffer, palette)
             fin_tableau = position + 2
             while fin_tableau < len(lignes) and _ligne_de_tableau(lignes[fin_tableau].strip()):
+                if fin_tableau + 1 < len(lignes) and _separe_entete(lignes[fin_tableau], lignes[fin_tableau + 1]):
+                    break
                 fin_tableau += 1
             _flush_table(doc, [ligne.strip() for ligne in lignes[position:fin_tableau]], palette)
         elif line.startswith("|"):
