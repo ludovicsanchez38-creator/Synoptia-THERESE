@@ -1,5 +1,7 @@
 """« Écris plus gros » : dans un encadré à hauteur fixe, le numéro du cabinet sortait coupé. Données inventées."""
+import pytest
 from app.services.retouche.aspect_texte import changer_aspect
+from app.services.retouche.commun import NonRetouchable
 from docx import Document
 from docx.enum.table import WD_ROW_HEIGHT_RULE
 from docx.enum.text import WD_LINE_SPACING
@@ -36,6 +38,14 @@ def test_un_encadre_trop_juste_garde_sa_taille_et_la_carte_le_dit(tmp_path):
     neuf, avis = _agrandir(d, tmp_path)
     assert _cadres(neuf) == [((1800000, 576000), {11.0}), ((1800000, 2520000), {14.0})], "Un texte agrandi là où il tient, entier partout."
     assert neuf.paragraphs[0].runs[0].font.size == Pt(14) and "Faute de place, 1 cadre garde sa taille." in avis
+
+
+def test_un_prospectus_tout_en_encadres_dit_la_vraie_raison(tmp_path):
+    """« Je n'y trouve pas de texte à agrandir », devant une feuille qui en est pleine."""
+    d = Document()
+    _encadre(d, 576000, "Sur rendez-vous", "05 65 00 44 11")
+    with pytest.raises(NonRetouchable, match="pas de place pour agrandir le texte sans dépasser les cadres"):
+        _agrandir(d, tmp_path)
 
 
 def test_un_encadre_que_word_ajuste_s_agrandit(tmp_path):
