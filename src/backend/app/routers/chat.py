@@ -3197,6 +3197,10 @@ async def send_message(
 
 _ALERTE_PREMIER_JETON_S = 30.0
 
+#: Une annonce qui précède une carte tient en deux phrases : elle attend le mail qu'elle décrit pour être vérifiée.
+#: Au-delà, c'est une réponse. Elle s'écrit au fil de l'eau, et « Arrêter la réponse » garde ce qui est lu.
+_ANNONCE_AU_PLUS = 400
+
 
 @dataclass
 class _AttenteReponse:
@@ -4543,7 +4547,8 @@ async def _do_stream_response(
         context.system_prompt = (context.system_prompt or "") + "\nLa messagerie est en lecture seule : ne propose pas d'envoyer des mails.\n"
 
     mail_precedent = mail_revu.precedent(conversation_id) if "send_email" in noms_offerts else None
-    verifier_le_mail = "send_email" in noms_offerts
+    # Seulement quand un mail attend déjà : retenir le texte de tous les tours d'une boîte branchée le perdait à l'arrêt.
+    verifier_le_mail = mail_precedent is not None
     introduction_du_mail = ""
     if mail_precedent:
         context.system_prompt += (
@@ -4663,13 +4668,17 @@ async def _do_stream_response(
                     first_token_recorded = True
 
                 texte_montre = filtre_notes.pousser(event.content)
+                if texte_montre.strip():
+                    # Le modèle écrit, même si son annonce n'est pas encore à l'écran.
+                    attente.etape = ""
                 # Le modèle peut annoncer une réduction dès le premier jeton,
                 # avant même de proposer le texte qui permettra de la vérifier.
                 if verifier_le_mail:
                     introduction_du_mail += texte_montre
-                elif texte_montre:
-                    if texte_montre.strip():
-                        attente.etape = ""
+                    texte_montre = ""
+                    if len(introduction_du_mail) > _ANNONCE_AU_PLUS:
+                        verifier_le_mail, texte_montre, introduction_du_mail = False, introduction_du_mail, ""
+                if texte_montre:
                     full_content += texte_montre
                     contenu_modele += texte_montre
                     data = StreamChunk(
@@ -4694,9 +4703,8 @@ async def _do_stream_response(
             if event.type == "done" or ((tableur_demande or verifier_le_mail) and event.type == "error"):
                 retenu = filtre_notes.vider()
                 if verifier_le_mail:
-                    remplacement = mail_precedent and len(tool_calls_collected) == 1 and tool_calls_collected[0].name == "send_email"
-                    incomplet = any(a.name == "send_email" and blancs.mail_incomplet(a.arguments) for a in tool_calls_collected)
-                    retenu = "" if remplacement or incomplet else introduction_du_mail + retenu
+                    remplacement = len(tool_calls_collected) == 1 and tool_calls_collected[0].name == "send_email"
+                    retenu, introduction_du_mail = "" if remplacement else introduction_du_mail + retenu, ""
                 if retenu:
                     if retenu.strip():
                         attente.etape = ""
@@ -4936,6 +4944,9 @@ async def _do_stream_response(
         cartes_outils, fichiers_outils = _cartes_des_fichiers_outils()
         for carte in cartes_outils:
             yield carte
+        if introduction_du_mail.strip():
+            full_content += introduction_du_mail
+            yield f"data: {json.dumps(StreamChunk(type='text', content=introduction_du_mail, conversation_id=conversation_id).model_dump())}\n\n"
         error_data = StreamChunk(
             type="error",
             content=message_erreur,
@@ -8043,7 +8054,10 @@ async def _executer_outils_et_continuer(
     # La nouvelle version peut aussi arriver après une recherche dans la boîte.
     mail_en_attente = "send_email" in noms_offerts and mail_revu.precedent(conversation_id) is not None
     blanc_refuse = any(nom == "send_email" and retour == blancs.REPRENDRE for nom, retour, _ in exec_records)
-    verifier_annonce = "send_email" in noms_offerts or annonce_en_cours
+    # La carte de l'annonce ou le refus d'un blanc se commentent en une phrase : elle attend la fin pour être vraie.
+    # Ailleurs, l'attente s'arrête dès que le texte est plus long qu'une annonce.
+    jusqu_a_la_fin = annonce_en_cours or blanc_refuse
+    verifier_annonce = jusqu_a_la_fin or mail_en_attente or (jours_du_tour is not None and "send_email" in noms_offerts)
 
     async for event in llm_service.continue_with_tool_results(
         context,
@@ -8068,6 +8082,8 @@ async def _executer_outils_et_continuer(
             texte = texte_en_attente[:-retenus] if retenus else texte_en_attente
             texte_en_attente = texte_en_attente[-retenus:] if retenus else ""
             continued_content += texte
+            if verifier_annonce and not jusqu_a_la_fin and len(continued_content) > _ANNONCE_AU_PLUS:
+                verifier_annonce, texte = False, continued_content
             if texte and not verifier_annonce:
                 data = StreamChunk(type="text", content=texte, conversation_id=conversation_id)
                 yield f"data: {json.dumps(data.model_dump())}\n\n"
@@ -8329,6 +8345,9 @@ async def _executer_outils_et_continuer(
             if contact_differe is not None and not annulation_observee():
                 yield evenement_confirmation("create_contact", contact_differe)
                 contact_differe = None
+            if verifier_annonce and not jusqu_a_la_fin and continued_content.strip():
+                # Le début retenu se lit avant l’erreur, comme au premier tour.
+                yield f"data: {json.dumps(StreamChunk(type='text', content=continued_content, conversation_id=conversation_id).model_dump())}\n\n"
             # B-1181 : même traduction qu'au premier tour (B-1155).
             error_data = StreamChunk(
                 type="error",
