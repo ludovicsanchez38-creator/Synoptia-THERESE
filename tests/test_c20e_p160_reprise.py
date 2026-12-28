@@ -54,4 +54,6 @@ async def test_dix_heritages_a_minuit_paris(client, monkeypatch, numero, maximum
     relue = (await client.get(chemin)).json()
     assert relue["invoice_number"] == attendu
     assert relue["issue_date"][:10] == "2027-01-01"
-    assert (await client.get(f"/api/invoices/{historique_id}")).json() == avant
+    # Un avoir du même montant vient de la solder : rien ne bouge en base, mais elle ne se lit plus « à payer ».
+    soldee = {"status": "cancelled", "reste_du": 0, "avoirs_deduits": piece["total_ttc"], "en_retard": False}
+    assert (await client.get(f"/api/invoices/{historique_id}")).json() == {**avant, **(soldee if type_document == "avoir" else {})}
