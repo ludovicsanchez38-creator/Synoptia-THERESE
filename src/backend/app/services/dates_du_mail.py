@@ -9,6 +9,7 @@ from datetime import date
 from html import unescape
 
 from .civil_time import _JOURS, _MOIS
+from .contexte_execution import DatesAgenda
 from .memory_cards import normaliser
 from .tarifs import _en_lettres
 
@@ -81,13 +82,47 @@ def _dates(texte: str) -> Iterator[_Mention]:
         yield _Mention(jour, mois, annee, lu["jour2"] if lu["debut"] else lu["jour1"])
 
 
-def sans_source(texte: str, jours: set[date] | None, demande: str, *, html: bool = False) -> bool:
+def dates_ecrites(texte: str, bornes: set[date]) -> set[date]:
+    """Résoudre une mention sans année près de l’événement. Ne pas deviner un mois."""
+    if not isinstance(texte, str) or not bornes:
+        return set()
+    jours: set[date] = set()
+    for mention in _dates(texte):
+        if not mention.mois:
+            continue
+        annee = min(bornes).year
+        annees = [mention.annee] if mention.annee else [annee - 1, annee, annee + 1]
+        candidats = []
+        for an in annees:
+            try:
+                candidats.append(date(an, mention.mois, mention.jour))
+            except ValueError:
+                continue
+        if candidats:
+            jour = min(candidats, key=lambda j: min(abs(j - borne) for borne in bornes))
+            if not mention.semaine or mention.semaine == _JOURS[jour.weekday()]:
+                jours.add(jour)
+    return jours
+
+
+def _source(jour: date) -> _Mention:
+    return _Mention(jour.day, jour.month, jour.year, _JOURS[jour.weekday()])
+
+
+def sans_source(texte: str, jours: DatesAgenda | set[date] | None, demande: str, *, html: bool = False) -> bool:
     """La fin des congés n’est pas une preuve du jour de reprise."""
     if html:
         texte = unescape(re.sub(r"<[^>]*>", "", texte))
-    sources = [_Mention(j.day, j.month, j.year, _JOURS[j.weekday()]) for j in jours or ()]
+    annonces = list(_dates(texte))
+    bornes = jours.bornes if isinstance(jours, DatesAgenda) else jours or set()
+    sources = [_source(j) for j in bornes]
+    if isinstance(jours, DatesAgenda):
+        # Si le mail situe déjà l’événement, le titre d’un autre rendez-vous
+        # ne peut pas lui attribuer une date supplémentaire.
+        cites = {j for j in bornes if any(m.correspond(_source(j)) for m in annonces)}
+        sources.extend(_source(j) for j, origine in jours.ecrites.items() if not cites or cites & origine)
     sources.extend(_dates(demande))
-    return any(not any(mention.correspond(source) for source in sources) for mention in _dates(texte))
+    return any(not any(mention.correspond(source) for source in sources) for mention in annonces)
 
 
 REPRENDRE = (

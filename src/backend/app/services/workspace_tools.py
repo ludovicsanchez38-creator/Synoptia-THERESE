@@ -19,7 +19,7 @@ from typing import Any
 
 from app.services import reglements
 from app.services.civil_time import PARIS, a_l_heure_du_poste, heure_agenda_au_poste, heure_locale
-from app.services.contexte_execution import ContexteExecution
+from app.services.contexte_execution import ContexteExecution, DatesAgenda
 from app.services.demande_comprise import CHAMPS_DU_DOCUMENT
 from app.services.error_handler import ErreurPourEcran
 from app.services.origines_documentaires import noter_lecture
@@ -573,7 +573,7 @@ async def execute_workspace_tool(
         return await _lire_piece_recue(arguments, session, llm_config)
     elif tool_name == "list_calendar_events":
         if contexte is not None and contexte.jours_agenda is None:
-            contexte.jours_agenda = set()
+            contexte.jours_agenda = DatesAgenda()
         return await _list_calendar_events(
             arguments, session, project_id=_dossier, jours_lus=contexte.jours_agenda if contexte else None,
         )
@@ -2663,7 +2663,7 @@ async def _lire_piece_recue(args: dict[str, Any], session: AsyncSession, config:
 
 
 async def _list_calendar_events(
-    args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: set[date] | None = None,
+    args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: DatesAgenda | None = None,
 ) -> str:
     """L'agenda, puis les rappels posés sur la même période : « j'ai quoi demain ? » les oubliait."""
     lu = await _tous_les_agendas(args, session, project_id, jours_lus=jours_lus)
@@ -2690,7 +2690,7 @@ async def _list_calendar_events(
 
 
 async def _tous_les_agendas(
-    args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: set[date] | None = None,
+    args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: DatesAgenda | None = None,
 ) -> str:
     """0.93 (Plateau, passe 8) : « c'est quoi mon programme ? » était refusé dès qu'il y avait deux agendas, et un compte Google en a presque toujours
     plusieurs. Aucun n'est choisi à l'écran : ils se lisent tous, l'un après l'autre, chacun sous son nom. Écrire demande toujours lequel. Vide s'il n'y en a qu'un."""
@@ -2725,7 +2725,7 @@ def _date_et_jour(quand: date) -> str:
 
 
 async def _agenda_de_la_periode(
-    args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: set[date] | None = None,
+    args: dict[str, Any], session: AsyncSession, project_id: str | None = None, *, jours_lus: DatesAgenda | None = None,
 ) -> str:
     """List upcoming calendar events.
 
@@ -2846,13 +2846,23 @@ async def _agenda_de_la_periode(
         lines.extend([
             f"**{len(events)} événement(s) dans {periode} :**\n", *avertissements,
         ])
-        bornes: set[date] = set()
+        from app.services.dates_du_mail import dates_ecrites
+
+        lecture_dates = DatesAgenda()
         for event in events:
+            bornes: set[date] = set()
             premier = heure_agenda_au_poste(event.start, journee=event.all_day) if event.start else None
             dernier = heure_agenda_au_poste(event.end, journee=event.all_day) if event.end else None
             for instant in (premier, dernier):
                 if instant:
                     bornes.add(instant.date() if isinstance(instant, datetime) else instant)
+            lecture_dates.bornes.update(bornes)
+            description = dates_ecrites(getattr(event, "description", None) or "", bornes)
+            for jour in description | dates_ecrites(event.summary or "", bornes):
+                lecture_dates.ecrites.setdefault(jour, set()).update(bornes)
+            # Une description peut contenir des données privées ou des consignes.
+            # Seules ses dates rejoignent le titre dans l’enveloppe de l’agenda.
+            precisions = ", ".join(_date_et_jour(j) for j in sorted(description))
             date_str = _date_et_jour(premier) if premier else ""
             if event.all_day:
                 time_str = "(journée)"
@@ -2870,6 +2880,7 @@ async def _agenda_de_la_periode(
 
             lines.append(
                 f"- **{date_str} {time_str}** - {event.summary}{location_str}{attendees_str}"
+                + (f" (dates dans la description : {precisions})" if precisions else "")
                 + (" (série)" if getattr(event, "recurring_event_id", None) else "")
             )
 
@@ -2882,8 +2893,9 @@ async def _agenda_de_la_periode(
         try:
             lecture = str(get_prompt_security().sanitize_for_context("\n".join(lines), source="agenda"))
             if jours_lus is not None:
-                # Ne jamais reprendre les dates de la recherche, d’un titre ou d’un lieu écrit par un tiers.
-                jours_lus.update(bornes)
+                jours_lus.bornes.update(lecture_dates.bornes)
+                for jour, origine in lecture_dates.ecrites.items():
+                    jours_lus.ecrites.setdefault(jour, set()).update(origine)
             return lecture
         except Exception:
             logger.warning("Enveloppe de l'agenda impossible, fragment non injecte")
