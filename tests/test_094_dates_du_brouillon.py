@@ -124,13 +124,23 @@ async def test_ligne_et_date_sur_deux_appels_une_carte(client, monkeypatch, inve
     assert apres.total_ttc == 570 and apres.due_date.startswith(FIN)
 
 
-@pytest.mark.parametrize("suite", [{"date": "2027-03-01"}, {"delai": "un mois"}])
-async def test_refus_sans_carte_partielle(client, monkeypatch, suite):
+async def test_deux_dates_contradictoires_ne_laissent_aucune_carte(client, monkeypatch):
     piece = await brouillon(issue_date=DEPART)
-    _, cartes, _ = await _jouer(client, monkeypatch, "Change la validité du devis.", [
-        outils((OUTIL, cible(piece) | {"due_date": FIN})), outils((OUTIL, cible(piece) | suite)),
+    appels, cartes, _ = await _jouer(client, monkeypatch, "Change la validité du devis.", [
+        outils((OUTIL, cible(piece) | {"due_date": FIN})), outils((OUTIL, cible(piece) | {"date": "2027-03-01"})),
         flux_texte("Précise la date.")])
     assert cartes == {} and (await lire(piece.id)).due_date == piece.due_date
+    assert "Plus aucune correction" in appels[-1]["messages"][-1]["content"]
+
+
+async def test_un_champ_inconnu_ne_retire_pas_la_date_deja_preparee(client, monkeypatch):
+    piece = await brouillon(issue_date=DEPART)
+    _, cartes, _ = await _jouer(client, monkeypatch, "Change la validité du devis.", [
+        outils((OUTIL, cible(piece) | {"due_date": FIN})), outils((OUTIL, cible(piece) | {"delai": "un mois"})),
+        flux_texte("Précise la date.")])
+    apercu = cartes[OUTIL]["confirmation"]["arguments"]
+    assert "20/02/2027" in apercu["apres"] and "autre correction" in apercu["a_savoir"]
+    assert (await lire(piece.id)).due_date == piece.due_date
 
 
 async def test_date_perimee_ou_emise(client):

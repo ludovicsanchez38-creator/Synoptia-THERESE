@@ -437,7 +437,7 @@ def _nouvelle_ligne(piece: Invoice, ligne: dict[str, Any], valeurs: dict[str, An
 
 def _corriger(piece: Invoice, lot: list[dict[str, Any]]) -> list[InvoiceLineRequest]:
     """Les rangs sont toujours ceux de la pièce initiale. La remise vient en dernier."""
-    from app.services.changements import Refus
+    from app.services.changements import Contradiction, Refus
 
     lignes = [InvoiceLineRequest.model_validate(ligne, from_attributes=True) for ligne in piece.lines]
     retraits: set[int] = set()
@@ -466,12 +466,12 @@ def _corriger(piece: Invoice, lot: list[dict[str, Any]]) -> list[InvoiceLineRequ
         rang = rangs[0]
         if action == "retirer":
             if valeurs or rang in modifications:
-                raise Refus(conflit)
+                raise Contradiction(conflit)
             retraits.add(rang)
         elif action == "modifier" and valeurs:
             changements = modifications.setdefault(rang, {})
             if rang in retraits or any(cle in changements and changements[cle] != v for cle, v in valeurs.items()):
-                raise Refus(conflit)
+                raise Contradiction(conflit)
             changements.update(valeurs)
         else:
             raise Refus("Indique la ligne à ajouter, à modifier ou à retirer et ce qui change.")
@@ -479,7 +479,7 @@ def _corriger(piece: Invoice, lot: list[dict[str, Any]]) -> list[InvoiceLineRequ
     if len(retraits) == len(lignes):
         raise Refus("Il doit rester au moins une ligne.")
     if retraits.intersection(remises):
-        raise Refus(conflit)
+        raise Contradiction(conflit)
     for i, ligne in enumerate(lignes):
         if i not in retraits and (i in modifications or i in remises or None in remises):
             if re.search(r"\b(?:remise|rabais|ristourne|reduction)\b.*: *-", normaliser(ligne.description)):
@@ -518,6 +518,10 @@ def texte_venu_d_ailleurs(arguments: dict[str, Any], message: str) -> bool:
 class CorrectionsDuTour:
     """Une seule carte par pièce, publiée une fois la réponse finie, jamais entre deux appels."""
 
+    RESTE = "La correction déjà préparée pour ce brouillon reste sur sa carte. Reprends seulement celle-ci."
+    RETIREE = "Plus aucune correction n’est préparée pour ce brouillon. Redonne-les toutes, avec une seule valeur chacune."
+    INCOMPLETE = "Une autre correction demandée n’a pas pu être préparée. Elle n’est pas sur cette carte."
+
     def __init__(self) -> None:
         self.cartes: dict[str, dict[str, Any]] = {}
         self._lots: dict[str, list[dict[str, Any]]] = {}
@@ -527,26 +531,43 @@ class CorrectionsDuTour:
     ) -> dict[str, Any]:
         from app.services import changements
 
-        precedent = None
-        if self.cartes:
-            if scope == "project" and not projet:
-                raise changements.Refus("Dossier introuvable. Aucune pièce accessible.")
-            # La référence, le nom du client et ce_brouillon peuvent désigner la même pièce.
-            client = await _client(session, projet if scope == "project" else None, fil)
-            piece = await _retrouver(arguments, session, client, fil)
-            # Une seconde correction impossible ne doit pas laisser valider la première seule.
-            precedent = self.cartes.pop(piece.id, None)
+        if not self.cartes:
+            return await self._composer(arguments, None, session, fil, scope, projet)
+        if scope == "project" and not projet:
+            raise changements.Refus("Dossier introuvable. Aucune pièce accessible.")
+        # La référence, le nom du client et ce_brouillon peuvent désigner la même pièce.
+        client = await _client(session, projet if scope == "project" else None, fil)
+        piece = await _retrouver(arguments, session, client, fil)
+        precedent = self.cartes.get(piece.id)
+        try:
+            return await self._composer(arguments, piece if precedent else None, session, fil, scope, projet)
+        except changements.Refus as refus:
+            if precedent is None:
+                raise
+            if isinstance(refus, changements.Contradiction):
+                del self.cartes[piece.id]
+                raise changements.Refus(f"{refus} {self.RETIREE}") from refus
+            # La première correction a déjà été dite préparée : elle reste, et sa carte dit ce qui manque.
+            precedent["a_savoir"] = self.INCOMPLETE
+            raise changements.Refus(f"{refus} {self.RESTE}") from refus
+
+    async def _composer(
+        self, arguments: dict[str, Any], piece: Invoice | None, session: AsyncSession, fil: str, scope: str | None, projet: str | None,
+    ) -> dict[str, Any]:
+        """La carte de toutes les corrections de cette pièce, celle-ci comprise."""
+        from app.services import changements
+
         lot = operations(arguments)
-        if precedent:
-            identifiant = precedent["_cible"]["id"]
-            ancien = self._lots[identifiant]
+        precedent = self.cartes[piece.id] if piece else None
+        if piece and precedent:
+            ancien = self._lots[piece.id]
             lot = [*ancien, *(op for op in lot if op not in ancien)]
             mentions = _mentions(precedent["_valeurs"])
             for champ, valeur in _mentions(arguments).items():
                 if champ in mentions and mentions[champ] != valeur:
-                    raise changements.Refus(f"Deux valeurs différentes pour {champ}. Vérifie le brouillon avant de reprendre.")
+                    raise changements.Contradiction(f"Deux valeurs différentes pour {champ}. Vérifie le brouillon avant de reprendre.")
                 mentions[champ] = valeur
-            arguments = {"geste": arguments.get("geste"), "quoi": arguments["quoi"], "cible": identifiant, **mentions}
+            arguments = {"geste": arguments.get("geste"), "quoi": arguments["quoi"], "cible": piece.id, **mentions}
             if lot:
                 arguments["operations"] = lot
             if _apercus(piece, UpdateInvoiceRequest.model_validate(precedent["_valeurs"]))[0] != precedent["avant"]:
