@@ -254,6 +254,10 @@ function DestinatairesCaches({ liste }: { liste: CopieCachee }) {
   );
 }
 
+function pieceEnAttente(carte: PendingConfirmation) {
+  return carte.tool_name === 'send_email' && 'attachments' in carte.arguments;
+}
+
 function EmailDetails({ confirmation }: { confirmation: PendingConfirmation }) {
   const args = confirmation.arguments;
   const destination = (args._confirmation_destination || {}) as Record<string, unknown>;
@@ -275,11 +279,21 @@ function EmailDetails({ confirmation }: { confirmation: PendingConfirmation }) {
       {/* B-1293 : la copie part avec le message, elle se voit avant l'envoi. */}
       <Detail label="Copie (Cc)">{value(args, 'cc')}</Detail>
       <Detail label="Objet">{value(args, 'subject')}</Detail>
+      {pieceEnAttente(confirmation) && (
+        <div className="my-1 rounded-md border border-agent-amber/40 p-2 text-text">
+          <dt className="font-medium">Aucun fichier n’est joint. Envoi bloqué.</dt>
+          <dd>Pour joindre un devis ou une facture, redemande le mail avec sa référence.</dd>
+          {Array.isArray(args.attachments) && args.attachments.map((nom, i) => (
+            <dd key={i} className="break-words">{String(nom)}</dd>
+          ))}
+        </div>
+      )}
       {piece && <PdfDuMail confirmation={confirmation} piece={piece} />}
       <Detail label="Message">{value(args, 'body')}</Detail>
       {/* Tout autre argument public part aussi : on le montre plutôt que le taire. */}
       {Object.entries(args)
-        .filter(([key]) => !key.startsWith('_') && !CHAMPS_EMAIL_AFFICHES.has(key))
+        .filter(([key]) => !key.startsWith('_') && !CHAMPS_EMAIL_AFFICHES.has(key)
+          && !(key === 'attachments' && pieceEnAttente(confirmation)))
         .map(([key, raw]) => (
           <Detail key={key} label={LIBELLES_DES_ARGUMENTS[key] ?? key}>
             {raw == null ? '' : typeof raw === 'string' ? (key === 'prevenir_sans_reponse_le' ? dateDeConfirmation(raw) : raw) : typeof raw === 'boolean' ? (raw ? 'oui' : 'non') : JSON.stringify(raw)}
@@ -861,6 +875,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   const [portee, choisirPortee] = useState<'jour' | 'serie'>();
   const porteeManquante = !!serie && !portee;
   const isEmail = toolName === 'send_email';
+  const sansPiece = pieceEnAttente(confirmation);
   const piece = pieceDuMail(confirmation);
   const isDocument = toolName === 'generate_document';
   const relatif = confirmation.arguments._chemin_page_projet;
@@ -935,7 +950,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
     : isCalendar
       ? 'Confirmer la création du rendez-vous'
       : isEmail
-        ? 'Confirmer l’envoi de l’email'
+        ? (sansPiece ? 'Mail en attente de pièce jointe' : 'Confirmer l’envoi de l’email')
         : isDocument
           ? 'Confirmer la création du document'
           : requetesDuLotDeRecherches && requetesDuLotDeRecherches.length > 1
@@ -1092,7 +1107,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
 
   const choix = (
     <div className="flex shrink-0 flex-wrap gap-2">
-      {tachePossible && (
+      {!sansPiece && tachePossible && (
         <Button
           variant="secondary"
           size="sm"
@@ -1104,7 +1119,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           Autoriser toute la tâche
         </Button>
       )}
-      {champs && (champsIncomplets || dUnSeulGeste) && (
+      {!sansPiece && champs && (champsIncomplets || dUnSeulGeste) && (
         <Button
           variant="primary"
           size="sm"
@@ -1121,7 +1136,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         </Button>
       )}
       {/* Le déclencheur du sélecteur garde le focus si l’utilisateur annule. */}
-      <Button
+      {!sansPiece && <Button
         variant={champs && (champsIncomplets || dUnSeulGeste) ? 'secondary' : 'primary'}
         size="sm"
         onClick={(event) => void handle(true, event.currentTarget)}
@@ -1132,7 +1147,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       >
         {busy === 'approve' && !dUnSeulGeste ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : champsIncomplets ? null /* à 800 px, tout le pied tient sur une ligne */ : <Check className="mr-1 h-4 w-4" />}
         {choisirDossier ? 'Choisir le dossier' : ouvrirDossier ? 'Ouvrir ce dossier' : isCalendar || creerDossier ? 'Créer' : piece?.emission ? 'Émettre et envoyer' : isEmail ? 'Envoyer' : 'Confirmer'}
-      </Button>
+      </Button>}
       <Button variant="ghost" size="sm" onClick={(event) => void handle(false, event.currentTarget)} disabled={busy !== null}>
         <X className="mr-1 h-4 w-4" />
         Annuler

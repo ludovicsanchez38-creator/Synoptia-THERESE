@@ -7144,7 +7144,8 @@ async def _executer_outils_et_continuer(
                         tool_results.append(ToolResult(tool_call_id=tc.id, result=mail_apres_brouillon.SUITE))
                         exec_records.append((tc.name, mail_apres_brouillon.SUITE, False))
                         continue
-                    await pdf_au_mail.preparer(pending_arguments, session, conversation_id, demande_mail)
+                    if not pdf_au_mail.noms_en_attente(pending_arguments):
+                        await pdf_au_mail.preparer(pending_arguments, session, conversation_id, demande_mail)
                     await relances_factures.preparer(pending_arguments, session, conversation_id, demande_mail)
                 except Exception as erreur:
                     refus_pdf = pdf_au_mail.explication(erreur)
@@ -7373,6 +7374,12 @@ async def _executer_outils_et_continuer(
                     if phrase_fichier not in phrases_moteur:
                         phrases_moteur.append(phrase_fichier)
                 yield evenement_confirmation(tc.name, pending_arguments, arguments_publics=arguments_publics)
+            if tc.name == "send_email" and "attachments" in pending_arguments:
+                attente = ("Proposition incomplète. Aucun fichier n’est joint. L’envoi est bloqué. "
+                           "Demande la référence de la pièce. Ne propose pas un envoi sans pièce à la place.")
+                tool_results.append(ToolResult(tool_call_id=tc.id, result=attente, is_error=True))
+                exec_records.append((tc.name, attente, True))
+                continue
             tool_results.append(ToolResult(
                 tool_call_id=tc.id,
                 result=(
@@ -9594,6 +9601,13 @@ async def _executer_action_confirmee(
     pour_le_modele: list[str] | None = None, tour_des_soeurs: int | None = None,
 ) -> dict[str, Any]:
     from app.services.action_journal import terminer
+
+    if tool_name == "send_email" and "attachments" in arguments:
+        # Même un ancien écran qui propose encore « Envoyer » ne peut pas
+        # confirmer un simple nom ni envoyer le texte seul.
+        await terminer(trace_id, tool_name, '{"success":false}')
+        return {"status": "refused", "tool_name": tool_name,
+                "result": "Aucun fichier vérifié. Aucun mail envoyé. Demande une nouvelle carte avec la pièce."}
 
     # Les copies d'arguments générées depuis des documents sont indivisibles.
     # Les anciennes cartes sans trace fiable sont traitées de la même façon.

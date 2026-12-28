@@ -258,6 +258,23 @@ def _piece_annoncee(mail: dict[str, Any]) -> bool:
     return False
 
 
+def noms_en_attente(mail: dict[str, Any]) -> bool:
+    """Des noms simples peuvent distinguer deux propositions incomplètes.
+    Aucun fichier n'est ouvert. Le champ attachments reste sur la carte
+    pour interdire l'envoi, y compris au retour dans le fil.
+    """
+    noms = mail.get("attachments")
+    if not isinstance(noms, list) or not noms or any(
+        not isinstance(nom, str) or not nom.strip() or nom in (".", "..") or len(nom) > 255
+        or re.search(r"[/\\:\x00-\x1f\x7f]", nom) for nom in noms
+    ):
+        return False
+    # Une pièce promise ou une référence de facturation doit toujours
+    # passer le contrôle complet. Ne jamais présenter un PDF de substitution.
+    return (not any(cle in mail for cle in (CHAMP, GENRE, PRIVE, ECRAN, "attachment", "piece_jointe"))
+            and mail.get("to") != "client" and not _piece_annoncee(mail))
+
+
 def _montants_du_premier_envoi(mail: dict[str, Any], piece: Invoice) -> None:
     """Avant émission, le brouillon est la seule source des montants du mail."""
     corps = mail["body"]
