@@ -61,6 +61,19 @@ def test_un_devis_a_logo_ne_dit_rien(tmp_path):
     assert avis is None
 
 
+def test_un_texte_dessine_se_dit_une_page_blanche_non(tmp_path):
+    toile = canvas.Canvas(str(tmp_path / "plan.pdf"))
+    toile.drawString(50, 800, "Plan de la cuisine, cotes en centimetres")
+    toile.showPage()
+    toile.showPage()  # blanche
+    for rang in range(300):
+        toile.line(rang, rang * 2, rang + 40, rang * 2 + 7)
+    toile.showPage()
+    toile.save()
+    extrait, avis, _ = lire(tmp_path / "plan.pdf")
+    assert extrait.pages_en_image == (3,) and avis.startswith("La page 3 de « plan.pdf » est une image")
+
+
 def test_un_document_entierement_numerise_garde_son_avis(tmp_path):
     chemin = pdf(tmp_path / "scan.pdf", ["scan", "scan"])
     assert not extract_text(chemin) and "PDF scanné" in avis_sans_texte(chemin)

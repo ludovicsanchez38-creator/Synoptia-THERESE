@@ -326,7 +326,13 @@ def _en_image(page: Any, texte: str) -> bool:
     try:
         objets = (page.get("/Resources") or {}).get("/XObject") or {}
         images = [x for nom in objets if (x := objets[nom].get_object()).get("/Subtype") == "/Image"]
-        return any(int(x.get("/Width", 0)) * int(x.get("/Height", 0)) >= _PIXELS_D_UNE_PAGE for x in images) or not texte.strip() and bool(images)
+        if any(int(x.get("/Width", 0)) * int(x.get("/Height", 0)) >= _PIXELS_D_UNE_PAGE for x in images):
+            return True
+        if texte.strip():
+            return False
+        # Sans un mot : une image en bandes, ou un texte dessiné trait par trait. Une page blanche, elle, ne contient presque rien.
+        contenu = page.get_contents()
+        return bool(images) or contenu is not None and len(contenu.get_data()) > 3000
     except Exception:  # noqa: BLE001 - une page mal formée se lit comme avant
         return False
 

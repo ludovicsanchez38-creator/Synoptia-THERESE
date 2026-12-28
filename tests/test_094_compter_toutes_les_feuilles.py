@@ -80,6 +80,13 @@ def test_une_seule_feuille_ne_change_pas(ventes):
     assert (seul["feuille"], seul["sur"]) == ("Janvier", len(attendu["Janvier"])) and "feuilles" not in seul
 
 
+@pytest.mark.parametrize("dite", ["d'Hauteville", "d’Hauteville", "D'HAUTEVILLE"])
+def test_une_apostrophe_courbe_ne_change_pas_de_cliente(tmp_path, dite):
+    (tmp_path / "ventes.csv").write_bytes("Client;L’acompte\r\nd’Hauteville;120 €\r\nd'Hauteville;80 €\r\nRoche;50 €\r\n".encode("cp1252"))
+    [compte] = compter(tmp_path / "ventes.csv", [{"libelle": "x", "somme": "L'acompte", "filtres": [{"colonne": "Client", "test": "egal", "valeur": dite}]}])["comptes"]
+    assert (compte["nombre"], nombre(compte["somme"])) == (2, 200)
+
+
 def test_deux_annees_s_ajoutent(tmp_path):
     chemin = classeur(tmp_path / "an.xlsx", [(f"Année {an}", [["Client", "Montant"], ["Zoé", an]]) for an in (2025, 2026)])
     [tout] = compter(chemin, [{"libelle": "tout", "somme": "Montant"}])["comptes"]

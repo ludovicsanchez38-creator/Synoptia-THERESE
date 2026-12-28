@@ -192,6 +192,15 @@ async def test_au_dela_de_cinq_les_autres_se_nomment(client):
     assert len(rendu["contacts"]) == 5 and len(rendu["autres_fiches"]) == 3 and "demande laquelle" in rendu["consigne"]
 
 
+@pytest.mark.parametrize(("prenom", "nom"), [("Marie", "D'Hauterive"), ("Marie", "d’Hauteville"), ("Ève", "N’Guyen"), ("Jean Paul", "Martin")])
+async def test_une_autre_apostrophe_ne_fait_pas_une_seconde_fiche(carnet, prenom, nom):
+    from app.services.memory_tools import contact_deja_present
+
+    async with get_session_context() as session:
+        rendu = json.loads(await contact_deja_present(session, {"first_name": prenom, "last_name": nom}, scope="global"))
+    assert rendu["already_existed"] is True, rendu
+
+
 async def test_un_debut_de_nom_se_cherche_toujours(carnet):
     async with get_session_context() as session:
         rendu = json.loads(await execute_read_contact({"query": "Hautev"}, session, scope="global"))

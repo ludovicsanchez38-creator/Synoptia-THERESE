@@ -587,7 +587,8 @@ def _nom_complet_normalise(prenom: str | None, nom: str | None) -> str:
     en espaces (B-1331 : « Jean-Pierre » est « Jean Pierre »)."""
     decompose = unicodedata.normalize("NFKD", f"{prenom or ''} {nom or ''}")
     sans_accents = "".join(c for c in decompose if not unicodedata.combining(c))
-    return " ".join(sans_accents.casefold().replace("-", " ").replace("\u2010", " ").split())
+    # 0.94 : « d’Hauteville » saisi sur un téléphone, « d'Hauteville » écrit par le modèle : la même personne, pas une seconde fiche.
+    return " ".join(sans_accents.casefold().replace("’", "'").replace("-", " ").replace("\u2010", " ").split())
 
 
 async def contact_du_rappel(

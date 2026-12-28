@@ -245,7 +245,8 @@ def executer_calcul(arguments: dict[str, Any]) -> str:
 
 
 def _cle(texte: str) -> str:
-    plat = unicodedata.normalize("NFKD", str(texte)).encode("ascii", "ignore").decode().lower()
+    # « d’Hauteville » dans le fichier, « d'Hauteville » dans la question : la même cliente, comptée zéro fois.
+    plat = unicodedata.normalize("NFKD", str(texte).replace("’", "'")).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9%]+", " ", plat).strip()
 
 
