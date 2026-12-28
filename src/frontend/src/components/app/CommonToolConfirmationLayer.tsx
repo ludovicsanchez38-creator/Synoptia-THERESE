@@ -163,11 +163,13 @@ export function CommonToolConfirmationLayer() {
     >
       {/* 0.91 (cartes empilées) : six cartes sortaient de la fenêtre, sans
           barre de défilement. La pile est bornée et défile ; la hauteur
-          publiée au fil est celle du bloc borné. */}
+          publiée au fil est celle du bloc borné. La marge de défilement
+          dégage les cases sous le pied, sauf si le focus est dans le pied
+          lui-même. Sinon, aller à « Lire la suite » saute déjà une ligne. */}
       <div
         ref={carteRef}
         data-testid="pile-de-cartes"
-        className="pointer-events-auto max-h-[min(32rem,calc(100vh-16rem))] w-full max-w-2xl scroll-pb-14 overflow-y-auto overscroll-contain"
+        className="pointer-events-auto max-h-[min(32rem,calc(100vh-16rem))] w-full max-w-2xl scroll-pb-14 has-[[data-testid=choix-de-la-carte]:focus-within]:scroll-pb-0 overflow-y-auto overscroll-contain"
         style={hauteurMax === null ? undefined : { maxHeight: `${hauteurMax}px` }}
       >
         <ToolConfirmationCard />

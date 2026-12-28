@@ -1784,13 +1784,19 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   }, [envoiQuestions, input]);
 
   const conversationDossier = currentConversation();
+  const carteEnAttente = useToolConfirmationStore(s =>
+    s.pending.some(c => c.conversationId === currentConversationId && !c.retiree));
   const projetDossier = conversationDossier?.memoryScope === 'project'
     ? conversationDossier.projectId
     : null;
 
   return (
     // B-1437 : repère du bord haut du composeur, pour la carte de confirmation.
-    <div className="@container/composeur relative p-4 [@media(max-height:760px)]:py-2" data-zone-composeur="">
+    // Fenêtre courte : un bandeau de service indisponible ne doit pas réduire
+    // la carte à une seule ligne. La saisie et son bandeau défilent ensemble.
+    <div className={`@container/composeur relative p-4 [@media(max-height:760px)]:py-2 ${carteEnAttente
+      ? '[@media(max-height:640px)]:max-h-[max(8rem,calc(100dvh-16rem))] [@media(max-height:640px)]:overflow-y-auto'
+      : ''}`} data-zone-composeur="">
       {/* Slash commands menu */}
       <SlashCommandsMenu
         isOpen={showSlashMenu}
