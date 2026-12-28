@@ -7259,7 +7259,10 @@ async def _executer_outils_et_continuer(
                 note_d_aspect = note_sur_l_aspect(pending_arguments, demande_document)
                 # 0.93 : un fichier joint se retouche, il ne se refait pas.
                 deja_ecrit = "\n".join([*(tour.assistant_content or "" for tour in prior_turns or []), assistant_content or ""])
-                note_retouche = await poser_la_retouche(pending_arguments, session, conversation_id, demande_document, deja_ecrit)
+                note_retouche = await poser_la_retouche(
+                    pending_arguments, session, conversation_id, demande_document, deja_ecrit,
+                    carnet_autorise=context.memory_cards_enabled,
+                )
                 # La copie a déjà été essayée. La limite du gabarit pour la
                 # taille du texte en PowerPoint ne la concerne pas.
                 if (pending_arguments.get(CLE_RETOUCHE) or {}).get("couleurs"):

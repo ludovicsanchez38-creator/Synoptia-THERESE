@@ -540,6 +540,7 @@ async def _refaire_la_presentation(arguments: dict[str, Any], sources: Sequence[
 
 async def poser_la_retouche(
     arguments: dict[str, Any], session: Any, conversation_id: str | None, message: str, annonce: str = "",
+    *, carnet_autorise: bool = False,
 ) -> str:
     """Pose sur la carte le fichier à retoucher. Rend ce que le modèle peut en dire.
 
@@ -604,6 +605,11 @@ async def poser_la_retouche(
     if not comprise.get("a_colorer") and (designees := _lignes_designees(arguments, message, contenu)):
         passages, aspect = [*passages, *designees], False
     titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
+    avis_adresse = ""
+    if fmt == "docx" and siens and not (refaire or aspect or comprise.get("reprise") == "vider"):
+        from app.services.retouche.adresse_word import adresse_de_la_fiche
+
+        contenu, avis_adresse = await adresse_de_la_fiche(session, contenu, message, carnet_autorise)
     proche: _Source | None = None
     for source in await fichiers_du_fil(session, conversation_id, fmt):
         if source.chemin.suffix.lower() in (".csv", ".tsv") and (_EN_CLASSEUR_RE.search(message) or refaire or comprise.get("une_page")):
@@ -628,6 +634,9 @@ async def poser_la_retouche(
             break
         absents = montants_absents(annonce, message, bilan)
         avis_annonce = avis_des_montants(absents, bilan)
+        if avis_adresse:
+            bilan.avis.append(avis_adresse)
+            arguments["content"] = contenu
         if bilan.introuvables:
             arguments[CLE_A_REVOIR] = (f"{MARQUE_A_REVOIR} : dans « {source.nom} », {' ; '.join(bilan.introuvables[:3])}. Aucune carte n'est posée. "
                                        "Rappelle generate_document avec, dans a_colorer, le titre de la colonne et la valeur tels que le fichier les écrit.")
@@ -637,7 +646,7 @@ async def poser_la_retouche(
         arguments[CLE_RETOUCHE] = {
             "chemin": str(source.chemin), "nom": source.nom, "message": message[:2000], "contenu": contenu, "passages": passages,
             CLE_COMPRISE: comprise,
-            **({"avis": " ".join(x for x in (couleurs_refusees, avis_annonce) if x)} if couleurs_refusees or avis_annonce else {}),
+            **({"avis": avis} if (avis := " ".join(x for x in (couleurs_refusees, avis_annonce, avis_adresse) if x)) else {}),
         }
         if bilan.aspects:
             arguments.pop(ASPECT_INCHANGE, None)

@@ -137,7 +137,9 @@ class _Unite:
 def _ligne_lue(textes: Sequence[str]) -> str:
     """Une ligne de tableau sans ses cases vides ni répétées : chacun écrit une fusion à sa façon."""
     pleines = [x for x in textes if x.strip()]
-    lue: str = cle(" | ".join(x for r, x in enumerate(pleines) if not r or x != pleines[r - 1]))
+    # Normaliser chaque case avant la jointure. Sinon les pointillés de
+    # la valeur absorbent l’espace du séparateur et masquent le libellé.
+    lue = " | ".join(cle(x) for r, x in enumerate(pleines) if not r or x != pleines[r - 1])
     return lue
 
 
