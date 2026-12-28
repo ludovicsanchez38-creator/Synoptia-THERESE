@@ -539,7 +539,7 @@ async def poser_la_retouche(
     style = arguments.get("_style_demande") or {}
     aspect = not refaire and any(style.get(x) for x in _ASPECT_DU_DOCUMENT)
     # « M. Dol | 207,36 € | non », cité en entier : une ligne se désigne par sa première case.
-    passages = [{**m, "texte": debut} if len(debut := str(m.get("texte") or "").strip(" |").split("|")[0].strip()) >= 2 and "critere" not in m else m
+    passages = [{**m, "texte": debut} if fmt != "xlsx" and len(debut := str(m.get("texte") or "").strip(" |").split("|")[0].strip()) >= 2 and "critere" not in m else m
                 for m in style.get("mots") or [] if isinstance(m, dict)]
     dit_par_elle = any((style_dans(message) or {}).get(x) for x in _ASPECT_DU_DOCUMENT)
     if passages and not couleur_demandee(comprise) and not dit_par_elle:
@@ -590,7 +590,7 @@ async def poser_la_retouche(
         arguments[CLE_ECRAN] = {
             "nom": source.nom, "bilan": bilan.en_clair(), "changements": [[a[:200], b[:200]] for a, b in bilan.modifies[:8]],
             "ajouts": [x[:200] for x in bilan.ajoutes[:8]], "retires": [x[:200] for x in bilan.retires[:8]],
-            "aspects": [x[:200] for x in bilan.aspects[:8]],
+            "aspects": bilan.aspects if fmt == "xlsx" else [x[:200] for x in bilan.aspects[:8]],
         }
         # Ce qui contredit la réponse se lit sur la carte, pas seulement sous le fichier une fois créé.
         if a_lire := [x for x in (couleurs_refusees, avis_annonce, bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "", *bilan.avis) if x]:
