@@ -117,6 +117,25 @@ async def test_un_appel_par_reponse_donne_une_carte_par_rendez_vous(agenda, monk
     assert len(await en_base()) == 2 and len(await en_base(Programmation)) == 2
 
 
+@pytest.mark.parametrize("ensemble", [True, False])
+async def test_les_deux_premiers_rendez_vous_sans_aucun_agenda(client, poste_a_paris, monkeypatch, ensemble):
+    """Le premier oui crée « Mon calendrier », annoncé par les deux cartes. Le second était refusé : « l'agenda a changé »."""
+    zoe, paul = rdv(), rdv(debut="14:00", fin="15:00")
+    fil, cartes, _, _ = await demander(client, monkeypatch, "Mets Zoé à 10 h et Paul à 14 h", *([outils(zoe, paul)] if ensemble else [outils(zoe), outils(paul)]))
+    assert [c["arguments"]["_confirmation_destination"]["will_create_calendar"] for c in cartes] == [True, True]
+    for carte in cartes:
+        assert "Événement créé" in (await accord(client, fil, carte)).json()["result"]
+    agenda_cree, = await en_base(Calendar)
+    assert agenda_cree.summary == "Mon calendrier" and {e.calendar_id for e in await en_base()} == {agenda_cree.id} and len(await en_base()) == 2
+
+
+@pytest.mark.parametrize("arrive", [{"summary": "Famille"}, {"summary": "Mon calendrier", "provider": "caldav"}])
+async def test_un_autre_agenda_apparu_entre_temps_refait_la_carte(client, poste_a_paris, monkeypatch, arrive):
+    fil, (carte,), _, _ = await demander(client, monkeypatch, "Mets le yoga", outils(rdv()))
+    await ranger(Calendar(id="neuf", **arrive))
+    assert (await accord(client, fil, carte)).json()["status"] == "refused" and not await en_base()
+
+
 async def test_le_meme_rendez_vous_redit_n_a_qu_une_carte(agenda, monkeypatch):
     _, cartes, _, _ = await demander(agenda, monkeypatch, "Mets Zoé à 10 h", outils(rdv()), outils(rdv(summary="Rendez-vous yoga")), outils(rdv()))
     assert len(cartes) == 1

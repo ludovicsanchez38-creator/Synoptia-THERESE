@@ -3091,6 +3091,16 @@ def _jours_en_clair(premier: date, dernier: date) -> str:
     return f"du {jour_en_clair(premier)} au {jour_en_clair(dernier)}, journées entières"
 
 
+async def _agenda_annonce(session: AsyncSession, destination: dict[str, Any]) -> dict[str, Any]:
+    """Les deux premiers rendez-vous, demandés ensemble : chaque carte promet de créer « Mon calendrier ». Le premier oui le crée,
+    et le second était refusé parce que « l'agenda a changé ». C'est l'agenda annoncé, seul et vide de toute autre origine."""
+    actuelle = await get_calendar_confirmation_destination(session)
+    if (not actuelle.get("error") and actuelle.get("calendar_id") and actuelle.get("provider") == "local"
+            and actuelle.get("calendar_name") == destination.get("calendar_name")):
+        return actuelle
+    return destination
+
+
 async def _create_calendar_event(
     args: dict, session: AsyncSession, project_id: str | None = None
 ) -> str:
@@ -3105,6 +3115,8 @@ async def _create_calendar_event(
 
     destination = args.get("_confirmation_destination")
     cible = _id_agenda_demande(args=args)
+    if destination is not None and destination.get("will_create_calendar"):
+        destination = await _agenda_annonce(session, destination)
     if destination is not None:
         cible = destination.get("calendar_id")
         if destination.get("error") or await get_calendar_confirmation_destination(session, cible) != destination:
