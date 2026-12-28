@@ -58,6 +58,7 @@ from app.services import (
     relances_factures,
     resultats_fichiers,
     taches_du_projet,
+    venu_d_ailleurs,
 )
 from app.services.accord_de_tache import (
     LIMITE_APPELS,
@@ -7508,6 +7509,9 @@ async def _executer_outils_et_continuer(
                 if tc.name == "create_contact":
                     fiche_en_carte, fiche_a_corriger = False, True
                 continue
+            # 0.94 : une adresse, un compte ou un lien que la personne n'a pas donné se dit sur la carte.
+            consigne_suite += await venu_d_ailleurs.poser(
+                tc.name, pending_arguments, session, conversation_id, courrier if tc.name == "send_email" and session is not None else None)
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
                 "(NON exécuté), clés d'arguments : %s",
@@ -8573,7 +8577,9 @@ def _carte_de_recherches(lot: list[dict[str, Any]]) -> dict[str, Any]:
             retenus.append(arguments)
     if len(requetes) <= 1:
         return (retenus or lot)[0]
-    internes = {k: v for k, v in lot[0].items() if k.startswith("_")}
+    internes = {k: v for k, v in lot[0].items() if k.startswith("_") and k != venu_d_ailleurs.CLE}
+    if doutes := list(dict.fromkeys(phrase for recherche in retenus for phrase in recherche.get(venu_d_ailleurs.CLE, []))):
+        internes[venu_d_ailleurs.CLE] = doutes
     return {"recherches": requetes, **internes}
 
 
