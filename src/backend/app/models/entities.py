@@ -600,6 +600,8 @@ class CalendarEvent(SQLModel, table=True):
     all_day: bool = False
     attendees: str | None = None  # JSON array d'emails
     recurrence: str | None = None  # JSON array de règles RRULE
+    # État au dernier import local, pour ne jamais écraser une retouche du poste.
+    empreinte_ics: str | None = None
     # B-026 : minutes avant l'evenement, JSON array. NULL = jamais renseigne
     # (evenement d'avant la colonne), `[]` = absence de rappel VOULUE. La
     # distinction compte : sans elle, un rappel retire reviendrait au defaut

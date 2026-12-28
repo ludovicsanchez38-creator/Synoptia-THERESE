@@ -523,6 +523,9 @@ def apply_adhoc_migrations(db_path) -> None:
         # disparaitre l'agenda de tout le monde.
         cursor = conn.execute("PRAGMA table_info(calendar_events)")
         cal_columns = [row[1] for row in cursor.fetchall()]
+        if cal_columns and "empreinte_ics" not in cal_columns:
+            conn.execute("ALTER TABLE calendar_events ADD COLUMN empreinte_ics TEXT")
+            conn.commit()
         if cal_columns and "project_id" not in cal_columns:
             conn.execute("ALTER TABLE calendar_events ADD COLUMN project_id TEXT")
             conn.commit()

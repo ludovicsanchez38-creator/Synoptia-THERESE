@@ -187,7 +187,7 @@ def _detacher_les_seances(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if (serie := series.get(event["uid"])) is not None:
             serie["recurrence"] = [*serie["recurrence"], f"EXDATE;VALUE=DATE:{seance}" if len(seance) == 8 else f"EXDATE;TZID=Europe/Paris:{seance}"]
         if event["status"] != "cancelled":
-            gardes.append({**event, "uid": f"{event['uid']}#{seance}", "recurrence": None})
+            gardes.append({**event, "_serie": event["uid"], "uid": f"{event['uid']}#{seance}", "recurrence": None})
     return gardes
 
 

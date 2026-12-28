@@ -30,3 +30,32 @@ async def test_la_seance_deplacee_est_a_sa_nouvelle_heure(client, poste_a_paris,
     assert sorted((e["summary"], (e["start_datetime"] or e["start_date"])[:16]) for e in lus) == [
         ("Marché", "2027-01-06"), ("Marché", "2027-01-20"), ("Marché", "2027-01-27"), ("Marché de nuit", "2027-01-15"),
         ("Yoga", "2027-01-04T18:00"), ("Yoga", "2027-01-25T18:00"), ("Yoga (déplacé)", "2027-01-13T20:00")]
+
+
+@pytest.mark.parametrize("local", [False, True])
+async def test_reimporter_une_serie_sans_ecraser_une_retouche_locale(client, poste_a_paris, local):
+    from app.models.database import get_session_context
+    from app.models.entities import CalendarEvent
+
+    await ranger(Calendar(id="local", summary="Mon calendrier", provider="local", timezone="Europe/Paris"))
+
+    async def importer(*evenements):
+        fichier = "\r\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Exemple//FR", *evenements, "END:VCALENDAR", ""]).encode()
+        return (await client.post("/api/calendar/import-ics", params={"calendar_id": "local"}, files={"file": ("agenda.ics", fichier, "text/calendar")})).json()
+
+    assert (await importer(SERIE))["imported"] == 1
+    if local:
+        async with get_session_context() as session:
+            yoga = await session.get(CalendarEvent, "yoga@exemple")
+            yoga.start_datetime = yoga.start_datetime.replace(hour=17)
+            await session.commit()
+    bilan = await importer(DEPLACEE, SERIE)
+    if local:
+        assert "conservé" in bilan["message"] and "Yoga" in bilan["message"]
+        assert bilan["imported"] == 0
+    else:
+        assert bilan["imported"] == 2
+    async with get_session_context() as session:
+        yoga = await session.get(CalendarEvent, "yoga@exemple")
+        assert yoga.start_datetime.hour == (17 if local else 18)
+        assert ("EXDATE" in yoga.recurrence) == (not local)

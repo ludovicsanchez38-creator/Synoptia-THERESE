@@ -9,6 +9,7 @@ Local First - Multi-Provider
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -2330,6 +2331,15 @@ async def import_ics_file(
         return await _importer_evenements_ics(session, calendar_id, events, invitation=invitation)
 
 
+_CHAMPS_ICS = ("summary", "description", "location", "all_day", "status", "attendees", "recurrence",
+               "start_date", "end_date", "start_datetime", "end_datetime")
+
+
+def _empreinte_ics(uid: str, evenement: CalendarEvent) -> str:
+    contenu = [evenement.calendar_id, uid, *(getattr(evenement, champ) for champ in _CHAMPS_ICS)]
+    return hashlib.sha256(json.dumps(contenu, default=str).encode()).hexdigest()
+
+
 async def _importer_evenements_ics(
     session: AsyncSession, calendar_id: str | None, events: list[dict[str, Any]], *, invitation: bool,
 ) -> dict[str, int | str]:
@@ -2363,7 +2373,13 @@ async def _importer_evenements_ics(
     # Importer les événements
     imported = 0
     skipped = 0
-    for event_data in events:
+    conserves: dict[str, str] = {}
+    # Examiner la série avant ses séances, même si le fichier les présente dans l'autre ordre.
+    for event_data in sorted(events, key=lambda e: bool(e.get("_serie"))):
+        if event_data.get("_serie") in conserves:
+            skipped += 1
+            continue
+        ancien = None
         # Vérifier si l'événement existe déjà (par UID)
         uid = event_data.get("uid", "")
         identifiant = uid or generate_uuid()
@@ -2385,7 +2401,8 @@ async def _importer_evenements_ics(
             # desormais sur DEUX identifiants candidats, et deux lignes
             # trouvees feraient lever `MultipleResultsFound` a une garde dont
             # le seul travail est de dire « ca existe deja ».
-            if existing.first() is not None:
+            ancien = existing.scalars().first()
+            if ancien and (invitation or cal.provider != "local"):
                 skipped += 1
                 continue
 
@@ -2415,6 +2432,22 @@ async def _importer_evenements_ics(
             event.start_datetime = datetime.fromisoformat(event_data["start"])
             event.end_datetime = datetime.fromisoformat(event_data["end"])
 
+        if uid and not invitation and cal.provider == "local":
+            event.empreinte_ics = _empreinte_ics(uid, event)
+        if ancien:
+            actuel = _empreinte_ics(uid, ancien)
+            if actuel == event.empreinte_ics:
+                skipped += 1
+                continue
+            if actuel != ancien.empreinte_ics:
+                # Import ancien sans témoin, UID tiers ou modification ici. Ne rien supposer.
+                conserves[uid] = ancien.summary
+                skipped += 1
+                continue
+            for champ in _CHAMPS_ICS:
+                setattr(ancien, champ, getattr(event, champ))
+            ancien.empreinte_ics = event.empreinte_ics
+            event = ancien
         session.add(event)
         imported += 1
 
@@ -2422,12 +2455,18 @@ async def _importer_evenements_ics(
 
     logger.info(f"ICS import: {imported} imported, {skipped} skipped (duplicates)")
 
+    message = f"{imported} événement(s) importé(s)"
+    if conserves:
+        noms = ", ".join(list(conserves.values())[:3])
+        message += f". À vérifier, j’ai conservé la version de cet agenda pour {len(conserves)} rendez-vous ({noms}). Les horaires peuvent différer du fichier."
+    elif skipped:
+        message += f", {skipped} doublon(s) ignoré(s)"
     return {
         "imported": imported,
         "skipped": skipped,
         "calendar_id": cal.id,
         "calendar_name": cal.summary,
-        "message": f"{imported} événement(s) importé(s){f', {skipped} doublon(s) ignoré(s)' if skipped else ''}",
+        "message": message,
     }
 
 
