@@ -203,7 +203,15 @@ async def executer_outil_metier(
                 project_id=project_id, contact_id=None, limit=200, offset=0, session=session,
             )
             noter_lecture('task', [t.id for t in lignes])
+            # Une liste vide dans le projet ne dit rien des tâches de l'accueil.
+            portee = {}
+            if project_id:
+                limite = "Je consulte seulement les tâches de ce projet."
+                if not lignes and not arguments.get('status') and not arguments.get('priority'):
+                    limite = "Je ne trouve aucune tâche dans ce projet."
+                portee['portee_des_taches'] = f"{limite} Pour les voir toutes, ouvre « Tâches »."
             return json.dumps({
+                **portee,
                 'tasks': [t.model_dump() | _jour_de_l_echeance(t.due_date) for t in lignes], 'limit': 200, **await _programme(session, arguments.get('status')),
                 **(await _projets_en_cours(session, project_id) if arguments.get('status') in (None, 'todo', 'in_progress') else {}),
             }, ensure_ascii=False)

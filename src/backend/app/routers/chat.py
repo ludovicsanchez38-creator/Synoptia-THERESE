@@ -6240,7 +6240,7 @@ def _message_documents_crees(fichiers: list[dict[str, Any]]) -> str:
 
 def _messages_recherche_partielle(nom: str, resultat: str) -> list[str]:
     """Signale les limites certaines sans masquer les autres résultats du tour."""
-    if nom != "search_files":
+    if nom not in ("search_files", "list_tasks"):
         return []
     try:
         valeur = json.loads(resultat)
@@ -6248,6 +6248,9 @@ def _messages_recherche_partielle(nom: str, resultat: str) -> list[str]:
         return []
     if not isinstance(valeur, dict) or valeur.get("error"):
         return []
+    if nom == "list_tasks":
+        portee = valeur.get("portee_des_taches")
+        return [portee] if isinstance(portee, str) and portee else []
     messages = []
     if (valeur.get("hors_perimetre") and valeur.get("found") is False
             and valeur.get("documents") == []):
