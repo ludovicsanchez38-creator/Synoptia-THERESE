@@ -29,6 +29,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 _CENTIME = Decimal("0.01")
+# BOI-ANNX-000514 du 07/10/2026, XVI, § 160. Taux particuliers compris.
+# Existence du taux seulement. Le choix du taux de la prestation reste à vérifier sur la carte.
+_TAUX_TVA = frozenset(map(Decimal, ("0", "0.9", "1.05", "1.75", "2.1", "5.5", "8.5", "10", "13", "20")))
 _REMISE_RE = re.compile(r"remise|rabais|reduction|ristourne|geste|promo|discount|offert", re.IGNORECASE)
 #: Dans la ligne qu'écrit le modèle : cet acompte-là se déduit bien.
 _DEJA_RECU_RE = re.compile(r"\bdeja\b|\bverse|\bregle|\bpaye|\brecu\b|\bencaisse|\bfacture\b|\bfact-")
@@ -91,6 +94,20 @@ def _prix_marque(ligne: dict[str, Any]) -> Decimal:
     return prix
 
 
+def _taux_impossible(taux: Decimal, nom: str) -> str | None:
+    if taux in _TAUX_TVA:
+        return None
+    return f"Le taux de TVA de « {nom} » ({str(taux).replace('.', ',')} %) n’existe pas en France."
+
+
+def verifier_taux_repris(taux: float, nom: str) -> None:
+    """Un brouillon plus ancien peut déjà comporter une erreur de taux."""
+    from app.services.changements import Refus
+
+    if motif := _taux_impossible(Decimal(str(taux)), nom):
+        raise Refus(f"{motif} Vérifie le taux sur la pièce d’origine avant de continuer.")
+
+
 def _lire_les_lignes(brutes: Any) -> tuple[list[dict[str, Any]], str | None]:
     if isinstance(brutes, str):
         try:
@@ -118,6 +135,9 @@ def _lire_les_lignes(brutes: Any) -> tuple[list[dict[str, Any]], str | None]:
             return [], f"la quantité de « {nom} » manque ou vaut zéro."
         if taux is None or not 0 <= taux <= 100:
             return [], f"le taux de TVA de « {nom} » n’est pas lisible."
+        if motif := _taux_impossible(taux, nom):
+            return [], (f"{motif} Distingue prix et pourcentage. Reprends le taux de la demande, du document ou du profil. "
+                        "S’il est connu, refais directement le brouillon. Sinon, demande le taux sans le deviner.")
         if ttc is not None and ttc != 0:
             converti = ttc / (1 + taux / 100)
             if ht is not None and ht != 0 and abs(ht - converti) > Decimal("0.02") and abs(ht - ttc) > _CENTIME:
@@ -332,6 +352,9 @@ async def preparer_dans_le_fil(
                 if devis.tva_applicable and regime_du_profil({}).get("tva_applicable") is False:
                     raise Refus("Le régime de TVA du profil a changé depuis ce devis. Vérifie-le avant de facturer le solde.")
                 lignes = [*solde_devis.lignes_devis(devis), *apercu.deductions]
+                if devis.tva_applicable:
+                    for ligne in lignes:
+                        verifier_taux_repris(ligne.tva_rate, ligne.description)
                 noter_lecture("invoice", [devis.id, *(a.id for a in lot.acomptes)])
                 return {
                     "document_type": "facture", "solde_devis": devis.invoice_number, "contact_id": devis.contact_id,
@@ -446,11 +469,11 @@ def note_pour_le_modele(ecrits: dict[str, Any], prets: dict[str, Any]) -> str:
                                                 for h, t in montants])
     except (ValidationError, KeyError, TypeError):
         return ""
-    note = f" La carte est juste et complète ; son total, calculé par THÉRÈSE : {ht:.2f} HT, {ttc:.2f} TTC."
+    note = f" Total de la carte calculé par THÉRÈSE : {ht:.2f} HT, {ttc:.2f} TTC."
     lues, _ = _lire_les_lignes(ecrits.get("lines"))
     if any(_total(ligne) < 0 for ligne in lues) and ecrits.get("document_type") != "avoir":
         note += " La déduction y est déjà répartie sur les lignes, le prix d’origine écrit sur chacune : c’est la forme voulue."
-    return note + " Ne la prépare pas une seconde fois et n’annonce aucune correction."
+    return note + " Ne propose pas de doublon. Signale tout écart avec la demande avant l’accord."
 
 
 def _simple(valeur: Decimal) -> int | float:

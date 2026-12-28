@@ -420,6 +420,7 @@ class CorrectionsDuTour:
 
 async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession, perimetre: Any) -> _Carte:
     from app.routers import invoices
+    from app.services.brouillon_facture import verifier_taux_repris
     from app.services.changements import Refus, _Carte
     from app.services.releve_facturation import nom_du_client
 
@@ -457,6 +458,9 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
         lignes = _corriger(piece, arguments)
     except (ValidationError, ArithmeticError, ValueError) as erreur:
         raise Refus("Vérifie la quantité, le prix et le taux de TVA. Aucun montant négatif n’est accepté.") from erreur
+    if piece.tva_applicable:
+        for ligne in lignes:
+            verifier_taux_repris(ligne.tva_rate, ligne.description)
     apres = invoices._lignes_calculees(piece, lignes)
     return _Carte(nom, cible, avant=_resume(piece, piece.lines), apres=_resume(piece, apres),
                   valeurs={"lines": [ligne.model_dump() for ligne in lignes]})

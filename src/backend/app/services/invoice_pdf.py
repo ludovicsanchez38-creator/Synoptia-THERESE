@@ -350,8 +350,9 @@ def _montant_fr(valeur: float) -> str:
 
 
 def _taux_fr(valeur: float) -> str:
-    """Un taux a la francaise : une decimale, separateur virgule."""
-    return f"{valeur:.1f}".replace(".", ",")
+    """Garder la décimale usuelle et les centièmes des taux particuliers."""
+    taux = format(Decimal(str(valeur)).normalize(), "f")
+    return taux.replace(".", ",") if "." in taux else taux + ",0"
 
 
 def _quantite_fr(valeur: Any) -> str:

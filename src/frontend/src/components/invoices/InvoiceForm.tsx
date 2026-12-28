@@ -55,6 +55,11 @@ const TVA_RATES = [
   { value: 5.5, label: '5,5 %' },
   { value: 2.1, label: '2,1 %' },
   { value: 0.0, label: '0 %' },
+  { value: 13, label: '13 %' },
+  { value: 8.5, label: '8,5 %' },
+  { value: 1.75, label: '1,75 %' },
+  { value: 1.05, label: '1,05 %' },
+  { value: 0.9, label: '0,9 %' },
 ];
 
 const CURRENCIES = [
