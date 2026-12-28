@@ -78,6 +78,17 @@ def test_chaque_marque_se_lit(ecrit, lu):
     assert remettre_au_propre(ecrit, "docx").strip() == lu
 
 
+@pytest.mark.parametrize(("ecrit", "lu"), [
+    ("```markdown\n# Contrat\n\nArticle 1\n```", "# Contrat\n\nArticle 1"),
+    ("```\n# Contrat\n\nArticle 1\n```", "# Contrat\n\nArticle 1"),
+    ("Le SMS :\n```\nBonjour, votre voiture est prête.\n```\nMerci", "Le SMS :\nBonjour, votre voiture est prête.\nMerci"),
+    *[(bloc, bloc) for bloc in ("Les cotes :\n```\nporte     210 x 90\nfenêtre   120 x 60\n```", "```text\n| Lot | Prix |\n|---|---|\n```", "```\n<p>Atelier</p>\n```")],
+])
+def test_dans_un_pdf_un_bloc_mis_en_page_garde_sa_forme(ecrit, lu):
+    """Le message à recopier sort de sa police de machine à écrire. Des colonnes alignées, elles, se liraient de travers (B-1242)."""
+    assert remettre_au_propre(ecrit, "pdf").strip() == lu
+
+
 def test_un_ancien_prix_reste_barre(tmp_path):
     """« ~~45 €~~ 35 € » sans son trait se lirait « 45 € 35 € »."""
     doc, _ = DocxSkill(tmp_path).composer(SkillParams(title="Promo", content="# Promo\n\nCoupe : ~~45 €~~ 35 €"))

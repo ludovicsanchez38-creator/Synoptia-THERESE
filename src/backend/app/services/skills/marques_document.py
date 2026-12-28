@@ -73,7 +73,11 @@ def rendre_les_lignes_a_remplir(texte: str) -> str:
 
 
 #: Le document entier, ou un message à recopier, entre deux ``` : c'est du texte. Un bloc « python » ou « json » n'en est pas.
-_BLOC_DE_TEXTE_RE = re.compile(r"(?ms)^[ \t]*(```|~~~)[ \t]*(?:markdown|md|texte?|txt|plaintext)?[ \t]*\n(.*?)\n?^[ \t]*\1[ \t]*$")
+_BLOC_DE_TEXTE_RE = re.compile(
+    r"(?ms)^[ \t]*(?P<marque>```|~~~)[ \t]*(?P<langue>markdown|md|texte?|txt|plaintext)?[ \t]*\n(?P<corps>.*?)\n?^[ \t]*(?P=marque)[ \t]*$")
+_BLOC_GARDE_RE = re.compile(r"(?ms)(^[ \t]*(?:```[^\n]*\n.*?^[ \t]*```|~~~[^\n]*\n.*?^[ \t]*~~~)[ \t]*$)")
+#: Colonnes alignées, tableau, titre, balise, citation, filet ou retrait : dans un PDF, ce bloc se recopie tel quel (B-1242).
+_BLOC_A_RECOPIER_RE = re.compile(r"(?m)^[ \t]*(?:#|\||<|>|-{3})|\S(?: {2,}|\t)[ \t]*\S|^[ \t]+\S")
 _BLOC_JAMAIS_FERME_RE = re.compile(r"\A\s*(?:```|~~~)[ \t]*(?:markdown|md|texte?|txt)[ \t]*\n")
 #: « Voici le document demandé : », avant le premier titre, est adressé à la personne, pas à son client. « Voici nos tarifs : » reste.
 _VOICI_LE_DOCUMENT_RE = re.compile(
@@ -103,12 +107,32 @@ def liens_en_clair(texte: str) -> str:
     return _LIEN_RE.sub(_lien_lisible, _IMAGE_RE.sub("", texte)) if "](" in texte else texte
 
 
+def _sans_bloc_de_texte(contenu: str, fmt: str) -> str:
+    """Un message entre deux ``` est du texte. Seul le PDF sait garder un bloc : il le garde quand la mise en page compte."""
+    def lire(m: re.Match[str]) -> str:
+        corps = m["corps"]
+        if fmt != "pdf" or m["langue"] in ("markdown", "md"):
+            return corps
+        document_entier = not m["langue"] and m[0].strip() == contenu.strip() and re.match(r"\s*#{1,6}\s", corps)
+        phrases = re.search(r"\S \S", corps) and not _BLOC_A_RECOPIER_RE.search(corps)
+        return corps if document_entier or phrases else m[0]
+
+    contenu = _BLOC_DE_TEXTE_RE.sub(lire, contenu)
+    # Une clôture oubliée se retire ; celle d'un bloc gardé reste.
+    return contenu if _BLOC_GARDE_RE.search(contenu) else _BLOC_JAMAIS_FERME_RE.sub("", contenu)
+
+
 def remettre_au_propre(contenu: str, fmt: str) -> str:
     """0.94 : ce que les modèles écrivent en plus du Markdown attendu. Tout s'imprimait en clair chez le client, ou, entre deux ```,
     disparaissait du Word et sortait en police de machine à écrire dans le PDF."""
     if "```" in contenu or "~~~" in contenu:
-        contenu = _BLOC_JAMAIS_FERME_RE.sub("", _BLOC_DE_TEXTE_RE.sub(r"\2", contenu))
+        contenu = _sans_bloc_de_texte(contenu, fmt)
     contenu = _VOICI_LE_DOCUMENT_RE.sub("", contenu, count=1)
+    # Un bloc gardé (du code, des colonnes) se recopie au caractère près : ses signes ne sont pas des marques.
+    return "".join(bloc if rang % 2 else _texte_au_propre(bloc, fmt) for rang, bloc in enumerate(_BLOC_GARDE_RE.split(contenu)))
+
+
+def _texte_au_propre(contenu: str, fmt: str) -> str:
     # « * * * », « ___ » : un filet. Dans une présentation, seul « --- » sépare deux diapositives.
     contenu = _FILET_RE.sub("" if fmt == "pptx" else "---", contenu)
     if "<" in contenu or "&" in contenu:
