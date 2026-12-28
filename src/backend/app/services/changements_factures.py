@@ -79,19 +79,45 @@ def verifier_numero_demande(arguments: dict[str, Any], message: str) -> None:
 
 
 def refus_de_double(message: str, arguments: dict[str, Any]) -> str | None:
-    """Une demande de retouche seule n'autorise jamais une seconde création."""
+    """Le choix du premier numéro ne crée jamais de pièce."""
     if arguments.get("document_type") not in ("devis", "facture"):
         return None
     plat = normaliser(message).strip()
     if "premier_numero" in arguments or "invoice_number" in arguments or _REPRISE.search(plat):
         return ("Le premier numéro se choisit avant la première émission. Aucune pièce créée. Pour un choix explicite, "
                 "utilise modifier_ou_annuler, geste=modifier, quoi=facture, cible=numerotation, premier_numero en chiffres.")
-    if (re.search(r"\b(?:modifi\w*|corrig\w*|chang\w*)\b.{0,30}\b(?:le|la|ce|cette|mon|ma) (?:brouillon|devis|facture)\b", plat)
-            or re.fullmatch(r"(?:ajoute|applique|mets|fais|accorde|rajoute)(?:[- ]lui)? (?:une? )?(?:(?:remise|rabais) (?:de )?)?"
-                            r"\d+(?:[.,]\d+)? *%(?: (?:de )?(?:remise|moins|rabais))?(?: sur (?:le tout|le devis|la facture))?[. !?]*", plat)):
-        return ("La demande corrige un brouillon. Aucune création. Appelle modifier_ou_annuler avec geste=modifier, "
-                "quoi=devis ou facture, cible=ce_brouillon pour celui du fil, sinon sa référence. Pour une remise, donne remise_pourcent.")
     return None
+
+
+async def verifier_brouillon_distinct(session: AsyncSession, arguments: dict[str, Any]) -> None:
+    """Comparer le travail déjà chiffré, même si les prix ou l’ordre des lignes ont changé."""
+    from app.services.changements import Refus
+
+    client = arguments.get("contact_id")
+    genre = arguments.get("document_type")
+    if not client or genre not in ("devis", "facture") or arguments.get("devis_origine") or arguments.get("acompte_sur"):
+        return
+    requete = select(Invoice).where(
+        Invoice.contact_id == client, Invoice.document_type == genre, Invoice.status == "draft",
+        col(Invoice.converted_from_id).is_(None), col(Invoice.acompte_sur_id).is_(None),
+        col(Invoice.solde_devis).is_(None),
+    ).options(selectinload(Invoice.lines))
+
+    def libelle(texte: str) -> str:
+        return " ".join(normaliser(texte).split())
+
+    lignes = sorted(libelle(ligne["description"]) for ligne in arguments["lines"])
+    for piece in (await session.execute(requete)).scalars():
+        if piece.purchase_order and arguments.get("purchase_order") and piece.purchase_order != arguments["purchase_order"]:
+            continue
+        if piece.service_date and arguments.get("service_date") and piece.service_date.date().isoformat() != arguments["service_date"]:
+            continue
+        if lignes == sorted(libelle(ligne.description) for ligne in piece.lines):
+            raise Refus(
+                "Un brouillon du même type existe pour ce client avec les mêmes prestations. Pour le corriger, utilise "
+                "modifier_ou_annuler avec sa référence ou ce_brouillon pour celui du fil. Pour une remise, donne remise_pourcent. "
+                "Seulement si la personne demande une pièce distincte, rappelle create_invoice avec piece_distincte=true."
+            )
 
 
 def repere_du_recu(resultat: str) -> str | None:

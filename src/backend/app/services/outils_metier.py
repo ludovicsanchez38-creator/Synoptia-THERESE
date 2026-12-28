@@ -54,12 +54,16 @@ OUTILS_METIER = [
             'Dans ce cas, omets contact_id : la carte de la tâche suivra l’accord sur le contact.'
         )},
     }, ['title']),
-    _outil('create_invoice', 'Préparer un BROUILLON de facture, de devis ou d’avoir dans Devis et factures, jamais un document Word/Excel. Demander le client ou les montants manquants. Écriture seulement après Confirmer ; aucune émission ni envoi.', {
+    _outil('create_invoice', 'Préparer un BROUILLON de facture, de devis ou d’avoir dans Devis et factures, jamais un document Word/Excel. Le client et le prix convenu suffisent pour un devis au forfait, même sans dates. Écriture seulement après Confirmer ; aucune émission ni envoi.', {
         'contact_id': {'type': 'string', 'description': 'Identifiant obtenu avec read_contact.'},
         'lier_au_contact_en_attente': {'type': 'boolean', 'description': (
             'Vrai si le client n’a pas de fiche et que create_contact est demandé dans ce tour : omets alors contact_id.'
         )},
         'document_type': {'type': 'string', 'enum': ['facture', 'devis', 'avoir']},
+        'piece_distincte': {'type': 'boolean', 'description': (
+            'Vrai uniquement si la personne demande expressément un autre brouillon pour les mêmes prestations du même client. '
+            'Pour une correction ou une remise sur un brouillon existant, utilise modifier_ou_annuler.'
+        )},
         'preparer_envoi': {'type': 'boolean', 'description': (
             'Vrai si la personne demande aussi le mail au client. Après création du brouillon, une autre carte propose le mail avec le PDF. '
             'Le logo du profil figure automatiquement sur les devis et factures, son IBAN seulement sur les factures.'
@@ -96,7 +100,7 @@ OUTILS_METIER = [
                 'description': {'type': 'string'}, 'quantity': {'type': 'number'},
                 'unit_price_ht': {'type': 'number'}, 'tva_rate': {'type': 'number'},
                 'unit_price_ttc': {'type': 'number', 'description': (
-                    'À la place de unit_price_ht quand la personne donne un prix TTC, sans le convertir.'
+                    'À la place de unit_price_ht pour un prix TTC ou « tout compris », sans le convertir. Pour un forfait global, quantité 1.'
                 )},
             }, 'required': ['description', 'quantity', 'tva_rate'],
         }, 'description': (

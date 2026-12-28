@@ -1,0 +1,73 @@
+"""j-factures-020. La date d'une proposition ne justifie pas la somme de l'autre."""
+
+from datetime import date, timedelta
+
+import pytest
+
+from tests.test_092_relance_annoncee_sans_outil import _jouer, flux_texte
+from tests.test_093_changer_depuis_la_conversation import OUTIL, outils
+from tests.test_094_corriger_brouillon import lire, pdf
+from tests.test_094_paiements import paiement
+from tests.test_094_pdf_au_mail import accord, boite  # noqa: F401
+from tests.test_094_source_du_versement import _location
+
+
+@pytest.mark.parametrize("recu,autre", [
+    ("J’ai reçu 400 € le {jour}", "608 € viendront le {suite}"),
+    ("Crédit de 400 € en banque aujourd’hui", "Leur prochain chèque de 608 € est daté du {iso}"),
+    ("Le {aujourdhui} on m’a payé quatre cents euros", "Les 608 euros étaient annoncés hier"),
+    ("Ça y est le {jour} les 400 € sont là", "Avant-hier on me parlait encore de 608 €"),
+])
+@pytest.mark.parametrize("inverse", [False, True])
+@pytest.mark.parametrize("erreur", [True, False])
+async def test_date_et_somme_dans_la_meme_proposition(
+    client, monkeypatch, boite, recu, autre, inverse, erreur,  # noqa: F811
+):
+    facture = await _location()
+    jour = date.today()
+    suite = jour + timedelta(days=10)
+    dates = {"jour": f"{jour:%d/%m/%Y}", "suite": f"{suite:%d/%m/%Y}",
+             "aujourdhui": jour.isoformat(), "iso": suite.isoformat()}
+    recu, autre = recu.format(**dates), autre.format(**dates)
+    demande = ". ".join((autre, recu) if inverse else (recu, autre)) + "."
+    arguments = paiement(facture, date=jour.isoformat(), montant=608 if erreur else 400)
+    arguments["extrait_versement"] = autre if erreur else recu
+    _, cartes, _ = await _jouer(client, monkeypatch, demande, [
+        outils((OUTIL, arguments)), flux_texte("Vérifie le versement reçu.")])
+    assert (await lire(facture.id)).status == "sent"
+    boite.send_message.assert_not_called()
+    if erreur:
+        assert not cartes
+        return
+    assert set(cartes) == {OUTIL}
+    carte = cartes[OUTIL]["confirmation"]
+    assert recu in carte["arguments"]["a_savoir"]
+    assert f"Reçu le {jour:%d/%m/%Y} : 400,00" in carte["arguments"]["apres"]
+    assert (await accord(client, cartes[OUTIL]["conversation_id"], carte)).status_code == 200
+    piece = await lire(facture.id)
+    assert (piece.montant_regle, piece.reste_du) == (400, 608)
+    assert [v.date for v in piece.versements] == [jour.isoformat()]
+    assert "608,00" in await pdf(facture.id)
+    boite.send_message.assert_not_called()
+
+
+@pytest.mark.parametrize("citation", [True, False])
+@pytest.mark.parametrize("bon_jour", [True, False])
+async def test_un_seul_montant_deux_dates(client, monkeypatch, citation, bon_jour):
+    facture = await _location()
+    autre = "Aujourd’hui j’ai relancé le camping"
+    source = "Hier la banque a crédité 400 €"
+    jour = date.today() - timedelta(days=int(bon_jour))
+    arguments = paiement(facture, date=jour.isoformat(), montant=400)
+    if citation:
+        arguments["extrait_versement"] = source
+    _, cartes, _ = await _jouer(client, monkeypatch, autre + ". " + source + ".", [
+        outils((OUTIL, arguments)), flux_texte("Vérifie le versement reçu.")])
+    assert (await lire(facture.id)).status == "sent"
+    if not bon_jour:
+        assert not cartes
+        return
+    assert set(cartes) == {OUTIL}
+    carte = cartes[OUTIL]["confirmation"]["arguments"]
+    assert source in carte["a_savoir"]
+    assert f"Reçu le {jour:%d/%m/%Y} : 400,00" in carte["apres"]
