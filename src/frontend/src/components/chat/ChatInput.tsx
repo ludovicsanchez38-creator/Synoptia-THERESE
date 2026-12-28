@@ -1195,6 +1195,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             ...chunk.confirmation,
             conversationId: idDeLaCarte,
             tour: tourEcran,
+            idMessageAvis: assistantMessageId,
           });
         } else if (chunk.type === 'done') {
           if (chunk.carte_locale) {

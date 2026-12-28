@@ -36,6 +36,8 @@ export interface PendingConfirmation {
    * que tout envoi qui suit).
    */
   tour?: number;
+  /** Lien local vers les avis du message, sans les ajouter aux arguments de l'outil. */
+  idMessageAvis?: string;
   /** Retirée par une demande plus récente : elle ne se confirme plus. */
   retiree?: boolean;
   /** La carte dont la naissance l'a retirée (absent si le moteur l'a dit seul). */

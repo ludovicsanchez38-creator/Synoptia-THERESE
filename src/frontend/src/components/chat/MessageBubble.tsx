@@ -1,4 +1,5 @@
 import { ouvrirDossierCree } from '../../services/api/chat';
+import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
 import { MemoryReceipt } from '../memory/MemoryReceipt';
 import { BoutonEcouterReponse } from './LectureDesReponses';
 import { useAgentMemoryStore } from '../../stores/agentMemoryStore';
@@ -277,6 +278,9 @@ export const MessageBubble = memo(function MessageBubble({
 }: MessageBubbleProps) {
   const isUser = message.role === 'user';
   const avisAttente = message.isStreaming && !message.content.trim() ? message.avisAttente : undefined;
+  const avisSurCarte = useToolConfirmationStore(s => Boolean(message.avis?.length)
+    && s.pending.some(c => !c.retiree && c.idMessageAvis === message.id));
+  const avis = avisSurCarte ? undefined : message.avis;
   const isImage = !!message.imageId;
   const forfaitChatGPT = (message.provider ?? message.usage?.provider) === 'chatgpt';
   const coutReponse = forfaitChatGPT ? undefined : message.usage?.cost_eur;
@@ -527,9 +531,9 @@ export const MessageBubble = memo(function MessageBubble({
         </div>
 
         {/* Tour 11 : avis système du tour, hors du contenu (jamais copiés ni exportés). */}
-        {!isUser && (avisAttente || (message.avis && message.avis.length > 0)) && (
+        {!isUser && (avisAttente || (avis && avis.length > 0)) && (
           <div role="note" aria-label="Avis de THÉRÈSE" className="mb-2 space-y-1 rounded-sm border border-border/50 px-2 py-1 text-xs text-text-muted">
-            {message.avis?.map((texte) => <p key={texte}>{texte}</p>)}
+            {avis?.map((texte) => <p key={texte}>{texte}</p>)}
             {avisAttente && <p>{avisAttente}</p>}
           </div>
         )}

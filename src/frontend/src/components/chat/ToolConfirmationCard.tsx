@@ -51,6 +51,7 @@ export function ToolConfirmationCard() {
         <ConfirmationItem
           key={confirmation.confirmation_id}
           confirmation={confirmation}
+          premiereDuMessage={!!confirmation.idMessageAvis && actives.find(c => c.idMessageAvis === confirmation.idMessageAvis) === confirmation}
           rang={rang}
           combien={actives.length}
           passerAuSecondAccord={(id, bouton) => { relais.current = { id, bouton }; }}
@@ -945,15 +946,21 @@ function ProgresDeLaTache({ conversationId }: { conversationId: string }) {
   );
 }
 
-function ConfirmationItem({ confirmation, rang, combien, passerAuSecondAccord }: {
+function ConfirmationItem({ confirmation, premiereDuMessage, rang, combien, passerAuSecondAccord }: {
   confirmation: PendingConfirmation;
+  premiereDuMessage: boolean;
   /** Sa place dans la pile et le nombre de cartes à trancher : une seule se voit à la fois sur un petit écran. */
   rang: number;
   combien: number;
   passerAuSecondAccord: (id: string, bouton: HTMLButtonElement) => void;
 }) {
   const [busyLocal, setBusy] = useState<'approve' | 'cancel' | null>(null);
-  const lecture = useLectureDeCarte(JSON.stringify(confirmation.arguments), rang);
+  // Sur un écran court la pile masque le fil. L'avis du tour accompagne
+  // la première carte jusqu'à la dernière décision, puis revient au message.
+  const avis = useChatStore(s => premiereDuMessage
+    ? s.currentConversation()?.messages.find(m => m.id === confirmation.idMessageAvis)?.avis
+    : undefined);
+  const lecture = useLectureDeCarte(JSON.stringify([confirmation.arguments, avis]), rang);
   const aSavoir = estOutilDeConnecteur(confirmation.tool_name) ? '' : value(confirmation.arguments, 'a_savoir');
   // Dite en tête, la phrase ne se répète pas dans le détail.
   const detail = aSavoir ? { ...confirmation, arguments: { ...confirmation.arguments, a_savoir: undefined } } : confirmation;
@@ -1295,6 +1302,11 @@ function ConfirmationItem({ confirmation, rang, combien, passerAuSecondAccord }:
         {aSavoir && !doute && <ASavoir phrase={aSavoir} />}
       </div>
       {aVerifier.length > 0 && <AVerifier id={idAVerifier} phrases={aVerifier} />}
+      {avis && avis.length > 0 && (
+        <div role="note" aria-label="Avis de THÉRÈSE" className="mb-2 space-y-1 rounded-sm border border-border px-2 py-1 text-xs text-text [overflow-wrap:anywhere]">
+          {[...new Set(avis)].map(texte => <p key={texte}>{texte}</p>)}
+        </div>
+      )}
       {gesteLocal ? (
         <dl id={idChemin} className="mb-3 text-sm [overflow-wrap:anywhere]">
           {nomACreer && <Detail label="Dossier à créer">{nomACreer}</Detail>}

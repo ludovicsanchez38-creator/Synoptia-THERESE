@@ -2,9 +2,12 @@
  * Tour 11 (relecture 10) : l'avis s'affiche avec le message, la copie ne
  * reprend que le contenu, et le rechargement le relit dans `extra_data`.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { MessageBubble } from './MessageBubble';
+import { ToolConfirmationCard } from './ToolConfirmationCard';
+import { useChatStore } from '../../stores/chatStore';
+import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
 import { formatMessageFromResponse } from '../../hooks/useConversationSync';
 
 const AVIS = '*(1 ancienne préférence ou correction attend ta confirmation dans Mémoire.)*';
@@ -16,6 +19,27 @@ it('affiche l’avis hors du contenu et ne le copie pas', async () => {
   expect(screen.getByRole('note')).toHaveTextContent('1 ancienne préférence ou correction attend ta confirmation dans Mémoire.');
   fireEvent.click(screen.getByTitle('Copier le message'));
   await waitFor(() => expect(ecrire).toHaveBeenCalledWith('Bonjour Paul,'));
+});
+
+it('garde la réserve de lecture avec les choix, une seule fois, puis la rend au fil', () => {
+  const texte = 'La page 2 de « visite.pdf » est une image : je n’ai pas lu son texte.';
+  const fil = useChatStore.getState();
+  fil.createConversation();
+  const idMessageAvis = fil.addMessage({ role: 'assistant', content: 'Voici la fiche.', avis: [texte] });
+  const discussion = fil.currentConversation()!;
+  const message = discussion.messages.find(m => m.id === idMessageAvis)!;
+  const carte = { conversationId: discussion.id, idMessageAvis, tool_name: 'create_contact', arguments: { first_name: 'Zoé' } };
+  const magasin = useToolConfirmationStore.getState();
+  magasin.add({ ...carte, idMessageAvis: 'autre-message', confirmation_id: 'avant' });
+  for (const confirmation_id of ['un', 'deux']) magasin.add({ ...carte, confirmation_id });
+  render(<><MessageBubble message={message} /><ToolConfirmationCard /></>);
+  for (const id of ['un', 'deux']) {
+    expect(screen.getAllByText(texte)).toHaveLength(1);
+    expect(within(screen.getAllByTestId('tool-confirmation')[1]).getByText(texte)).toBeVisible();
+    act(() => magasin.remove(id));
+  }
+  expect(screen.getByRole('note')).toHaveTextContent(texte);
+  act(() => magasin.remove('avant'));
 });
 
 it('relit les avis conservés à part au rechargement', () => {
