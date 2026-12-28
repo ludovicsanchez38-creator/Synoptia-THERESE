@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import re
+from contextvars import ContextVar
 from typing import Any
 
 from app.models.schemas import adresse_unique_valide
 
 #: Ce que le modèle écrit à la place d'une adresse, et que le moteur lit dans le carnet.
 DESIGNES = ("client", "tous_mes_clients")
+#: Les boîtes de la personne, posées quand le courrier s'ouvre.
+MIENNES: ContextVar[frozenset[str]] = ContextVar("mes_adresses", default=frozenset())
 #: L'apostrophe est permise dans une adresse : la couper enverrait « o'connor@… » à « connor@… ».
 _ADRESSE = re.compile(r"[^\s<>,;:\"()\[\]«»]+@[^\s<>,;:\"()\[\]«»]+")
 _ENTRE_CHEVRONS = re.compile(r"<([^<>]*@[^<>]*)>")
@@ -71,10 +74,20 @@ def ranger(mail: dict[str, Any]) -> str | None:
     return None
 
 
+def _personne_n_y_attend(adresse: str, message: Any) -> bool:
+    """La boîte qui a reçu ce message (un formulaire qui renvoie vers l'artisan), une autre des siennes, ou celle d'un robot."""
+    recu_par = {str(a).strip().casefold() for champ in ("to_emails", "cc_emails") for a in getattr(message, champ, None) or []}
+    boite = re.sub(r"[._-]", "", adresse.casefold().split("@")[0])
+    return adresse.casefold() in recu_par | MIENNES.get() or any(robot in boite for robot in ("noreply", "donotreply", "nepasrepondre"))
+
+
 def pour_repondre(message: Any) -> list[str]:
-    """Un formulaire de site écrit depuis sa propre adresse et demande de répondre à la cliente (« Reply-To »)."""
+    """Un formulaire de site écrit depuis sa propre adresse et demande de répondre à la cliente (« Reply-To »).
+
+    Jamais à soi-même ni à un robot : « De : Clara, Répondre à : atelier@… » attend sa réponse chez Clara."""
     auteur = str(getattr(message, "from_email", None) or "").strip()
-    voulues = [a.strip() for a in getattr(message, "reply_to_emails", None) or [] if isinstance(a, str) and adresse_unique_valide(a)]
+    voulues = [a.strip() for a in getattr(message, "reply_to_emails", None) or []
+               if isinstance(a, str) and adresse_unique_valide(a) and not _personne_n_y_attend(a.strip(), message)]
     return voulues or ([auteur] if auteur else [])
 
 

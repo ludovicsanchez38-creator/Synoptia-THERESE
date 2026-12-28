@@ -37,6 +37,9 @@ _MANQUE = ("Aucun mail préparé. Pour joindre le PDF d’un devis ou d’une fa
            "avec piece_facturation, référence exacte de search_invoices ou ce_brouillon pour le dernier créé ou corrigé dans ce fil. "
            "Utilise to=client pour sa propre adresse. Ne propose jamais un mail sans la pièce demandée.")
 _A_QUI = "Vérifie à qui envoyer le PDF et les adresses en copie."
+#: Dit au modèle une fois, puis sur la carte s'il représente le même mail : la personne tranche.
+SANS_PIECE = "Ce mail parle d’une pièce jointe, il n’en porte aucune."
+_A_JOINDRE = f"{SANS_PIECE} {_MANQUE} Si cette pièce est celle du destinataire, reçue ou demandée, rappelle send_email avec le même texte."
 _REFERENCE = re.compile(r"\b(?:FACT|DEV|PROV)-[\w-]+", re.I)
 _ADRESSE = re.compile(r"[^@,;<>\s]+@[^@,;<>\s]+\.[^@,;<>\s]+")
 
@@ -256,13 +259,7 @@ async def _projection(session: AsyncSession, piece: Invoice) -> Invoice:
     return copie
 
 
-_ANNONCE = re.compile(r"\b(?:ci[- ]joint\w*|en piece jointe|en pj)\b")
-#: Demandée au destinataire.
-_PIECE_DEMANDEE = re.compile(
-    r"\b(?:me |nous |m[’'])(?:(?:les?|la|en) )?(?:r?envo[iy]|retourn|transme|(?:re)?joind|adress|fai(?:re|tes) parvenir|remett|fourni|donn)\w*")
-#: Reçue de lui, ou absente de son message. Dans la même proposition : « n'ayant pas reçu votre règlement, vous trouverez ci-joint… » promet.
-_PIECE_RECUE = re.compile(r"\b(?:recu|recue|recus|recues|avez oublie|rien|aucune?|sans)\b[^,;:]*$")
-_SUITE_DE_SON_MESSAGE = re.compile(r"\s*(?:de|a|dans|sur) (?:votre|ton|vos|tes) (?:mail|e-?mail|message|courriel|envoi)\b")
+_ANNONCE = re.compile(r"\b(?:ci[- ]joint\w*|pieces? jointes?|en pj|joint(?:e|s|es)? (?:a ce|au present) (?:mail|message|courriel)|je (?:vous |te |le |la |les )*joins)\b")
 #: Le texte d'un autre, rapporté : entre guillemets, ou à la suite d'un message transféré.
 _CITATION = re.compile(r"«[^»]*»|“[^”]*”|^\s*>.*$", re.MULTILINE)
 _DEBUT_DU_TRANSFERT = re.compile(
@@ -286,18 +283,15 @@ def _corps_et_citation(mail: dict[str, Any]) -> tuple[str, str]:
 
 
 def _piece_annoncee(mail: dict[str, Any]) -> bool:
-    """Seul le mail proposé peut promettre une pièce à son destinataire. « J'ai bien reçu votre plan en pièce
-    jointe », « merci de me le renvoyer en pièce jointe » et le texte d'un mail transféré n'en promettent aucune."""
-    if _ANNONCE.search(normaliser(str(mail.get("subject")))):
-        return True
-    for phrase in re.split(r"[.!?]", " ".join(_corps_et_citation(mail)[0].split())):
-        promesse = _ANNONCE.search(phrase)
-        if promesse is None or _SUITE_DE_SON_MESSAGE.match(phrase, promesse.end()):
-            continue
-        avant = phrase[:promesse.start()]
-        if not _PIECE_DEMANDEE.search(avant) and not _PIECE_RECUE.search(avant):
-            return True
-    return False
+    """Le mail parle-t-il d'une pièce jointe ? « Merci de nous retourner le devis ci-joint signé » en promet une, « merci de me renvoyer
+    le bon signé en pièce jointe » en demande une : la phrase ne se devine pas, la carte le dit. Le texte d'un autre ne compte pas."""
+    return any(_ANNONCE.search(" ".join(texte.split())) for texte in (normaliser(str(mail.get("subject"))), _corps_et_citation(mail)[0]))
+
+
+def laisser_partir_sans_piece(mail: dict[str, Any]) -> None:
+    """Le modèle, prévenu, représente un mail qui parle d'une pièce jointe sans en porter : la carte s'affiche et le dit."""
+    if CHAMP not in mail and _piece_annoncee(mail):
+        mail["a_savoir"] = " ".join(filter(None, (mail.get("a_savoir"), SANS_PIECE)))
 
 
 def piece_restee_au_mail_d_origine(mail: dict[str, Any]) -> str:
@@ -365,8 +359,10 @@ async def preparer(
     if any(cle in mail for cle in (PRIVE, ECRAN, "attachments", "attachment", "piece_jointe")):
         raise Refus(_MANQUE)
     if CHAMP not in mail:
-        if GENRE in mail or mail.get("to") == "client" or _piece_annoncee(mail):
+        if GENRE in mail or mail.get("to") == "client":
             raise Refus(_MANQUE)
+        if _piece_annoncee(mail) and SANS_PIECE not in str(mail.get("a_savoir") or ""):
+            raise Refus(_A_JOINDRE)
         return
     if any(not isinstance(mail.get(cle), str) or not mail[cle].strip() for cle in ("subject", "body")):
         raise Refus("Précise l’objet et le texte du mail avant de joindre la pièce.")

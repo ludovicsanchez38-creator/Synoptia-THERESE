@@ -488,6 +488,7 @@ function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>):
     return [libelle, nom];
   }
   if (key.endsWith('_id') || key === 'geste') return null;
+  if (key === 'etape' && raw === 'client actif') return ['Rangement', 'Dans tes clients : elle recevra tes mails à tous.'];
   if (key === 'tva_applicable') {
     if (raw === false) return ['TVA', 'non applicable'];
     const taux = [...new Set(lignesDuBrouillon(args).map(tauxDeLigne))];
@@ -554,6 +555,10 @@ function GenericDetails({ confirmation }: { confirmation: PendingConfirmation })
   const lignes = entries
     .map(([key, raw]) => [key, ligneDeCarte(key, raw, confirmation.arguments)] as const)
     .filter((entree): entree is readonly [string, [string, ReactNode]] => entree[1] !== null);
+  // 0.94 : une personne rangée au mauvais endroit se voit avant l'accord, le mail « à tous mes clients » suit ce rangement.
+  if (confirmation.tool_name === 'create_contact' && !confirmation.arguments.etape) {
+    lignes.push(['etape', ['Rangement', 'Simple contact : elle ne recevra pas tes mails à tous tes clients.']]);
+  }
   return (
     <dl className="mb-3 space-y-1 text-xs text-text-muted">
       {lignes.map(([key, [libelle, contenu]]) => (

@@ -1,7 +1,7 @@
-"""Parler d'une pièce jointe n'est pas toujours en promettre une.
+"""Un mail qui parle d'une pièce jointe et n'en porte aucune : le modèle est prévenu une fois, puis la carte le dit.
 
-Relecture du 28/12/2026 : « j'ai bien reçu votre plan en pièce jointe » et « merci de me renvoyer le bon signé
-en pièce jointe » n'avaient pas de carte, et le modèle s'entendait dire de joindre une facture.
+« Merci de nous retourner le devis ci-joint signé » partait sans le devis (relecture croisée du 28/12/2026) : la phrase
+était prise pour « merci de me renvoyer le bon signé en pièce jointe ». Elle ne se devine plus.
 """
 
 import pytest
@@ -20,35 +20,39 @@ def annonce(corps, objet="Votre message", **options):
 
 
 @pytest.mark.parametrize("corps", [
-    "J'ai bien reçu votre plan en pièce jointe, merci.", "Merci de me renvoyer le bon signé en pièce jointe.",
-    "Pouvez-vous me retourner le devis signé en pièce jointe ?", "Il n'y avait rien en pièce jointe de votre message.",
-    "Les photos en pièce jointe de votre mail sont floues.", "Vous avez oublié le plan ci-joint.", "Merci de nous faire parvenir le RIB en PJ.",
-    "Pourriez-vous m'adresser l'attestation en pièce jointe ?", f"Je vous transfère ce message : {CITE}",
+    f"Je vous transfère ce message : {CITE}", "Rexel m'a écrit :\nVous trouverez ci-joint notre facture.",
     "Voici le mail de Rexel.\n\n---------- Message transféré ----------\nDe : Rexel\nVeuillez trouver ci-joint notre facture.",
-    "Rexel m'a écrit :\nVous trouverez ci-joint notre facture.",
+    "Je vous rejoins à 9 h sur le chantier.", "Le carrelage est à joints fins.", "Peut-on se joindre mardi ?",
 ])
-def test_la_piece_est_celle_de_l_autre(corps):
+def test_ce_qui_n_annonce_aucune_piece(corps):
     assert not annonce(corps)
 
 
 @pytest.mark.parametrize("corps", [
-    "Voici votre document en pièce jointe.", "Ci-joint le devis. Merci de me transmettre une copie signée en pièce jointe.",
-    "Vous trouverez votre facture en pièce jointe.", "Je vous joins le plan ci-joint.", "Suite à votre message, je vous envoie le devis en PJ.",
-    f"Voici ma réponse en pièce jointe à ce message : {CITE}",
-    "Sauf erreur ou oubli de votre part, vous trouverez ci-joint la facture impayée.", "Sans réponse de votre part, je vous renvoie la facture en pièce jointe.",
-    "N'ayant pas reçu votre règlement, vous trouverez ci-joint notre facture.", "La pièce manquante est ci-jointe.",
+    "Voici votre document en pièce jointe.", "Suite à votre message, je vous envoie le devis en PJ.", "La pièce manquante est ci-jointe.",
+    f"Voici ma réponse en pièce jointe à ce message : {CITE}", "Merci de nous retourner le devis ci-joint signé.",
+    "Pouvez-vous me renvoyer signé le devis ci-joint ?", "N'ayant pas reçu votre règlement je vous remets la facture en pièce jointe.",
+    "Merci de nous faire parvenir votre règlement de 220 € pour la facture ci-jointe.", "Merci de me renvoyer le bon signé en pièce\njointe.",
+    "Les deux devis sont en pièces jointes.", "Je vous joins la facture d'octobre.", "Le devis joint à ce mail vaut jusqu'au 31 janvier.",
 ])
-def test_une_promesse_reste_une_promesse(corps):
+def test_la_phrase_ne_se_devine_pas(corps):
     assert annonce(corps)
+
+
+@pytest.mark.parametrize(("demande", "corps"), [
+    ("Envoie son devis à Mme Rolland, qu'elle me le retourne signé", "Bonjour Madame,\n\nMerci de nous retourner le devis ci-joint signé.\n\nZoé"),
+    ("Réponds à Karim que j'ai bien reçu son plan", "Bonjour Karim,\n\nJ'ai bien reçu votre plan en pièce jointe, merci.\n\nZoé"),
+])
+async def test_une_fois_au_modele_puis_la_carte_le_dit(client, boite, monkeypatch, demande, corps):
+    mail = {"to": "karim@exemple.test", "subject": "Votre message", "body": corps}
+    appels, cartes, _ = await _jouer(client, monkeypatch, demande, [outils(("send_email", mail)), flux_texte("Je n'ai pas la pièce.")])
+    assert not cartes and "piece_facturation" in str(appels[1]["messages"][-1])
+    _, cartes, _ = await _jouer(client, monkeypatch, demande, [outils(("send_email", mail)), outils(("send_email", mail)), flux_texte("Vérifie.")])
+    assert cartes["send_email"]["confirmation"]["arguments"]["a_savoir"] == "Ce mail parle d’une pièce jointe, il n’en porte aucune."
+    boite.send_message.assert_not_called()
 
 
 async def test_la_carte_s_affiche_et_le_transfert_dit_ce_qui_ne_part_pas(client, boite, monkeypatch):
     mail = {"to": "compta@exemple.test", "subject": "Tr : facture d'octobre", "body": f"Bonjour,\n\nJe vous transfère ce message :\n\n{CITE}\n\nZoé"}
     _, cartes, _ = await _jouer(client, monkeypatch, "Transfère à mon comptable le mail de Rexel", [outils(("send_email", mail)), flux_texte("Vérifie.")])
     assert "elle ne part pas avec ce mail" in cartes["send_email"]["confirmation"]["arguments"]["a_savoir"]
-
-
-async def test_un_accuse_de_reception_a_sa_carte_sans_mention(client, boite, monkeypatch):
-    mail = {"to": "karim@exemple.test", "subject": "Votre plan", "body": "Bonjour Karim,\n\nJ'ai bien reçu votre plan en pièce jointe, merci.\n\nZoé"}
-    _, cartes, _ = await _jouer(client, monkeypatch, "Réponds à Karim que j'ai bien reçu son plan", [outils(("send_email", mail)), flux_texte("Vérifie.")])
-    assert not cartes["send_email"]["confirmation"]["arguments"].get("a_savoir")

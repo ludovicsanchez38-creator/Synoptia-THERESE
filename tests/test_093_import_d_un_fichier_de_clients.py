@@ -87,7 +87,10 @@ async def test_deux_homonymes_du_meme_fichier_restent_deux_clients(db_session):
     bilan, _ = await _importer(db_session, _csv(lignes))
     assert bilan.created == 2
     bilan, _ = await _importer(db_session, _csv(lignes))
-    assert (bilan.created, bilan.updated, bilan.skipped) == (0, 0, 2) and "Plusieurs fiches" in bilan.errors[0].message
+    # 0.94 : chacun se reconnaît à son adresse, au lieu d'être laissé de côté.
+    assert (bilan.created, bilan.updated, bilan.skipped, bilan.errors) == (0, 2, 0, [])
+    bilan, _ = await _importer(db_session, _csv([["Nom", "Prénom", "Mail"], ["Martin", "Jean", "jean@exemple.test"]]))
+    assert (bilan.created, bilan.updated, bilan.skipped) == (0, 0, 1) and "Plusieurs fiches" in bilan.errors[0].message
 
 
 @pytest.mark.parametrize("entete", ["Fax", "Site internet", "SIRET", "Code client", "Adresse de livraison", "Montant"])

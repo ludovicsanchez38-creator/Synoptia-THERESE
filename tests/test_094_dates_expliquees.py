@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 import pytest
 from app.models.entities import Calendar, CalendarEvent
 from app.services import dates_du_mail
+from app.services.civil_time import jour_en_clair
 from app.services.contexte_execution import DatesAgenda
 
 from tests import test_094_mail_a_tous as envoi_groupe
@@ -45,12 +46,42 @@ def test_une_date_que_rien_n_explique_se_dit(demande, mail, doute):
 
 @pytest.mark.parametrize("texte", [
     "Appelez-moi au 06.12.34.56.78.", "Tél : 06.12.11.10.09 ou 04-92-12-10-11", "Atelier pour les 8-12 ans.", "Comptez 2-3 semaines de délai.",
-    "Joignables 24/7.", "Tube cuivre 10/12, raccords 12/14.", "Rendez-vous mardi 9 heures.", "Rempli aux 3/4, prix 12.05 €.", "Code du portail 04-12",
-    "Ouvert 9-12 h et 14-18 h.",
+    "Joignables 24/7.", "Rendez-vous mardi 9 heures.", "Rempli aux 3/4, prix 12.05 €.", "Code du portail 04-12",
+    "Ouvert 9-12 h et 14-18 h.", "Une demi-journée, 1/2 tarif.", "Tél. 06/12/11/10/09",
 ])
 def test_ce_qui_n_est_pas_une_date(texte):
     assert dates_du_mail.a_verifier(texte, None, "", aujourd_hui=LUNDI_28) == []
     assert dates_du_mail.dates_ecrites(texte, {LUNDI_28}) == set()
+
+
+@pytest.mark.parametrize(("texte", "doute"), [
+    ("Fermeture exceptionnelle : 04/01.", ["4 janvier"]), ("Fermé les 04/01 et 06/01.", ["4 janvier", "6 janvier"]), ("Réouverture 11/01 à 8 h.", ["11 janvier"]),
+    ("Fermeture 04/01-08/01.", ["4 janvier", "8 janvier"]), ("Fermeture exceptionnelle : 05/01.", []),
+    # Un tube de cuivre compte aussi pour une date : une remarque de trop sur la carte, jamais une date fausse passée sous silence.
+    ("Tube cuivre 10/12.", ["10 décembre"]),
+])
+def test_deux_chiffres_de_chaque_cote_d_une_barre_sont_une_date(texte, doute):
+    """« Fermeture : 04/01 » au lieu du 5 : sans « le » devant, la date fausse ne se disait plus."""
+    assert dates_du_mail.a_verifier(texte, None, "Préviens tous mes clients que je ferme le 5 janvier", aujourd_hui=LUNDI_28) == doute
+
+
+async def test_la_carte_ne_dit_que_ce_qui_a_ete_lu(client, monkeypatch, carnet):  # noqa: F811
+    """« Je ne les trouve ni dans ton agenda » s'affichait sans l'avoir ouvert, alors que la fermeture y était."""
+    mail = outils(("send_email", {**MAIL, "body": "Fermé le vendredi 15 janvier."}))
+    appels, cartes, _ = await _jouer(client, monkeypatch, "Préviens tous mes clients", [mail, mail, flux_texte("Vérifie.")])
+    dit = cartes["send_email"]["confirmation"]["arguments"]["a_savoir"]
+    assert "je n’ai pas regardé ton agenda" in dit and "ni dans ton agenda" not in dit
+    assert "relis-le avec list_calendar_events" in str(appels[1]["messages"][-1])
+
+
+async def test_l_agenda_relu_retire_la_remarque(client, monkeypatch, carnet):  # noqa: F811
+    jour = date.today() + timedelta(days=18)
+    await ranger(Calendar(id="local", summary="Boutique", provider="local", timezone="Europe/Paris"),
+                 CalendarEvent(id="conge", calendar_id="local", summary="Fermeture", all_day=True, start_datetime=datetime.combine(jour, datetime.min.time()),
+                               end_datetime=datetime.combine(jour, datetime.min.time()), start_date=jour.isoformat(), end_date=(jour + timedelta(days=1)).isoformat()))
+    mail = outils(("send_email", {**MAIL, "body": f"Fermé le {jour_en_clair(jour)}."}))
+    _, cartes, _ = await _jouer(client, monkeypatch, "Préviens tous mes clients de ma fermeture", [mail, outils(("list_calendar_events", {"days": 40})), mail, flux_texte("Vérifie.")])
+    assert not cartes["send_email"]["confirmation"]["arguments"].get("a_savoir")
 
 
 def test_l_agenda_lu_compte_toujours():
@@ -84,7 +115,7 @@ async def test_plus_court_garde_les_dates_de_l_annonce(client, carnet, monkeypat
 
 
 @pytest.mark.parametrize(("description", "lue"), [
-    ("Tél 06.12.34.56.78, sonner au portail", None), ("Prévoir 2-3 ouvriers et du cuivre 10/12", None), ("Reprise le 15 janvier 2027", "15/01/2027"),
+    ("Tél 06.12.34.56.78, sonner au portail", None), ("Prévoir 2-3 ouvriers", None), ("Reprise le 15 janvier 2027", "15/01/2027"),
 ])
 async def test_la_description_du_rendez_vous(client, monkeypatch, description, lue):
     """« Pose chez Mme Delorme (dates dans la description : mercredi 06/12/2034) » : c'était son téléphone."""

@@ -17,6 +17,7 @@ Un seul outil, deux temps :
 import json
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from importlib import import_module
@@ -181,6 +182,33 @@ def _bien_nomme(cible: Any, contact: Contact) -> bool:
         any(_se_ressemblent(m, s) for s in prenom) for m in voulus)
 
 
+def _seul_de_ce_prenom(cible: Any, contacts: Sequence[Contact]) -> Contact | None:
+    """« Paul le plombier », « Paul de Volx », « mon beau-frère Paul » : un seul Paul au carnet. La carte se pose et demande de vérifier.
+
+    « Jean Morel » n'est pas Jean Duval : un nom collé au prénom désigne quelqu'un d'autre."""
+    texte = str(cible or '')
+    mots = list(re.finditer(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*", texte))
+
+    def colle(gauche: re.Match[str], droite: re.Match[str]) -> bool:
+        return not texte[gauche.end():droite.start()].strip()
+
+    def nomme(contact: Contact) -> bool:
+        prenom = normaliser(contact.first_name or '').split()
+        for rang in range(len(mots) - len(prenom) + 1):
+            siens = mots[rang:rang + len(prenom)]
+            if not prenom or [normaliser(m.group()) for m in siens] != prenom:
+                continue
+            dicte = siens[0].group().islower()  # « paul morel », dicté : sans majuscule, le mot suivant peut être un nom.
+            avant, apres = mots[rang - 1:rang] if rang else [], mots[rang + len(prenom):][:1]
+            autres = [m.group() for m in avant if colle(m, siens[0]) and m.group()[0].isupper()]
+            autres += [m.group() for m in apres if colle(siens[-1], m) and (dicte or m.group()[0].isupper())]
+            return not any(_mots(mot) and not est_civilite(mot) for mot in autres)
+        return False
+
+    trouves = [contact for contact in contacts if nomme(contact)]
+    return trouves[0] if len(trouves) == 1 else None
+
+
 def _lire_moment(texte: Any) -> tuple[date, time | None] | None:
     if not isinstance(texte, str) or not texte.strip():
         return None
@@ -340,6 +368,13 @@ def _sans_les_vides(arguments: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in arguments.items() if v is not None and v != [] and not (isinstance(v, str) and not v.strip())}
 
 
+def _ce_qui_reste(perimetre: Any, porte: dict[str, tuple[str, Any]], ou: str) -> list[str]:
+    """« Et enlève son ancienne adresse » arrive avec une adresse vide. Là où l'élément porte une valeur, ce n'est pas rien : la carte
+    et le modèle disent qu'elle reste. Un champ vide là où il n'y a rien ne dit rien."""
+    return [f'{libelle} : « {_court(str(valeur), 80)} » reste, une valeur vide ne permet pas de l’enlever. Pour l’enlever, ouvre {ou}.'
+            for champ, (libelle, valeur) in porte.items() if champ in getattr(perimetre, 'vides', ()) and valeur]
+
+
 def _verifier_champs(arguments: dict[str, Any], quoi: str, geste: str) -> None:
     """Refuser aussi les demandes mixtes avant de proposer la partie réalisable."""
     if quoi not in _MODIFIABLES:
@@ -416,6 +451,7 @@ async def preparer(
             'rendez_vous': 'Un rendez-vous se modifie ou s’annule ; il ne se termine pas.',
             'rappel': 'Un rappel se modifie ou s’annule. « C’est fait » avant l’heure : geste=annuler.',
         }.get(quoi, 'Pour une tâche, geste vaut modifier, terminer, rouvrir ou annuler.'))
+    vides = {champ for champ, valeur in arguments.items() if geste == 'modifier' and isinstance(valeur, str) and not valeur.strip()}
     if quoi in _MODIFIABLES:
         # Les brouillons et les paiements nomment eux-mêmes leurs champs vides.
         arguments = _sans_les_vides(arguments)
@@ -432,7 +468,7 @@ async def preparer(
         preparations['paiement'] = _paiements.preparer
     if _projets is not None:
         preparations['projet'] = _projets.preparer
-    perimetre = SimpleNamespace(conversation_id=conversation_id, scope=scope or 'global', scope_id=scope_id)
+    perimetre = SimpleNamespace(conversation_id=conversation_id, scope=scope or 'global', scope_id=scope_id, **({'vides': vides} if vides else {}))
     carte: _Carte = await preparations[quoi](arguments, geste, session, perimetre)
     if quoi == 'rendez_vous' and arguments.get('portee_rendez_vous') is not None:
         if not carte.choix_serie:
@@ -519,6 +555,9 @@ async def _preparer_tache(arguments: dict[str, Any], geste: str, session: AsyncS
     if geste == 'annuler':
         carte.apres = 'supprimée de tes tâches'
         return carte
+    # « À 10 h » arrive avec une date vide : le jour ne change pas, il n'est pas à enlever.
+    restes = [] if arguments.get('heure') else _ce_qui_reste(perimetre, {'date': ('Échéance', tache.due_date and carte.avant)}, 'cette tâche dans Tâches')
+    carte.a_savoir += restes
     jour, heure, titre = _nouvelle_date(arguments), _nouvelle_heure(arguments), _nouveau_texte(arguments, 'titre')
     apres = [carte.avant]
     if jour or heure:
@@ -537,7 +576,7 @@ async def _preparer_tache(arguments: dict[str, Any], geste: str, session: AsyncS
         carte.avant += f', priorité {PRIORITES.get(tache.priority, tache.priority)}'
         apres.append(f'priorité {PRIORITES[str(priorite)]}')
     if not carte.valeurs:
-        raise Refus('Rien ne change : donne la nouvelle date, l’heure, le titre ou la priorité. Une tâche faite se note avec geste=terminer et se remet à faire avec geste=rouvrir.')
+        raise Refus(' '.join([*restes, '']) + 'Rien ne change : donne la nouvelle date, l’heure, le titre ou la priorité. Une tâche faite se note avec geste=terminer et se remet à faire avec geste=rouvrir.')
     carte.apres = ', '.join(apres)
     return carte
 
@@ -829,6 +868,8 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
     if geste == 'annuler':
         carte.apres = 'supprimé de ton agenda'
         return carte
+    restes = _ce_qui_reste(perimetre, {'lieu': ('Lieu', dto.location)}, 'ce rendez-vous dans Agenda')
+    carte.a_savoir += restes
     titre, lieu = _nouveau_texte(arguments, 'titre'), _nouveau_texte(arguments, 'lieu')
     nouveau_debut, nouvelle_fin = _nouveau_creneau(arguments, debut, fin)
     apres = [_creneau(nouveau_debut, nouvelle_fin)]
@@ -857,7 +898,7 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
         carte.valeurs['location'] = lieu
         apres.append(f'lieu : {_court(lieu)}')
     if not carte.valeurs:
-        raise Refus(f'{choisi.en_clair()} : rien ne change avec ces valeurs. Demande la nouvelle date ou la nouvelle heure.')
+        raise Refus(' '.join([*restes, '']) + f'{choisi.en_clair()} : rien ne change avec ces valeurs. Demande la nouvelle date ou la nouvelle heure.')
     carte.apres = ', '.join(apres)
     if serie:
         from .calendar import series
@@ -874,12 +915,20 @@ async def _preparer_contact(arguments: dict[str, Any], geste: str, session: Asyn
         select(Contact), perimetre.scope, perimetre.scope_id, perimetre.conversation_id))).scalars().all()
     elements = [_Element(c.id, c.display_name, '', None, c, f'{c.company or ""} {c.email or ""}') for c in contacts]
     noms = ('Aucun contact', 'Plusieurs contacts')
-    choisi, a_savoir = _un_seul(elements, arguments, noms, 'contact')
+    cible = arguments.get('cible')
+    seul = None if any(_bien_nomme(cible, c) for c in contacts) else _seul_de_ce_prenom(cible, contacts)
+    if seul is not None:
+        choisi = _departager(elements, [e for e in elements if e.objet is seul], noms, 'contact')
+        a_savoir = [f'Tu as dit « {_court(str(cible))} » : vérifie que c’est bien {choisi.en_clair()}.']
+    else:
+        choisi, a_savoir = _un_seul(elements, arguments, noms, 'contact')
+        if not _bien_nomme(cible, choisi.objet):
+            _departager(elements, [], noms, 'contact')
     contact: Contact = choisi.objet
-    if not _bien_nomme(arguments.get('cible'), contact):
-        _departager(elements, [], noms, 'contact')
+    restes = _ce_qui_reste(perimetre, {champ: (libelle, getattr(contact, champ)) for champ, libelle in CHAMPS_DU_CONTACT.items()
+                                             if champ not in ('first_name', 'last_name')}, 'sa fiche dans Clients')
     carte = _Carte(f'Fiche de {_court(contact.display_name)}', {
-        'id': contact.id, 'version': contact.updated_at.isoformat(), 'nom': contact.display_name}, a_savoir=a_savoir)
+        'id': contact.id, 'version': contact.updated_at.isoformat(), 'nom': contact.display_name}, a_savoir=[*a_savoir, *restes])
     avant, apres = [], []
     for champ, libelle in CHAMPS_DU_CONTACT.items():
         nouveau = _nouveau_texte(arguments, champ)
@@ -889,7 +938,7 @@ async def _preparer_contact(arguments: dict[str, Any], geste: str, session: Asyn
             avant.append(f'{libelle} : {ancien or "vide"}')
             apres.append(f'{libelle} : {nouveau}')
     if not carte.valeurs:
-        raise Refus(f'Rien ne change sur la fiche de {contact.display_name} : donne phone, email, address, company, last_name ou first_name. '
+        raise Refus(' '.join([*restes, '']) + f'Rien ne change sur la fiche de {contact.display_name} : donne phone, email, address, company, last_name ou first_name. '
                     'Si la fiche porte déjà cette valeur, dis-le.')
     carte.avant, carte.apres = '\n'.join(avant), '\n'.join(apres)
     return carte

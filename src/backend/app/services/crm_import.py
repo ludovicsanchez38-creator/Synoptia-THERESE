@@ -33,6 +33,7 @@ from app.services.import_clients import (
     completer,
     rang_de_l_entete,
     rapprocher,
+    sans_appauvrir,
 )
 from app.services.scoring import calculate_base_score
 from openpyxl import load_workbook
@@ -539,8 +540,6 @@ def _completer_les_notes(
     ecarts: list[ImportError], existante: Contact | None = None,
 ) -> None:
     """Conserver les cases renseignées avec leur titre, sans couper une valeur ni doubler une ligne."""
-    if not colonnes:
-        return
     ajouts = []
     for nom, valeur in ligne.items():
         if nom not in colonnes or valeur is None:
@@ -549,7 +548,9 @@ def _completer_les_notes(
         texte = _sanitize_field(" ".join(str(valeur).split()))
         if titre and texte:
             ajouts.append((nom, f"{titre} : {texte}"))
-    if not ajouts:
+    # Sa colonne « Observations » s'ajoute à la note écrite dans THÉRÈSE, sans la remplacer.
+    garder = bool(existante and existante.notes and fiche.get("notes") and not fiche.get("id"))
+    if not ajouts and not garder:
         return
 
     # L’export de THÉRÈSE porte son identifiant et sa propre colonne Notes, même vide.
@@ -921,7 +922,7 @@ class CRMImportService:
                         continue
                     existing = trouvees[0]
                     # Sans identifiant, la ligne ne vient pas d'un export de THÉRÈSE : une case vide n'efface rien.
-                    mapped = {champ: valeur for champ, valeur in mapped.items() if valeur not in (None, "")}
+                    mapped = sans_appauvrir({champ: valeur for champ, valeur in mapped.items() if valeur not in (None, "")}, existing)
 
                 if not existing or update_existing:
                     _completer_les_notes(mapped, row, libres, idx + 1, result.errors, existing)
