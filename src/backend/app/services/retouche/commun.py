@@ -17,6 +17,7 @@ from app.services.skills.markdown_table import sans_balises_de_retour
 PART_RETROUVEE = 0.5
 #: Deux passages de cette ressemblance sont le même, modifié.
 RESSEMBLANCE = 0.55
+AVIS_PRESENTATION = "Vérifie la mise en page de la copie."
 
 
 class NonRetouchable(ValueError):
@@ -57,6 +58,7 @@ class Bilan:
     valeurs_avant: list[float] = field(default_factory=list)
     #: « Que ça tienne sur une page » : ce que la copie a de resserré.
     page: str = ""
+    nombres_seuls: bool = False
     #: « Plus joli » : la nouvelle mise en forme, valeurs et formules intactes.
     habit: str = ""
     #: Mots et nombres du texte proposé qui ne sont pas dans la copie (voir `controle`).

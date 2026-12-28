@@ -398,8 +398,13 @@ def _colonnes_du_critere(ws: Any, titre: int, colonnes: range, nom: str) -> list
         c for c, t in titres.items() if t and nom and (t in nom or nom in t)]
 
 
-def _nom_de_ligne(ws: Any, ligne: int, colonnes: range) -> str:
-    """La première case en lettres de cette liste, pour la carte et le reçu."""
+def _nom_de_ligne(ws: Any, titre: int, ligne: int, colonnes: range, *, par_critere: bool) -> str:
+    """Conserver la référence citée. Pour un critère, préférer le nom dans les limites de la liste."""
+    noms = [c for c in colonnes if _plat(ws.cell(titre, c).value) in ("nom", "client")] if par_critere else []
+    if len(noms) == 1:
+        nom = ws.cell(ligne, noms[0]).value
+        if isinstance(nom, str) and nom.strip() and not _est_formule(nom):
+            return nom
     cases = [ws.cell(ligne, c).value for c in colonnes]
     return str(next((v for v in cases if isinstance(v, str) and not _est_formule(v) and re.search(r"[^\W\d_]", v)), cases[0]))
 
@@ -509,10 +514,13 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
                 for titre, suivantes, plage in groupes:
                     trouve = colorer_l_etat(ws, titre, suivantes, plage, mot, lisible_sur(mot["couleur"], "FFFFFF", 3.0)) or trouve
         if dites is not None:
-            for _, lignes, plage in groupes:
+            for titre, lignes, plage in groupes:
                 for ligne in lignes:
-                    if ligne in par_ligne and any((ligne, c) in a_colorer for c in plage):
-                        dites.append(_nom_de_ligne(ws, ligne, plage))
+                    if ligne not in par_ligne:
+                        continue
+                    marque = next((a_colorer[ligne, c] for c in plage if (ligne, c) in a_colorer), None)
+                    if marque is not None:
+                        dites.append(_nom_de_ligne(ws, titre, ligne, plage, par_critere="critere" in marque))
         for (ligne, colonne), mot in a_colorer.items():
             case = ws.cell(row=ligne, column=colonne)
             police = copy.copy(case.font)

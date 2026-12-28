@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef, lazy, Suspense } from 'react';
+import { useLayoutEffect, useEffect, useState, useCallback, useRef, lazy, Suspense } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { CommonToolConfirmationLayer } from './components/app/CommonToolConfirmationLayer';
 import { PrototypeExternalActionConfirmationProvider } from './components/app/ExternalActionConfirmation';
@@ -19,6 +19,9 @@ import * as api from './services/api';
 import { AuthentificationNavigateurImpossible } from './services/api/core';
 import { useAccessibilityRoot } from './hooks/useAccessibilityRoot';
 import { isolateDataProfilePersistence } from './lib/profileStorageIsolation';
+import { DemandeReportee, installerVerification } from './lib/demandeInteractive';
+import { preversionMistral } from './lib/catalogueModeles';
+import { ChoixMistral } from './components/llm/ChoixMistral';
 import { RelireAccord } from './components/onboarding/RelireAccord';
 import { EcranDeChargement } from './components/EcranDeChargement';
 
@@ -52,6 +55,40 @@ function ApplicationBootstrap() {
 
   const [backendReady, setBackendReady] = useState(!IS_TAURI_PRODUCTION);
   const [isReady, setIsReady] = useState(false);
+  const [preversion, setPreversion] = useState<string | null>(null);
+  const [demande, setDemande] = useState<{ modele: string; independant: boolean; terminer: (choisi?: string) => void } | null>(null);
+  useLayoutEffect(() => {
+    let actif = true;
+    let annuler: (() => void) | undefined;
+    const retirer = installerVerification(async (signal, explicite) => {
+      // Relire la destination effective, y compris si elle vient de changer.
+      const cfg = await api.getLLMConfig({ sansCatalogue: true });
+      const principal = preversionMistral(cfg.provider, cfg.model);
+      const modele = explicite ?? principal;
+      const refus = new DemandeReportee();
+      if (!actif || signal?.aborted) throw refus;
+      if (!modele || cfg.choix_mistral_fait) return;
+      if (annuler) throw refus;
+      return new Promise<string>((resolve, reject) => {
+        function fermer() { terminer(); }
+        function terminer(choisi?: string) {
+          signal?.removeEventListener('abort', fermer);
+          annuler = undefined;
+          if (actif) setDemande(null);
+          if (choisi) resolve(choisi);
+          else reject(refus);
+        }
+        annuler = fermer;
+        signal?.addEventListener('abort', fermer);
+        setDemande({ modele, independant: modele !== principal, terminer });
+      });
+    });
+    return () => {
+      actif = false;
+      retirer();
+      annuler?.();
+    };
+  }, []);
   const [servicesARevoir, setServicesARevoir] = useState<string[]>([]);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [checkingOnboarding, setCheckingOnboarding] = useState(true);
@@ -196,6 +233,7 @@ function ApplicationBootstrap() {
           const status = await api.getOnboardingStatus();
           if (!actif) return;
           if (status.completed && !status.accord_messages_4_lu) setServicesARevoir(anciensAccords);
+          if (status.completed) setPreversion(status.preversion_mistral ?? null);
           setShowOnboarding(!status.completed);
           setCheckingOnboarding(false);
           return;
@@ -340,7 +378,12 @@ function ApplicationBootstrap() {
             elles restent visibles quelle que soit l'interface active. */}
         <CommonToolConfirmationLayer />
         <Notifications />
-        {servicesARevoir.length > 0 && <RelireAccord services={servicesARevoir} />}
+        {servicesARevoir.length > 0
+          ? <RelireAccord services={servicesARevoir} onFermer={() => setServicesARevoir([])} />
+          : preversion ? <ChoixMistral demarrage modele={preversion}
+              onFermer={() => setPreversion(null)} onChoix={() => setPreversion(null)} />
+          : demande && <ChoixMistral modele={demande.modele} independant={demande.independant}
+              onFermer={() => demande.terminer()} onChoix={demande.terminer} />}
         <Suspense fallback={null}>
           <OnboardingWizard
             isOpen={showOnboarding}

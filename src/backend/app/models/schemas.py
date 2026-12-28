@@ -954,6 +954,8 @@ class LLMConfigUpdate(BaseModel):
         "ollama",
     ]
     model: str
+    # Renseigné uniquement par les deux boutons de l’avis de préversion.
+    preversion_mistral: str | None = None
     compte_chatgpt: str | None = None
     # Dette 0.43.4 : l'adresse Qwen contient l'identifiant d'espace de travail
     # du compte - sans ce champ, le fournisseur ne marchait pour personne.
@@ -966,6 +968,8 @@ class LLMConfigUpdate(BaseModel):
 
 class LLMConfigResponse(BaseModel):
     """LLM configuration response."""
+
+    choix_mistral_fait: bool = False
 
     consent_provider: str | None = None
     consent_label: str | None = None

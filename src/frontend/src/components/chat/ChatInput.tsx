@@ -1,3 +1,4 @@
+import { ChoixMistral } from '../llm/ChoixMistral';
 import { UtilisationChatGPT } from '../llm/UtilisationChatGPT';
 import { responseDataCategories } from '../../lib/consent';
 import { CloudConsentDialog } from '../shared/CloudConsentDialog';
@@ -42,13 +43,13 @@ import { doitAdopterIdentiteServeur } from '../../lib/identiteConversation';
 import { messageDErreurDuFlux } from '../../lib/messageDErreurDuFlux';
 import { arreterLaReponse, inscrireArretDeLaReponse } from '../../lib/arretDeLaReponse';
 import { attendrePersistance, assurerConversationPersistee } from '../../lib/rattachementConversation';
-import { decorer, DECORATIONS } from '../../lib/catalogueModeles';
+import { decorer, DECORATIONS, preversionMistral } from '../../lib/catalogueModeles';
 import { estUneImage } from '../../lib/pieceJointeImage';
 import { useFileDrop, type DroppedFile } from '../../hooks/useFileDrop';
 import { SelecteurModele } from './SelecteurModele';
 import { getWorkingDirectory, setWorkingDirectory, type WorkingDirectory } from '../../services/api/config';
 import { copyToWorkingDirectory } from '../../services/api/files';
-import { streamMessage, streamDeepResearch, indexFile, cancelGeneration, annulerTraitement, ApiError, getEmailAuthStatus, getLLMConfig, setLLMConfig, retirerMessageSansReponse, type LLMProvider } from '../../services/api';
+import { streamMessage, streamDeepResearch, indexFile, cancelGeneration, annulerTraitement, ApiError, getEmailAuthStatus, getLLMConfig, setLLMConfig, retirerMessageSansReponse, type LLMConfig, type LLMProvider } from '../../services/api';
 import type { StreamChunk } from '../../services/api/chat';
 import { useAutosave } from '../../hooks/useAutosave';
 import { cn, isTauri } from '../../lib/utils';
@@ -347,26 +348,45 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   // Ce composeur envoie les outils à chaque message. Le mini-chat les coupe et n'a pas cette puce.
   const texteEffort = libelleEffortPuce(currentEffort, effortResolu, currentModel, true);
 
-  const loadLLMConfig = useCallback(() => {
-    getLLMConfig()
-      .then((cfg) => {
-        setCurrentModel(cfg.model);
-        setCurrentProvider(cfg.provider);
-        setConsentProvider(cfg.consent_provider);
-        setConsentLabel(cfg.consent_label ?? null);
-        // B-1174 : un modèle Ollama Cloud ne compte pas comme local pour le fil.
-        useChatStore.getState().setFournisseurCourant(
-          cfg.provider === 'ollama' && (cfg.consent_provider || (cfg.model && estModeleOllamaCloud(cfg.model)))
-            ? FOURNISSEUR_OLLAMA_CLOUD
-            : cfg.provider ?? null,
-        );
-        setAvailableModels(cfg.available_models || []);
-        setModelAvailable(cfg.available !== false);
-        setCurrentEffort(cfg.effort ?? null);
-        setEffortResolu(cfg.effort_resolu);
-      })
-      .catch(() => setModelAvailable(false));
+  const [choixMistralFait, setChoixMistralFait] = useState(false);
+  const [attenteMistral, setAttenteMistral] = useState<{
+    modele: string; brouillon: string; fil: string | null; fichiers: AttachedFile[];
+    recherche?: boolean; dossier?: AccordDossier;
+  } | null>(null);
+  const repriseMistral = useRef<typeof attenteMistral>(null);
+  const preversion = preversionMistral(currentProvider, currentModel, choixMistralFait);
+
+  const lectureModele = useRef(0);
+  const appliquerModele = useCallback((cfg: LLMConfig) => {
+    setChoixMistralFait(cfg.choix_mistral_fait === true);
+    setCurrentModel(cfg.model);
+    setCurrentProvider(cfg.provider);
+    setConsentProvider(cfg.consent_provider);
+    setConsentLabel(cfg.consent_label ?? null);
+    // B-1174 : un modèle Ollama Cloud ne compte pas comme local pour le fil.
+    useChatStore.getState().setFournisseurCourant(
+      cfg.provider === 'ollama' && (cfg.consent_provider || (cfg.model && estModeleOllamaCloud(cfg.model)))
+        ? FOURNISSEUR_OLLAMA_CLOUD
+        : cfg.provider ?? null,
+    );
+    setAvailableModels(cfg.available_models || []);
+    setModelAvailable(cfg.available !== false);
+    setCurrentEffort(cfg.effort ?? null);
+    setEffortResolu(cfg.effort_resolu);
   }, []);
+
+  const loadLLMConfig = useCallback((evenement?: Event) => {
+    const numero = ++lectureModele.current;
+    // Un retour tardif ne doit pas rétablir la préversion après le choix.
+    if (evenement instanceof CustomEvent && evenement.detail?.choix_mistral_fait) {
+      appliquerModele(evenement.detail);
+      return;
+    }
+    if (evenement) setModelAvailable(null);
+    getLLMConfig()
+      .then((cfg) => { if (numero === lectureModele.current) appliquerModele(cfg); })
+      .catch(() => { if (numero === lectureModele.current) setModelAvailable(false); });
+  }, [appliquerModele]);
 
   useEffect(() => {
     loadLLMConfig();
@@ -394,22 +414,18 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   const handleModelChange = useCallback(async (newModel: string) => {
     if (!currentProvider || newModel === currentModel) return;
     setModelChangeError(null);
+    setModelAvailable(null);
     try {
       const cfg = await setLLMConfig(currentProvider, newModel);
-      setCurrentModel(cfg.model);
-      setConsentProvider(cfg.consent_provider);
-      setConsentLabel(cfg.consent_label ?? null);
-      setAvailableModels(cfg.available_models || []);
-      setModelAvailable(cfg.available !== false);
-      setCurrentEffort(cfg.effort ?? null);
-      setEffortResolu(cfg.effort_resolu);
+      appliquerModele(cfg);
       setFailedModel(null);
       window.dispatchEvent(new Event('therese:llm-config-changed'));
     } catch (reason) {
+      setModelAvailable(modelAvailable);
       setFailedModel(newModel);
       setModelChangeError(reason instanceof Error ? reason.message : 'Le modèle n’a pas pu être changé.');
     }
-  }, [currentProvider, currentModel]);
+  }, [currentProvider, currentModel, appliquerModele, modelAvailable]);
 
   // B-113 : le texte fantôme prédictif a été retiré. Le hook s'auto-désarmait
   // par une constante depuis juillet (route /api/chat/complete inexistante) et
@@ -802,6 +818,10 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         setCibleAvecModele(cibleEcriture);
         return;
       }
+    }
+    if (!envoyerLocalement && preversion) {
+      setAttenteMistral({ modele: preversion, brouillon: input, fil: currentConversationId, fichiers: attachedFiles, dossier });
+      return;
     }
     // Sans accord documents, le moteur retire l'historique documentaire et
     // les anciennes pièces jointes. Seule une nouvelle lecture explicite
@@ -1305,13 +1325,17 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       envoiEnPreparationRef.current = false;
       texteEnVolRef.current = null;
     }
-  }, [dicteeEnCours, destinationAccord, consentLabel, input, envoiLocal, cibleEcriture, localPossible, isOffline, modelAvailable, isStreaming, includeMemory, currentProvider, currentModel, attachedFiles, addMessage, removeMessage, updateMessage, setMessageEntities, setMessageMetadata, setMessageSkillFile, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, deleteConversation, setQueuedPrompt, clearDraft, saveDraft, pendingSkillId, variablesPreview, repriseActive]);
+  }, [preversion, dicteeEnCours, destinationAccord, consentLabel, input, envoiLocal, cibleEcriture, localPossible, isOffline, modelAvailable, isStreaming, includeMemory, currentProvider, currentModel, attachedFiles, addMessage, removeMessage, updateMessage, setMessageEntities, setMessageMetadata, setMessageSkillFile, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, deleteConversation, setQueuedPrompt, clearDraft, saveDraft, pendingSkillId, variablesPreview, repriseActive]);
 
   // Recherche approfondie
   const handleDeepResearch = useCallback(async () => {
     const trimmed = input.trim();
-    if (dicteeEnCours || !trimmed || isOffline || isStreaming) return;
+    if (dicteeEnCours || !trimmed || isOffline || isStreaming || modelAvailable !== true) return;
 
+    if (preversion) {
+      setAttenteMistral({ modele: preversion, brouillon: input, fil: currentConversationId, fichiers: attachedFiles, recherche: true });
+      return;
+    }
     const destinationRecherche = destinationAccord;
     if (
       destinationRecherche
@@ -1419,13 +1443,26 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       setStreaming(false);
       setActivity('idle');
     }
-  }, [dicteeEnCours, destinationAccord, consentLabel, input, isOffline, isStreaming, addMessage, updateMessage, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, clearDraft]);
+  }, [preversion, modelAvailable, attachedFiles, dicteeEnCours, destinationAccord, consentLabel, input, isOffline, isStreaming, addMessage, updateMessage, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, clearDraft]);
 
   // Ref stable pour sendMessage (évite dépendances circulaires dans useEffect)
   const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
   const deepResearchRef = useRef(handleDeepResearch);
   deepResearchRef.current = handleDeepResearch;
+
+  // Reprendre avec le nouveau modèle et les accords ordinaires du fil.
+  // Une fermeture, un autre fil ou un brouillon modifié annulent la reprise.
+  useEffect(() => {
+    const depart = repriseMistral.current;
+    if (!depart) return;
+    repriseMistral.current = null;
+    if (depart.modele !== currentModel || currentProvider !== 'mistral' || !choixMistralFait
+      || depart.fil !== useChatStore.getState().currentConversationId || isStreaming
+      || depart.brouillon !== textareaRef.current?.value || depart.fichiers !== attachedFilesRef.current) return;
+    if (depart.recherche) void deepResearchRef.current();
+    else void sendMessageRef.current(depart.dossier);
+  }, [attenteMistral, currentModel, currentProvider, choixMistralFait, isStreaming]);
 
   const confirmCloudConsent = useCallback(() => {
     const fil = pendingCloudConsent?.retirerSiAnnule?.conversationId;
@@ -2095,6 +2132,12 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         </div>
       )}
 
+      {attenteMistral && <ChoixMistral modele={attenteMistral.modele}
+        onFermer={() => setAttenteMistral(null)}
+        onChoix={(modele) => {
+          repriseMistral.current = { ...attenteMistral, modele };
+          setAttenteMistral(null);
+        }} />}
       {pendingCloudConsent && (
         <CloudConsentDialog
           testId="chat-cloud-consent"

@@ -23,6 +23,7 @@ from app.services.demande_comprise import (
     retour_demande,
 )
 from app.services.retouche.commun import (
+    AVIS_PRESENTATION,
     Bilan,
     NonRetouchable,
     blocs,
@@ -148,6 +149,11 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
     verifier(fmt, avant, contenu, sortie, bilan, droits)
     if fmt == "xlsx" and (comprise or {}).get("reprise") == REFAIRE and se_rhabille(sortie):
         rhabiller(sortie, bilan, (comprise or {}).get("habit"))
+    if bilan.nombres_seuls:
+        from app.services.retouche.une_page import resserrement_demande
+
+        if not (comprise or {}).get("une_page") or not resserrement_demande(chemin, message):
+            return bilan
     if fmt == "docx" and (comprise or {}).get("paysage"):
         from app.services.retouche.une_page import coucher
 
@@ -230,6 +236,15 @@ async def _suite_des_couleurs(session: AsyncSession, conversation_id: str, messa
     return suite_de_couleur(message, precedents, fichiers)
 
 
+def _note_presentation(carte: dict[str, Any]) -> str:
+    """Dire les changements lus sur la carte, sans garantir le placement de chaque élément."""
+    avis = carte.setdefault("avis", [])
+    avis.append(AVIS_PRESENTATION)
+    reserves = " ".join([*carte.get("gardees", []), *avis])
+    return (f" Le fichier « {carte['nom']} » est repris en copie avec {carte['bilan']}. L’original est intact. "
+            f"Dis aussi « {reserves} »")
+
+
 async def _couleurs_d_avant(
     arguments: dict[str, Any], session: AsyncSession, conversation_id: str, message: str, fmt: str, contenu: str, retour: str,
 ) -> str | None:
@@ -277,6 +292,8 @@ async def _couleurs_d_avant(
         **({"avis": [avis]} if avis else {}),
     }
     arguments.pop(ASPECT_INCHANGE, None)
+    if fmt == "pptx":
+        return _note_presentation(arguments[CLE_ECRAN])
     return (f" Le fichier « {source.nom} » de l'utilisateur est rendu avec {arguments[CLE_ECRAN]['bilan']}. Sa mise en page est gardée. N'annonce que cela."
             + (f" À dire à l'utilisateur : {avis}" if avis else ""))
 
@@ -339,10 +356,27 @@ async def poser_la_demande_du_fil(arguments: dict[str, Any], messages: Sequence[
             if taille and (agrandir or re.fullmatch(bref, phrase, re.I)):
                 arguments["_titre_affiche_avant"] = taille
                 arguments["_style_demande"] = {**(arguments.get("_style_demande") or {}), "grand": True, "agrandir_affiche": True}
-                arguments["_avis_affiche"] = await asyncio.to_thread(_mesurer_affiche, rendu, arguments)
+                arguments["_avis_affiche"] = await asyncio.to_thread(_mesurer_affiche, rendu, arguments, phrase)
 
 
-def _mesurer_affiche(rendu: Path, arguments: dict[str, Any]) -> str:
+def _ponctuation_affiche(avant: list[tuple[str, float]], contenu: str, message: str) -> str:
+    """Retrouver les fins de ligne de l’affiche si seuls les signes ont changé en la recopiant."""
+    lignes = contenu.splitlines(keepends=True)
+    utiles = [i for i, ligne in enumerate(lignes) if ligne.strip()]
+    if len(avant) != len(utiles):
+        return contenu
+    for (texte, _), i in zip(avant, utiles, strict=True):
+        lu = sans_marques(lignes[i].lstrip("# ").strip())
+        if " ".join(lu.rstrip("!?… .").split()) != " ".join(texte.rstrip("!?… .").split()):
+            return contenu
+        fin = re.search(r"[!?…]+$", texte)
+        propose = re.search(r"[!?…]+(?=[*_\s]*$)", lignes[i])
+        if fin and propose and fin[0] != propose[0] and lu.casefold() not in message.casefold():
+            lignes[i] = lignes[i][:propose.start()] + fin[0] + lignes[i][propose.end():]
+    return "".join(lignes)
+
+
+def _mesurer_affiche(rendu: Path, arguments: dict[str, Any], message: str) -> str:
     """Relire chaque ligne de l’affiche précédente et de la mise en page proposée."""
     from app.services.skills.base import SkillParams
     from app.services.skills.docx_generator import DocxSkill
@@ -355,14 +389,15 @@ def _mesurer_affiche(rendu: Path, arguments: dict[str, Any]) -> str:
 
     try:
         avant = lignes(Document(str(rendu)))
+        arguments["content"] = _ponctuation_affiche(avant, str(arguments.get("content") or ""), message)
         params = SkillParams(title=str(arguments.get("title") or ""), content=str(arguments.get("content") or ""),
                              metadata={"_affiche": True, "_style_demande": arguments["_style_demande"]})
         copie, avis = DocxSkill(rendu.parent).composer(params)
         apres = lignes(copie)
-        if not avis and avant and len(avant) == len(apres) and all(b > a for (_, a), (_, b) in zip(avant, apres, strict=True)):
-            return "Toutes les lignes peuvent être agrandies sur une page."
+        if not avis and avant and len(avant) == len(apres) and all(b >= a * 1.25 for (_, a), (_, b) in zip(avant, apres, strict=True)):
+            return "Toutes les lignes peuvent gagner au moins un quart sur une page."
         extrait = max(apres[1:] or apres, key=lambda ligne: len(ligne[0]))[0]
-        return f"La feuille est pleine. Pour tout agrandir, raccourcis la ligne « {extrait[:90]} »."
+        return f"La feuille est pleine. Pour gagner un quart sur chaque ligne, raccourcis la ligne « {extrait[:90]} »."
     except Exception:  # noqa: BLE001 - une mesure indisponible ne doit pas interdire la copie
         return "Je n’ai pas pu vérifier avant la copie si tout pouvait être agrandi sur une page."
 
@@ -473,6 +508,10 @@ async def _poser_les_couleurs(
         if a_lire := [x for x in (avis_des_montants(absents, bilan), bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
             arguments[CLE_ECRAN]["avis"] = a_lire
             arguments[CLE_RETOUCHE]["avis"] = " ".join(a_lire)
+    if fmt == "pptx":
+        if bilan and bilan.avis:
+            arguments[CLE_ECRAN].setdefault("avis", []).extend(bilan.avis)
+        return _note_presentation(arguments[CLE_ECRAN])
     if demande.fond or demande.grand:
         return (f" Le fichier « {source.nom} » est repris en copie avec {en_clair(demande, rendu, bilan, fmt)}. "
                 f"L'original est intact. {' '.join(reserves(rendu, fmt))} N'annonce que cela.")
@@ -517,6 +556,7 @@ async def _refaire_la_presentation(arguments: dict[str, Any], sources: Sequence[
 
 async def poser_la_retouche(
     arguments: dict[str, Any], session: Any, conversation_id: str | None, message: str, annonce: str = "",
+    *, carnet_autorise: bool = False,
 ) -> str:
     """Pose sur la carte le fichier à retoucher. Rend ce que le modèle peut en dire.
 
@@ -581,6 +621,11 @@ async def poser_la_retouche(
     if not comprise.get("a_colorer") and (designees := _lignes_designees(arguments, message, contenu)):
         passages, aspect = [*passages, *designees], False
     titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
+    avis_adresse = ""
+    if fmt == "docx" and siens and not (refaire or aspect or comprise.get("reprise") == "vider"):
+        from app.services.retouche.adresse_word import adresse_de_la_fiche
+
+        contenu, avis_adresse = await adresse_de_la_fiche(session, contenu, message, carnet_autorise)
     proche: _Source | None = None
     for source in await fichiers_du_fil(session, conversation_id, fmt):
         if source.chemin.suffix.lower() in (".csv", ".tsv") and (_EN_CLASSEUR_RE.search(message) or refaire or comprise.get("une_page")):
@@ -605,6 +650,9 @@ async def poser_la_retouche(
             break
         absents = montants_absents(annonce, message, bilan)
         avis_annonce = avis_des_montants(absents, bilan)
+        if avis_adresse:
+            bilan.avis.append(avis_adresse)
+            arguments["content"] = contenu
         if bilan.introuvables:
             arguments[CLE_A_REVOIR] = (f"{MARQUE_A_REVOIR} : dans « {source.nom} », {' ; '.join(bilan.introuvables[:3])}. Aucune carte n'est posée. "
                                        "Rappelle generate_document avec, dans a_colorer, le titre de la colonne et la valeur tels que le fichier les écrit.")
@@ -614,7 +662,7 @@ async def poser_la_retouche(
         arguments[CLE_RETOUCHE] = {
             "chemin": str(source.chemin), "nom": source.nom, "message": message[:2000], "contenu": contenu, "passages": passages,
             CLE_COMPRISE: comprise,
-            **({"avis": " ".join(x for x in (couleurs_refusees, avis_annonce) if x)} if couleurs_refusees or avis_annonce else {}),
+            **({"avis": avis} if (avis := " ".join(x for x in (couleurs_refusees, avis_annonce, avis_adresse) if x)) else {}),
         }
         if bilan.aspects:
             arguments.pop(ASPECT_INCHANGE, None)
@@ -623,7 +671,7 @@ async def poser_la_retouche(
             "ajouts": [x[:200] for x in bilan.ajoutes[:8]], "retires": [x[:200] for x in bilan.retires[:8]],
             "aspects": bilan.aspects if fmt == "xlsx" else [x[:200] for x in bilan.aspects[:8]],
         }
-        if fmt == "docx" and bilan.gardes:
+        if fmt in ("docx", "pptx") and bilan.gardes:
             bilan.avis.append("Ces passages de l’original restent dans la copie : " + " / ".join(bilan.gardes))
         # Ce qui contredit la réponse se lit sur la carte, pas seulement sous le fichier une fois créé.
         if a_lire := [x for x in (couleurs_refusees, avis_annonce, bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "", *bilan.avis) if x]:
@@ -638,6 +686,8 @@ async def poser_la_retouche(
             return (f" Attention : ce contenu est identique à « {source.nom} », le fichier ne changera pas. "
                     f"{bilan.perdus_en_clair() + ' ' if bilan.perdus else ''}Si une "
                     "modification était demandée, rappelle l'outil avec le contenu modifié.")
+        if fmt == "pptx":
+            return _note_presentation(arguments[CLE_ECRAN])
         note = (f" Le fichier « {source.nom} » de l'utilisateur est repris tel quel, avec : {bilan.en_clair()}. Sa mise en page "
                 "est gardée et l'original n'est pas touché. N'annonce que cela.")
         if bilan.gardes:
@@ -760,11 +810,13 @@ async def _deposer_les_couleurs(
 
 def recu(nom: str, bilan: Bilan, couleurs: str = "") -> str:
     """Ce que la personne lit sous son fichier. `couleurs` : « ses couleurs d'avant », quand c'est la demande."""
+    suite = (f"L’original est intact. {AVIS_PRESENTATION}" if Path(nom).suffix.lower() == ".pptx"
+             else "Le reste n'a pas bougé et l'original est intact.")
     if couleurs and not bilan.change():
-        return " ".join([f"c'est ton fichier « {nom} », avec {couleurs}. Le reste n'a pas bougé et l'original est intact.", *bilan.avis])
+        return " ".join([f"c'est ton fichier « {nom} », avec {couleurs}. {suite}", *bilan.avis])
     if not bilan.change():
         return " ".join([f"c'est une copie de « {nom} », sans aucun changement.", *([bilan.perdus_en_clair()] if bilan.perdus else [])])
-    phrase = f"c'est ton fichier « {nom} », avec {couleurs + ' et ' if couleurs else ''}{bilan.en_clair()}. Le reste n'a pas bougé et l'original est intact."
+    phrase = f"c'est ton fichier « {nom} », avec {couleurs + ' et ' if couleurs else ''}{bilan.en_clair()}. {suite}"
     if bilan.gardes:
         extrait = " ".join(bilan.gardes[0].split())
         phrase += f" Gardé aussi, faute de demande de retrait : « {extrait[:80]}{'…' if len(extrait) > 80 else ''} »"

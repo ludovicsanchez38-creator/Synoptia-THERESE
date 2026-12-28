@@ -183,8 +183,6 @@ TOKEN_PRICES = {
     # Mistral (alias evergreen)
     "mistral-large-4-0": {"input": 0.70, "output": 2.10},
     "mistral-medium-3-5": {"input": 1.50, "output": 7.50},
-    # M1 : tarif barré, hors promotion. Le soldé vit dans PROMOTIONS.
-    "mistral-large-4": {"input": 1.36, "output": 4.18},
     # Cycle 6 (D184, relevé docs.mistral.ai/inference/pricing le 10/09/2026)
     "mistral-medium-latest": {"input": 1.50, "output": 7.50},
     "mistral-large-2512": {"input": 0.50, "output": 1.50},
@@ -680,7 +678,8 @@ class TokenTracker:
         (B-190) : un drapeau calcule a part finirait par contredire le
         montant qu'il accompagne, notamment sur le prefixe OpenRouter.
         """
-        return TOKEN_PRICES.get(self._cle_grille(model))
+        cle = self._cle_grille(model)
+        return TOKEN_PRICES.get("mistral-large-4-0" if cle == "mistral-large-4" else cle)
 
     def _tarif_pour(self, model: str, jetons_prompt: int) -> dict[str, float]:
         """Couple entrée/sortie applicable, palier de longueur compris.
@@ -688,9 +687,11 @@ class TokenTracker:
         Le palier franchi remplace le couple court pour toute la requête.
         """
         cle = self._cle_grille(model)
-        prix = self._appliquer_bascule(
-            cle, TOKEN_PRICES.get(cle, TOKEN_PRICES["default"])
-        )
+        prix = self._appliquer_bascule(cle, self._prix_pour(cle) or TOKEN_PRICES["default"])
+        # Historique de l’ancien identifiant avant le relevé du 27 décembre.
+        # La promotion d’octobre s’applique ensuite à son prix de l’époque.
+        if cle == "mistral-large-4" and datetime.now(UTC).date() < date(2026, 12, 27):
+            prix = {"input": 1.36, "output": 4.18}
         retenu = self._appliquer_promotion(cle, prix)
         for palier in PALIERS_PROMPT.get(cle, ()):
             franchi = (

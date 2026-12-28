@@ -14,7 +14,7 @@ from zipfile import ZipFile
 from app.services.images_word import images_declarees
 from app.services.retouche.aspect_classeur import colorer_entetes
 from app.services.retouche.aspect_texte import changer_aspect
-from app.services.retouche.commun import Bilan, NonRetouchable
+from app.services.retouche.commun import AVIS_PRESENTATION, Bilan, NonRetouchable
 from app.services.retouche.couleurs import (
     Recoloration,
     empreinte,
@@ -421,6 +421,8 @@ def pour_l_ecran(nom: str, demande: DemandeDeCouleur, rendu: Recoloration, bilan
 
 def recu_des_couleurs(nom: str, demande: DemandeDeCouleur, rendu: Recoloration, bilan: Bilan | None, fmt: str) -> str:
     suite = "L'original est intact." if demande.grand else "Le reste n'a pas bougé et l'original est intact."
+    if fmt == "pptx":
+        suite = " ".join(["L’original est intact.", *(bilan.avis if bilan else []), AVIS_PRESENTATION])
     return " ".join([f"c'est ton fichier « {nom} », avec {en_clair(demande, rendu, bilan, fmt)}. {suite}",
                      *reserves(rendu, fmt)])
 

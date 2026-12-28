@@ -1,3 +1,4 @@
+import { avantDemandeInteractive } from '../../lib/demandeInteractive';
 import { API_BASE, ApiError, apiFetch, request } from './core';
 import type { ActivityResponse } from './crm-extended';
 import { notifyMemoryChange } from './memoryCards';
@@ -47,7 +48,8 @@ export interface SyntheseRendezVous {
   prochaines_etapes: string[];
 }
 
-export function lireDestinationSynthese(signal: AbortSignal): Promise<DestinationSyntheseRendezVous> {
+export async function lireDestinationSynthese(signal: AbortSignal): Promise<DestinationSyntheseRendezVous> {
+  if (avantDemandeInteractive) await avantDemandeInteractive(signal);
   return request('/api/crm/syntheses-rendez-vous/destination', { signal });
 }
 

@@ -76,7 +76,6 @@ AVAILABLE_MODELS = [
     {"id": "mistral-5-nano", "name": "Mistral 5 Nano", "provider": "mistral"},
     {"id": "mistral-large-4-0", "name": "Mistral Large 4.0", "provider": "mistral"},
     {"id": "mistral-medium-3-5", "name": "Mistral Medium 3.5", "provider": "mistral"},
-    {"id": "mistral-large-4", "name": "Mistral Large 4", "provider": "mistral"},
     {"id": "mistral-large-latest", "name": "Mistral Large", "provider": "mistral"},
     # codestral-2508 retiré par Mistral le 31/12/2026 (0.91) : un agent qui le
     # garde passe sur mistral-large-4-0 (modeles_catalogue.MODELES_RETIRES).

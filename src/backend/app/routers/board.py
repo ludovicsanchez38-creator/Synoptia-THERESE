@@ -92,12 +92,24 @@ def _fiche_conseiller(role: AdvisorRole, config: dict[str, str]) -> AdvisorInfo:
 
 
 @router.get("/fournisseurs", response_model=FournisseursDuBoard)
-async def lister_les_fournisseurs() -> FournisseursDuBoard:
+async def lister_les_fournisseurs(session: AsyncSession = Depends(get_session)) -> FournisseursDuBoard:
     """0.90, lot B : les fournisseurs dont la clé est saisie, le modèle que
     chacun recevra et le choix proposé par conseiller. Aucune valeur de clé."""
+    from app.routers.config import _choix_mistral_fait
     from app.services.board import fournisseurs_pour_l_ecran
+    from app.services.token_tracker import get_token_tracker
 
     choix = await fournisseurs_pour_l_ecran()
+    # Après le choix, la carte peut annoncer le prix même si on la prépare
+    # à nouveau. Ne jamais présenter le plafond du débat comme son coût.
+    if any(f.fournisseur == "mistral" for f in choix.disponibles) and await _choix_mistral_fait(session):
+        compteur = get_token_tracker()
+        large = "mistral-large-4-0"
+        if compteur.tarif_connu(large):
+            choix.tarif_large_usd_par_million = {
+                "entree": compteur.estimate_cost(large, 1_000_000, 0),
+                "sortie": compteur.estimate_cost(large, 0, 1_000_000),
+            }
     carte.memoriser_catalogue(choix)
     return choix
 

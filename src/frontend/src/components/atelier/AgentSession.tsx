@@ -9,6 +9,8 @@
  */
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
+import { preversionMistral } from "../../lib/catalogueModeles";
+import { avantDemandeInteractive, DemandeReportee } from "../../lib/demandeInteractive";
 import { pushEscapeHandler } from "../../lib/escapeStack";
 import {
   ArrowLeft,
@@ -503,9 +505,27 @@ export function AgentSession({ profileId, model, onBack }: Props) {
     setErreurAccord(null);
     try {
       await viderLesAccords();
-      const destination = await getAgentConsent(profileId, activeModel);
-      if (generation !== generationAccord.current) return;
-      if (profil !== localStorage.getItem('therese:data-profile')) throw new Error('Profil changé');
+      const missionToujoursActive = () => {
+        if (generation !== generationAccord.current) return false;
+        if (profil !== localStorage.getItem('therese:data-profile')) throw new Error('Profil changé');
+        return true;
+      };
+      let destination = await getAgentConsent(profileId, activeModel);
+      if (!missionToujoursActive()) return;
+      const modele = destination.model.replace(/^mistral::/, '');
+      const preversion = preversionMistral(destination.provider, modele);
+      if (preversion && avantDemandeInteractive) {
+        const choisi = await avantDemandeInteractive(undefined, preversion);
+        if (!missionToujoursActive()) return;
+        if (choisi && choisi !== modele) {
+          // Refaire la vérification des accords avec la destination réellement choisie.
+          destination = await getAgentConsent(profileId, 'mistral::' + choisi);
+          if (!missionToujoursActive()) return;
+          if (destination.model !== 'mistral::' + choisi) throw new DemandeReportee();
+          setActiveModel(destination.model);
+          localStorage.setItem('therese-agent-model', choisi);
+        }
+      }
       if (destination.purposes.some(p => !destination.granted_purposes.includes(p))) {
         setAccordEnAttente({ destination, instruction: pendingInstruction, profil });
         setPendingInstruction(null);
@@ -514,6 +534,7 @@ export function AgentSession({ profileId, model, onBack }: Props) {
       }
     } catch (erreur) {
       if (generation === generationAccord.current) setErreurAccord(
+        erreur instanceof DemandeReportee ? erreur.message :
         erreur instanceof Error && erreur.message === 'Profil changé'
           ? 'La mission n’a pas démarré. Le profil a changé. Reviens au profil concerné avant de réessayer.'
           : erreur instanceof AccordNonEnregistre

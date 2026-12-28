@@ -6,12 +6,13 @@ interface DialogShellProps {
   open: boolean;
   onClose: () => void;
   ariaLabel: string;
+  ariaDescribedBy?: string;
   children: ReactNode;
   className?: string;
   isolateBackground?: boolean;
 }
 
-export function DialogShell({ open, onClose, ariaLabel, children, className, isolateBackground }: DialogShellProps) {
+export function DialogShell({ open, onClose, ariaLabel, ariaDescribedBy, children, className, isolateBackground }: DialogShellProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
 
   // US-013 : focus initial + piège Tab + Escape + restauration du focus,
@@ -32,6 +33,7 @@ export function DialogShell({ open, onClose, ariaLabel, children, className, iso
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
+        aria-describedby={ariaDescribedBy}
         className={`relative z-10 ${className ?? ''}`}
       >
         {children}

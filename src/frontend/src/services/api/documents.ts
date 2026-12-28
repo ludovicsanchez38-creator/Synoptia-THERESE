@@ -6,6 +6,7 @@
  * Miroir typé du router backend `app/routers/documents.py` (tâche D1).
  */
 
+import { avantDemandeInteractive } from '../../lib/demandeInteractive';
 import { API_BASE, apiFetch, request, ApiError, AccordNonEnregistre } from './core';
 
 // ============================================================
@@ -175,6 +176,7 @@ export async function deleteDocument(id: string): Promise<{ success: boolean; me
 // ============================================================
 
 export async function generateOutline(documentId: string, taskId?: string): Promise<DocumentSection[]> {
+  if (avantDemandeInteractive) await avantDemandeInteractive();
   return request<DocumentSection[]>(`/api/documents/${documentId}/outline`, {
     method: 'POST',
     // P-056 : l'identifiant du traitement est choisi ici pour pouvoir demander
@@ -259,6 +261,7 @@ export async function* draftSection(
   instruction?: string,
   signal?: AbortSignal
 ): AsyncGenerator<DraftStreamChunk> {
+  if (avantDemandeInteractive) await avantDemandeInteractive(signal);
   const url = `${API_BASE}/api/documents/sections/${sectionId}/draft`;
   const body: DraftRequest = instruction ? { instruction } : {};
 
@@ -316,6 +319,7 @@ export async function* draftSection(
 }
 
 export async function validateSection(sectionId: string): Promise<DocumentSection> {
+  if (avantDemandeInteractive) await avantDemandeInteractive();
   return request<DocumentSection>(`/api/documents/sections/${sectionId}/validate`, {
     method: 'POST',
     // B-1446 : la validation résume la section par le modèle ; un modèle

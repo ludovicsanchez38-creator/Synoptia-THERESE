@@ -34,9 +34,10 @@ function soldeDuPlafond({ periode, reste_usd }: NonNullable<PreparationDebat['pl
   return `Il reste ${formaterPlafondDebat(reste_usd)} sur ${cible}.`;
 }
 
-export function AccordDebat({ demande, carte, confirmer, annuler, enCours = false }: {
+export function AccordDebat({ demande, carte, tarifLarge, confirmer, annuler, enCours = false }: {
   demande: BoardRequest;
   carte: PreparationDebat;
+  tarifLarge?: string;
   enCours?: boolean;
   confirmer: () => void;
   annuler: () => void;
@@ -73,6 +74,7 @@ export function AccordDebat({ demande, carte, confirmer, annuler, enCours = fals
               ? ' Un tour de table puis une relance en local, sans coût. Tout reste sur cette machine, sans recherche web ni repli Cloud.'
               : ' Deux relances. Plafond de ' + formaterPlafondDebat(carte.plafond_usd) + '.'}
           </p>
+          {tarifLarge && <p>{tarifLarge}</p>}
           {proche && <p className="font-semibold">{soldeDuPlafond(proche)}</p>}
           {inconnu && (
             <p className="font-semibold text-warning">

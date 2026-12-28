@@ -4,6 +4,7 @@
  * Client API pour le endpoint /api/v3/commands (commandes unifiées).
  */
 
+import { avantDemandeInteractive } from '../../lib/demandeInteractive';
 import { request } from './core';
 import type {
   CommandDefinition,
@@ -88,6 +89,7 @@ export async function deleteUserCommand(commandId: string): Promise<void> {
  * RFC : Génère un template de commande depuis un brief.
  */
 export async function generateTemplate(data: GenerateTemplateRequest): Promise<GenerateTemplateResponse> {
+  if (avantDemandeInteractive) await avantDemandeInteractive();
   return request<GenerateTemplateResponse>('/api/v3/commands/generate-template', {
     method: 'POST',
     body: JSON.stringify(data),

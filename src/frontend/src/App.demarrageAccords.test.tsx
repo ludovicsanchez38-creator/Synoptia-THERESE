@@ -52,11 +52,28 @@ vi.mock('./services/api', async (importOriginal) => ({
   initializeAuth: vi.fn(),
   getStats: vi.fn(),
   getOnboardingStatus: vi.fn(),
+  getLLMConfig: vi.fn(),
+  getFournisseursDuBoard: vi.fn(),
+  getOllamaStatus: vi.fn(),
+  setLLMConfig: vi.fn(),
+  streamMessage: vi.fn(),
   setPreference: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { installLocalStorageStub } from './test/localStorage-stub';
 import App from './App';
+import * as core from './services/api/core';
+import * as documents from './services/api/documents';
+import { generateEmailResponse, generateNewEmail } from './services/api/email';
+import { lireDestinationSynthese } from './services/api/meetingNotes';
+import { generateTemplate } from './services/api/commands-v3';
+import { executeSkill } from './services/api/skills';
+import { AgentSession } from './components/atelier/AgentSession';
+import { BoardWorkspaceCanvas } from './components/prototype/BoardConversationCard';
+import { categoriesDebat } from './components/prototype/filDebat';
+import { CLE_DES_MODELES, CLE_DU_CHOIX, ORDRE_DES_CONSEILLERS } from './lib/fournisseursDuBoard';
+import * as agents from './services/api/agents';
+import { RFCChat } from './components/rfc/RFCChat';
 import * as api from './services/api';
 import { servicesAncienAccord, synchroniserConsentements } from './lib/consentSync';
 import { isolateDataProfilePersistence } from './lib/profileStorageIsolation';
@@ -249,4 +266,443 @@ describe('Relecture unique de l’accord de mise en route', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(api.setPreference).not.toHaveBeenCalled();
     });
+});
+
+describe('Préversion de Mistral à la mise à jour', () => {
+  const flash = 'mistral-5-0-flash';
+  beforeEach(() => {
+    installLocalStorageStub();
+    vi.clearAllMocks();
+    vi.mocked(api.getStats).mockResolvedValue({ data_dir: '/profils/test' } as Awaited<ReturnType<typeof api.getStats>>);
+    isolation.mockReturnValue('unchanged');
+    synchro.mockResolvedValue([]);
+    statut.mockResolvedValue({ completed: true, completed_at: null, preversion_mistral: flash });
+  });
+
+  it('attend la fermeture de l’ancien accord et ne choisit rien sur Échap', async () => {
+    synchro.mockResolvedValue(['mistral']);
+    render(<StrictMode><App /></StrictMode>);
+    await screen.findByRole('dialog', { name: 'Ton accord pour les services d’IA' });
+    expect(screen.queryByText('Garder 5 Flash')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer' }));
+    await screen.findByRole('button', { name: 'Garder 5 Flash' });
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/même si tu as refusé/);
+    expect(screen.getByRole('heading', { name: 'Ton modèle Mistral' })).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.setLLMConfig).not.toHaveBeenCalled();
+  });
+
+  it.each(['Garder 5 Flash', 'Passer à Mistral Large 4.0'])('enregistre seulement le clic sur %s', async libelle => {
+    const cible = libelle.startsWith('Garder') ? flash : 'mistral-large-4-0';
+    vi.mocked(api.setLLMConfig).mockResolvedValue({
+      provider: 'mistral', model: cible, choix_mistral_fait: true, available_models: [flash, 'mistral-large-4-0'],
+    });
+    render(<App />);
+    const bouton = await screen.findByRole('button', { name: libelle });
+    expect(api.setLLMConfig).not.toHaveBeenCalled();
+    fireEvent.click(bouton);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.setLLMConfig).toHaveBeenCalledTimes(1);
+    expect(api.setLLMConfig).toHaveBeenCalledWith('mistral', cible, undefined, undefined, undefined, flash);
+    expect(api.setPreference).not.toHaveBeenCalled();
+  });
+
+  it('aucun avis de mise à jour pendant ou juste après la mise en route', async () => {
+    statut.mockResolvedValue({ completed: false, completed_at: null, preversion_mistral: flash });
+    render(<App />);
+    fireEvent.click(await screen.findByText('Terminer la configuration'));
+    await screen.findByTestId('canevas-double');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('Première demande hors de la conversation', () => {
+  const flash = 'mistral-5-0-flash';
+  const config = { provider: 'mistral' as const, model: flash, available_models: [flash] };
+  beforeEach(() => {
+    installLocalStorageStub();
+    vi.clearAllMocks();
+    vi.mocked(api.getStats).mockResolvedValue({ data_dir: '/profils/test' } as Awaited<ReturnType<typeof api.getStats>>);
+    isolation.mockReturnValue('unchanged');
+    synchro.mockResolvedValue([]);
+    statut.mockResolvedValue({ completed: true, completed_at: null, preversion_mistral: flash });
+    vi.mocked(api.getLLMConfig).mockResolvedValue(config);
+    vi.spyOn(core, 'request').mockResolvedValue({});
+    vi.spyOn(core, 'apiFetch').mockResolvedValue(new Response('{}'));
+  });
+
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  async function ouvrirSansChoisir() {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Fermer sans choisir' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    vi.mocked(core.request).mockClear();
+    vi.mocked(core.apiFetch).mockClear();
+  }
+
+  it.each([
+    ['une trame', () => documents.generateOutline('doc')],
+    ['une section', () => documents.draftSection('section', 'Précise les dates').next()],
+    ['un résumé de section', () => documents.validateSection('section')],
+    ['un fichier', () => executeSkill('docx', { prompt: 'Prépare le bilan' })],
+    ['une réponse', () => generateEmailResponse('lettre', 'compte')],
+    ['un nouveau courrier', () => generateNewEmail(null, { intent: 'Préviens du retard' })],
+    ['une commande', () => generateTemplate({ brief: 'Présente le projet' })],
+    ['une synthèse de rendez-vous', () => lireDestinationSynthese(new AbortController().signal)],
+  ] as const)('après fermeture, attend le choix pour %s', async (_nom, lancer) => {
+    await ouvrirSansChoisir();
+    const resultat = lancer().catch(erreur => erreur);
+    await act(async () => {});
+    expect(core.request).not.toHaveBeenCalled();
+    expect(core.apiFetch).not.toHaveBeenCalled();
+    expect(api.getLLMConfig).toHaveBeenCalledWith({ sansCatalogue: true });
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Avant ta première demande' }), { key: 'Escape' });
+    expect(await resultat).toEqual(expect.objectContaining({ message: expect.stringContaining('Aucune demande envoyée') }));
+    expect(api.setLLMConfig).not.toHaveBeenCalled();
+    expect(core.request).not.toHaveBeenCalled();
+    expect(core.apiFetch).not.toHaveBeenCalled();
+  });
+
+  it('la trame part une seule fois après le clic et la suivante ne redemande rien', async () => {
+    await ouvrirSansChoisir();
+    const choix = { ...config, choix_mistral_fait: true };
+    vi.mocked(api.setLLMConfig).mockResolvedValue(choix);
+    const resultat = documents.generateOutline('doc');
+    const bouton = await screen.findByRole('button', { name: 'Continuer avec 5 Flash' });
+    expect(core.request).not.toHaveBeenCalled();
+    fireEvent.click(bouton);
+    await act(async () => { await resultat; });
+    expect(core.request).toHaveBeenCalledTimes(1);
+    expect(core.request).toHaveBeenCalledWith('/api/documents/doc/outline', expect.anything());
+    vi.mocked(api.getLLMConfig).mockResolvedValue(choix);
+    await documents.generateOutline('autre');
+    expect(core.request).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('le mini-dialogue garde la question initiale même si on ferme', async () => {
+    await ouvrirSansChoisir();
+    Element.prototype.scrollTo = vi.fn();
+    const texte = 'Quel délai pour ces travaux ?';
+    render(<RFCChat initialMessage={texte} placeholder="Question" systemPrompt="Préparation" onConversationUpdate={vi.fn()} />);
+    await act(async () => {});
+    expect(api.streamMessage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer sans choisir' }));
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(texte));
+    expect(api.streamMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('Préversion choisie dans l’Atelier', () => {
+  const flash = 'mistral-5-0-flash';
+  const large = 'mistral-large-4-0';
+  const texte = 'Relève les dates de mon dossier';
+  beforeEach(() => {
+    installLocalStorageStub();
+    vi.clearAllMocks();
+    vi.mocked(api.getStats).mockResolvedValue({ data_dir: '/profils/test' } as Awaited<ReturnType<typeof api.getStats>>);
+    isolation.mockReturnValue('unchanged');
+    synchro.mockResolvedValue([]);
+    statut.mockResolvedValue({ completed: true, completed_at: null });
+    vi.spyOn(agents, 'getAgentProfiles').mockResolvedValue([]);
+    vi.spyOn(agents, 'getAgentConsent').mockImplementation(async (_id, model) => ({
+      model: model.includes('::') ? model : 'mistral::' + model, provider: 'mistral', label: 'Mistral',
+      purposes: ['llm'], granted_purposes: ['llm'],
+    }));
+    vi.spyOn(agents, 'streamAgentSpawn').mockImplementation(async function* () {
+      yield { type: 'done', content: 'Terminé' };
+    });
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+  it.each(['openai', 'mistral'] as const)('le modèle de la mission peut différer du fil réglé sur %s', async provider => {
+    const principal = { provider, model: provider === 'mistral' ? flash : 'gpt-6', available_models: [] };
+    vi.mocked(api.getLLMConfig).mockResolvedValue(principal);
+    vi.mocked(api.setLLMConfig).mockResolvedValue({ provider: 'mistral', model: large,
+      available_models: [flash, large], choix_mistral_fait: true });
+    render(<App />);
+    await screen.findByTestId('canevas-double');
+    localStorage.setItem('therese-agent-model', flash);
+    render(<AgentSession profileId="researcher" model={flash} onBack={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/Message à l/), { target: { value: texte } });
+    fireEvent.click(screen.getByTitle('Envoyer'));
+    fireEvent.click(await screen.findByRole('button', { name: "Confirmer l'appel" }));
+    await act(async () => {});
+    expect(agents.streamAgentSpawn).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Passer à Mistral Large 4.0' }));
+    await waitFor(() => expect(agents.streamAgentSpawn).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(agents.streamAgentSpawn).mock.calls[0][1]).toBe(texte);
+    expect(vi.mocked(agents.streamAgentSpawn).mock.calls[0][3]).toBe('mistral::' + large);
+    expect(localStorage.getItem('therese-agent-model')).toBe(large);
+    if (provider === 'openai') {
+      expect(api.setLLMConfig).not.toHaveBeenCalled();
+      expect(api.setPreference).toHaveBeenCalledWith('choix_preversion_mistral_1', true, 'onboarding');
+    } else {
+      expect(api.setLLMConfig).toHaveBeenCalledWith('mistral', large, undefined, undefined, undefined, flash);
+    }
+  });
+});
+
+describe('Première délibération avec une préversion de Mistral', () => {
+  const flash = 'mistral-5-0-flash';
+  const nano = 'mistral-5-nano';
+  const large = 'mistral-large-4-0';
+  const question = 'Ouvrir un atelier le samedi ?';
+  const contexte = 'Deux personnes seraient disponibles.';
+  const roles = ORDRE_DES_CONSEILLERS;
+  const lancer = vi.fn();
+  const offres = vi.mocked(api.getFournisseursDuBoard);
+  let synthese: string;
+  let lu: boolean;
+
+  function destinations() {
+    return {
+      disponibles: [
+        { fournisseur: 'mistral', modele: flash, modeles: [flash, nano, large, 'mistral-medium-3-5']
+          .map(id => ({ id, nom: id, tarif_connu: true })) },
+        { fournisseur: 'openai', modele: 'gpt-6' },
+      ],
+      historiques: {},
+      par_defaut: Object.fromEntries(roles.map(role => [role, 'openai'])),
+      synthese: synthese === 'gpt-6' ? 'openai' : 'mistral',
+      synthese_modele: synthese,
+      tarif_large_usd_par_million: lu ? { entree: 0.70, sortie: 2.10 } : null,
+    };
+  }
+
+  const cartePour = (demande: api.BoardRequest) => ({
+    mode: 'cloud' as const, empreinte: 'carte', categories: [...categoriesDebat], appels_max: 25 as const,
+    plafond_usd: 3, recherche_web: false,
+    participants: ['therese', ...roles].map((id, place) => {
+      const fournisseur = id === 'therese' ? destinations().synthese : demande.fournisseurs![id];
+      const modele = id === 'therese' ? synthese : demande.modeles?.[id] ?? (fournisseur === 'mistral' ? flash : 'gpt-6');
+      return { id, place, personnage: id, modele, fournisseur, tarif_connu: true, present: true, couleur: '' };
+    }),
+  });
+  const preparer = vi.fn(async (demande: api.BoardRequest) => cartePour(demande));
+
+  beforeEach(() => {
+    installLocalStorageStub();
+    vi.clearAllMocks();
+    isolation.mockReturnValue('unchanged');
+    synchro.mockResolvedValue([]);
+    statut.mockResolvedValue({ completed: true, completed_at: null });
+    vi.mocked(api.getStats).mockResolvedValue({ data_dir: '/profils/test' } as Awaited<ReturnType<typeof api.getStats>>);
+    vi.mocked(api.getOllamaStatus).mockResolvedValue({ available: true, base_url: '', error: null,
+      models: [{ name: 'local:3b', size: 2e9, modified_at: null, digest: null }] });
+    synthese = 'gpt-6';
+    lu = false;
+    offres.mockImplementation(async () => destinations());
+    const profil = () => ({
+      provider: synthese === 'gpt-6' ? 'openai' as const : 'mistral' as const,
+      model: synthese, available_models: [], choix_mistral_fait: lu,
+    });
+    vi.mocked(api.getLLMConfig).mockImplementation(async () => profil());
+    vi.mocked(api.setLLMConfig).mockImplementation(async (_f, cible) => {
+      synthese = cible;
+      lu = true;
+      return profil();
+    });
+    vi.mocked(api.setPreference).mockImplementation(async () => { lu = true; });
+  });
+
+  async function ouvrir(fournisseurs: Record<string, string> = {}, auDemarrage = false) {
+    localStorage.setItem(CLE_DU_CHOIX, JSON.stringify(fournisseurs));
+    if (auDemarrage) statut.mockResolvedValue({ completed: true, completed_at: null, preversion_mistral: synthese });
+    render(<App />);
+    await screen.findByTestId('canevas-double');
+    if (auDemarrage) {
+      fireEvent.click(await screen.findByText('Passer à Mistral Large 4.0'));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+    render(<BoardWorkspaceCanvas resource={{ status: 'ready', data: { advisors: [], decisions: [] }, error: null }}
+      decisionResource={null} target="new-board" onRetry={vi.fn()} onRetryDecision={vi.fn()}
+      run={{ status: 'idle', question: '', context: '', mode: 'cloud', phase: '', isSearchingWeb: false,
+        advisors: {}, synthesis: null, decisionId: null, error: null }}
+      onStart={lancer} preparerDebat={preparer} onCancel={vi.fn()} onReset={vi.fn()} />);
+    await screen.findByLabelText('Le Stratège');
+    fireEvent.change(screen.getByLabelText('Question stratégique'), { target: { value: question } });
+    fireEvent.change(screen.getByLabelText('Contexte du Board'), { target: { value: contexte } });
+  }
+
+  async function demander(debat = false) {
+    fireEvent.click(screen.getByText(debat ? 'Préparer le débat' : 'Préparer la délibération'));
+    await act(async () => {});
+  }
+
+  it('un seul conseiller, fermer reporte le choix et garde les deux champs, continuer vaut aussi pour le débat', async () => {
+    await ouvrir({ visionary: 'mistral' });
+    await demander(true);
+    expect(preparer).not.toHaveBeenCalled();
+    const boite = screen.getByRole('dialog', { name: 'Avant ta première demande' });
+    expect(boite).toHaveAccessibleDescription(/même si tu as refusé l’entraînement.*au lieu d’un demi-centime/);
+    fireEvent.keyDown(boite, { key: 'Escape' });
+    await waitFor(() => expect(screen.getByLabelText('Question stratégique')).toBeEnabled());
+    expect(screen.getByLabelText('Question stratégique')).toHaveValue(question);
+    expect(screen.getByLabelText('Contexte du Board')).toHaveValue(contexte);
+    expect(api.setPreference).not.toHaveBeenCalled();
+    expect(lancer).not.toHaveBeenCalled();
+    await demander();
+    expect(screen.queryByTestId('board-confirmation')).toBeNull();
+    fireEvent.click(screen.getByText('Continuer avec 5 Flash'));
+    expect(await screen.findByTestId('board-confirmation')).toHaveTextContent(flash);
+    expect(api.setLLMConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Annuler'));
+    await demander(true);
+    expect(preparer).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.setPreference).toHaveBeenCalledTimes(1);
+    expect(api.setPreference).toHaveBeenCalledWith('choix_preversion_mistral_1', true, 'onboarding');
+    expect(lancer).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('Large remplace toutes les préversions et seulement elles, débat %s', async debat => {
+    localStorage.setItem(CLE_DES_MODELES, JSON.stringify({
+      devil: { fournisseur: 'mistral', modele: nano },
+      visionary: { fournisseur: 'mistral', modele: 'mistral-medium-3-5' },
+    }));
+    await ouvrir({ analyst: 'mistral', devil: 'mistral', visionary: 'mistral' });
+    await demander(debat);
+    expect(preparer).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('board-confirmation')).toBeNull();
+    fireEvent.click(screen.getByText('Passer à Mistral Large 4.0'));
+    const carte = await screen.findByTestId(debat ? 'debat-confirmation' : 'board-confirmation');
+    expect(carte).toHaveTextContent(large);
+    expect(carte).not.toHaveTextContent(/mistral-5/);
+    expect(carte).toHaveTextContent('mistral-medium-3-5');
+    expect(carte).toHaveTextContent(/0,70\s*\$.*2,10\s*\$.*million de jetons/);
+    expect(api.setLLMConfig).not.toHaveBeenCalled();
+    expect(lancer).not.toHaveBeenCalled();
+    const attendu = expect.objectContaining({ question, context: contexte,
+      modeles: { analyst: large, devil: large, visionary: 'mistral-medium-3-5' },
+      fournisseurs: expect.objectContaining({ strategist: 'openai', pragmatic: 'openai' }) });
+    if (debat) expect(preparer).toHaveBeenCalledWith(attendu);
+    fireEvent.click(screen.getByText('Confirmer et lancer'));
+    expect(lancer).toHaveBeenCalledTimes(1);
+    expect(lancer.mock.calls[0][0]).toEqual(attendu);
+    expect(JSON.parse(localStorage.getItem(CLE_DES_MODELES)!).devil.modele).toBe(large);
+  });
+
+  it('la synthèse seule attend et la nouvelle carte reprend le service réellement enregistré', async () => {
+    synthese = flash;
+    await ouvrir();
+    await demander();
+    expect(screen.queryByTestId('board-confirmation')).toBeNull();
+    fireEvent.click(screen.getByText('Passer à Mistral Large 4.0'));
+    const carte = await screen.findByTestId('board-confirmation');
+    expect(carte).toHaveTextContent('Synthèse par Mistral · ' + large);
+    expect(carte).toHaveTextContent(/0,70\s*\$.*2,10\s*\$/);
+    expect(api.setLLMConfig).toHaveBeenCalledWith('mistral', large, undefined, undefined, undefined, flash);
+    expect(lancer).not.toHaveBeenCalled();
+  });
+
+  it('le clic sur Large au démarrage couvre aussi les conseillers et garde les autres choix du poste', async () => {
+    synthese = flash;
+    offres.mockImplementation(async () => ({
+      ...destinations(), par_defaut: Object.fromEntries(roles.map(role => [role, 'mistral'])),
+    }));
+    localStorage.setItem(CLE_DES_MODELES, JSON.stringify({
+      analyst: { fournisseur: 'mistral', modele: nano },
+      devil: { fournisseur: 'mistral', modele: 'mistral-medium-3-5' },
+    }));
+    await ouvrir({ analyst: 'mistral', devil: 'mistral', pragmatic: 'openai' }, true);
+    await demander(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(preparer).toHaveBeenCalledWith(expect.objectContaining({
+      modeles: { analyst: large, strategist: large, devil: 'mistral-medium-3-5', visionary: large },
+      fournisseurs: expect.objectContaining({ pragmatic: 'openai' }),
+    }));
+    expect(api.setLLMConfig).toHaveBeenCalledTimes(1);
+    expect(lancer).not.toHaveBeenCalled();
+  });
+
+  it('si la relecture rapporte encore Flash, aucune carte ne prétend avoir basculé sur Large', async () => {
+    synthese = flash;
+    offres.mockResolvedValue(destinations());
+    await ouvrir({ analyst: 'mistral' });
+    await demander(true);
+    fireEvent.click(screen.getByText('Passer à Mistral Large 4.0'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/vérifi/);
+    expect(screen.getByLabelText('Question stratégique')).toHaveValue(question);
+    expect(preparer).not.toHaveBeenCalled();
+    expect(lancer).not.toHaveBeenCalled();
+  });
+
+  it('un changement de modèle après préparation rend la carte caduque avant le clic', async () => {
+    await ouvrir();
+    await demander();
+    expect(screen.getByTestId('board-confirmation')).toBeVisible();
+    synthese = flash;
+    await act(async () => { window.dispatchEvent(new Event('therese:llm-config-changed')); });
+    expect(screen.queryByTestId('board-confirmation')).toBeNull();
+    await demander();
+    expect(screen.getByText('Continuer avec 5 Flash')).toBeVisible();
+    expect(lancer).not.toHaveBeenCalled();
+  });
+
+  it('un changement de synthèse pendant la préparation ne laisse pas lancer une préversion imprévue', async () => {
+    await ouvrir();
+    preparer.mockImplementationOnce(async demande => {
+      synthese = flash;
+      return cartePour(demande);
+    });
+    await demander(true);
+    expect(screen.queryByText('Confirmer et lancer')).toBeNull();
+    expect(screen.getByLabelText('Question stratégique')).toHaveValue(question);
+    await demander(true);
+    expect(screen.getByText('Continuer avec 5 Flash')).toBeVisible();
+    expect(lancer).not.toHaveBeenCalled();
+  });
+
+  it('un modèle de synthèse Mistral illisible ne donne pas le droit de lancer', async () => {
+    await ouvrir();
+    offres.mockResolvedValue({ ...destinations(), synthese: 'mistral', synthese_modele: null });
+    await demander();
+    expect(screen.queryByText('Confirmer et lancer')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(/vérifier les modèles/);
+    expect(lancer).not.toHaveBeenCalled();
+  });
+
+  it('si les destinations deviennent illisibles, réessayer garde la question et retrouve le choix', async () => {
+    await ouvrir({ strategist: 'mistral' });
+    offres.mockRejectedValueOnce(new Error('Lecture interrompue'));
+    await demander(true);
+    expect(preparer).not.toHaveBeenCalled();
+    expect(screen.getByText(/Les clés saisies n’ont pas pu être lues/)).not.toHaveTextContent('le moteur choisira');
+    expect(screen.getByLabelText('Question stratégique')).toHaveValue(question);
+    await demander(true);
+    expect(screen.getByText('Continuer avec 5 Flash')).toBeVisible();
+    expect(preparer).not.toHaveBeenCalled();
+  });
+
+  it('un clic sur Large et une nouvelle préparation conservent le tarif sans figer les fournisseurs par défaut', async () => {
+    synthese = flash;
+    offres.mockImplementation(async () => ({
+      ...destinations(), par_defaut: Object.fromEntries(roles.map(role => [role, 'mistral'])),
+    }));
+    await ouvrir();
+    await demander();
+    const bouton = screen.getByText('Passer à Mistral Large 4.0');
+    fireEvent.click(bouton);
+    fireEvent.click(bouton);
+    fireEvent.click(await screen.findByText('Annuler'));
+    await demander(true);
+    expect(screen.getByTestId('debat-confirmation')).toHaveTextContent(/0,70\s*\$.*2,10\s*\$/);
+    expect(JSON.parse(localStorage.getItem(CLE_DU_CHOIX)!)).toEqual({});
+    expect(api.setLLMConfig).toHaveBeenCalledTimes(1);
+    expect(lancer).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('aucune préversion utilisée, mode local %s', async local => {
+    if (local) synthese = flash;
+    await ouvrir(local ? { analyst: 'mistral' } : {});
+    if (local) fireEvent.click(screen.getByRole('radio', { name: /Souverain/ }));
+    await demander();
+    expect(screen.getByTestId('board-confirmation')).toHaveTextContent(local ? 'Ollama local' : 'gpt-6');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.getLLMConfig).not.toHaveBeenCalledWith({ sansCatalogue: true });
+    expect(lancer).not.toHaveBeenCalled();
+  });
 });

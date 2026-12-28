@@ -31,6 +31,7 @@ from app.services.retouche.commun import (
 )
 from app.services.retouche.couleurs import ouvrir
 from app.services.retouche.formulaire_word import Formulaire, remplir_les_formulaires
+from app.services.retouche.nombres_word import nombres_seuls
 from app.services.retouche.numerotation import Numerotation
 from app.services.retouche.texte_xml import (
     XML_ESPACE,
@@ -136,7 +137,9 @@ class _Unite:
 def _ligne_lue(textes: Sequence[str]) -> str:
     """Une ligne de tableau sans ses cases vides ni répétées : chacun écrit une fusion à sa façon."""
     pleines = [x for x in textes if x.strip()]
-    lue: str = cle(" | ".join(x for r, x in enumerate(pleines) if not r or x != pleines[r - 1]))
+    # Normaliser chaque case avant la jointure. Sinon les pointillés de
+    # la valeur absorbent l’espace du séparateur et masquent le libellé.
+    lue = " | ".join(cle(x) for r, x in enumerate(pleines) if not r or x != pleines[r - 1])
     return lue
 
 
@@ -1477,6 +1480,11 @@ def _ecrire_case(case: Any, texte: str) -> None:
 
 def retoucher_word(chemin: Path, contenu: str, sortie: Path, *, titre: str | None = None, permis: Permis | None = None) -> Bilan:
     copie = _Copie(chemin, permis or Permis())
-    bilan = copie.reporter(contenu, titre)
+    droits = copie.permis
+    bilan = None
+    if not (droits.passages or droits.autre or droits.traduction or droits.a_retirer or droits.vide):
+        bilan = nombres_seuls(copie.document, contenu, _noeuds)
+    if bilan is None:
+        bilan = copie.reporter(contenu, titre)
     copie.enregistrer(sortie)
     return bilan

@@ -222,19 +222,25 @@ class TestLaDeliberation:
             assert kwargs["model_override"] == frontier(fournisseur)
 
     @pytest.mark.asyncio
-    async def test_cle_retiree_entre_le_choix_et_le_lancement(self, monkeypatch):
+    @pytest.mark.parametrize("principal", ["ollama", "openai"])
+    async def test_cle_retiree_entre_le_choix_et_le_lancement(self, monkeypatch, principal):
         """L'écran a proposé OpenAI ; la clé est retirée ; le lancement refuse
         en nommant le fournisseur, sans interroger qui que ce soit."""
         from app.models.board import BoardMode, BoardRequest
         from app.services.board import BoardService, fournisseurs_pour_l_ecran
         from app.services.error_handler import ErreurPourEcran
 
+        # Le service du profil précédent peut encore être Mistral. Ici le
+        # stratège prend OpenAI par son rôle ou par le choix du profil.
+        appels: list[tuple[str, dict]] = []
+        _brancher(monkeypatch, appels, principal_=principal)
         _poser_les_cles(monkeypatch, ["openai", "mistral"])
         choix_de_l_ecran = (await fournisseurs_pour_l_ecran()).par_defaut
         assert choix_de_l_ecran["strategist"] == "openai"
+        assert appels == []
+        assert FakeLLM.interroges == []
 
         _poser_les_cles(monkeypatch, ["mistral"])
-        appels: list[tuple[str, dict]] = []
         _brancher(monkeypatch, appels)
         demande = BoardRequest(
             question="Faut-il ouvrir un second atelier ?", mode=BoardMode.CLOUD,

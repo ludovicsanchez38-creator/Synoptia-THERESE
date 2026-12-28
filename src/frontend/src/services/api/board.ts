@@ -51,6 +51,7 @@ export interface FournisseursDuBoard {
   synthese_tarif_connu?: boolean | null;
   synthese_locale?: boolean | null;
   synthese_modele?: string | null;
+  tarif_large_usd_par_million?: { entree: number; sortie: number } | null;
 }
 
 export interface CoutAvis {

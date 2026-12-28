@@ -191,15 +191,22 @@ def _hauteur_du_tableau(tableau: Any, largeur: float, connus: dict[str, tuple[An
     return total
 
 
+def _metriques_connues(document: Any) -> bool:
+    return all(document.styles[i].font.name == "Arial" for i in ("Normal", "Title") if i in document.styles)
+
+
 def pages_estimees(document: Any) -> float:
     section = document.sections[0]
     largeur = (section.page_width - section.left_margin - section.right_margin) / Length._EMUS_PER_PT
     utile = (section.page_height - section.top_margin - section.bottom_margin) / Length._EMUS_PER_PT
     if document.core_properties.category == AFFICHE:
-        # En gros caractères, une police de remplacement plus large que
-        # Calibri suffit à renvoyer un mot ou une adresse à la ligne.
-        largeur *= 0.81
-        utile *= 0.91
+        # Garder une réserve pour le remplacement de la police, sans
+        # retrancher une seconde marge dans la hauteur disponible.
+        if _metriques_connues(document):
+            largeur *= 0.89
+        else:
+            largeur *= 0.81
+            utile *= 0.91
     total, dernier = 0.0, 0.0
     connus: dict[str, tuple[Any, Any, Any]] = {}
     for enfant in document.element.body.iterchildren():
@@ -267,14 +274,30 @@ def tenir_sur_une_page(document: Any, *, echelle: float = 1.0) -> str | None:
 def _garder_les_mots_entiers(document: Any, largeur: float) -> list[tuple[Any, Any]]:
     """Une adresse e-mail plus large que la feuille baisse seule, pas toute l'affiche. Rend ce qui a changé, pour pouvoir revenir."""
     changes = []
+    reserve = 1.02 if _metriques_connues(document) else 1.10
     for paragraphe in document.paragraphs:
         for run in paragraphe.runs:
             taille = _taille(run, paragraphe)
-            long = max((stringWidth(mot, "Helvetica-Bold", taille) * 1.10 for mot in re.split(r"[ \n\t]+", run.text)), default=0.0)
+            long = max((stringWidth(mot, "Helvetica-Bold", taille) * reserve for mot in re.split(r"[ \n\t]+", run.text)), default=0.0)
             if long > largeur:
                 changes.append((run, run.font.size))
                 run.font.size = Pt(max(_PLUS_PETIT, math.floor(taille * largeur / long)))
     return changes
+
+
+def _repartir_affiche(document: Any) -> None:
+    """Distribuer l’espace restant entre les blocs, sans renvoyer de mot à la ligne."""
+    paragraphes = [p for p in document.paragraphs if p.text.strip()]
+    if len(paragraphes) < 2 or document.tables or not _metriques_connues(document):
+        return
+    section = document.sections[0]
+    hauteur = (section.page_height - section.top_margin - section.bottom_margin) / Length._EMUS_PER_PT
+    libre = (0.93 - pages_estimees(document)) * hauteur
+    if libre > 0:
+        connus: dict[str, tuple[Any, Any, Any]] = {}
+        for premier, suivant in zip(paragraphes, paragraphes[1:], strict=False):
+            espace = max(_espaces(premier, connus)[1], _espaces(suivant, connus)[0])
+            premier.paragraph_format.space_after = Pt(espace + libre / (len(paragraphes) - 1))
 
 
 def remplir_la_page(document: Any) -> None:
@@ -284,11 +307,15 @@ def remplir_la_page(document: Any) -> None:
         section.top_margin = section.bottom_margin = Cm(1.6)
     largeur = (document.sections[0].page_width - document.sections[0].left_margin * 2) / Length._EMUS_PER_PT
     mesures = _mesures(document)
+    # La première version aère les blocs. La suivante peut récupérer
+    # ces intervalles pour agrandir les lettres sans supprimer de texte.
+    plafond = 0.73 if _metriques_connues(document) else 0.82
     for centieme in range(300, 95, -5):
         for noeud, attribut, valeur in mesures:
             noeud.set(attribut, str(round(valeur * centieme / 100)))
         baisses = _garder_les_mots_entiers(document, largeur)
-        if pages_estimees(document) <= 0.82 or centieme == 100:
+        if pages_estimees(document) <= plafond or centieme == 100:
+            _repartir_affiche(document)
             return
         for run, taille in baisses:
             run.font.size = taille
@@ -308,15 +335,37 @@ def agrandir_affiche(document: Any, style: dict[str, Any]) -> None:
                 tailles.append((run, _taille(run, p), run.font.size, vise))
             position += len(run.text)
     section = document.sections[0]
+    gauche, droite = section.left_margin, section.right_margin
+    section.left_margin = section.right_margin = Cm(1.2)
     largeur = (section.page_width - section.left_margin - section.right_margin) / Length._EMUS_PER_PT
     tout = style.get("agrandir_affiche")
-    for gain, accent in [(12, 60), (12, 50), (12, 35), (10, 20), (8, 12), (5, 8), (0, 15), (0, 8), (0, 4)]:
+    espaces = []
+    for p in document.paragraphs:
+        mise = p.paragraph_format
+        espaces.append((mise, mise.space_before, mise.space_after, mise.line_spacing))
+        mise.space_before, mise.space_after = Pt(0), Pt(2)
+        mise.line_spacing = 1.0
+    # Un quart de plus sur toute la feuille. Réserver les écarts plus forts
+    # à la ligne désignée, en maintenant la hiérarchie des autres lignes.
+    paliers = [(25, 25), (20, 25), (15, 20), (10, 15), (5, 8), (0, 4)]
+    if any(vise for _, _, _, vise in tailles):
+        paliers = [(25, 50), (25, 35), *paliers]
+    for gain, accent in paliers:
         for run, taille, origine, vise in tailles:
             ajout = accent if vise else gain if tout else 0
             run.font.size = Pt(math.ceil(taille * (100 + ajout) / 50) / 2) if ajout else origine
-        # Une adresse ou un nom ne doit ni se casser ni devenir plus petit.
-        if not _garder_les_mots_entiers(document, largeur) and pages_estimees(document) <= 0.90:
+        _garder_les_mots_entiers(document, largeur)
+        if _metriques_connues(document):
+            for p in document.paragraphs:
+                hauteur = max((_taille(run, p) for run in p.runs if run.text.strip()), default=0.0)
+                if hauteur:
+                    p.paragraph_format.line_spacing = Pt(hauteur * 1.12)
+        if pages_estimees(document) <= 0.95:
+            _repartir_affiche(document)
             return
+    section.left_margin, section.right_margin = gauche, droite
+    for mise, avant, apres, interligne in espaces:
+        mise.space_before, mise.space_after, mise.line_spacing = avant, apres, interligne
     for run, _, origine, _ in tailles:
         run.font.size = origine
 

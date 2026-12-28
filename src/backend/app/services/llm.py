@@ -645,7 +645,7 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
             # même si la migration du démarrage n'a pas encore tourné.
             from app.services.modeles_catalogue import modele_en_service
 
-            model = modele_en_service(selected_model) or default_model
+            model = modele_en_service(selected_model, selected_provider) or default_model
             # Revue Grok 0.70.0 : la fenêtre suit le modèle choisi, pas seulement le fournisseur.
             from app.services.modeles_catalogue import fenetre_de_contexte
 
@@ -1440,12 +1440,12 @@ def get_llm_service_for_provider(
                 )
                 row = result.fetchone()
                 if row and row[0]:
-                    from app.services.modeles_catalogue import modele_en_service
-
-                    user_model = modele_en_service(row[0])
+                    user_model = row[0]
     except Exception as e:
         logger.debug("Erreur LLM service (non critique): %s", e)
-    model = model_override or user_model or default_model
+    from app.services.modeles_catalogue import modele_en_service
+
+    model = modele_en_service(model_override or user_model, provider_name) or default_model
     # BUG-098 : pour Ollama sans modèle explicite, prendre le 1er modèle installé.
     if provider_name == "ollama" and not model_override and not user_model:
         model = detect_default_ollama_model()

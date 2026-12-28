@@ -113,7 +113,6 @@ ORDRE = {
         "mistral-5-nano",
         "mistral-large-4-0",
         "mistral-medium-3-5",
-        "mistral-large-4",
         "mistral-medium-latest",
         "mistral-large-latest",
         "mistral-large-2512",
@@ -128,7 +127,7 @@ TARIFS = {
     "claude-sonnet-5-5": {"input": 2.00, "output": 10.00},
     "claude-haiku-5-5": {"input": 0.10, "output": 0.50},
     "grok-4.7": {"input": 2.00, "output": 6.00},
-    "mistral-large-4": {"input": 1.36, "output": 4.18},
+    "mistral-large-4-0": {"input": 0.70, "output": 2.10},
     "gemini-3.8-flash": {"input": 0.75, "output": 3.75},
 }
 
@@ -211,7 +210,7 @@ class TestCatalogueM1:
         assert resoudre_effort("grok-4.7", "high") == "high"
         assert resoudre_effort("gemini-3.8-flash", "max", "gemini") == "HIGH"
         assert resoudre_effort("gemini-3.8-flash", "minimal", "gemini") is None
-        assert "mistral-large-4" in modeles_ordonnes("mistral")
+        assert "mistral-large-4" not in modeles_ordonnes("mistral")
         assert resoudre_effort("mistral-large-4", "high", "mistral") is None
 
 
@@ -450,7 +449,7 @@ def test_gemini_38_envoie_le_niveau_sans_temperature_ni_minimal():
 
 
 def test_mistral_large_4_n_envoie_pas_deffort():
-    assert "mistral-large-4" in modeles_ordonnes("mistral")
+    assert "mistral-large-4" not in modeles_ordonnes("mistral")
     config = LLMConfig(LLMProvider.MISTRAL, "mistral-large-4", api_key="m", effort="high")
     corps = MistralProvider(config, _client())._build_request_body(
         [{"role": "user", "content": "salut"}],
@@ -602,14 +601,15 @@ async def test_mistral_large_4_fait_un_tour_doutil():
 
 @pytest.mark.asyncio
 async def test_la_config_expose_leffort_reellement_transmis(client):
-    """La puce lit effort_resolu : None pour Large 4, la valeur émise sinon."""
+    """La puce lit effort_resolu : Large 4.0 reçoit le réglage choisi."""
     mistral = await client.post(
         "/api/config/llm",
         json={"provider": "mistral", "model": "mistral-large-4", "effort": "high"},
     )
     assert mistral.status_code == 200
     assert mistral.json()["effort"] == "high"
-    assert mistral.json().get("effort_resolu", "ABSENT") is None
+    assert mistral.json()["model"] == "mistral-large-4-0"
+    assert mistral.json()["effort_resolu"] == "high"
 
     haiku = await client.post(
         "/api/config/llm",
@@ -634,8 +634,8 @@ def test_les_agents_recoivent_les_modeles_a_outils_documentes():
     ):
         assert identifiant in par_id
         assert par_id[identifiant].get("recommended") is not True
-    assert "mistral-large-4" in par_id
-    assert par_id["mistral-large-4"].get("recommended") is not True
+    assert "mistral-large-4" not in par_id
+    assert par_id["mistral-large-4-0"].get("recommended") is not True
     assert "grok-4.7-fast" not in par_id
     assert sum(1 for m in AVAILABLE_MODELS if m.get("recommended")) == 1
     premiers = {}

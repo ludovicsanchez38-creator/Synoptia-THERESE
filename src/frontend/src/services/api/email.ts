@@ -4,6 +4,7 @@
  * Gestion email Gmail OAuth, messages, labels et fonctionnalités intelligentes.
  */
 
+import { avantDemandeInteractive } from '../../lib/demandeInteractive';
 import { API_BASE, ApiError, apiFetch, request } from './core';
 
 export interface EmailAccount {
@@ -609,6 +610,7 @@ export async function generateEmailResponse(
   tone: string;
   length: string;
 }> {
+  if (avantDemandeInteractive) await avantDemandeInteractive();
   const response = await apiFetch(
     `${API_BASE}/api/email/messages/${messageId}/generate-response?account_id=${accountId}`,
     {
@@ -635,6 +637,7 @@ export async function generateNewEmail(
     subject?: string;
   },
 ): Promise<{ subject: string; body: string; ai_generation_id?: string | null; tone?: string; length?: string }> {
+  if (avantDemandeInteractive) await avantDemandeInteractive();
   const requete = accountId ? `?account_id=${encodeURIComponent(accountId)}` : '';
   const response = await apiFetch(`${API_BASE}/api/email/compose/generate${requete}`, {
     method: 'POST',

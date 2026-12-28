@@ -86,7 +86,7 @@ export const DECORATIONS: Record<string, { name: string; badge?: string }> = {
   'mistral-medium-latest': { name: 'Mistral Medium Latest', badge: GENERATION_PRECEDENTE },
   // Déprécié par Mistral (plan 0.91, point 3) : proposé, date de retrait dite.
   'mistral-large-2512': { name: 'Mistral Large 2512', badge: 'Retrait le 30/04/2027' },
-  'mistral-large-4': { name: 'Mistral Large 4', badge: 'Préversion' },
+  'mistral-large-4': { name: 'Mistral Large 4.0' },
   // 17/12/2026 : « Public Preview » sur les deux fiches Mistral 5.
   'mistral-5-0-flash': { name: 'Mistral 5.0 Flash', badge: 'Préversion' },
   'mistral-5-flash': { name: 'Mistral 5 Flash', badge: 'Préversion' },
@@ -344,4 +344,14 @@ export const FOURNISSEURS: FournisseurConfig[] = METADONNEES_FOURNISSEURS.map((f
 /** Tête du catalogue généré, partagée par la mise en route et les réglages. */
 export function modeleParDefaut(fournisseur: LLMProvider): string {
   return FOURNISSEURS.find((p) => p.id === fournisseur)?.models[0]?.id ?? '';
+}
+
+export const MISTRAL_LARGE = 'mistral-large-4-0';
+
+/** Le badge d'un autre service n'implique pas les conditions de Mistral. */
+export function preversionMistral(
+  fournisseur: string | null, modele: string | null, choixFait = false,
+): string | null {
+  return fournisseur === 'mistral' && modele && !choixFait
+    && DECORATIONS[modele]?.badge === 'Préversion' ? modele : null;
 }

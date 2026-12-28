@@ -48,6 +48,7 @@ COULEURS: dict[str, str] = {
     "bordeaux": "6E1B2E", "lie de vin": "5E1B2F", "grenat": "7A1E2C", "carmin": "9E1B32", "corail": "E2674F",
     "saumon": "E48F77", "terracotta": "B8532F", "terre cuite": "B8532F", "rouille": "A4501F", "ocre": "C0882D",
     "ocre jaune": "CF9A2F", "ocre rouge": "A4552F", "orange": "D9680F", "abricot": "E79A5C", "mandarine": "E0701A",
+    "jaune fluo": "FFFF00", "jaune fluorescent": "FFFF00",
     "jaune": "E3B019", "jaune moutarde": "C4921A", "moutarde": "C4921A", "dore": "C9A24A", "or": "C9A24A",
     "miel": "CB8E22", "cuivre": "A9643A", "bronze": "8A6A3B", "marron": "6B4226", "brun": "5E3E2A",
     "chocolat": "4E3023", "caramel": "A9683A", "camel": "B68A57", "rose": "C8447A", "rose poudre": "DDB0AE",
@@ -633,6 +634,9 @@ def mots_a_colorer(liste: Sequence[dict[str, Any]], fmt: str) -> list[dict[str, 
     for element in liste:
         dite = _plat(_couleurs_bien_ecrites(f"en {element.get('couleur') or ''}"))[3:]
         couleur = next(iter(_couleurs_lues(dite)), None) or _couleur_lue(dite)
+        # Le jaune du feutre est celui du fond. Garder les nuances demandées et le jaune de la police.
+        if fmt == "xlsx" and element.get("surligner") and dite.strip() == "jaune":
+            couleur = COULEURS["jaune fluo"]
         grand = {"grand": True} if element.get("plus_grand") else {}
         colonne, valeur, texte = (str(element.get(c) or "").strip(" «»") for c in ("colonne", "valeur", "texte"))
         if couleur is None and not grand:
