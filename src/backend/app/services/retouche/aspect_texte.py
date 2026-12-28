@@ -24,6 +24,7 @@ _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 _CHOIX = "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent"
+_SANS_PLACE = "il n'y a pas de place pour agrandir le texte sans dépasser les cadres"
 
 
 def _encre(fond: str, couleur: str) -> str:
@@ -141,7 +142,7 @@ def _word(archive: ZipFile, fond: str, grand: bool, changements: dict[str, bytes
         if empreinte(racine) != empreinte(lire_xml(archive.read(nom))):
             changements[nom] = etree.tostring(racine, encoding="utf-8")
     if grand and not agrandis:
-        raise NonRetouchable("je n'y trouve pas de texte à agrandir", 1.0)
+        raise NonRetouchable(_SANS_PLACE if bloques else "je n'y trouve pas de texte à agrandir", 1.0)
     rendu.avis.extend(_faute_de_place(bloques))
 
 
@@ -201,7 +202,7 @@ def _powerpoint(source: Path, fond: str, grand: bool, changements: dict[str, byt
                     bloques += 1
         changements[str(diapo.part.partname).lstrip("/")] = diapo.part.blob
     if grand and not agrandis:
-        raise NonRetouchable("il n'y a pas de place pour agrandir le texte sans dépasser les cadres", 1.0)
+        raise NonRetouchable(_SANS_PLACE, 1.0)
     rendu.avis.extend(_faute_de_place(bloques))
 
 
