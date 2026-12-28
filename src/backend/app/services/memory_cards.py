@@ -228,7 +228,70 @@ async def lire_pour_chat(requete: str, scope: str, scope_id: str | None,
                     if attestee(f) and (concerne(f) or liee(f) or (
                         scope == 'all' and f.scope == 'project' and f.kind in ('preference', 'correction')))]
         # 0.93 (décision de Ludo du 22/12) : une fiche n'accompagne un message que si elle le concerne.
-        return [presenter(f) for f in sorted(fiches, key=rang) if concerne(f)]
+        return [presenter(f) | _de_qui(f, contacts) for f in sorted(fiches, key=rang) if concerne(f)]
+
+
+def _numero(texte: str) -> str:
+    chiffres = re.sub(r'\D', '', texte)
+    return re.sub(r'^(?:0033|33)(?=[1-9]\d{8}$)', '0', chiffres)
+
+
+_NUMEROS_RE = re.compile(r'(?<!\d)(?:(?:\+|00)33[ .-]?(?:\(0\))?[ .-]?|0)[1-9](?:[ .-]?\d{2}){4}(?!\d)')
+_ADRESSES_RE = re.compile(r'[^\s@<>(),;:«»"]+@[^\s@<>(),;:«»"]+\.\w+')
+
+
+def _de_qui(f: MemoryCard, contacts: dict[str, Contact]) -> dict[str, Any]:
+    """0.94 : « Paie toujours en trois fois » partait sans dire de qui ; et une coordonnée notée ici peut avoir changé au carnet."""
+    from app.services.fiches_concernees import personne_de
+
+    contact = (personne_de(f, contacts) or (None,))[0]
+    if contact is None:
+        return {}
+    dit = f'{f.title} {f.content}'
+    numeros, courriels = {_numero(n) for n in _NUMEROS_RE.findall(dit)}, {m.casefold().rstrip('.') for m in _ADRESSES_RE.findall(dit)}
+    ailleurs = {}
+    if numeros and contact.phone and _numero(contact.phone) not in numeros:
+        ailleurs['telephone'] = contact.phone
+    if courriels and contact.email and contact.email.strip().casefold() not in courriels:
+        ailleurs['email'] = contact.email
+    return {'personne': contact.display_name, **({'au_carnet_aujourd_hui': ailleurs, 'notee_le': date_utc(f.updated_at).date().isoformat()} if ailleurs else {})}
+
+
+async def suivre_le_carnet(session: Any, contact: Contact, avant: dict[str, str | None]) -> int:
+    """« Non, son numéro c'est le 07… » corrige la fiche du client ; la fiche mémoire qui citait l'ancien le suit.
+
+    Elle restait active, protégée, et partait avec « les corrections utilisateur priment » : l'ancien numéro revenait.
+    Seule l'ancienne valeur exacte est remplacée : un autre numéro de la même fiche (son fixe, sa fille) ne bouge pas."""
+    from app.services.fiches_concernees import personne_de
+
+    changes = {champ: (ancien, str(neuf)) for champ, ancien in avant.items()
+               if ancien and (neuf := getattr(contact, champ)) and str(neuf).strip() != ancien.strip()}
+    if not changes:
+        return 0
+    contacts = {c.id: c for c in (await session.execute(select(Contact))).scalars().all()}
+    suivies = 0
+    for f in (await session.execute(select(MemoryCard).where(col(MemoryCard.state) == 'active'))).scalars().all():
+        siens = personne_de(f, contacts)
+        if siens is None or siens[0] is None or siens[0].id != contact.id:
+            continue
+        textes = {champ: getattr(f, champ) or '' for champ in ('title', 'content', 'reason')}
+        for champ, (ancien, neuf) in changes.items():
+            for nom, texte in textes.items():
+                if champ == 'phone':
+                    texte = _NUMEROS_RE.sub(lambda n, a=ancien, x=neuf: x if _numero(n.group()) == _numero(a) else n.group(), texte)
+                else:
+                    texte = re.sub(rf'(?<!\w){re.escape(ancien.strip())}(?!\w)', lambda _, x=neuf: x, texte, flags=re.IGNORECASE)
+                textes[nom] = texte
+        if all(textes[nom] == (getattr(f, nom) or '') for nom in textes) or len(textes['title']) > 120 or len(textes['content']) > 1200:
+            continue
+        for nom, texte in textes.items():
+            setattr(f, nom, texte)
+        f.search_text = normaliser(f'{f.title} {f.content}')
+        f.version += 1
+        f.last_author, f.updated_at = 'utilisateur', datetime.now(UTC)
+        session.add(f)
+        suivies += 1
+    return suivies
 
 
 async def compter_a_confirmer(scope: str, scope_id: str | None, conversation_id: str | None = None) -> int:

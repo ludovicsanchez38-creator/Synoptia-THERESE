@@ -1289,7 +1289,10 @@ async def execute_read_contact(
     contacts = list(result.scalars().all())
     if _TOUT_LE_CARNET_RE.match(q) and not any(q in _fold(c.company or "") for c in contacts):
         return await _tout_le_carnet(contacts, session, conversation_id)
-    matches = [
+    from app.services.contacts_du_message import chercher
+
+    # 0.94 : un nom entier d'abord. « Martin » rendait Martineau et Martine Paul, et laissait les deux Paul Martin hors des cinq fiches lues.
+    matches = chercher(contacts, query) or [
         c
         for c in contacts
         if q in _fold(c.first_name or "")
@@ -1368,7 +1371,7 @@ async def execute_read_contact(
             ensure_ascii=False,
         )
 
-    noter_lecture("contact", [c.id for c in (*matches[:5], *autour[:carnet.AUTOUR])])
+    noter_lecture("contact", [c.id for c in (*matches[:25], *autour[:carnet.AUTOUR])])
     contacts_out = [
         await fiche_selon_le_contrat(c, session)
         | {"realisations": await _realisations_ou_rien(c, session, scope, scope_id, conversation_id)}
@@ -1378,7 +1381,8 @@ async def execute_read_contact(
     if any(not (c.phone and c.email) for c in matches[:5]) and (mails := await _regarder_les_mails(session)):
         consigne += " Coordonnée demandée absente de la fiche : " + mails.strip()
     if len(matches) > 5:
-        consigne += f" {len(matches)} fiches correspondent, seules les 5 premieres sont la : dis-le, ou precise la recherche."
+        consigne += (f" {len(matches)} fiches correspondent : 5 en entier, les autres dans autres_fiches. Si la demande n'en designe pas une "
+                     "(prenom, entreprise, commune), demande laquelle avant d'ecrire ou de preparer quoi que ce soit.")
     if len(contacts_out) > 1 and len(matches) <= 5 and all(carnet.meme_personne(matches[0], c) for c in matches[1:]):
         # 0.93 (Plateau, passe 7) : ressaisi au comptoir, un client avait deux fiches, et son contrat sortait sans l'adresse connue.
         consigne += (
@@ -1397,6 +1401,7 @@ async def execute_read_contact(
             "found": True,
             "count": len(contacts_out),
             "contacts": contacts_out,
+            **({"autres_fiches": [{"id": c.id, "nom": carnet.nom(c), "adresse": c.address} for c in matches[5:25]]} if len(matches) > 5 else {}),
             **(carnet.lignes_autour(autour, factures) if autour else {}),
             "consigne": consigne + (" " + consigne_autour if autour else ""),
         },

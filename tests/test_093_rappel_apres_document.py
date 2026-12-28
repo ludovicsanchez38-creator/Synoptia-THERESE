@@ -111,7 +111,8 @@ async def test_le_fil_entier_garde_le_nom_du_document(client, db_session, monkey
         chat_accord(finalite, "openai", True, "3", ["memory_cards_r2_v1"])
     async with httpx.AsyncClient(transport=httpx.MockTransport(transport_factory([]))) as http:
         preparer(monkeypatch, http, recherche)
-        premier = await client.post("/api/chat/send", json={"message": "Qu'est-ce que je dois payer ?", "stream": True})
+        # 0.94 : une question qui ne nomme personne n'emporte plus aucune fiche ; celle-ci nomme Yvan.
+        premier = await client.post("/api/chat/send", json={"message": "Qu'est-ce que je dois à Yvan Pradal ?", "stream": True})
         fil = next(e for e in evenements(premier) if e.get("type") == "done")["conversation_id"]
         second = await client.post("/api/chat/send", json={"message": "Crée une tâche : relancer Paul demain.", "stream": True,
                                                             "conversation_id": fil, "include_memory": False})

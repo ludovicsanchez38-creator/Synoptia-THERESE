@@ -43,7 +43,8 @@ async def _parties(journee, requete, *suite, scope="global", scope_id=None):
     ("Rédige 2 lignes pour remercier l'équipe", set()),
     ("Prépare un petit mot d'excuse", set()),
     ("Rappelle-moi le numéro de Mme Delorme", {"numero", "matin"}),
-    ("Propose un créneau aux Fleurs du Cours", {"numero", "vacances", "mercredi"}),
+    # 0.94 : « Mme Delorme préfère les rendez-vous le matin » n'est liée à aucune fiche client, mais c'est la fleuriste.
+    ("Propose un créneau aux Fleurs du Cours", {"numero", "matin", "vacances", "mercredi"}),
     ("Fais une attestation pour M. Petit", {"stage"}),
     ("Qui est en stage en mars ?", {"stage", "vacances"}),
     ("Fais un devis de trois heures pour Paul Rossi", {"tarif"}),

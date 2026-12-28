@@ -37,6 +37,8 @@ _FAIBLES = _MOTS_COMMUNS | _liste(
     "avez avons suis cela ceci celle celui ceux trop très peu beaucoup autre autres même mêmes chaque ici jour jours semaine semaines "
     "mois année années ans euro euros petit petite grand grande aujourd hui demain hier")
 
+MOTS_DE_TOUS_LES_JOURS = _FAIBLES
+
 #: Ce qui, dans une demande, appelle une valeur qu'une fiche donne.
 _USAGES: dict[str, frozenset[str]] = {
     "tarif": _liste("tarif tarifs prix taux coût coûts coûte coûtent combien chiffrer chiffrage chiffre montant montants heure heures horaire "
@@ -105,19 +107,18 @@ def _texte(f: MemoryCard) -> str:
     return f"{normaliser(f.subject)} {f.search_text or normaliser(f'{f.title} {f.content}')}"
 
 
-def _personne(f: MemoryCard, contacts: dict[str, Contact]) -> set[str] | None:
-    """Les noms de la personne dont parle la fiche, ou None."""
+def personne_de(f: MemoryCard, contacts: dict[str, Contact]) -> tuple[Contact | None, set[str]] | None:
+    """La personne dont parle la fiche, ou ses seuls noms si le carnet ne la connaît pas ; None : la fiche ne parle de personne."""
     if f.contact_id:
         contact = contacts.get(f.contact_id)
-        return noms_de(contact) if contact else mots(f.subject)
+        return contact, noms_de(contact) if contact else mots(f.subject)
     sujet = normaliser(f.subject)
     dits: set[str] = mots(_CIVILITE_RE.sub(" ", sujet))
-    if dits and _CIVILITE_RE.search(sujet):
-        return dits
-    for contact in contacts.values():
-        nom = mots(contact.last_name or "")
-        if nom and nom <= dits and dits <= noms_de(contact):
-            return noms_de(contact)
+    siens = [c for c in contacts.values() if (nom := mots(c.last_name or "")) and nom <= dits and dits <= noms_de(c)]
+    if len(siens) == 1:
+        return siens[0], noms_de(siens[0])
+    if siens or dits and _CIVILITE_RE.search(sujet):
+        return None, dits
     return None
 
 
@@ -144,6 +145,9 @@ def trieur(
         lus = _noms_possibles(texte)
         return {i for i, contact in contacts.items() if noms_de(contact) & lus}
 
+    from app.services.contacts_du_message import personnes_nommees
+
+    nommees = personnes_nommees(demande.texte, contacts.values())
     evoques: set[str] = set()
     if demande.reponse_precedente and _REPRISE_RE.search(normaliser(demande.texte)):
         evoques |= trouves if len(trouves := nommes(demande.reponse_precedente)) <= _PERSONNES_LUES else set()
@@ -154,9 +158,15 @@ def trieur(
         if du_dossier(f) or (demande.message_id and f.message_id == demande.message_id):
             return True
         communs = demande.forts & _forts(mots(_texte(f)))
-        if (personne := _personne(f, contacts)) is not None:
+        if (personne := personne_de(f, contacts)) is not None:
+            contact, noms = personne
+            if contact is not None:
+                # 0.94 : la note de Paul Martin partait avec un devis pour Anne Martin, pour un nom de famille en commun.
+                if contact.id in nommees or contact.id in evoques:
+                    return True
+                noms = set() if nommees else noms - mots(contact.last_name or "")
             # Deux vrais mots suffisent sans le nom : « qui est en stage en mars ? ».
-            return bool(personne & demande.noms or f.contact_id in evoques or len(communs) >= 2)
+            return bool(noms & demande.noms or not nommees and len(communs) >= 2)
         if communs:
             if f.kind not in ("preference", "correction"):
                 return True
@@ -195,9 +205,35 @@ def extrait_concerne(message: str, texte: str, nom: str, score: float) -> bool:
     question = "?" in message and not _ORDRE_POLI_RE.search(plat)
     if question or score >= _TRES_RESSEMBLANT or _PARLE_D_UN_DOCUMENT_RE.search(plat):
         return True
+    return bool(mots_partages(message, f"{re.sub(r'[_.-]+', ' ', nom)} {texte}"))
+
+
+def mots_partages(message: str, texte: str) -> set[str]:
+    """Les vrais mots de la demande que porte ce texte : « chaudières » retrouve « chaudière »."""
     demandes = {m for m in mots(message) - _FAIBLES if len(m) > 3 and not m.isdigit()}
     if not demandes:
-        return False
-    presents = mots(f"{re.sub(r'[_.-]+', ' ', nom)} {texte}")
+        return set()
+    presents = mots(texte)
     debuts = {m[:6] for m in presents if len(m) >= 6}
-    return any(m in presents or (len(m) >= 6 and m[:6] in debuts) for m in demandes)
+    return {m for m in demandes if m in presents or (len(m) >= 6 and m[:6] in debuts)}
+
+
+# --- Les gens et les projets, même règle ------------------------------------------------------------------
+
+_CHERCHE_DES_GENS_RE = re.compile(r"\b(?:qui|client(?:e|s|es)?|contacts?|prospects?|carnet|gens|personnes?)\b")
+
+
+def partages_attendus(message: str) -> int:
+    """Combien de vrais mots une fiche doit partager quand personne n'est nommé ; 0 : aucune ne part.
+
+    « Qui a une chaudière Frisquet ? » cherche des gens : un mot suffit. « Où ai-je posé une chaudière Frisquet ? » en demande
+    deux, sinon « quelle différence entre un devis et une facture ? » emporterait tous ceux qui ont demandé un devis."""
+    plat = normaliser(message)
+    if _CHERCHE_DES_GENS_RE.search(plat):
+        return 1
+    return 2 if "?" in message and not _ORDRE_POLI_RE.search(plat) else 0
+
+
+def projet_concerne(message: str, texte: str) -> bool:
+    """Un projet accompagne une question sur les projets, ou une demande qui partage un vrai mot avec lui."""
+    return bool(re.search(r"\bprojets?\b", normaliser(message)) or mots_partages(message, texte))

@@ -294,10 +294,13 @@ async def test_l_index_suit_la_meme_regle(db_session, fiches, monkeypatch):
                     for i in ("main", "notes")]
 
     monkeypatch.setattr(chat, "get_qdrant_service", lambda: Index())
+    # 0.94 : le texte vient de la fiche, relue en base, et non plus de la copie gardée par l'index.
+    noms = {i: (await db_session.get(Contact, i)).display_name for i in ("main", "notes")}
     ferme = await chat._get_memory_context("Ferrier", session=db_session, inclure_fichiers=False)
     ouvert = await chat._get_memory_context("Ferrier", session=db_session, inclure_fichiers=True)
-    assert "fiche main" in ferme and "fiche notes" not in ferme and not ferme.contient_documents
-    assert "fiche notes" in ouvert and ouvert.contient_documents
+    assert noms["main"] in ferme and noms["notes"] not in ferme and not ferme.contient_documents
+    assert noms["notes"] in ouvert and ouvert.contient_documents
+    assert "fiche main" not in ouvert and "fiche notes" not in ouvert
 
 
 # --- Les données ----------------------------------------------------------------------------

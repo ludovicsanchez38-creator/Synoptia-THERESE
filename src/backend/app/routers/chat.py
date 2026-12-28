@@ -1077,6 +1077,8 @@ async def _get_memory_context(
     # périmètre illisible ne doit pas faire tomber tout le message pour une
     # mention accessoire (relevé par la relecture adversariale).
     scope: str | None = None
+    scope_id: str | None = None
+    rapproches: dict[str, list[str]] = {"contact": [], "project": []}
     try:
         scope, scope_id = await _perimetre_de_conversation(conversation_id, session)
         from app.services.embeddings import get_embeddings_service
@@ -1130,6 +1132,10 @@ async def _get_memory_context(
             metadata = hit.get("metadata", {})
             score = hit.get("score", 0)
             bloc: str | None = None
+            if memory_type in rapproches and hit.get("entity_id") and isinstance(session, AsyncSession):
+                # 0.94 : l'index dit qui ressemble, le carnet dit qui est nommé, avec ses coordonnées d'aujourd'hui (plus bas).
+                rapproches[memory_type].append(hit["entity_id"])
+                continue
             issue_d_un_document = (memory_type, hit.get("entity_id")) in issues_de_documents
             if issue_d_un_document:
                 # Une cliente venue d'un tableau : sa fiche ne suit un ordre que s'il la concerne, comme le tableau lui-même.
@@ -1198,6 +1204,18 @@ async def _get_memory_context(
         logger.warning("Délai de recherche en mémoire dépassé, poursuite sans les résultats de l’index")
     except Exception as e:
         logger.warning(f"Failed to get memory context: {e}")
+
+    if isinstance(session, AsyncSession):
+        # Hors du délai de l'index : la personne nommée est là même s'il ne répond pas.
+        try:
+            from app.services.contacts_du_message import blocs_du_carnet
+
+            fiches, documentaires = await blocs_du_carnet(session, user_message, rapproches, scope=scope, scope_id=scope_id,
+                                                          conversation_id=conversation_id, documents_permis=inclure_fichiers)
+            context_parts[:0] = fiches
+            contient_documents |= documentaires
+        except Exception:
+            logger.warning("Fiches du carnet illisibles, poursuite sans elles", exc_info=True)
 
     # RAG juridique : injecter les références légales VÉRIFIÉES (corpus Légifrance)
     # si le message touche un sujet juridique, pour ancrer le modèle au lieu de sa
