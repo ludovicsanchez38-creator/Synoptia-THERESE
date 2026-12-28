@@ -519,9 +519,9 @@ class LocalCalendarProvider(CalendarProvider):
 
     async def modifier_serie(
         self, agenda: str, souche: CalendarEventDTO, seance: CalendarEventDTO,
-        demande: UpdateEventRequest, ensemble: bool,
+        demande: UpdateEventRequest | None, ensemble: bool,
     ) -> None:
-        """Une écriture conditionnelle, l’exclusion et la nouvelle séance dans la même transaction."""
+        """Une écriture conditionnelle, l’exclusion et la nouvelle séance dans la même transaction. Sans demande, la séance s'en va."""
         import json
 
         from sqlalchemy import update
@@ -534,6 +534,8 @@ class LocalCalendarProvider(CalendarProvider):
             raise ConflitDeVersion
         maintenant = datetime.now(UTC)
         champs: dict[str, object] = {"synced_at": maintenant}
+        retirer = demande is None
+        demande = demande or UpdateEventRequest()
         if demande.summary is not None:
             champs["summary"] = demande.summary
         if demande.location is not None:
@@ -564,7 +566,7 @@ class LocalCalendarProvider(CalendarProvider):
         ).values(**champs).returning(col(CalendarEvent.id))
         if (await self._session.execute(requete)).scalar_one_or_none() is None:
             raise ConflitDeVersion
-        if not ensemble:
+        if not ensemble and not retirer:
             self._session.add(copie)
         await self._session.commit()
 

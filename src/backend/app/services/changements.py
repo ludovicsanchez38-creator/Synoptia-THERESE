@@ -874,7 +874,7 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
     local = isinstance(source.fournisseur, LocalCalendarProvider)
     dto, debut, fin = choisi.objet.dto, choisi.objet.debut, choisi.objet.fin
     serie = bool(dto.recurrence or dto.recurring_event_id or str(dto.id).startswith('occurrence:'))
-    if serie and (geste != 'modifier' or not dto.recurring_event_id):
+    if serie and (not dto.recurring_event_id or (geste != 'modifier' and not local)):
         raise Refus(f'{choisi.en_clair()} se répète. Pour une suppression ou une date non identifiable, ouvre l’agenda d’origine.')
     carte = _Carte(_nomme('Rendez-vous' if isinstance(debut, datetime) else 'Dans ton agenda,', choisi.nom), {
         'id': str(dto.id), 'agenda': destination['calendar_id'], 'compte': source.compte, 'destination': destination,
@@ -890,6 +890,14 @@ async def _preparer_rendez_vous(arguments: dict[str, Any], geste: str, session: 
     carte.a_savoir += await _rappels_du_rendez_vous(session, choisi.nom, _en_date(debut))
     if geste == 'annuler':
         carte.apres = 'supprimé de ton agenda'
+        if serie:
+            # Un agenda importé n'a pas « d'agenda d'origine » où aller : la séance se retire ici, jamais la série.
+            from .calendar import series
+
+            carte.cible['serie'], _ = await series.preparer(source.fournisseur, source.reference, dto, {})
+            carte.cible['serie'].update(fil=perimetre.conversation_id, dossier=dossier)
+            carte.apres = 'supprimé pour ce jour seulement'
+            carte.a_savoir.append('Ce rendez-vous se répète : les autres dates restent.')
         return carte
     restes = _ce_qui_reste(perimetre, {'lieu': ('Lieu', dto.location)}, 'ce rendez-vous dans Agenda')
     carte.a_savoir += restes

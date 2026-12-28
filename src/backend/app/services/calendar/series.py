@@ -197,6 +197,15 @@ async def appliquer(
     fournisseur: Any, agenda: str, repere: dict[str, Any], valeurs: dict[str, Any], carte: dict[str, Any],
     verifier_destination: Callable[[], Awaitable[None]],
 ) -> str:
+    if carte.get("geste") == "annuler" and isinstance(fournisseur, LocalCalendarProvider):
+        # La séance s'en va, la série reste. Aucune portée à choisir : rien n'efface toute une série d'ici.
+        try:
+            seance, souche = await _relire(fournisseur, agenda, repere)
+            await verifier_destination()
+            await fournisseur.modifier_serie(agenda, souche, seance, None, False)
+        except ConflitDeVersion as exc:
+            raise Refus(_PERIMEE) from exc
+        return f'{carte["element"]} : supprimé pour ce jour seulement, {carte["avant"]}. Les autres dates restent.'
     portee = carte.get("_portee_rendez_vous")
     ensemble = portee == "serie"
     if carte.get("geste") != "modifier" or (portee != "jour" and not (ensemble and carte.get("_choix_serie", {}).get("ensemble"))):
