@@ -69,7 +69,7 @@ describe('le carnet se lit en entier', () => {
 
 describe('les écrans qui en dépendent', () => {
   it('une relance posée sur une fiche ancienne apparaît', async () => {
-    render(<FollowUpsWorkspaceCanvas onClose={vi.fn()} />);
+    render(<FollowUpsWorkspaceCanvas onClose={vi.fn()} onOpenEmail={vi.fn()} />);
     expect(await screen.findByText(/Zoé Le Goff/)).toBeInTheDocument();
   });
 
