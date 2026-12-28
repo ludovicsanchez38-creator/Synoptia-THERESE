@@ -293,11 +293,24 @@ def _liens(formes: list[tuple[Any, Mesure]], grille: Grille) -> list[Any]:
     return trouves
 
 
+def _groupes_en_damier(formes: list[tuple[Any, Mesure]]) -> Grille | None:
+    """Quatre cartes groupées en carré : chaque groupe est une carte entière. La cinquième s'écrivait dans la case du prix de la quatrième."""
+    groupes = [(f, m) for f, m in formes if f.tag == qn("p:grpSp") and _texte(f)]
+    lignes = [sum(bool(_texte(p)) for p in f.iter(qn("a:p"))) for f, _ in groupes]
+    if len(groupes) < 4 or len(set(lignes)) > 1 or lignes[0] < 2 or (rangees := _damier(groupes)) is None:
+        return None
+    ordre, xs, ys = rangees
+    if len(xs) < 2 or len(ys) < 2:
+        return None  # Une seule file : `cartes.rangees` la connaît.
+    large, haut = median(m[2] for _, m in ordre), median(m[3] for _, m in ordre)
+    return Grille([[f] for f, _ in ordre], len(xs), (xs[0] - large / 2, ys[0] - haut / 2), (xs[1] - xs[0], ys[1] - ys[0]), (large, haut))
+
+
 def grille(arbre: Any) -> Grille | None:
     """Les cartes de la diapositive : au moins trois (ou deux formules à prix), chacune d'au moins deux cadres, au même pas."""
     formes = [(f, m) for f in arbre.iterchildren(*(qn(x) for x in _CADRES))
               if f.find(f".//{qn('p:nvPr')}/{qn('p:ph')}") is None and (m := _mesures(f)) is not None]
-    trouvee = _sur_des_fonds(formes) or _sans_fond([x for x in formes if x[0].tag != qn("p:cxnSp")]) or _deux_formules(formes)
+    trouvee = _groupes_en_damier(formes) or _sur_des_fonds(formes) or _sans_fond([x for x in formes if x[0].tag != qn("p:cxnSp")]) or _deux_formules(formes)
     if trouvee is not None:
         trouvee.liens = _liens(formes, trouvee)
     return trouvee
@@ -854,6 +867,14 @@ def _hauteur_du_texte(forme: Any, large: float, corps: float) -> float:
     return float(lignes * corps * 1.2)
 
 
+def _largeur_utile(forme: Any, mesure: Mesure) -> float:
+    """En points : ce que le dessin laisse au texte. Un rond et une flèche en gardent moins que leur cadre."""
+    dessin = forme.find(f"{qn('p:spPr')}/{qn('a:prstGeom')}")
+    genre = dessin.get("prst") if dessin is not None else ""
+    large = mesure[2] * 0.707 if genre == "ellipse" else mesure[2] - mesure[3] if genre == "chevron" else mesure[2] - mesure[3] / 2 if genre == "homePlate" else mesure[2]
+    return float(large - 183000) / 12700  # Les deux marges intérieures d'un cadre.
+
+
 def garder_les_mots_entiers(grille: Grille) -> None:
     """Dans une carte resserrée, « Climatisation » se coupait en « Climatisatio-n », et une description descendait sur le prix.
     Toute la rangée baisse d'autant, pas une carte seule."""
@@ -864,11 +885,12 @@ def garder_les_mots_entiers(grille: Grille) -> None:
             mesure, corps = _mesures(forme), _corps(forme)
             if not mesure or not corps or forme.tag == qn("p:grpSp"):
                 continue
-            place = (mesure[2] - marges) / 12700
+            place = max(_largeur_utile(forme, mesure), 6.0)
             for run in forme.iter(qn("a:r")):
                 proprietes = run.find(qn("a:rPr"))
                 sien = int(proprietes.get("sz")) / 100 if proprietes is not None and (proprietes.get("sz") or "").isdigit() else 0.0
-                mot = max((len(x) for x in (run.findtext(qn("a:t")) or "").split()), default=0)
+                # « 140 € » ne se coupe pas non plus : le prix reste d'un seul tenant dans sa pastille.
+                mot = max((len(x) for x in re.sub(r"(?<=\d)[ \u00a0\u202f](?=\d{3}\b|€|%)", "_", run.findtext(qn("a:t")) or "").split()), default=0)
                 if sien and mot:
                     besoin = min(besoin, place / (mot * sien * 0.56))
             rang = grille.carte_de(forme)

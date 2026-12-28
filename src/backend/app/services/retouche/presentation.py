@@ -233,7 +233,9 @@ class _Copie:
         avec_graphiques = [[*x, *(_Ligne(None, " | ".join(t.split("\t")), "\t" in t) for g in gs for t in lire_un_graphique(g))]
                            for x, gs in zip(lues, graphiques, strict=True)]
         modeles = [m for d in diapos for m in self._cartes_lues(d.shapes._spTree)]
+        alignees = [x.texte for lue in lues for x in lue if not x.tableau and "\t" in x.texte.strip()]
         for proposee in proposees:
+            proposee.corps = _lignes_alignees(proposee.corps, alignees, [y for t in tableaux for y in t])
             if self.permis.retrait:
                 for cartes in modeles:
                     proposee.corps = carte_restante(proposee.corps, cartes)
@@ -389,6 +391,8 @@ class _Copie:
         titre = cle(proposee.titre)
         if not titre or diapo.shapes.title is not None or len(proposee.lignes()) <= len(lues) or mots(titre) & self.permis.mots:
             return
+        if lues and any(len(x) > 3 for x in mots(titre) & mots(lues[0].texte)):
+            return  # « Deux formules » devenu « Trois formules », au-dessus d'une carte de plus : c'est le même titre, compté juste.
         if max((ressemblance(cle(x.texte), titre) for x in lues), default=0.0) < 0.6 and not any(
                 titre.startswith(cle(x.texte) + " ") for x in lues):
             proposee.titre = ""
@@ -850,7 +854,7 @@ class _Copie:
                 continue
             element = ids[id(diapo)]
             nom = lues[i][0].texte if lues[i] else f"diapositive {i + 1}"
-            if self.permis.retrait and lues[i]:
+            if lues[i] and self.permis.retire("\n".join(x.texte for x in lues[i])):
                 self.presentation.part.drop_rel(element.rId)
                 liste.remove(element)
                 self.bilan.retires.append(f"diapositive « {nom} »")
@@ -873,6 +877,20 @@ def _deplacees(avant: list[Any], apres: list[Any]) -> int:
     for r, valeur in enumerate(rangs):
         longueurs.append(1 + max((longueurs[k] for k in range(r) if rangs[k] < valeur), default=0))
     return len(rangs) - max(longueurs, default=0)
+
+
+def _lignes_alignees(corps: list[Bloc], alignees: list[str], rangs: list[list[str]]) -> list[Bloc]:
+    """« Soin éclat ⇥ 48 € », aligné par une tabulation dans un cadre de texte : recopié, même tel quel, il se lisait comme un tableau. Plus rien ne se
+    retrouvait dans la présentation, et la demande ne rendait aucun fichier."""
+    if not alignees:
+        return corps
+    du_texte, du_tableau = [cle(x) for x in alignees], [cle(" ".join(x)) for x in rangs]
+    rendus: list[Bloc] = []
+    for bloc in corps:
+        lignes = ["\t".join(x).rstrip("\t") for x in bloc.lignes if any(y.strip() for y in x)]
+        proches = sum(max(ressemblance(a, cle(x)) for a in du_texte) >= max(0.7, *(ressemblance(b, cle(x)) for b in du_tableau), 0.0) for x in lignes)
+        rendus += [Bloc("texte", x) for x in lignes] if lignes and 2 * proches >= len(lignes) else [bloc]
+    return rendus
 
 
 def _deplier_les_colonnes(anciennes: list[_Ligne], corps: list[Bloc]) -> list[Bloc]:

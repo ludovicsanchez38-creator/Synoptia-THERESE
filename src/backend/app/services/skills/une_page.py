@@ -8,6 +8,7 @@ les tailles diminuent par paliers, jamais sous un texte lisible.
 
 from __future__ import annotations
 
+import copy
 import math
 import re
 from pathlib import Path
@@ -319,18 +320,35 @@ def remplir_la_page(document: Any) -> None:
         section.top_margin = section.bottom_margin = Cm(1.6)
     largeur = (document.sections[0].page_width - document.sections[0].left_margin * 2) / Length._EMUS_PER_PT
     mesures = _mesures(document)
-    # La première version aère les blocs. La suivante peut récupérer
-    # ces intervalles pour agrandir les lettres sans supprimer de texte.
-    plafond = 0.73 if _metriques_connues(document) else 0.82
+    # Le plus grand premier jet qui laisse encore un quart à gagner à « plus gros ». À défaut, il s'arrête aux trois quarts de la feuille et
+    # `_repartir_affiche` aère les blocs : la version suivante reprend ces intervalles.
+    plein, sur = (0.93, 0.73) if _metriques_connues(document) else (0.82, 0.82)
     for centieme in range(300, 95, -5):
         for noeud, attribut, valeur in mesures:
             noeud.set(attribut, str(round(valeur * centieme / 100)))
         baisses = _garder_les_mots_entiers(document, largeur)
-        if pages_estimees(document) <= plafond or centieme == 100:
+        pages = pages_estimees(document)
+        if pages <= sur or centieme == 100 or (pages <= plein and _laisse_un_quart(document)):
             _repartir_affiche(document)
             return
         for run, taille in baisses:
             run.font.size = taille
+
+
+def _corps_des_lignes(document: Any) -> list[float]:
+    return [max(_taille(r, p) for r in p.runs if r.text.strip()) for p in document.paragraphs if p.text.strip()]
+
+
+def _laisse_un_quart(document: Any) -> bool:
+    """« Plus gros » doit se voir de la rue : essayé sur une copie du corps, qui est rendue telle quelle."""
+    corps = document.element.body
+    siens, avant = list(corps), _corps_des_lignes(document)
+    corps[:] = [copy.deepcopy(x) for x in siens]
+    try:
+        agrandir_affiche(document, {"agrandir_affiche": True})
+        return all(b >= 1.25 * a for a, b in zip(avant, _corps_des_lignes(document), strict=True))
+    finally:
+        corps[:] = siens
 
 
 def agrandir_affiche(document: Any, style: dict[str, Any]) -> None:

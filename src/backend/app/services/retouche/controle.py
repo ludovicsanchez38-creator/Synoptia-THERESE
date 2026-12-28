@@ -2,7 +2,7 @@
 
 Chaque défaut de la retouche avait la même forme : un passage imprimé deux fois, ou un mot
 demandé qui n'arrivait pas, pendant que le reçu annonçait un fichier juste. Ce contrôle relit
-l'original et la copie comme le modèle les lit, et compare.
+l'original et la copie comme le modèle les lit, et compare. « Sa mise en page est gardée » se dit ensuite.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from pathlib import Path
+from zipfile import ZipFile
 
 from app.services.retouche.commun import Bilan, NonRetouchable, Permis, cle
 
@@ -36,9 +37,18 @@ def _lignes(texte: str) -> Counter[str]:
     return Counter(x for x in lus if len(x) >= 15 and len(x.split()) >= 3)
 
 
-def verifier(fmt: str, avant: str, contenu: str, sortie: Path, bilan: Bilan, permis: Permis) -> None:
+def _dessins(chemin: Path) -> int:
+    """Photos, logos, encadrés et formes du corps d'un Word."""
+    with ZipFile(chemin) as archive:
+        corps = archive.read("word/document.xml")
+    return corps.count(b"<w:drawing") + corps.count(b"<w:pict") + corps.count(b"<w:object")
+
+
+def verifier(fmt: str, avant: str, contenu: str, sortie: Path, bilan: Bilan, permis: Permis, source: Path | None = None) -> None:
     from app.services.file_parser import extract_text
 
+    if fmt == "docx" and source is not None and not bilan.retires and _dessins(sortie) < _dessins(source):
+        raise NonRetouchable("une image disparaîtrait", 1.0)
     apres = extract_text(sortie) or ""
     lues, proposees, rendues = _lignes(avant), _lignes(contenu), _lignes(apres)
     # Un pied de page repris sur une diapositive de plus se répète à bon droit ; un passage unique, non.

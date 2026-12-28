@@ -28,6 +28,7 @@ from app.services.retouche.commun import (
     NonRetouchable,
     blocs,
     cle,
+    demande_un_retrait,
     permis,
     sans_marques,
 )
@@ -146,7 +147,7 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
     # « Total HT », que le modèle a seulement changé de case, n'est pas « gardé, faute de demande de retrait » (passe 9).
     ecrit = " ".join(cle(sans_marques(contenu)).casefold().split())
     bilan.gardes = [g for g in bilan.gardes if len(lu := " ".join(cle(g).casefold().split())) < 4 or lu not in ecrit]
-    verifier(fmt, avant, contenu, sortie, bilan, droits)
+    verifier(fmt, avant, contenu, sortie, bilan, droits, chemin)
     if fmt == "xlsx" and (comprise or {}).get("reprise") == REFAIRE and se_rhabille(sortie):
         rhabiller(sortie, bilan, (comprise or {}).get("habit"))
     if bilan.nombres_seuls:
@@ -325,6 +326,13 @@ def _memes_mots(source: Path, contenu: str) -> bool:
         return sorted(re.findall(r"\w+", sans_marques(texte).casefold()))
 
     return lus(extract_text(source) or "") == lus(contenu)
+
+
+def _tableaux_a_plat(source: Path, contenu: str) -> bool:
+    """Le fichier a des tableaux, et le texte proposé n'en écrit aucun en Markdown."""
+    from app.services.file_parser import extract_text
+
+    return "\t" in (extract_text(source) or "") and re.search(r"(?m)^\s*\|?\s*:?-{2,}:?\s*\|", contenu) is None
 
 
 def _meme_document(source: Path, contenu: str) -> bool:
@@ -597,6 +605,9 @@ async def poser_la_retouche(
             demande.dites == "à ces couleurs" and (arguments.get("_style_demande") or {}).get("mots"))):
         # « Mets-les-moi d'une couleur qui se remarque, du rouge » : le modèle, qui sait dire « tout le document », a cité trois lignes (passe 9).
         demande = None
+    if siens and demande is None and comprise.get("texte_plus_grand") and not any(m.get("plus_grand") for m in comprise.get("a_colorer") or []):
+        # « On n'arrive pas à lire », « c'est pour la salle d'attente » : le modèle a coché la case. Faute de mots connus, le fichier se refaisait au gabarit.
+        demande = DemandeDeCouleur((), "", seule=False, grand=True)
     if siens and (couleur := couleur_demandee(comprise)):
         # Le champ rempli lève aussi une ambiguïté de nuance dans la phrase.
         lue = suite_de_couleur(f"un {couleur}", [], noms) or demande_de_couleur(f"Mets tout en {couleur}", None, noms)
@@ -635,6 +646,10 @@ async def poser_la_retouche(
         from app.services.retouche.adresse_word import adresse_de_la_fiche
 
         contenu, avis_adresse = await adresse_de_la_fiche(session, contenu, message, carnet_autorise)
+    # « Ajoute une colonne avec la couleur : blanc partout » : le modèle, qui a des champs pour demander un aspect, n'en demande aucun. Ces mots
+    # vont dans le tableau, pas sur lui, et le document entier se refaisait au gabarit.
+    sans_aspect = bool(comprise.get("reprise")) and not any(comprise.get(x) for x in ("couleur", "texte_plus_grand", "a_colorer")) and (
+        not str(arguments.get("style") or "").strip()) and not any(style.get(x) for x in ("theme", "police", "grand", "centre"))
     proche: _Source | None = None
     for source in await fichiers_du_fil(session, conversation_id, fmt):
         if source.chemin.suffix.lower() in (".csv", ".tsv") and (_EN_CLASSEUR_RE.search(message) or refaire or comprise.get("une_page")):
@@ -654,7 +669,7 @@ async def poser_la_retouche(
             continue
         if source.du_gabarit:
             return ""  # Sa dernière version vient du gabarit : la suivante aussi, avec le même aspect.
-        if aspect:
+        if aspect and not (sans_aspect and bilan.change()):
             proche = source
             break
         absents = montants_absents(annonce, message, bilan)
@@ -666,6 +681,12 @@ async def poser_la_retouche(
             arguments[CLE_A_REVOIR] = (f"{MARQUE_A_REVOIR} : dans « {source.nom} », {' ; '.join(bilan.introuvables[:3])}. Aucune carte n'est posée. "
                                        "Rappelle generate_document avec, dans a_colorer, le titre de la colonne et la valeur tels que le fichier les écrit.")
             bilan.avis += [x[0].upper() + x[1:] + "." for x in bilan.introuvables[:2]]
+        elif bilan.gardes and comprise.get("reprise") and not comprise.get("a_retirer") and (not bilan.change() or demande_un_retrait(message)):
+            # « Enlève la dernière diapo » : le modèle l'a ôtée de son texte sans la citer. La copie sortait identique, et il lisait « ce contenu est identique ».
+            oublies = " ni ".join(f"« {' '.join(x.split())[:80]} »" for x in bilan.gardes[:3])
+            arguments[CLE_A_REVOIR] = (
+                f"{MARQUE_A_REVOIR} : ton texte n'a plus {oublies}, mais a_retirer est vide : ce passage resterait dans « {source.nom} ». Aucune carte n'est posée. "
+                "Si l'utilisateur veut l'enlever, rappelle generate_document avec le même contenu et ce passage recopié dans a_retirer. Sinon, remets-le dans content.")
         elif revoir := a_revoir(absents, bilan, source.nom):
             arguments[CLE_A_REVOIR] = revoir
         arguments[CLE_RETOUCHE] = {
@@ -699,6 +720,8 @@ async def poser_la_retouche(
             return _note_presentation(arguments[CLE_ECRAN])
         note = (f" Le fichier « {source.nom} » de l'utilisateur est repris tel quel, avec : {bilan.en_clair()}. Sa mise en page "
                 "est gardée et l'original n'est pas touché. N'annonce que cela.")
+        if aspect:
+            note += " Les mots de couleur de la demande sont écrits dans le texte : aucune couleur du fichier ne change, n'en annonce aucune."
         if bilan.gardes:
             note += (f" {len(bilan.gardes)} passage(s) absent(s) de ton texte restent dans le fichier : "
                      f"« {bilan.gardes[0][:80]} ». N'annonce pas leur retrait.")
@@ -720,6 +743,12 @@ async def poser_la_retouche(
         return note
     if proche is None:
         return ""
+    if fmt == "docx" and not aspect and not refaire and await asyncio.to_thread(_tableaux_a_plat, proche.chemin, contenu):
+        # « Arrosage  2  2  2 », dans un calendrier : rien ne dit quels mois. Le modèle, qui le sait, récrit ses tableaux avant toute carte.
+        arguments[CLE_A_REVOIR] = (
+            f"{MARQUE_A_REVOIR} : ce texte ne retrouve pas ses colonnes dans « {proche.nom} », et le document serait refait sans sa mise en page. Aucune carte n'est posée. "
+            "Rappelle generate_document avec tout le contenu, chaque tableau du fichier en tableau Markdown : | entre les colonnes, une case vide pour chaque case vide, "
+            "les mêmes lignes dans le même ordre. N'en parle pas à l'utilisateur.")
     avis = (REFAIT_EN_CLASSEUR if proche.chemin.suffix.lower() in (".csv", ".tsv") else REFAIT).format(nom=proche.nom)
     arguments[ASPECT_INCHANGE] = " ".join(p for p in (arguments.get(ASPECT_INCHANGE), avis) if p)
     return f" À dire à l'utilisateur : {avis} N'écris pas que le reste est conservé tel quel."

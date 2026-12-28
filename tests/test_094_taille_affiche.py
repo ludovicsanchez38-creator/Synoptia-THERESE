@@ -140,7 +140,7 @@ async def test_ne_pas_redire_la_taille_au_tour_suivant(db_session):
 
 
 async def test_feuille_deja_pleine_avant_accord(db_session):
-    avant, a = await _suite(db_session, taille=38.5)
+    avant, a = await _suite(db_session, taille=60)  # Le premier jet remplit mieux sa feuille : 38,5 points laissaient encore un quart à gagner.
     note = note_sur_l_aspect(a, DEMANDE)
     assert _points(avant) in note
     assert "La feuille est pleine" in a["_avis_affiche"]

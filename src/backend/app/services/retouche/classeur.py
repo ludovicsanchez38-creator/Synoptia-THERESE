@@ -99,6 +99,11 @@ class _Propose:
     debut: int = 0
     fin: int = 0
     tete: int = 0
+    #: Deux listes côte à côte : `grille` n'a que les cases de l'une, `entiere` est la feuille recopiée.
+    entiere: list[list[str]] | None = None
+
+    def source(self) -> list[list[str]]:
+        return self.grille if self.entiere is None else self.entiere
 
 
 @dataclass
@@ -126,6 +131,8 @@ class _Zone:
     colonnes_neuves: set[int] = field(default_factory=set)
     #: Les catégories sont en colonnes, avec une unité par ligne.
     categories: set[int] = field(default_factory=set)
+    #: Première et dernière colonne d'une liste posée à côté d'une autre : ses lignes bougent seules.
+    bande: tuple[int, int] | None = None
 
 
 def _formules_lisibles(lus: list[Bloc]) -> list[Bloc]:
@@ -321,6 +328,8 @@ class _Copie:
                 pleines = [c for c, t in textes.items() if t]
                 if len(pleines) < 2 and len(propose.grille[0]) > 1:
                     continue
+                if len(pleines) > 1 and len({textes[c] for c in pleines}) == 1:
+                    continue  # « Eau chaude », fusionné sur toute la largeur, se lit six fois : le nom d'un lot, pas un en-tête.
                 for tete in tetes:
                     titres_ecrits = [_valeur_lue(t) if _DATE_ISO_RE.match(t.strip()) else t for t in propose.grille[tete]]
                     couples = aligner([textes[c] for c in pleines], titres_ecrits, _sans_unite, _note_d_entete)
@@ -387,13 +396,81 @@ class _Copie:
                 zones.append(zone)
             elif zones:
                 zones[-1].propose.fin = propose.fin
-        return zones
+        return [liste for zone in zones for liste in self._listes_cote_a_cote(zone)]
+
+    def _listes_cote_a_cote(self, zone: _Zone) -> list[_Zone]:
+        """« Ce qu'on me doit », une colonne vide, « Ce que je dois » : deux listes, chacune avec ses lignes et son total.
+
+        Lues comme un seul tableau, une ligne ajoutée à l'une s'écrivait par-dessus l'autre, et la surface d'une fiche de débit passait de
+        11,5 à 17 m². Mais un tableau aéré par une colonne vide, où chaque ligne est une personne des deux côtés, reste d'un seul tenant."""
+        feuille, tete, colonnes = zone.feuille, zone.entete, zone.colonnes
+        if len(colonnes) < 4 or any(m.min_col != m.max_col and m.max_row > tete for m in feuille.merged_cells.ranges):
+            return [zone]
+        bas = min(feuille.max_row, tete + _LIGNES_MAX)
+        blocs: list[list[int]] = [[]]
+        for c in range(colonnes[0], colonnes[-1] + 1):
+            if any(self._remplie(feuille, x, c) for x in range(tete, bas + 1)):
+                blocs[-1].append(c)
+            elif blocs[-1]:
+                blocs.append([])
+        places = [{b: c for b, c in zone.colonnes_de.items() if c in bloc} for bloc in blocs]
+        if len(blocs) < 2 or any(len(x) < 2 or not set(x) <= set(colonnes) for x in blocs) or not all(places):
+            return [zone]
+        for bloc in blocs:
+            autres = {c for x in blocs if x is not bloc for c in x}
+            if any(a.feuille is None and not a.fixe and a.ligne == a.ligne_fin == x and a.colonne in autres
+                   for x in range(tete + 1, bas + 1) for c in bloc for a in adresses(_texte_de_formule(feuille.cell(x, c).value))):
+                return [zone]  # « Reste » calculé avec l'autre moitié : c'est la même ligne.
+        if not self._chacune_sa_liste(zone, blocs, places, bas):
+            return [zone]
+        listes = []
+        for bloc, miennes in zip(blocs, places, strict=True):
+            grille = [[x if b in miennes else "" for b, x in enumerate(rang)] for rang in zone.propose.grille]
+            propose = _Propose(zone.propose.nom, grille, zone.propose.debut, zone.propose.fin, zone.propose.tete, zone.propose.grille)
+            lignes = []
+            for x in range(tete + 1, bas + 1):
+                if not any(self._remplie(feuille, x, c) for c in bloc):
+                    break
+                lignes.append(x)
+            listes.append(_Zone(feuille, propose, tete, lignes, bloc, dict(zone.lignes_de), miennes, note=zone.note, titree=True, bande=(bloc[0], bloc[-1])))
+        # Une colonne neuve, sans place dans le classeur, revient à la liste qu'elle prolonge.
+        for b in [b for b, x in enumerate(zone.propose.grille[zone.propose.tete]) if x.strip() and b not in zone.colonnes_de]:
+            hote = max(listes, key=lambda z: max((k for k in z.colonnes_de if k < b), default=-1))
+            for rang, entiere in zip(hote.propose.grille, zone.propose.grille, strict=True):
+                rang[b] = entiere[b]
+        return listes
+
+    def _chacune_sa_liste(self, zone: _Zone, blocs: list[list[int]], places: list[dict[int, int]], bas: int) -> bool:
+        """La preuve que ces moitiés ne parlent pas des mêmes lignes : deux totaux calculés à deux hauteurs, ou une moitié que le modèle a fait
+        glisser sans l'autre. Les mêmes titres des deux côtés n'en sont pas une : un planning a ses heures du matin et du soir sur la ligne du jour."""
+        feuille, tete = zone.feuille, zone.entete
+
+        def noms(bloc: list[int]) -> dict[int, str]:
+            return {x: v for x in range(tete + 1, bas + 1) if isinstance(v := feuille.cell(x, bloc[0]).value, str) and not v.startswith("=")}
+
+        def total(x: int, bloc: list[int]) -> bool:
+            return any(a.feuille is None and a.ligne < a.ligne_fin < x and a.colonne in bloc for c in bloc for a in adresses(_texte_de_formule(feuille.cell(x, c).value)))
+
+        lus = [noms(x) for x in blocs]
+        totaux = [frozenset(x for x, v in lu.items() if _RECAPITULATIF_RE.search(v) and total(x, bloc)) for lu, bloc in zip(lus, blocs, strict=True)]
+        if all(totaux) and len(set(totaux)) > 1:
+            return True
+        # De combien chaque nom a bougé entre le fichier et le texte du modèle ; un nom écrit deux fois ne prouve rien.
+        glisses = []
+        for lu, miennes in zip(lus, places, strict=True):
+            b = min(miennes)
+            ecrits = Counter(cle(x[b]).casefold() for x in zone.propose.grille)
+            connus = Counter(cle(v).casefold() for v in lu.values())
+            uniques = {n: x for x, v in lu.items() if connus[n := cle(v).casefold()] == 1}
+            glisses.append({x: r - x for r, rang in enumerate(zone.propose.grille) if (x := uniques.get(n := cle(rang[b]).casefold())) is not None and ecrits[n] == 1})
+        return any(a[x] != b[x] for r, a in enumerate(glisses) for b in glisses[r + 1:] for x in a.keys() & b.keys())
 
     def _dessous(self, zone: _Zone, zones: list[_Zone]) -> list[int]:
         """Toutes les lignes écrites sous l'en-tête, jusqu'au tableau suivant."""
         fin = min((z.entete for z in zones if z.feuille is zone.feuille and z.entete > zone.entete), default=zone.feuille.max_row + 1)
+        colonnes = zone.colonnes if zone.bande else range(1, min(zone.feuille.max_column, _COLONNES_MAX) + 1)
         return [ligne for ligne in range(zone.entete + 1, min(fin, zone.entete + _LIGNES_MAX))
-                if any(self._remplie(zone.feuille, ligne, c) for c in range(1, min(zone.feuille.max_column, _COLONNES_MAX) + 1))]
+                if any(self._remplie(zone.feuille, ligne, c) for c in colonnes)]
 
     @staticmethod
     def _remplie(feuille: Any, ligne: int, colonne: int) -> bool:
@@ -443,11 +520,16 @@ class _Copie:
         paires = [(a, b) for a, b in aligner(vieilles, neuves, reconnue, score) if any(neuves[b])]
         # Entre deux lignes retrouvées, autant d'anciennes que de nouvelles, et une valeur
         # commune : la même ligne, renommée (« Remise 5,5 % » devenue « Rabais 5,5 % »).
+        def a_la_meme_place(ancienne: list[str], nouvelle: list[str]) -> bool:
+            """« 5 quai Bessières », seul sous le nom du client, laisse sa place à l'adresse du suivant : elle restait dessous, sur le devis d'un autre."""
+            pleines = [[c for c, x in enumerate(y) if x] for y in (ancienne, nouvelle)]
+            return pleines[0] == pleines[1] and (self.permis.autre or (len(pleines[0]) == 1 and lire_un_nombre(ancienne[pleines[0][0]]) is None))
+
         bornes = [(-1, -1), *paires, (len(vieilles), len(neuves))]
         for (a0, b0), (a1, b1) in zip(bornes, bornes[1:], strict=False):
             if a1 - a0 == b1 - b0:
                 paires += [(a, b) for a, b in zip(range(a0 + 1, a1), range(b0 + 1, b1), strict=True)
-                           if {x.casefold() for x in vieilles[a] if x} & {x.casefold() for x in neuves[b] if x}]
+                           if {x.casefold() for x in vieilles[a] if x} & {x.casefold() for x in neuves[b] if x} or a_la_meme_place(vieilles[a], neuves[b])]
         # « Trie du plus gros au plus petit » : les mêmes lignes dans un autre ordre. Chaque place reçoit
         # les valeurs de la ligne qui y vient, et les formules, qui lisent leur ligne, ne bougent pas.
         prises, posees = {a for a, _ in paires}, {b for _, b in paires}
@@ -514,8 +596,8 @@ class _Copie:
         self.noms_a_creer = set()
         for zone, cellule, propose in self.a_finir:  # « ='Janvier 2027'!C6 » : la feuille existe maintenant.
             self._ecrire_la_formule(zone, [*zones, *self.zones_neuves], cellule, propose)
-        for grille, feuille in dict((id(z.propose.grille), (z.propose.grille, z.feuille)) for z in zones).values():
-            self._calquer(feuille, grille, [z for z in zones if z.propose.grille is grille], zones)
+        for grille, feuille in dict((id(z.propose.source()), (z.propose.source(), z.feuille)) for z in zones).values():
+            self._calquer(feuille, grille, [z for z in zones if z.propose.source() is grille], zones)
         for feuille, grille in self.calques:
             self._calquer(feuille, grille, [], zones)
         for case in self.mots_ecrits:
@@ -755,8 +837,8 @@ class _Copie:
     def _mettre_en_valeur(self, contenu: str, zones: list[_Zone]) -> None:
         from app.services.skills.habillage_classeur import retoucher_l_aspect
 
-        poses = [_Pose(z.feuille.title, ligne, genre) for z in zones for genre, lignes in (
-            ("entete", [z.entete]), ("donnee", sorted({*z.lignes, *z.lignes_de.values()} - {z.entete}))) for ligne in lignes]
+        poses = list(dict.fromkeys(_Pose(z.feuille.title, ligne, genre) for z in zones for genre, lignes in (
+            ("entete", [z.entete]), ("donnee", sorted({*z.lignes, *z.lignes_de.values()} - {z.entete}))) for ligne in lignes))
         for mot in self.permis.mises_en_valeur(contenu):
             dites: list[str] = []
             vues: set[str] = set()
@@ -805,20 +887,36 @@ class _Copie:
             if avant_le_suivant and suivant is not None:
                 apres = zone.lignes_de[suivant] - 1  # « Remise » se range avec les totaux, sous la ligne vide.
             # Même en bas de feuille : les plages, les listes et la zone d'impression doivent prendre la ligne.
-            self._decaler(zone.feuille, "ligne", apres + 1, zones)
+            bande = self._bande_libre(zone, apres + 1)
+            self._decaler(zone.feuille, "ligne", apres + 1, zones, colonnes=bande)
             place = apres + 1
             modele = apres + 2 if avant_le_suivant else apres if apres != zone.entete else (zone.lignes_de.get(rang + 1) or apres + 2)
             modele = self._ligne_semblable(zone, modele, _TOTAL_RE.search(_nom_de_la_ligne([sans_marques(x) for x in grille[rang]])) is not None)
-            for colonne in range(1, zone.feuille.max_column + 1):
+            for colonne in range(bande[0], bande[1] + 1) if bande else range(1, zone.feuille.max_column + 1):
                 _copier_l_aspect(zone.feuille.cell(modele, colonne), zone.feuille.cell(place, colonne))
-            self._memes_fusions(zone.feuille, modele, place)
+            if bande is None:
+                self._memes_fusions(zone.feuille, modele, place)
             self._prolonger_la_famille(zone, rang, place)
-            if (hauteur := zone.feuille.row_dimensions[modele].height) and modele != zone.entete:
+            if bande is None and (hauteur := zone.feuille.row_dimensions[modele].height) and modele != zone.entete:
                 zone.feuille.row_dimensions[place].height = hauteur
                 self.hauteurs[id(zone.feuille.cell(place, 1))] = (zone.feuille.cell(place, 1), hauteur)
             zone.lignes_de[rang] = place
             zone.neuves.add(rang)
             self.bilan.ajoutes.append("ligne « " + " | ".join(x for x in zone.propose.grille[rang] if x and not x.startswith("="))[:120] + " »")
+
+    def _bande_libre(self, zone: _Zone, place: int) -> tuple[int, int] | None:
+        """Les colonnes de cette liste, si elles peuvent bouger sans leur voisine. Sinon la ligne entière bouge, et l'autre liste garde un blanc."""
+        if zone.bande is None:
+            return None
+        a, b = zone.bande
+
+        def a_cheval(c1: int, l1: int, c2: int, l2: int) -> bool:
+            return l2 >= place and c1 <= b and c2 >= a and not (a <= c1 and c2 <= b)
+
+        feuille = zone.feuille
+        plages = [m.bounds for m in feuille.merged_cells.ranges] + [range_boundaries(t.ref) for t in feuille.tables.values()]
+        attachees = any(c.row >= place and a <= c.column <= b and (c.comment or c.hyperlink) for c in feuille._cells.values())
+        return None if attachees or any(a_cheval(*x) for x in plages) else (a, b)
 
     def _ajouter_les_colonnes(self, zone: _Zone, zones: list[_Zone]) -> None:
         feuille = zone.feuille
@@ -1013,11 +1111,21 @@ class _Copie:
         elif isinstance(actuelle, datetime | date) and (jour := _DATE_RE.match(_jour(propose))):
             cellule.value = datetime(int(jour[3]), int(jour[2]), int(jour[1]))
         else:
+            if isinstance(actuelle, str) and _TOTAL_RE.search(actuelle) and not _RECAPITULATIF_RE.search(propose) and not (
+                    _mots(actuelle) <= self.permis.mots) and self._additionne(zone, cellule.row):
+                # « Traverse » écrit sur « Sous-total » : la somme restait dessous, et comptait deux fois. Renommer se peut, en nommant l'ancien.
+                raise NonRetouchable("un total perdrait son intitulé", 1.0)
             _poser(cellule, propose)
             self.mots_ecrits.append(cellule)
         avant = _montre(actuelle, format_) or "vide"
         self.bilan.modifies.append((f"{nom} : {avant}" if nom else avant, _montre(cellule.value, format_) if "€" in format_ else propose))
         self._loger(cellule)
+
+    @staticmethod
+    def _additionne(zone: _Zone, ligne: int) -> bool:
+        """Cette ligne calcule sur celles du dessus."""
+        return any(a.feuille is None and a.ligne < a.ligne_fin < ligne
+                   for c in zone.colonnes for a in adresses(_texte_de_formule(zone.feuille.cell(ligne, c).value)))
 
     def _est_l_arrondi(self, actuelle: float, nouvelle: float, nombre: float, propose: str, format_: str) -> bool:
         """« 38,5 % » pour 0,3846 : la même valeur, comme elle se montre. « 1 » pour 0,8 est une correction,
@@ -1189,8 +1297,10 @@ class _Copie:
     def _traduire(self, formule: str, zone: _Zone, zones: list[_Zone]) -> str:
         """« =C2*D2 » du tableau proposé -> « =C4*D4 » du classeur."""
         def deplacer(feuille: str | None, colonne: int, ligne: int, fin: bool) -> tuple[int, int] | None:
-            memes = [z for z in zones if (z.propose.grille is zone.propose.grille if feuille is None else
+            memes = [z for z in zones if (z.propose.source() is zone.propose.source() if feuille is None else
                                           feuille.casefold() in (z.propose.nom.casefold(), z.feuille.title.casefold()))]
+            # Deux listes côte à côte ont les mêmes lignes : la colonne dit laquelle est visée.
+            memes.sort(key=lambda z: colonne - 1 not in z.colonnes_de)
             visee = next((z for z in memes if z.propose.debut <= ligne - 1 + z.decalage < z.propose.fin), None)
             if visee is None:
                 return None
@@ -1263,8 +1373,9 @@ class _Copie:
             texte = " | ".join(t for c in zone.colonnes[:4] if (t := self.avant.get(id(zone.feuille.cell(ligne, c)), "")))
             if not texte:
                 continue  # Une ligne prête à remplir, dont les formules ne montrent encore rien.
-            if self.permis.retire(f"{texte} {blocs_.get(ligne, '')}"):
-                self._decaler(zone.feuille, "ligne", ligne, zones, -1)
+            # Le nom de la famille d'abord seul, puis avec elle : « Pains | Baguette », ou « Baguette ».
+            if self.permis.retire(texte) or self.permis.retire(f"{texte} {blocs_.get(ligne, '')}"):
+                self._decaler(zone.feuille, "ligne", ligne, zones, -1, colonnes=self._bande_libre(zone, ligne))
                 self.bilan.retires.append(f"ligne « {texte} »")
             else:
                 self.bilan.gardes.append(f"ligne « {texte} »")
@@ -1275,13 +1386,13 @@ class _Copie:
                 continue  # « 20 % », à côté des en-têtes : une valeur, pas une colonne.
             if zone.feuille.column_dimensions[get_column_letter(colonne)].hidden:
                 continue  # Masquée : le modèle n'a pas à la recopier, et elle reste où elle est.
-            if self.permis.retrait:
+            if self.permis.retire(texte):
                 self._decaler(zone.feuille, "colonne", colonne, zones, -1)
                 self.bilan.retires.append(f"colonne « {texte} »")
             else:
                 self.bilan.gardes.append(f"colonne « {texte} »")
 
-    def _noter_les_orphelines(self, feuille: Any, axe: str, place: int) -> None:
+    def _noter_les_orphelines(self, feuille: Any, axe: str, place: int, colonnes: tuple[int, int] | None = None) -> None:
         """« =F8+F13+F17 » quand la ligne 17 part : la formule ne sait plus quoi lire."""
         for autre in self.classeur.worksheets:
             for rangee in autre.iter_rows():
@@ -1291,7 +1402,8 @@ class _Copie:
                     if autre is feuille and (cellule.row if axe == "ligne" else cellule.column) == place:
                         continue
                     for a in adresses(cellule.value):
-                        if (a.feuille or autre.title).casefold() != feuille.title.casefold():
+                        if (a.feuille or autre.title).casefold() != feuille.title.casefold() or (
+                                colonnes is not None and not colonnes[0] <= a.colonne <= colonnes[1]):
                             continue
                         debut, fin = (a.ligne, a.ligne_fin) if axe == "ligne" else (a.colonne, a.colonne_fin)
                         if debut == fin == place:
@@ -1676,11 +1788,11 @@ class _Copie:
     # -- décaler une feuille entière
 
     def _decaler(self, feuille: Any, axe: str, place: int, zones: list[_Zone], sens: int = 1,
-                 *, lignes_etendues: frozenset[int] = frozenset()) -> None:
-        """Insère (ou retire) une ligne ou une colonne, et tout ce qui s'y réfère suit."""
+                 *, lignes_etendues: frozenset[int] = frozenset(), colonnes: tuple[int, int] | None = None) -> None:
+        """Insère (ou retire) une ligne ou une colonne, et tout ce qui s'y réfère suit. `colonnes` : dans cette liste-là seulement."""
         ligne = axe == "ligne"
         if sens < 0:
-            self._noter_les_orphelines(feuille, axe, place)
+            self._noter_les_orphelines(feuille, axe, place, colonnes)
         fusions = [m.bounds for m in feuille.merged_cells.ranges]
         for plage in list(feuille.merged_cells.ranges):
             feuille.unmerge_cells(str(plage))
@@ -1689,12 +1801,15 @@ class _Copie:
         for cle_, dimension in list(tailles.items()):
             rang = cle_ if ligne else range_boundaries(f"{cle_}1:{cle_}1")[0]
             mesures[rang] = (dimension.height if ligne else dimension.width, dimension.hidden)
-        if sens > 0:
+        if colonnes is not None:
+            mesures = {}  # La hauteur d'une ligne vaut pour les deux listes.
+            _glisser_les_cases(feuille, place, sens, colonnes)
+        elif sens > 0:
             (feuille.insert_rows if ligne else feuille.insert_cols)(place)
         else:
             (feuille.delete_rows if ligne else feuille.delete_cols)(place)
 
-        d = Decalage(feuille.title, ligne, place, sens, lignes_etendues)
+        d = Decalage(feuille.title, ligne, place, sens, lignes_etendues, colonnes)
         self.decalages.append(d)
         bouger, zone_de = d.bouger, d.zone
 
@@ -1756,7 +1871,7 @@ class _Copie:
         if feuille.print_area:
             feuille.print_area = [zone_de(x.split("!")[-1].replace("$", "")) for x in str(feuille.print_area).split(",")]
         for zone in zones:
-            if zone.feuille is not feuille:
+            if zone.feuille is not feuille or not (d.touche(zone.colonnes[0]) and d.touche(zone.colonnes[-1])):
                 continue
             if ligne:
                 zone.entete = bouger(zone.entete)
@@ -1765,6 +1880,19 @@ class _Copie:
             else:
                 zone.colonnes = [bouger(x) for x in zone.colonnes if sens > 0 or x != place]
                 zone.colonnes_de = {r: bouger(x) for r, x in zone.colonnes_de.items()}
+                if zone.bande:
+                    zone.bande = bouger(zone.bande[0]), bouger(zone.bande[1], True)
+
+
+def _glisser_les_cases(feuille: Any, place: int, sens: int, colonnes: tuple[int, int]) -> None:
+    """« Insérer des cellules, décaler vers le bas », dans les colonnes d'une seule liste."""
+    fin = feuille.max_row
+    if sens < 0:
+        for colonne in range(colonnes[0], colonnes[1] + 1):
+            feuille._cells.pop((place, colonne), None)
+        place += 1
+    if place <= fin:
+        feuille.move_range(f"{get_column_letter(colonnes[0])}{place}:{get_column_letter(colonnes[1])}{fin}", rows=sens)
 
 
 def _fond(cellule: Any) -> str:

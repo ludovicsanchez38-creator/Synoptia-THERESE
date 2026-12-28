@@ -33,6 +33,8 @@ from app.services.retouche.couleurs import ouvrir
 from app.services.retouche.formulaire_word import Formulaire, remplir_les_formulaires
 from app.services.retouche.nombres_word import nombres_seuls
 from app.services.retouche.numerotation import Numerotation
+from app.services.retouche.pages_word import pages_pleines, refermer_les_pages
+from app.services.retouche.recopie_word import avec_ses_puces, remettre_les_tableaux
 from app.services.retouche.texte_xml import (
     XML_ESPACE,
     cases_du_rang,
@@ -216,7 +218,7 @@ def _tableaux_d_une_ligne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
                 if cle(" ".join(fragments)) == suivi or [_sans_marques_tapees(y) for y in fragments] == [_sans_marques_tapees(y) for x in rang for y in x.split("\n") if y.strip()]:
                     deplies.append((0.99, -debut, fin, [list(rang)]))
                 elif (replie := _replier(fragments, rang))[0] >= 0.7:
-                    deplies.append((0.9 * replie[0], -debut, fin, [_avec_ses_puces(replie[1], rang)]))
+                    deplies.append((0.9 * replie[0], -debut, fin, [avec_ses_puces(replie[1], rang)]))
         if deplies:
             _, debut, fin, lignes = max(deplies, key=lambda x: x[:2])
             rendus[-debut:fin] = [Bloc("tableau", lignes=lignes)]
@@ -573,26 +575,43 @@ def _tableaux_d_une_colonne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list
                 continue
             lignes, place = [], 0
             for texte, hauteur in zip(rangs, hauteurs, strict=True):
-                lignes.append(_avec_ses_puces(["\n".join(sans_marques(b.texte) for b in suite[place:place + hauteur])], [texte]))
+                lignes.append(avec_ses_puces(["\n".join(sans_marques(b.texte) for b in suite[place:place + hauteur])], [texte]))
                 place += hauteur
             rendus[debut:debut + total] = [Bloc("tableau", lignes=lignes)]
             break
     return rendus
 
 
-def _avec_ses_puces(cases: list[str], rang: Sequence[str]) -> list[str]:
-    """« • Savoir l'utiliser », tapé dans l'encadré : le Markdown du modèle avale la puce, l'encadré la garde."""
-    rendues = []
-    for neuve, ancienne in zip(cases, rang, strict=True):
-        lignes, avant = neuve.split("\n"), ancienne.split("\n")
-        if len(lignes) == len(avant):
-            lignes = [(m[0] if (m := PUCE_RE.match(a)) and not PUCE_RE.match(x) else "") + x for x, a in zip(lignes, avant, strict=True)]
-        rendues.append("\n".join(lignes))
-    return rendues
-
-
 def _sans_marques_tapees(texte: str) -> str:
     return re.sub(r"^(?:[•·▪◦‣*#>–—-]\s*)+", "", cle(texte))
+
+
+def _allure(texte: str) -> tuple[bool, ...]:
+    """Ce qui distingue à l'œil un titre, une phrase et une ligne de prix."""
+    texte = sans_marques(texte).strip()
+    return (texte[:1].islower(), re.search(r"\d", texte) is not None, re.search(r"[€%]", texte) is not None, " : " in texte,
+            texte.endswith((".", ";", "!", "?")), texte.endswith(":"), len(texte) > 90)
+
+
+def _de_meme_allure(texte: str, apres: Any) -> Any:
+    """« Forfait 40 h : 2 090 € », ajouté sans puce entre deux puces, est une puce de plus ; « Femme enceinte ⇥ 60 € » a ses points de conduite.
+
+    La ligne d'avant et ses voisines disent la forme, pas la façon dont le modèle recopie. None : aucune ne lui ressemble tout à fait."""
+    parent = apres.getparent() if apres is not None and apres.tag == qn("w:p") else None
+    if parent is None:
+        return None
+    voisines = [p for p in parent.iterchildren(qn("w:p")) if _texte(p).strip()]
+    rang = next((r for r, p in enumerate(voisines) if p is apres), None)
+    if rang is None:
+        return None
+    colonnes, voulue = texte.count("\t"), _allure(texte)
+    # De la plus proche à la plus lointaine, celle du dessus d'abord.
+    for ecart in range(9):
+        for r in (rang - ecart, rang + 1 + ecart):
+            if 0 <= r < len(voisines) and _texte(voisines[r]).count("\t") == colonnes and _allure(_texte(voisines[r])) == voulue:
+                return voisines[r]
+    # Une énumération se poursuit, même quand sa dernière ligne finit autrement que les autres.
+    return apres if _est_puce(apres) and _allure(_texte(apres))[:4] == voulue[:4] and _texte(apres).count("\t") == colonnes else None
 
 
 def _style(paragraphe: Any) -> str:
@@ -675,6 +694,8 @@ class _Copie:
         self.hors_du_corps: set[str] = set()
         #: Rang du passage proposé -> rang de l'original, pour ceux qui ont seulement changé de place.
         self.deplaces: dict[int, int] = {}
+        #: Le texte proposé marque ses puces.
+        self.puces_ecrites = False
         self.numerotation = Numerotation(self.document)
         self.motifs = self.numerotation.motifs(list(self.corps.iter(qn("w:p"))))
         self.notes = [(partie, parse_xml(partie.blob)) for relation in self.document.part.rels.values()
@@ -698,6 +719,7 @@ class _Copie:
         anciens = list(_unites(self.corps))
         if not anciens:
             raise NonRetouchable("document sans texte")
+        contenu = remettre_les_tableaux(contenu, anciens, self._textes_des_bandeaux(), _replier)
         nouveaux = [b for b in _blocs_du_word(contenu, anciens) if b.genre != "regle" and b.lecture().strip()]
         for bloc in nouveaux:
             while len(bloc.lignes) > 1 and not any(x.strip() for x in bloc.lignes[0]):
@@ -722,10 +744,22 @@ class _Copie:
         inverses = {j: i for i, j in couples}
         self._modifier(anciens, nouveaux, connus)
         self._inserer(anciens, nouveaux, inverses, titre)
+        pages = pages_pleines(self.corps)
         self._retirer(anciens, connus, self._remplaces_par_rien(anciens, nouveaux, inverses) | self._d_un_autre_destinataire(
             anciens, nouveaux, inverses))
+        if self.bilan.retires:
+            refermer_les_pages(self.corps, pages)
         self._mettre_en_valeur(contenu)
         return self.bilan
+
+    def _textes_des_bandeaux(self) -> list[str]:
+        """Chaque ligne des en-têtes et des pieds, comme le modèle l'a lue."""
+        lus = []
+        for section in self.document.sections:
+            for zone in (section.header, section.footer, section.first_page_header, section.first_page_footer, section.even_page_header, section.even_page_footer):
+                if not zone.is_linked_to_previous:
+                    lus += [x for u in _unites(zone._element) for x in ([" ".join(y) for y in u.grille] if u.genre == "tableau" else [u.texte])]
+        return lus
 
     def _mettre_en_valeur(self, contenu: str) -> None:
         def poser(run: Any, couleur: str) -> None:
@@ -1061,7 +1095,7 @@ class _Copie:
             # « Le même pour Mme X : plaquettes et disques » : les travaux du premier client laissent la place aux siens.
             d_un_autre = self.permis.autre and (len(connues) < len(neuve) or any(
                 r and cle(neuve[k][0] if neuve[k] else "") != cle(grille[r][0]) for k, r in connues.items() if grille[r]))
-            if d_un_autre or self.permis.retire(" ".join(grille[a])) or _sortie_du_total(preuve_avant, preuve_apres, a):
+            if d_un_autre or self.permis.retire(" | ".join(x for x in grille[a] if x)) or _sortie_du_total(preuve_avant, preuve_apres, a):
                 self.bilan.retires.append(dite)
                 rang.element.getparent().remove(rang.element)
             elif dite:
@@ -1139,6 +1173,7 @@ class _Copie:
 
     def _inserer(self, anciens: list[_Unite], nouveaux: list[Bloc], inverses: dict[int, int], titre: str | None) -> None:
         dernier: Any = None
+        self.puces_ecrites = any(b.genre == "puce" for b in nouveaux)
         for j, bloc in enumerate(nouveaux):
             if j in self.deplaces:
                 element = anciens[self.deplaces[j]].element
@@ -1189,11 +1224,14 @@ class _Copie:
             texte = f"• {texte}"
         elif bloc.genre == "titre":
             texte = sans_marques(texte)
-        _ecrire_paragraphe(copie, texte, garder_le_gras=bloc.genre == "titre" or _est_titre(modele))
+        _ecrire_paragraphe(copie, texte, garder_le_gras=bloc.genre == "titre" or _est_titre(modele) or (_entierement_gras(modele) and "**" not in texte))
         return copie
 
     def _modele(self, bloc: Bloc, apres: Any) -> Any:
         """Le paragraphe du même genre le plus proche au-dessus, sinon au-dessous."""
+        if bloc.genre == "texte" and not bloc.liste and (pareil := _de_meme_allure(bloc.texte, apres)) is not None and not (
+                self.puces_ecrites and _est_puce(pareil)):
+            return pareil  # Quand le modèle marque ses puces, une ligne sans puce n'en est pas une.
         tous = [p for p in self.corps.iterchildren(qn("w:p")) if _texte(p).strip()]
         if bloc.liste and (soeurs := [p for p in tous if self.numerotation.forme(p) == bloc.liste]):
             return next((p for p in reversed(soeurs) if p is apres or (apres is not None and _precede(p, apres))), soeurs[0])

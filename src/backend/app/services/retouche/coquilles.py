@@ -29,11 +29,11 @@ def _rendre_les_rangs(avant: str, contenu: str) -> str:
              and len(cle_ := lettres(" ".join(cases))) >= 8}
     lignes = contenu.split("\n")
     for r, ligne in enumerate(lignes):
-        if "|" in ligne or "\t" in ligne or not re.search(r"\s(?:[-–—/•·]|\s{2,})\s*", ligne):
+        if "|" in ligne or "\t" in ligne or not re.search(r"\s[-–—/•·]\s*", ligne):
             continue
         cases = rangs.get(lettres(re.sub(r"[*_#]", "", ligne)), [])
         if cases and not any(lettres(" ".join(cases)) == lettres(x) for k, x in enumerate(lignes) if k != r):
-            lignes[r] = "| " + " | ".join(cases) + " |\n| " + " | ".join("---" for _ in cases) + " |"
+            lignes[r] = "\t".join(cases)  # Comme le fichier se lit : `recopie_word` lui rend son tableau, avec les lignes qui l'entourent.
     return "\n".join(lignes)
 
 
