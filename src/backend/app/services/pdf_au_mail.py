@@ -453,10 +453,11 @@ _DU_MOTEUR = ("invoice_number", "envoi_non_confirme")
 
 
 def _imprime(donnees: dict[str, Any], sauf: tuple[str, ...]) -> dict[str, Any]:
-    """Ce qui se lit sur la pièce, au jour près."""
+    """Ce qui se lit sur la pièce, au jour près. « En retard » vient du seul calendrier : la nuit de l'échéance n'y change rien."""
+    statut = "sent" if donnees["statut"] == "overdue" else donnees["statut"]
     lues = {cle: None if valeur == "" else valeur for cle, valeur in donnees["invoice_data"].items() if cle not in sauf}
     lues |= {cle: str(lues[cle])[:10] for cle in ("issue_date", "service_date", "due_date") if lues.get(cle)}
-    return {**{cle: donnees[cle] for cle in ("statut", "contact_data", "user_profile", "currency")}, "invoice_data": lues}
+    return {**{cle: donnees[cle] for cle in ("contact_data", "user_profile", "currency")}, "invoice_data": {**lues, "status": statut}}
 
 
 def _emise_ce_jour(donnees: dict[str, Any], piece: Invoice) -> dict[str, Any]:

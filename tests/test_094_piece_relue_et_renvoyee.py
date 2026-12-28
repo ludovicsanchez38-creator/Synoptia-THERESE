@@ -85,17 +85,15 @@ def pdf_partis(boite):  # noqa: F811
     return [appel.args[0].attachments[0][1] for appel in boite.send_message.await_args_list]
 
 
-@pytest.mark.parametrize("relire", ["sans l’ouvrir", "ouverte avant le premier oui", "ouverte entre les deux"])
-@pytest.mark.parametrize("autres", [(), (COMPTABLE,)], ids=["à elle", "à elle et à ma comptable"])
+@pytest.mark.parametrize(("autres", "ouverte_au_rang"), [((), None), ((), 0), ((COMPTABLE,), None), ((COMPTABLE,), 0), ((COMPTABLE,), 1)],
+                         ids=["à elle", "à elle, relue avant", "aux deux", "aux deux, relue avant", "aux deux, relue entre les deux oui"])
 @pytest.mark.parametrize("vie", VIES)
-async def test_toute_piece_part_a_chacun_meme_relue(client, monkeypatch, boite, vie, autres, relire):  # noqa: F811
-    if relire == "ouverte entre les deux" and not autres:
-        pytest.skip("Un seul oui : rien à glisser entre deux.")
+async def test_toute_piece_part_a_chacun_meme_relue(client, monkeypatch, boite, vie, autres, ouverte_au_rang):  # noqa: F811
     piece = await vivre(client, monkeypatch, vie)
     fil, cartes = await cartes_de(client, monkeypatch, piece, *autres)
     vu = [texte_du_pdf((await client.get(url(fil, c))).content) for c in cartes]
     for rang, carte in enumerate(cartes):
-        if relire == ("ouverte avant le premier oui", "ouverte entre les deux")[rang]:
+        if rang == ouverte_au_rang:
             await ouvrir(client, piece)
         await doit_partir(client, fil, carte)
     partis = pdf_partis(boite)
@@ -136,6 +134,22 @@ async def test_deux_cartes_d_hier_soir_partent_ce_matin(client, monkeypatch, boi
         await doit_partir(client, fil, carte)
     un, deux = pdf_partis(boite)
     assert un == deux and "11/12/2026" in texte_du_pdf(un) and echeance in texte_du_pdf(un)
+
+
+@pytest.mark.parametrize("ouverte", [False, True], ids=["jamais ouverte", "PDF archivé"])
+async def test_la_relance_du_soir_de_l_echeance_part_le_lendemain(client, monkeypatch, boite, ouverte):  # noqa: F811
+    horloge.installer(monkeypatch)
+    horloge.regler(2026, 12, 1, 10)
+    piece = await emettre(await piece_de(await client_de(), due_date="2026-12-20"))
+    if ouverte:
+        await ouvrir(client, piece)
+    horloge.regler(2026, 12, 20, 21)
+    fil, cartes = await cartes_de(client, monkeypatch, piece, COMPTABLE)
+    horloge.regler(2026, 12, 21, 8)
+    for carte in cartes:
+        await doit_partir(client, fil, carte)
+    un, deux = pdf_partis(boite)
+    assert un == deux and "En retard" in texte_du_pdf(un), "le papier dit l'état du jour où il part"
 
 
 @pytest.mark.parametrize("genre", ["facture", "devis"])
