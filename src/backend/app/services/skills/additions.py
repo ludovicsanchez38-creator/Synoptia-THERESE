@@ -15,7 +15,7 @@ from decimal import Decimal, InvalidOperation
 from itertools import accumulate, product
 
 from app.services.skills.formules_tableur import lire_nombre
-from app.services.skills.markdown_table import cellules_markdown
+from app.services.skills.markdown_table import cellules_markdown, rang_complet
 from app.services.skills.quantites_ecrites import nombre_avec_son_unite
 
 _SEPARATION = re.compile(r"\|?(?:\s*:?-{2,}:?\s*\|?)+")
@@ -74,7 +74,7 @@ def _tableaux(contenu: str) -> list[list[list[str]]]:
                     rangs.append([_nu(c) for c in cellules_markdown(lignes[i])])
                 i += 1
             large = max(len(r) for r in rangs)
-            rendus.append([r + [""] * (large - len(r)) for r in rangs])
+            rendus.append([rang_complet(r, large) for r in rangs])  # « | Total | 1286 | » se compare aux montants, pas aux quantités
         i += 1
     return rendus
 

@@ -27,6 +27,7 @@ JUSTES = {
     "un résultat négatif": "| Mois | Ventes | Achats | Résultat |\n|---|---|---|---|\n| Mai | 9 800 | 4 300 | 5 500 |\n| Août | 2 800 | 3 100 | -300 |\n| Total | 12 600 | 7 400 | 5 200 |",
     "une liste": "- Bois : 120 €\n- Colle : 30,50 €\n- Pose : 400 €\n\n**Total : 550,50 €**",
     "un forfait": "- Coupe : 38 €\n- Couleur : 65 €\n- Brushing : 25 €\n\nForfait total : 120 €",
+    "un total de deux cases": "| Poste | Quantité | Prix | Total |\n|---|---|---|---|\n| Camion | 1 | 380 | 380 |\n| Cartons | 40 | 2 | 80 |\n| Total | 460 |",
     "des formules": "| Poste | Prix |\n|---|---|\n| A | 12 |\n| B | 3 |\n| Total | =SUM(B2:B3) |",
 }
 LIGNES = "| Poste | Montant HT |\n|---|---|\n| Bois | 120,00 € |\n| Colle | 30,50 € |\n| Pose | 400,00 € |\n"
@@ -35,6 +36,7 @@ FAUX = {
     "TVA": (LIGNES + "| Total HT | 550,50 € |\n| TVA 20 % | 101,10 € |\n| Total TTC | 651,60 € |", "« TVA 20 % » dit 101,10, 20 % de 550,50 font 110,10"),
     "TTC": (LIGNES + "| Total HT | 550,50 € |\n| TVA 20 % | 110,10 € |\n| Total TTC | 670,60 € |", "« Total TTC » dit 670,60, ses lignes font 660,60"),
     "produit": ("| Poste | Quantité | Prix unitaire (€) | Total (€) |\n|---|---|---|---|\n| Prise | 12 | 8,50 | 102,00 |\n| Câble | 85 | 1,42 | 122,70 |\n| Total | | | 224,70 |", "85 × 1,42 font 120,70, « Câble » dit 122,70"),
+    "total de deux cases": ("| Poste | Quantité | Prix | Total |\n|---|---|---|---|\n| Camion | 1 | 380 | 380 |\n| Cartons | 40 | 2 | 80 |\n| Total | 470 |", "« Total » dit 470, ses lignes font 460"),
     "liste": ("- Bois : 120 €\n- Colle : 30,50 €\n- Pose : 400 €\n\n**Total : 560,50 €**", "« Total » dit 560,50, ses lignes font 550,50"),
 }
 

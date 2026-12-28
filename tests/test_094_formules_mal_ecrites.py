@@ -21,7 +21,7 @@ def test_une_seule_lecture_possible_s_ecrit(tmp_path, ecrite, posee):
     assert wb.active["B6"].value == posee and verifier_classeur(wb) == []
 
 
-@pytest.mark.parametrize("formule", ["=B2+", "=B2 B3", "=SUM(B2:B3)B2", "=IF(B2>0,\"oui,B2)", "=\"a\"&B2&", "=SUM('Autre!B2:B3)", "=SUM B2:B3"])
+@pytest.mark.parametrize("formule", ["=B2+", "=B2 B3", "=SUM(B2:B3)B2", "=IF(B2>0,\"oui,B2)", "=\"a\"&B2&", "=SUM('Autre!B2:B3)", "=SUM B2:B3", "=IF(SUM(B2:B3>10,1,2)", "=ROUND(SUM(B2:B3", "=SUM(B2:B3))+B2"])
 def test_les_autres_reviennent_au_modele(tmp_path, formule):
     """Le fichier était annoncé créé ; Excel proposait de le réparer et retirait le calcul."""
     assert mal_ecrite(formule)
@@ -30,7 +30,7 @@ def test_les_autres_reviennent_au_modele(tmp_path, formule):
 
 @pytest.mark.parametrize("formule", [
     "=TODAY()", "=-B2", "=+B2+B3", "=B2%*B3", "=IF(B2=\"\",\"\",B2-B3)", "=SUM(B2:B3,C2)", "=IF(OR(B2=\"\",C2=\"\"),0,(C2-B2)*24)", "=INDEX(A2:A4,MATCH(MAX(B2:B4),B2:B4,0))",
-    "='Chiffre d''affaires'!B4*2", "=SUM(B2:B3)>=100", "=B2&\" € \"&B3", "=SUMPRODUCT((A2:A9=\"x\")*(B2:B9))", "=IF(B2,,3)", "=ROUND(B2*1.2,2)-ROUND(B2,2)", "=SUM({1,2;3,4})"])
+    "='Chiffre d''affaires'!B4*2", "=SUM(B2:B3)>=100", "=B2&\" € \"&B3", "=SUMPRODUCT((A2:A9=\"x\")*(B2:B9))", "=IF(B2,,3)", "=ROUND(B2*1.2,2)-ROUND(B2,2)", "=SUM({1,2;3,4})", "=SUM(INDEX(B:B,2):INDEX(B:B,5))", "=SUM(OFFSET(B2,0,0):B5)", "=SUM(B2:INDEX(B:B,5))", "=--(B2>0)", "=(B2+B3)*(1-C2)/B2^2"])
 def test_une_formule_juste_n_est_jamais_cassee(formule):
     assert not mal_ecrite(formule)
 

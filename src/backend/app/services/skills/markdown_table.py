@@ -17,9 +17,11 @@ def cellules_markdown(ligne: str) -> list[str]:
 
 
 def page_a_coucher(contenu: str) -> bool:
-    """« Le prévisionnel sur douze mois » : au-delà de huit colonnes, un tableau ne se lit plus sur une page en hauteur (0.94)."""
+    """« Le prévisionnel sur douze mois » : au-delà de huit colonnes, un tableau ne se lit plus sur une page en hauteur (0.94).
+    Un long contrat qui en porte un de dix colonnes reste debout, le tableau s'y resserre."""
     traits = (cellules_markdown(ligne) for ligne in contenu.splitlines() if "|" in ligne and "---" in ligne)
-    return max((len(t) for t in traits if all(re.fullmatch(r":?-{3,}:?", c) for c in t)), default=0) > 8
+    colonnes = max((len(t) for t in traits if all(re.fullmatch(r":?-{3,}:?", c) for c in t)), default=0)
+    return colonnes > 12 or (colonnes > 8 and sum(len(ligne) for ligne in contenu.splitlines() if "|" not in ligne) < 3000)
 
 
 _PIED_DE_TABLEAU_RE = re.compile(r"^[\s*_]*(?:(?:montant|prix)\s+)?(?:(?:sous-)?total|net|t\.?v\.?a|remise|acompte|solde|reste)\b", re.IGNORECASE)

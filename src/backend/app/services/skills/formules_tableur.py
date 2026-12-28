@@ -1242,9 +1242,10 @@ def remettre_l_ecriture(formule: str) -> str:
     """« ==B2+B3 », « =B2×C2 », « =SUM(B2:B5 » : une seule lecture possible, celle-là s'écrit."""
     segments = _segments("=" + formule.lstrip("= "))
     code = "".join(re.sub(r"(?<=[\d)])\s+[xX]\s+(?=[A-Za-z$(\d])", "*", t.translate(_SIGNES_DE_CALCUL)) if est_code else t for t, est_code in segments)
-    manque = _code(code).count("(") - _code(code).count(")")
-    if manque > 0 and not re.search(r"[-+*/^&=<>(,;:]\s*$", code):
-        return code + ")" * manque
+    ouvertes = _code(code).count("(")
+    manque = ouvertes - _code(code).count(")")
+    if manque == ouvertes == 1 and not re.search(r"[-+*/^&=<>(,;:]\s*$", code):
+        return code + ")"  # « =IF(SUM(B2:B5>10,1,2) » : la parenthèse oubliée peut être ailleurs, le modèle la remet.
     while manque < 0 and code.endswith(")"):
         code, manque = code[:-1], manque + 1
     return code
@@ -1266,12 +1267,11 @@ def mal_ecrite(formule: str) -> bool:
     for rang, jeton in enumerate(jetons):
         ouvre = jeton.subtype == Token.OPEN and jeton.type in (Token.FUNC, Token.PAREN, Token.ARRAY, "ARRAYROW")
         if ouvre or jeton.type == Token.OPERAND:
-            if not attend_une_valeur:
-                return True  # « B2 B3 », « SUM(…)B2 »
+            if not attend_une_valeur and not jeton.value.startswith(":"):
+                return True  # « B2 B3 », « SUM(…)B2 » ; « INDEX(…):B5 » est une plage
             if ouvre:
                 ouverts.append(jeton.type)
-            else:
-                attend_une_valeur = False
+            attend_une_valeur = ouvre
         elif jeton.subtype == Token.CLOSE:
             vide = rang > 0 and (jetons[rang - 1].subtype == Token.OPEN or jetons[rang - 1].type == Token.SEP)
             if not ouverts or ouverts.pop() != jeton.type or (attend_une_valeur and not (vide and jeton.type == Token.FUNC)):

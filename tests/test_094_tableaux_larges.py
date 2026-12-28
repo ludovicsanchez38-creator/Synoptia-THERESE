@@ -58,6 +58,15 @@ async def test_un_word_de_quatre_colonnes_reste_debout(tmp_path):
     assert doc.sections[0].page_width < doc.sections[0].page_height and doc.tables[0].rows[0].cells[0].paragraphs[0].runs[0].font.size is None
 
 
+async def test_un_long_contrat_ne_se_couche_pas_pour_un_tableau_de_dix_colonnes(tmp_path):
+    articles = "\n\n".join(f"## Article {n}\n\n{'Les parties conviennent de ce qui suit pour cette partie du contrat. ' * 6}" for n in range(1, 11))
+    tableau = "\n".join([_ligne([f"Lot {n}" for n in range(10)]), _ligne(["---"] * 10), _ligne([f"{n * 100} €" for n in range(10)])])
+    doc = Document(await _fait(DocxSkill, tmp_path, f"# Contrat\n\n{articles}\n\n{tableau}"))
+    section = doc.sections[0]
+    assert section.page_width < section.page_height
+    assert sum(c.width for c in doc.tables[0].rows[0].cells) <= section.page_width - section.left_margin - section.right_margin + 9525
+
+
 @pytest.mark.parametrize(("tableau", "mot", "colonne"), [(ANNEE, "Septembre", 9), (SEMAINE, "Bernadette", 1), (SEMAINE, "Dimanche", 7)])
 async def test_une_diapositive_garde_le_tableau_et_ses_mots_entiers(tmp_path, tableau, mot, colonne):
     """Au-delà de douze colonnes : « Ventes · 1200 € · 1250 € · … » en puces. À huit : « Bernadett/e »."""
