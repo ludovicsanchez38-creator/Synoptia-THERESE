@@ -9,6 +9,8 @@ export interface LectureDeCarte {
   fin: RefObject<HTMLDivElement | null>;
   /** Le texte continue sous les boutons. */
   suite: boolean;
+  /** Le début a pu sortir du cadre pendant la lecture de cette carte. */
+  longue: boolean;
   /** La carte est posée à sa place et sa fin est passée à l'écran : son bouton peut engager. */
   prete: boolean;
 }
@@ -26,6 +28,7 @@ export function useLectureDeCarte(contenu: string, rang: number): LectureDeCarte
   const pied = useRef<HTMLDivElement>(null);
   const fin = useRef<HTMLDivElement>(null);
   const [suite, setSuite] = useState(false);
+  const [contenuLong, setContenuLong] = useState<string | null>(null);
   const [posee, setPosee] = useState(false);
   const [lue, setLue] = useState<string | null>(null);
 
@@ -40,6 +43,7 @@ export function useLectureDeCarte(contenu: string, rang: number): LectureDeCarte
       const bout = fin.current?.getBoundingClientRect().top;
       const reste = bas !== undefined && bout !== undefined && bout > bas + 4;
       setSuite(reste);
+      if (reste) setContenuLong(contenu);
       if (enPlace && !reste) setLue(contenu);
     };
     const poser = () => {
@@ -88,5 +92,5 @@ export function useLectureDeCarte(contenu: string, rang: number): LectureDeCarte
     };
   }, [contenu, rang]);
 
-  return { carte, pied, fin, suite, prete: posee && lue === contenu };
+  return { carte, pied, fin, suite, longue: contenuLong === contenu, prete: posee && lue === contenu };
 }

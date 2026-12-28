@@ -995,7 +995,7 @@ function ConfirmationItem({ confirmation, premiereDuMessage, rang, combien, pass
   const relatif = confirmation.arguments._chemin_page_projet;
   const cheminPage = toolName === 'write_file' && typeof relatif === 'string' && relatif ? relatif : null;
   // Un chemin long repoussait les choix sous le bord de la pile à 800 × 600.
-  // Garder le nom complet du connecteur et tous ses arguments sous les choix.
+  // Garder le nom complet du connecteur et tous ses arguments dans la carte.
   const rechercheFichiers = confirmation.tool_name.endsWith('__search_files');
   const dossierConnecteur = confirmation.tool_name.endsWith('__create_directory');
   const listeDossier = confirmation.tool_name.endsWith('__list_directory');
@@ -1029,8 +1029,9 @@ function ConfirmationItem({ confirmation, premiereDuMessage, rang, combien, pass
       <span className="block text-xs text-text">Si ce fichier existe déjà, son contenu risque d’être remplacé.</span>
     </span>
   );
-  // 0.94 : un document, une page ou un fichier à écrire se lisent avant le bouton, qui reste en vue au pied de la pile.
-  const choixEnEntete = titreConnecteur !== null;
+  // Après « Lire la suite », l’en-tête du connecteur peut être hors du cadre.
+  // Les choix restent alors au pied, même une fois la dernière ligne atteinte.
+  const choixEnEntete = titreConnecteur !== null && !lecture.longue;
   const requetesDuLotDeRecherches = toolName === 'web_search' ? requetesDuLot(confirmation.arguments) : null;
   const choisirDossier = confirmation.tool_name === 'autoriser_dossier_local';
   const creerDossier = confirmation.tool_name === 'creer_dossier_local';

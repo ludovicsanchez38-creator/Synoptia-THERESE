@@ -77,6 +77,23 @@ describe('une carte plus longue que sa place', () => {
     expect(confirmTool).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['list_directory', 'search_files', 'create_directory'])(
+    'garde les choix de %s au pied après la dernière ligne du chemin',
+    (outil) => {
+      fin = 480;
+      poser([`atelier__${outil}`, { path: '/Formation/' + 'sous-dossier/'.repeat(92) }]);
+      monter();
+      attendre(POSE_DE_LA_CARTE_MS);
+      const pied = screen.getByTestId('choix-de-la-carte');
+      expect(bouton(0, 'Confirmer')).toBeDisabled();
+      fin = 200;
+      fireEvent.scroll(screen.getByTestId('pile-de-cartes'));
+      expect(bouton(0, 'Confirmer')).toBeEnabled();
+      expect(pied).toContainElement(bouton(0, 'Confirmer'));
+      expect(pied).toContainElement(bouton(0, 'Annuler'));
+    },
+  );
+
   it('déplier les destinataires cachés remet la suite à lire', () => {
     poser(['send_email', { ...MAIL, _cci_ecran: { nombre: 1, adresses: ['paul@client.test'], sans_adresse: [] } }]);
     monter();
