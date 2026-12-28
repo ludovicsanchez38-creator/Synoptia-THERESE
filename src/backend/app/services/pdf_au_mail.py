@@ -54,6 +54,7 @@ class PdfConfirme:
     emission: bool
     contenu: bytes = field(repr=False)
     donnees: dict[str, Any] = field(repr=False)
+    client: str | None = None
 
 
 @dataclass
@@ -390,7 +391,7 @@ async def preparer(
         raise Refus("Le numéro dans le mail ne correspond pas à la pièce. Rappelle send_email sans numéro dans le texte.")
     contenu = rendu.composer(prevue, dossier)
     pdf = PdfConfirme(fil, projet, piece.id, _version(piece, devis), adresse, rendu.empreinte(prevue),
-                      dossier, numero + ".pdf", emission, contenu, rendu.donnees)
+                      dossier, numero + ".pdf", emission, contenu, rendu.donnees, piece.contact_id)
     mail[PRIVE] = pdf
     mail[ECRAN] = {"nom": pdf.nom, "genre": piece.document_type, "client": nom_du_client(piece, piece.contact),
                    "montant": changements_factures._montant(piece.total_ttc, piece) + " TTC", "emission": emission}

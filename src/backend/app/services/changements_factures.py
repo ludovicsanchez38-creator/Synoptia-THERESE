@@ -516,21 +516,77 @@ def texte_venu_d_ailleurs(arguments: dict[str, Any], message: str) -> bool:
 
 
 class CorrectionsDuTour:
-    """Une seule carte par pièce, publiée une fois la réponse finie, jamais entre deux appels."""
+    """Une seule carte par élément changé, publiée une fois la réponse finie, jamais entre deux appels.
+
+    Un second appel la complète, et un mail de la même réponse peut en dépendre."""
 
     RESTE = "La correction déjà préparée pour ce brouillon reste sur sa carte. Reprends seulement celle-ci."
     RETIREE = "Plus aucune correction n’est préparée pour ce brouillon. Redonne-les toutes, avec une seule valeur chacune."
     INCOMPLETE = "Une autre correction demandée n’a pas pu être préparée. Elle n’est pas sur cette carte."
+    DEJA = "Ce changement attend DÉJÀ la validation de l'utilisateur sur sa carte. Ne le redemande pas."
 
     def __init__(self) -> None:
         self.cartes: dict[str, dict[str, Any]] = {}
-        #: Les versements attendent aussi la fin : un mail de la même réponse peut en dépendre.
         self.paiements: dict[str, dict[str, Any]] = {}
+        #: Fiche, tâche, rappel, rendez-vous, projet, premier numéro : par genre, élément et geste.
+        self.autres: dict[tuple[str, str, str], dict[str, Any]] = {}
         self._lots: dict[str, list[dict[str, Any]]] = {}
+        self._demandes: dict[tuple[str, str, str], dict[str, Any]] = {}
 
     def par_piece(self) -> dict[str, dict[str, Any]]:
         """Les cartes de cette réponse qui changent une pièce, une par pièce : un brouillon se corrige, une facture émise se règle."""
         return {**self.cartes, **self.paiements}
+
+    def adresses(self) -> dict[str, dict[str, Any]]:
+        """Les cartes de cette réponse qui changent l'adresse mail d'un client, par contact."""
+        return {identifiant: carte for (quoi, identifiant, _), carte in self.autres.items()
+                if quoi == "contact" and "email" in (carte.get("_valeurs") or {})}
+
+    def garder(self, carte: dict[str, Any]) -> None:
+        cible = carte["_cible"]
+        if cible["quoi"] == "paiement":
+            self.paiements[cible["id"]] = carte
+        elif cible["quoi"] in ("devis", "facture") and cible["id"] != "numerotation":
+            self.cartes[cible["id"]] = carte
+        else:
+            self.autres[cible["quoi"], cible["id"], carte["geste"]] = carte
+
+    def a_montrer(self) -> list[dict[str, Any]]:
+        """Dans l'ordre où elles s'acceptent : la fiche du client, ses pièces, puis le reste."""
+        fiches = [carte for (quoi, _, _), carte in self.autres.items() if quoi == "contact"]
+        reste = [carte for (quoi, _, _), carte in self.autres.items() if quoi != "contact"]
+        toutes = [*fiches, *self.cartes.values(), *self.paiements.values(), *reste]
+        self.cartes, self.paiements, self.autres = {}, {}, {}
+        return toutes
+
+    async def changer(
+        self, arguments: dict[str, Any], session: AsyncSession, fil: str, scope: str | None, projet: str | None,
+    ) -> dict[str, Any]:
+        """Tout changement hors brouillon. « Son téléphone et son mail ont changé », en deux appels : une carte porte les deux."""
+        from app.services import changements
+
+        carte: dict[str, Any] = await changements.preparer(arguments, session, fil, scope, projet)
+        cible = carte["_cible"]
+        cle = cible["quoi"], cible["id"], carte["geste"]
+        deja = self.paiements.get(cible["id"]) if cible["quoi"] == "paiement" else self.autres.get(cle)
+        if deja is None:
+            self._demandes[cle] = dict(arguments)
+            return carte
+        # Un versement ne s'additionne pas à un autre, et chaque séance d'une série a son propre changement.
+        if carte["geste"] != "modifier" or cible["quoi"] == "paiement" or deja["_cible"].get("debut") != cible.get("debut"):
+            raise changements.Refus(self.DEJA)
+        premiers = self._demandes[cle]
+        neufs = {champ: v for champ, v in arguments.items()
+                 if v not in (None, "") and champ not in ("quoi", "geste", "cible", "moment_actuel") and premiers.get(champ) != v}
+        if not neufs:
+            raise changements.Refus(self.DEJA)
+        if double := next((champ for champ in neufs if premiers.get(champ) not in (None, "")), None):
+            deja["a_savoir"] = " ".join(filter(None, (deja.get("a_savoir"), self.INCOMPLETE)))
+            raise changements.Refus(f"Deux valeurs différentes pour {double}. La carte garde la première. Demande laquelle est la bonne.")
+        fusion = {**premiers, **neufs}
+        carte = await changements.preparer(fusion, session, fil, scope, projet)
+        self._demandes[cle] = fusion
+        return carte
 
     async def preparer(
         self, arguments: dict[str, Any], session: AsyncSession, fil: str, scope: str | None, projet: str | None,
@@ -554,7 +610,8 @@ class CorrectionsDuTour:
                 del self.cartes[piece.id]
                 raise changements.Refus(f"{refus} {self.RETIREE}") from refus
             # La première correction a déjà été dite préparée : elle reste, et sa carte dit ce qui manque.
-            precedent["a_savoir"] = self.INCOMPLETE
+            if self.INCOMPLETE not in precedent.get("a_savoir", ""):
+                precedent["a_savoir"] = " ".join(filter(None, (precedent.get("a_savoir"), self.INCOMPLETE)))
             raise changements.Refus(f"{refus} {self.RESTE}") from refus
 
     async def _composer(

@@ -74,6 +74,7 @@ async def test_deux_factures_a_envoyer_partent_toutes_les_deux(client, monkeypat
     fil, cartes, _, _ = await demander(client, monkeypatch, "Envoie les deux factures en brouillon, à Zoé et à Paul", outils(
         mail_de(un, "Zoé"), mail_de(deux, "Paul")))
     assert [c["tool_name"] for c in cartes] == ["send_email"] * 2
+    assert all("prend le suivant" in c["arguments"]["a_savoir"] for c in cartes), "les deux cartes annoncent le même numéro prévu"
     if inverse:
         cartes.reverse()
     recus = [(await accord(client, fil, cartes[0])).json()["result"]]
@@ -101,6 +102,7 @@ async def test_deux_factures_creees_puis_envoyees(client, monkeypatch, boite):  
     mails = []
     for carte in cartes:
         mails += (await accord(client, fil, carte)).json()["confirmations"]
+    assert ["prend le suivant" in m["arguments"].get("a_savoir", "") for m in mails] == [False, True]
     for mail in mails:
         assert "E-mail envoyé" in (await accord(client, fil, mail)).json()["result"]
     assert len(mails) == boite.send_message.await_count == 2
@@ -363,3 +365,66 @@ async def test_une_question_entre_la_carte_et_le_oui_ne_perd_pas_le_mail(client,
     boite.send_message.assert_not_called()
     assert "E-mail envoyé" in (await accord(client, fil, mail)).json()["result"]
     boite.send_message.assert_awaited_once()
+
+
+# --- Une carte par élément changé, et le mail à la nouvelle adresse ------------------------------------------
+
+
+NEUVE = "zoe@nouvelle.test"
+
+
+def fiche_de_zoe(**champs):
+    return (OUTIL, {"quoi": "contact", "geste": "modifier", "cible": "Zoé Vidal", **champs})
+
+
+@pytest.mark.parametrize("ordre", ["fiche puis mail", "mail puis fiche", "fiche au tour suivant"])
+async def test_le_mail_au_client_suit_sa_nouvelle_adresse(client, monkeypatch, boite, ordre):  # noqa: F811
+    """`to=client`, comme la consigne le demande : l'adresse du client change dans la même réponse."""
+    piece = await emettre(await piece_de(await client_de()))
+    noter, envoyer = fiche_de_zoe(email=NEUVE), mail_de(piece, "Zoé")
+    flux = {"fiche puis mail": [outils(noter, envoyer)], "mail puis fiche": [outils(envoyer, noter)], "fiche au tour suivant": [outils(envoyer), outils(noter)]}[ordre]
+    fil, (carte,), _, _ = await demander(client, monkeypatch, "Zoé a une nouvelle adresse mail, je te l'ai dite. Note-la et envoie-lui sa facture", *flux)
+    assert "à la nouvelle adresse" in carte["arguments"]["a_savoir"]
+    mail, = (await accord(client, fil, carte)).json()["confirmations"]
+    assert mail["arguments"]["to"] == NEUVE
+    assert "E-mail envoyé" in (await accord(client, fil, mail)).json()["result"]
+    assert boite.send_message.await_args.args[0].to == [NEUVE]
+
+
+async def test_un_autre_champ_de_la_fiche_ne_retient_pas_le_mail(client, monkeypatch, boite):  # noqa: F811
+    piece = await emettre(await piece_de(await client_de()))
+    fil, cartes, _, _ = await demander(client, monkeypatch, "Note le nouveau numéro de Zoé, 06 11 22 33 44, et envoie-lui sa facture", outils(
+        fiche_de_zoe(phone="0611223344"), mail_de(piece, "Zoé")))
+    assert [c["tool_name"] for c in cartes] == [OUTIL, "send_email"]
+    for carte in cartes:
+        assert (await accord(client, fil, carte)).json()["status"] == "executed"
+    boite.send_message.assert_awaited_once()
+
+
+@pytest.mark.parametrize("ensemble", [True, False], ids=["même tour", "deux tours"])
+async def test_deux_changements_de_la_meme_fiche_font_une_carte(client, monkeypatch, boite, ensemble):  # noqa: F811
+    """Le second était refusé (« ce changement attend déjà ») alors que sa valeur n'était sur aucune carte."""
+    zoe = await client_de()
+    un, deux = fiche_de_zoe(phone="0611223344"), fiche_de_zoe(email=NEUVE)
+    fil, (carte,), _, _ = await demander(client, monkeypatch, f"Zoé a changé de numéro, 06 11 22 33 44, et d'adresse, {NEUVE}",
+                                         *([outils(un, deux)] if ensemble else [outils(un), outils(deux)]))
+    assert NEUVE in carte["arguments"]["apres"] and "0611223344" in carte["arguments"]["apres"]
+    assert (await accord(client, fil, carte)).json()["status"] == "executed"
+    async with get_session_context() as session:
+        fiche = await session.get(Contact, zoe)
+        assert (fiche.phone, fiche.email) == ("0611223344", NEUVE)
+
+
+async def test_deux_valeurs_contraires_gardent_la_premiere_et_le_disent(client, monkeypatch, boite):  # noqa: F811
+    await client_de()
+    _, (carte,), _, appels = await demander(client, monkeypatch, "Zoé : 06 11 22 33 44 ou 06 99 88 77 66", outils(
+        fiche_de_zoe(phone="0611223344"), fiche_de_zoe(phone="0699887766")))
+    assert "0611223344" in carte["arguments"]["apres"] and "autre correction" in carte["arguments"]["a_savoir"]
+    assert "Deux valeurs différentes pour phone" in appels[-1]["messages"][-1]["content"]
+
+
+async def test_le_meme_changement_redit_ne_fait_qu_une_carte(client, monkeypatch, boite):  # noqa: F811
+    await client_de()
+    _, (carte,), _, appels = await demander(client, monkeypatch, "Le numéro de Zoé est 06 11 22 33 44", outils(
+        fiche_de_zoe(phone="0611223344")), outils(fiche_de_zoe(phone="0611223344")))
+    assert "a_savoir" not in carte["arguments"] and "attend DÉJÀ" in appels[-1]["messages"][-1]["content"]

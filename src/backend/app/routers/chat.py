@@ -6943,12 +6943,11 @@ async def _executer_outils_et_continuer(
                     if changements_factures.est_correction(tc.arguments):
                         arguments_appel = await corrections.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
                     else:
-                        arguments_appel = await changements.preparer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
+                        arguments_appel = await corrections.changer(tc.arguments, session, conversation_id, perimetre, perimetre_id)
                         changements.verifier_heure_arret(arguments_appel)
-                    if any(changements.meme_cible(arguments_appel, deja_posee) for deja_posee in [
-                            *corrections.paiements.values(),
-                            *(carte for _, outil, carte in cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name)]):
-                        raise changements.Refus("Ce changement attend DÉJÀ la validation de l'utilisateur sur sa carte. Ne le redemande pas.")
+                    if any(changements.meme_cible(arguments_appel, deja_posee) for _, outil, deja_posee in
+                           cartes_soeurs(conversation_id, tour_du_fil(conversation_id)) if outil == tc.name):
+                        raise changements.Refus(corrections.DEJA)
                 except changements.Refus as refus_du_changement:
                     logger.info("modifier_ou_annuler sans carte : %s", str(refus_du_changement)[:60])
                     tool_results.append(ToolResult(tool_call_id=tc.id, result=str(refus_du_changement), is_error=False))
@@ -7243,9 +7242,9 @@ async def _executer_outils_et_continuer(
                         tool_results.append(ToolResult(tool_call_id=tc.id, result=mail_apres_brouillon.SUITE))
                         exec_records.append((tc.name, mail_apres_brouillon.SUITE, False))
                         continue
-                    if await mail_apres_brouillon.rattacher_au_changement(pending_arguments, corrections, session, conversation_id, demande_mail):
-                        tool_results.append(ToolResult(tool_call_id=tc.id, result=mail_apres_brouillon.SUITE_DU_CHANGEMENT))
-                        exec_records.append((tc.name, mail_apres_brouillon.SUITE_DU_CHANGEMENT, False))
+                    if suite := await mail_apres_brouillon.rattacher_au_changement(pending_arguments, corrections, session, conversation_id, demande_mail):
+                        tool_results.append(ToolResult(tool_call_id=tc.id, result=suite))
+                        exec_records.append((tc.name, suite, False))
                         continue
                     mail_demande = mail_apres_brouillon.Envoi(dict(pending_arguments), demande_mail, tour_du_fil(conversation_id))
                     if not pdf_au_mail.noms_en_attente(pending_arguments):
@@ -7483,10 +7482,8 @@ async def _executer_outils_et_continuer(
                 # La carte peut être publiée par un autre tour, après l'ajout
                 # du mail. Garder ses propres sources pour valider ses champs finaux.
                 brouillons.cartes.append((pending_arguments, documents_d_origine))
-            elif tc.name == changements.OUTIL and changements_factures.est_correction(tc.arguments):
-                corrections.cartes[pending_arguments["_cible"]["id"]] = pending_arguments
-            elif tc.name == changements.OUTIL and "send_email" in noms_offerts and pending_arguments["_cible"]["quoi"] == "paiement":
-                corrections.paiements[pending_arguments["_cible"]["id"]] = pending_arguments
+            elif tc.name == changements.OUTIL and "_cible" in pending_arguments:
+                corrections.garder(pending_arguments)
             elif tc.name == "send_email" and {pdf_au_mail.PRIVE, relances_factures.GARDE}.intersection(pending_arguments):
                 brouillons.envois.append((pending_arguments, mail_demande))
             elif tc.name == "web_search":
