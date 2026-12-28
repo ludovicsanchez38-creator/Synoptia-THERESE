@@ -51,7 +51,7 @@ async def test_occurrence_creee_par_api_independante_du_courrier(client, db_sess
 
 
 @pytest.mark.asyncio
-async def test_selection_non_principale_et_bornes_exclusives(db_session):
+async def test_selection_non_principale_et_bornes_exclusives(db_session, poste_a_paris):
     await _agenda(db_session)
     db_session.add(Calendar(id="autre", summary="Principal", provider="local", primary=True))
     for ident, agenda, debut in [

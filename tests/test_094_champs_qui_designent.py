@@ -14,6 +14,9 @@ from tests.test_092_relance_annoncee_sans_outil import _jouer, flux_texte
 from tests.test_093_changer_depuis_la_conversation import outils, preparer, ranger, relire
 from tests.test_094_cartes_des_points import deux, lister
 
+# « Jeudi 14 h » est l'heure de la personne : l'ordinateur de l'essai marque celle de Paris, y compris en CI UTC.
+pytestmark = pytest.mark.usefixtures("poste_a_paris")
+
 DEMAIN = date.today() + timedelta(days=1)
 JEUDI = date.today() + timedelta(days=(3 - date.today().weekday()) % 7 or 7)
 VENDREDI = JEUDI + timedelta(days=1)

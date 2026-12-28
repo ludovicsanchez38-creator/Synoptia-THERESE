@@ -20,7 +20,7 @@ from tests.test_r4_3_caldav import setup
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cas", ["vide", "vide_borne", "panne_sync", "panne_lecture", "demande_mixte"])
 async def test_consultation_agenda_caldav_selectionne(
-    client, db_session, fournisseur, monkeypatch, cas  # noqa: F811
+    client, db_session, fournisseur, monkeypatch, poste_a_paris, cas  # noqa: F811
 ):
     lectures_dav = []
     montage = {"en_panne": False}
@@ -118,8 +118,9 @@ async def test_consultation_agenda_caldav_selectionne(
         assert "Aucun événement" not in texte
         assert "synchronisation" not in texte
     elif cas == "vide_borne":
-        debut_lu = debut_borne.astimezone().strftime("%d/%m/%Y à %H h %M")
-        fin_lue = fin_borne.astimezone().strftime("%d/%m/%Y à %H h %M")
+        # « Demain » commence à minuit sur l'ordinateur de la personne, ici à Paris.
+        debut_lu = debut_borne.strftime("%d/%m/%Y à %H h %M")
+        fin_lue = fin_borne.strftime("%d/%m/%Y à %H h %M")
         assert texte == f"Aucun événement dans ce calendrier du {debut_lu} au {fin_lue}."
     else:
         assert texte == "Aucun événement dans ce calendrier pour les 7 prochains jours."

@@ -513,12 +513,13 @@ def sonde_imap_hors_reseau(request, monkeypatch):
 @pytest.fixture
 def poste_a_paris(monkeypatch):
     """Les scénarios de l'agenda qui donnent et attendent une heure de Paris, y compris en CI UTC."""
-    from app.services import civil_time, workspace_tools
+    from app.services import civil_time, point_du_jour, workspace_tools
 
     def a_paris(instant):
         if instant.tzinfo is None:
             return instant.replace(tzinfo=civil_time.PARIS)
         return instant.astimezone(civil_time.PARIS)
 
-    monkeypatch.setattr(civil_time, "a_l_heure_du_poste", a_paris)
-    monkeypatch.setattr(workspace_tools, "a_l_heure_du_poste", a_paris)
+    # Deux modules ont pris la fonction par son nom : la changer dans civil_time seul ne les atteint pas.
+    for module in (civil_time, point_du_jour, workspace_tools):
+        monkeypatch.setattr(module, "a_l_heure_du_poste", a_paris)
