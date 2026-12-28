@@ -8,13 +8,27 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from datetime import date
 from typing import Any
 
 from app.services.skills.markdown_table import cellules_markdown
+from app.services.skills.marques_document import liens_en_clair
 
 
-def _cle(texte: str) -> str:
-    return " ".join(re.findall(r"\w+", texte.casefold()))
+def _cle(valeur: Any) -> str:
+    if isinstance(valeur, date):
+        return valeur.strftime("le %Y %m %d")
+    if isinstance(valeur, int | float):
+        return f"{valeur:.10g}"
+    return " ".join(re.findall(r"\w+", str(valeur).casefold()))
+
+
+def _cles_du_fil(texte: str) -> list[str]:
+    """« 5 janvier 2027 » et « 1 200 € » deviennent une date et un nombre dans la case. Lus comme du texte,
+    la carte annonçait absentes des lignes toutes présentes (0.94)."""
+    from app.services.skills.xlsx_generator import _valeur_de_cellule
+
+    return [_cle(_valeur_de_cellule(texte)[0]), _cle(texte)]
 
 
 def _tableau_unique(texte: str) -> list[list[str]]:
@@ -60,7 +74,7 @@ def ecarts_avec_le_fil(classeur: Any, texte: str) -> list[str]:
             for suite in lignes:
                 if all(v is None for v in suite):
                     break
-                libelles.append(_cle(str(suite[colonne])))
+                libelles.append(_cle(suite[colonne]))
             grilles.append(libelles)
     if len(grilles) != 1:
         return []
@@ -68,11 +82,11 @@ def ecarts_avec_le_fil(classeur: Any, texte: str) -> list[str]:
     absents = []
     for ligne_montree in tableau[1:]:
         nom = ligne_montree[0]
-        cle = _cle(nom)
-        if presents[cle]:
-            presents[cle] -= 1
-        elif cle:
-            absents.append(nom[:100])
+        cles = _cles_du_fil(nom)
+        if trouvee := next((cle for cle in cles if presents[cle]), None):
+            presents[trouvee] -= 1
+        elif any(cles):
+            absents.append(liens_en_clair(re.sub(r"\*\*|__|`", "", nom))[:100])
     avant, apres = len(tableau) - 1, len(grilles[0])
     if not absents or (apres >= avant and len(absents) == avant):
         return []

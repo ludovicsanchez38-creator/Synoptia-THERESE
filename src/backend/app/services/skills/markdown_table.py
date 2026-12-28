@@ -16,7 +16,7 @@ def cellules_markdown(ligne: str) -> list[str]:
     return [_RETOUR_RE.sub("\n", cellule.strip()).strip().replace(r"\|", "|") for cellule in re.split(r"(?<!\\)\|", ligne)]
 
 
-_PIED_DE_TABLEAU_RE = re.compile(r"^[\s*_]*(?:(?:montant|prix)\s+)?(?:(?:sous-)?total|net\b|t\.?v\.?a\b|remise|acompte|solde|reste)", re.IGNORECASE)
+_PIED_DE_TABLEAU_RE = re.compile(r"^[\s*_]*(?:(?:montant|prix)\s+)?(?:(?:sous-)?total|net|t\.?v\.?a|remise|acompte|solde|reste)\b", re.IGNORECASE)
 
 
 def rang_complet(cellules: list[str], largeur: int) -> list[str]:

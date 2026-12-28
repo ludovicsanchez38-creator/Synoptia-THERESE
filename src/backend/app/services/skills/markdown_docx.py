@@ -384,6 +384,10 @@ def _largeurs_de_colonnes(lignes: list[list[str]], utile: int, taille: float, no
     manques = [max(0, e - m) for e, m in zip(envies, minimums, strict=True)]
     reste = utile - sum(minimums)
     if sum(manques) <= reste:
+        n = len(envies)
+        remplies = [any(ligne[j].strip() for ligne in lignes[1:]) for j in range(n)]
+        if n > 2 and remplies[0] and not all(remplies) and max(envies) <= utile // n:
+            return [utile // n] * n  # Un planning, une feuille de présence : des colonnes égales, y compris celles qui attendent.
         # Tout tient sur une ligne : le surplus va au texte le plus long. Donné à « Prix unitaire HT », il laissait « Déménageur/s » coupé (0.94).
         largeurs = list(envies)
         textes = [j for j in range(len(envies)) if not (nombres and nombres[j])] or range(len(envies))

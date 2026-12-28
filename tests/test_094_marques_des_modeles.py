@@ -99,7 +99,7 @@ async def test_un_bloc_sans_titre_ne_disparait_pas(tmp_path):
     """Le tableau des tarifs, puis les coordonnées, écrits après « --- » sans titre : absents de la présentation, sans un mot."""
     diapos = await _diapos(tmp_path, "## Atelier Fictif\nTapisserie\n\n---\n\n## Nos tarifs\n\n---\n\n| Fauteuil | Prix |\n|---|---|\n| Crapaud | 420 € |\n\n---\n\n## Délais\n- Trois semaines\n\n---\n\nAppelez-nous au 06 12 34 56 78\nLe matin de préférence")
     assert len(diapos) == 4 and "Nos tarifs" in diapos[1][0] and diapos[1][1] == 1
-    assert "06 12 34 56 78" in diapos[3][0]
+    assert "06 12 34 56 78" in diapos[3][0].replace("\u00a0", " ")
 
 
 async def test_un_tableau_suivi_de_cinq_puces_reste_un_tableau(tmp_path):

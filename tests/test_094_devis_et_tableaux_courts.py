@@ -48,7 +48,8 @@ async def test_le_pdf_n_imprime_plus_les_barres_du_total(tmp_path, contenu):
     assert "|" not in texte and "---" not in texte and "1 262,40 €" in texte and "Valable un mois." in texte
 
 
-async def test_deux_tableaux_colles_restent_deux_tableaux_en_pdf(tmp_path):
+async def test_deux_tableaux_colles_ne_perdent_rien_en_pdf(tmp_path):
+    """Le second trait, comme celui qu'un modèle pose avant le total, s'imprimait « --- » dans les cases."""
     resultat = await PdfSkill(tmp_path).execute(SkillParams(title="Suivi", content="| A | B |\n|---|---|\n| 1 | 2 |\n| C | D |\n|---|---|\n| 3 | 4 |"))
     texte = _texte_pdf(resultat.file_path)
     assert "---" not in texte and all(lettre in texte for lettre in "ABCD1234")

@@ -90,10 +90,9 @@ def _texte(texte: str) -> str:
     return "".join(resultat)
 
 
-def _est_une_separation(ligne: str) -> bool:
-    """« |---|:---:| », quel que soit le nombre de colonnes que le modèle y a mis."""
-    cellules = cellules_markdown(ligne)
-    return "-" in ligne and ("|" in ligne or len(cellules) == 1 and ligne.strip().startswith("|")) and all(re.fullmatch(r":?-+:?", c) for c in cellules)
+def _est_une_separation(ligne: str, tirets: int = 1) -> bool:
+    """« |---|:---:| », quel que soit le nombre de colonnes que le modèle y a mis. « | - | - | » dans un tableau est une ligne de cases vides."""
+    return "|" in ligne and all(re.fullmatch(rf":?-{{{tirets},}}:?", c) for c in cellules_markdown(ligne))
 
 
 def _largeurs(rangs: list[list[Paragraph]], largeur: float) -> list[float]:
@@ -303,10 +302,10 @@ class PdfSkill(BaseSkill):
                 i += 2
                 while i < len(lignes) and "|" in lignes[i]:
                     cellules = cellules_markdown(lignes[i])
-                    if (len(cellules) != len(entete) and not lignes[i].strip().startswith("|")) or (
-                            i + 1 < len(lignes) and _est_une_separation(lignes[i + 1])):
+                    if len(cellules) != len(entete) and not lignes[i].strip().startswith("|"):
                         break
-                    rangs.append(cellules)
+                    if not _est_une_separation(lignes[i], 3):  # Un trait posé avant le total, ou un second tableau collé au premier.
+                        rangs.append(cellules)
                     i += 1
                 # 0.94 : « | Total TTC | 1 543,20 € | », deux cases sous quatre titres, coupait le tableau et s'imprimait avec ses barres.
                 colonnes = max(len(r) for r in rangs)
