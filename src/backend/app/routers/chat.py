@@ -7598,7 +7598,9 @@ async def _executer_outils_et_continuer(
                     continue
                 logger.info("Accord de tâche : %s garde sa carte (%s)", tc.name, motif_carte)
             consigne_suite += carte_executable.mettre_en_forme(tc.name, pending_arguments)
-            if (impossible := carte_executable.motif(tc.name, pending_arguments)) is not None:
+            demande_de_date = next(iter(_messages_de_la_personne(context, 1)), "")
+            impossible = carte_executable.motif(tc.name, pending_arguments) or date_de_la_carte.annee_a_verifier(tc.name, pending_arguments, demande_de_date)
+            if impossible is not None:
                 logger.info("%s écarté avant la carte : le clic le refuserait", tc.name)
                 refus_impossible = f"Aucune carte posée, {impossible} Corrige et rappelle {tc.name}, ou demande la précision à la personne."
                 tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_impossible, is_error=True))
@@ -7606,7 +7608,7 @@ async def _executer_outils_et_continuer(
                 if tc.name == "create_contact":
                     fiche_en_carte, fiche_a_corriger = False, True
                 continue
-            if doute := date_de_la_carte.date_douteuse(tc.name, pending_arguments, next(iter(_messages_de_la_personne(context, 1)), "")):
+            if doute := date_de_la_carte.date_douteuse(tc.name, pending_arguments, demande_de_date):
                 # 0.94 : la personne dit mardi, la carte mercredi. Le modèle relit une fois ; s'il insiste, la carte le dit.
                 if remaining_iterations > 1 and not any(isinstance(r.result, str) and r.result.startswith(dates_du_mail.MARQUE)
                                                         for tour in prior_turns or [] for r in tour.tool_results):
