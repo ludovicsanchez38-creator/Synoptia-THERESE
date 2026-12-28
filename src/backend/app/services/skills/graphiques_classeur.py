@@ -407,7 +407,7 @@ def poser_graphiques(
             deja.add((tableau.feuille.title, tableau.entete, tuple(_norme(n) for n in noms_traces)))
         if tableau is None:
             absents = [n for n in [consigne.x, *consigne.y] if n and all(_trouver_colonne(t.entetes, n) is None for t in lus)]
-            noms = ", ".join(f"« {n} »" for n in absents or [consigne.x, *consigne.y] if n)
+            noms = ", ".join(f"« {n} »" for n in absents or [consigne.x or "", *consigne.y] if n)
             constats.append(
                 f"graphique non créé : aucune colonne {noms} dans les tableaux" if noms
                 else "graphique non créé : aucun tableau d'au moins deux lignes de données"

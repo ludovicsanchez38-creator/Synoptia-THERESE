@@ -2502,8 +2502,8 @@ async def _send_email(args: dict, session: AsyncSession, conversation_id: str | 
         if not remis:
             return echec(issue_envoi.AVANT_L_ENVOI)
         fournisseur = getattr(provider, "provider_name", "")
-        if (refus := issue_envoi.refus_certain(e, fournisseur)) is not None:
-            return echec(refus)
+        if (refus_net := issue_envoi.refus_certain(e, fournisseur)) is not None:
+            return echec(refus_net)
         return echec(issue_envoi.doute(to_addr, fournisseur), indetermine=True)
 
 
@@ -2702,7 +2702,8 @@ def _borne_dite(texte: str) -> datetime:
     """Minuit est celui du poste, même écrit en UTC ou avec le décalage d'une autre saison : « la semaine du 29 mars », demandée
     en décembre, commençait et finissait à une heure du matin, et prenait le lundi suivant."""
     heure = datetime.fromisoformat(texte)
-    return a_l_heure_du_poste(heure.replace(tzinfo=None) if heure.time() == time.min else heure)
+    dite: datetime = a_l_heure_du_poste(heure.replace(tzinfo=None) if heure.time() == time.min else heure)
+    return dite
 
 
 async def _list_calendar_events(
@@ -3180,14 +3181,18 @@ async def _rendez_vous_sans_accuse(provider: Any, calendrier: str, titre: str, d
     from app.services.error_handler import ecriture_impossible
     from app.services.tool_result import ResultatOutil
 
+    def rendre(phrase: str, reussi: bool | None) -> str:
+        resultat: str = ResultatOutil(phrase, {"success": reussi})
+        return resultat
+
     nom = f"« {titre} »"
     # Sans identification du service, une absence de réponse ne prouve pas l'échec.
     if getattr(provider, "provider_name", None) == "local":
         cause = ecriture_impossible(erreur)
         suite = f"{cause}, puis redemande-le-moi." if cause else "redemande-le-moi ; si cela recommence, ferme et rouvre THÉRÈSE."
-        return ResultatOutil(f"Le rendez-vous {nom} n’est pas enregistré : {suite}", {"success": False})
+        return rendre(f"Le rendez-vous {nom} n’est pas enregistré : {suite}", False)
     if refus := issue_envoi.rendez_vous_refuse(erreur):
-        return ResultatOutil(f"Le rendez-vous {nom} n’est pas créé : {refus}", {"success": False})
+        return rendre(f"Le rendez-vous {nom} n’est pas créé : {refus}", False)
 
     def moment(quand: Any) -> Any:
         return heure_agenda_au_poste(quand).replace(tzinfo=None) if isinstance(quand, datetime) else quand
@@ -3199,11 +3204,10 @@ async def _rendez_vous_sans_accuse(provider: Any, calendrier: str, titre: str, d
                 calendrier, time_min=jour.replace(tzinfo=PARIS) - timedelta(days=1), time_max=jour.replace(tzinfo=PARIS) + timedelta(days=1), max_results=100)
         if any((e.summary or "").strip() == titre.strip() and moment(e.start) == moment(debut) for e in prevus):
             quand = f" le {moment(debut).strftime('%d/%m/%Y %H:%M')}" if isinstance(debut, datetime) else f" le {debut.strftime('%d/%m/%Y')}"
-            return ResultatOutil(f"Événement créé : **{titre}**{quand}. Ton agenda a tardé à le confirmer, je l’y ai retrouvé.", {"success": True})
+            return rendre(f"Événement créé : **{titre}**{quand}. Ton agenda a tardé à le confirmer, je l’y ai retrouvé.", True)
     except Exception as exc:  # noqa: BLE001 - la relecture est un plus, le doute reste dit
         logger.info("Agenda non relu après une création sans accusé (%s)", type(exc).__name__)
-    return ResultatOutil(
-        f"Ton agenda n’a pas confirmé {nom} : je ne sais pas s’il est créé. Regarde dans Agenda avant de me le redemander.", {"success": None})
+    return rendre(f"Ton agenda n’a pas confirmé {nom} : je ne sais pas s’il est créé. Regarde dans Agenda avant de me le redemander.", None)
 
 
 async def _rendez_vous_du_meme_nom(provider: Any, calendrier: str, cree: Any) -> str:

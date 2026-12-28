@@ -53,7 +53,8 @@ async def rendez_vous_de_la_periode(
 
     def commence(ligne: CalendarEvent) -> bool:
         if ligne.start_datetime is not None:
-            return debut <= ligne.start_datetime < fin
+            dedans: bool = debut <= ligne.start_datetime < fin
+            return dedans
         return premier.isoformat() <= (ligne.start_date or "") < apres.isoformat()
 
     agenda = LocalCalendarProvider(session)

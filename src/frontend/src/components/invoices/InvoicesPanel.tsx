@@ -185,6 +185,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   // sinon elle dirait « rien » d'une facture qui existe.
   const [suiteEnCours, setSuiteEnCours] = useState(false);
   const chercher = replierPourRecherche(recherche.trim());
+  const rechercheActive = Boolean(chercher);
   async function lireLaSuite(toutes: boolean) {
     const lecture = derniereLecture.current;
     setSuiteEnCours(true);
@@ -214,7 +215,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
   useEffect(() => {
     if (chercher && listeTronquee && !isLoading && !suiteEnCours) void lireLaSuite(true);
     // La lecture part quand la recherche commence, ou quand la liste relue redevient partielle.
-  }, [Boolean(chercher), listeTronquee, isLoading]);
+  }, [rechercheActive, listeTronquee, isLoading]);
 
   async function handleGeneratePDF(invoice: Invoice) {
     if (gesteBloqueEnDemo()) return;

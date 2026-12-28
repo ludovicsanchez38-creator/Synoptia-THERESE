@@ -355,7 +355,8 @@ def _extract_eml(file_path: Path) -> str:
         try:
             texte = str(corps.get_content())
         except (LookupError, UnicodeError):  # Un encodage que Python ne connaît pas : le mail se lit quand même.
-            texte = (corps.get_payload(decode=True) or b"").decode("cp1252", errors="replace")
+            brute = corps.get_payload(decode=True)
+            texte = (brute if isinstance(brute, bytes) else b"").decode("cp1252", errors="replace")
         if corps.get_content_subtype() == "html":
             texte = texte_du_mail(texte)
     morceaux = ["\n".join(lignes), texte.strip()]
@@ -364,7 +365,7 @@ def _extract_eml(file_path: Path) -> str:
             continue  # Le logo d'une signature n'est pas une pièce jointe.
         nom = Path(str(piece.get_filename() or f"piece-{numero}").replace("\\", "/")).name
         contenu = None
-        if Path(nom).suffix.lower() != MAIL_ENREGISTRE and not piece.is_multipart() and (octets := piece.get_payload(decode=True)):
+        if Path(nom).suffix.lower() != MAIL_ENREGISTRE and not piece.is_multipart() and isinstance(octets := piece.get_payload(decode=True), bytes) and octets:
             with TemporaryDirectory(prefix="therese-mail-") as dossier:
                 copie = Path(dossier) / f"piece{Path(nom).suffix.lower()}"
                 copie.write_bytes(octets)

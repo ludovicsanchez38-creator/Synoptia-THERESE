@@ -77,7 +77,8 @@ def _heure_du_jour(evenement: dict[str, Any], aujourdhui: date) -> str:
         return 'Toute la journée'
     commence = a_l_heure_du_poste(datetime.fromisoformat(debut))
     if commence.date() >= aujourdhui:
-        return heure_en_clair(commence)
+        dite: str = heure_en_clair(commence)
+        return dite
     finit = a_l_heure_du_poste(datetime.fromisoformat(fin)) if fin else None
     return f'Jusqu’à {heure_en_clair(finit)}' if finit and finit.date() == aujourdhui else 'Toute la journée'
 

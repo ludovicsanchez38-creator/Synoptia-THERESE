@@ -127,13 +127,14 @@ async def _connu(session: AsyncSession, fil: str | None) -> _Connu:
         connu.miennes.add((profil.email or "").strip().casefold())
     connu.miennes |= {str(a).strip().casefold() for a in (await session.execute(select(EmailAccount.email))).scalars()}
     # Sans le filtre des fiches documentaires : une adresse du carnet reste « dans ton carnet », même masquée au modèle.
-    fiches = Contact.__table__.c  # type: ignore[attr-defined]
+    fiches = Contact.__table__.c
     connexion = await session.connection()
     connu.carnet = {str(a).strip().casefold() for a in (await connexion.execute(select(fiches.email).where(fiches.email.is_not(None)))).scalars()}
     # Une seconde adresse se range dans les notes ; « ma comptable, c'est sylvie@… », dans une fiche mémoire ou les consignes.
     retenus = [str(n) for n in (await connexion.execute(select(fiches.notes).where(fiches.notes.like("%@%")))).scalars()]
     retenus += [" ".join(f) for f in (await session.execute(select(MemoryCard.title, MemoryCard.content, MemoryCard.reason).where(col(MemoryCard.state) == "active"))).all()]
-    retenus.append(await asyncio.to_thread(load_therese_md) or "")
+    consignes: str | None = await asyncio.to_thread(load_therese_md)
+    retenus.append(consignes or "")
     connu.profil += " " + " ".join(retenus).casefold()
     connu.carnet |= {a.casefold() for a in _ADRESSE.findall(connu.profil)}
     connu.miennes.discard("")

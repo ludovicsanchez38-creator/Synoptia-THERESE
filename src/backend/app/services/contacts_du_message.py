@@ -46,7 +46,7 @@ class _Mot:
 
 @lru_cache(maxsize=20_000)
 def _lire(mot: str) -> str:
-    lu = normaliser(mot)
+    lu: str = normaliser(mot)
     return {"st": "saint", "ste": "sainte"}.get(lu, lu)
 
 

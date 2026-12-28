@@ -640,7 +640,7 @@ async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, s
         for champ in ('title', 'subject'):
             if _titre_d_ailleurs(donnees.get(champ) or '', f'{provenance} {factuel}'):
                 logger.warning('Fiche mémoire : %s sans source, remplacé par le début du contenu', champ)
-                donnees = {**donnees, champ: _debut(donnees.get('content') or getattr(existante, 'content', ''))}
+                donnees = {**donnees, champ: _debut(str(donnees.get('content') or getattr(existante, 'content', '') or ''))}
     if existante and donnees.get('version') != existante.version:
         raise RefusMemoire('Cette fiche a changé. Recharge-la avant de la modifier.', 409)
     f = existante or MemoryCard(kind=donnees.get('kind', ''), subject='', title='', content='',

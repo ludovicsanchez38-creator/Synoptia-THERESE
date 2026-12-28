@@ -32,7 +32,8 @@ _NUMERO_DE_VOIE = re.compile(
 def _murale(texte: str) -> datetime:
     from app.services.workspace_tools import _instant_dit
 
-    return civil_time.a_l_heure_du_poste(_instant_dit(texte, datetime.now().astimezone())).replace(tzinfo=None)
+    dite: datetime = civil_time.a_l_heure_du_poste(_instant_dit(texte, datetime.now().astimezone())).replace(tzinfo=None)
+    return dite
 
 
 def moment_de_la_carte(nom: str, arguments: dict[str, Any]) -> tuple[datetime | date, datetime | date] | None:

@@ -162,8 +162,9 @@ def _poser_le_titre(doc: DocumentObject, texte: str, niveau: int) -> Paragraph:
     """« Couleur : ~~45 €~~ 35 € », « *Carte* des vins » : un titre garde son prix barré et son italique, jamais leurs marques."""
     texte = montants_insecables(texte_de_titre(texte))
     if not re.search(r"~~\S|(?<!\w)\*\S|`\S", texte):
-        return doc.add_heading(texte, level=niveau)
-    titre = doc.add_heading("", level=niveau)
+        simple: Paragraph = doc.add_heading(texte, level=niveau)
+        return simple
+    titre: Paragraph = doc.add_heading("", level=niveau)
     _add_formatted_text(titre, texte)
     return titre
 

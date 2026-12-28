@@ -130,7 +130,8 @@ async def _avis(nom: str, arguments: dict[str, Any], session: Any, fil: str | No
         dits.append("Cette date est déjà passée.")
     if a_savoir := " ".join(filter(None, dits)):
         arguments["a_savoir"] = a_savoir
-    return " Sur la carte : " + changements._donnees(clair + (f" ; à savoir : {a_savoir}" if a_savoir else "")) + " Dis la même date."
+    dit: str = " Sur la carte : " + changements._donnees(clair + (f" ; à savoir : {a_savoir}" if a_savoir else "")) + " Dis la même date."
+    return dit
 
 
 def moment(nom: str, arguments: dict[str, Any]) -> tuple[str, ...] | None:
@@ -244,7 +245,8 @@ def _brouillon(arguments: dict[str, Any]) -> str | None:
 def _document(arguments: dict[str, Any]) -> str | None:
     from app.services.skills.essai_avant_carte import refus_du_clic
 
-    return refus_du_clic(arguments)
+    refus: str | None = refus_du_clic(arguments)
+    return refus
 
 
 _CONTROLES: dict[str, Callable[[dict[str, Any]], str | None]] = {
