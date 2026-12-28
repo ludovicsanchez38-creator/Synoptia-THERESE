@@ -128,8 +128,6 @@ def _rendez_vous(arguments: dict[str, Any]) -> str | None:
 def _brouillon(arguments: dict[str, Any]) -> str | None:
     from app.routers import invoices
 
-    if arguments.get("solde_devis"):
-        return None  # Ses dates viennent du devis.
     if arguments.get("service_date"):
         invoices._date_du_client(arguments["service_date"], "Date de livraison ou de prestation")
     emission = (invoices._date_du_client(arguments["issue_date"], "Date d’émission") if arguments.get("issue_date")

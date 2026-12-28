@@ -1458,7 +1458,7 @@ class CreateInvoiceRequest(BaseModel):
     purchase_order: str | None = None
     issue_date: str | None = None  # ISO datetime, default today
     due_date: str | None = None  # ISO datetime, default +30 days
-    #: Absent, il se déduit : une échéance autre que le délai par défaut a été choisie.
+    #: Vrai si la personne a donné cette date, faux si elle vient d'un délai ou du formulaire. Absent, il se déduit.
     echeance_choisie: bool | None = None
     lines: list[InvoiceLineRequest]
     notes: str | None = None
@@ -1522,6 +1522,9 @@ class ConvertDevisRequest(BaseModel):
     payment_terms: str = "30 jours"
     payment_method: str = "Virement bancaire"
     solde_attendu: str | None = None
+    #: « À régler pour le 20 janvier ». Absente, le délai de paiement court à partir de l'envoi.
+    due_date: str | None = None
+    echeance_choisie: bool | None = None
 
 
 

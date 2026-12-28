@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
@@ -52,6 +52,15 @@ def delai_dit(notes: Any) -> int | None:
         return 0
     dit = re.search(r"\b(?:paiement|payable|regl\w+|a regler)\b[^.\n]{0,20}?\b(\d{1,3}) ?j(?:ours?)?\b(?! fin)", plat)
     return int(dit[1]) if dit else None
+
+
+def _est_un_delai(echeance: Any, demande: str) -> bool:
+    """« À 45 jours », dont le modèle a fait une date : la personne a donné un délai, qui se compte à partir de l'envoi."""
+    try:
+        jours = (date.fromisoformat(str(echeance)[:10]) - date_civile_paris()).days
+    except ValueError:
+        return False
+    return re.search(rf"(?<!\d){jours} ?j(?:ours?)?\b", _plat(demande)) is not None
 
 
 def _plat(texte: str) -> str:
@@ -314,6 +323,8 @@ async def preparer_dans_le_fil(
     if refus := changements_factures.refus_de_double(arguments):
         return arguments, refus
     facture = arguments.get("document_type") == "facture"
+    delai = {"_echeance_du_delai": True} if facture and _est_un_delai(arguments.get("due_date"), demande) else {}
+    arguments.update(delai)
     # « Le solde à 30 jours » se dit aussi d'une facture ordinaire : c'est le devis désigné, ou un acompte
     # déjà facturé à ce client, qui en fait la facture du solde. Le mot seul ne suffit pas.
     solde = "solde_devis" in arguments or bool(facture and re.search(
@@ -370,6 +381,8 @@ async def preparer_dans_le_fil(
                     "suivi_acomptes": apercu.suivi_acomptes, "purchase_order": devis.purchase_order,
                     "service_date": devis.service_date.date().isoformat() if devis.service_date else None,
                     "lines": [ligne.model_dump() for ligne in lignes],
+                    # Tout vient du devis, sauf l'échéance que la personne donne à cette facture.
+                    **({"due_date": arguments["due_date"], **delai} if arguments.get("due_date") else {}),
                     "_devis_origine_id": devis.id, "_solde_attendu": apercu.empreinte,
                 }, None
             if client:

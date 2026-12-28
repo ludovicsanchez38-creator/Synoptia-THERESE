@@ -406,7 +406,8 @@ DELAI_PAR_DEFAUT = 30
 
 
 def _echeance_choisie(demande: bool | None, emission: datetime, echeance: datetime) -> bool:
-    """L'écran envoie toujours une date : celle du délai par défaut n'a pas été choisie."""
+    """La conversation et l'écran disent si la personne a donné cette date. D'un appel qui ne le dit pas,
+    seul le délai par défaut se reconnaît."""
     return demande if demande is not None else (echeance.date() - emission.date()).days != DELAI_PAR_DEFAUT
 
 
@@ -1257,7 +1258,8 @@ async def _creer_piece(
             currency=request.currency,
             issue_date=issue_date,
             due_date=due_date,
-            echeance_choisie=document_type == "facture" and _echeance_choisie(request.echeance_choisie, issue_date, due_date),
+            echeance_choisie=document_type == "facture" and echeance_saisie is not None and _echeance_choisie(
+                request.echeance_choisie, issue_date, due_date),
             status="draft",
             notes=request.notes,
             validite_jours=validite_jours,
@@ -2314,7 +2316,9 @@ async def convert_devis_to_invoice(
 
     # 4. Creer la facture
     issue_date = _date_demission()
-    due_date = issue_date + timedelta(days=payment_days)
+    echeance = _date_du_client(req.due_date, "Date d'échéance") if req.due_date else None
+    due_date = echeance or issue_date + timedelta(days=payment_days)
+    _verifier_l_echeance(issue_date, due_date)
 
     legal_mentions = generate_legal_mentions(
         late_penalty_rate=late_penalty_rate,
@@ -2339,6 +2343,7 @@ async def convert_devis_to_invoice(
         "currency": devis.currency,
         "issue_date": issue_date,
         "due_date": due_date,
+        "echeance_choisie": echeance is not None and req.echeance_choisie is not False,
         "status": "draft",
         "notes": devis.notes,
         "payment_terms": payment_terms,

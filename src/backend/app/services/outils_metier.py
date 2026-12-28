@@ -80,7 +80,8 @@ OUTILS_METIER = [
         'pourcentage_acompte': {'type': 'number', 'description': 'Avec acompte_sur, 30 pour 30 %. Omettre lines, le calcul se fait par taux de TVA.'},
         'acompte_sur': {'type': 'string', 'description': 'Référence du devis pour une facture d’acompte. Le devis reste à facturer.'},
         'solde_devis': {'type': 'string', 'description': (
-            '« Facture le solde » : seulement la référence du devis, sans lines. THÉRÈSE relit le devis et ses factures d’acompte.'
+            '« Facture le solde » : la référence du devis, sans lines, avec due_date si une échéance est demandée. '
+            'THÉRÈSE relit le devis et ses factures d’acompte.'
         )},
         'service_date': {'type': 'string', 'description': 'AAAA-MM-JJ : date des travaux ou de la livraison, si la personne la donne.'},
         'purchase_order': {'type': 'string', 'description': 'Numéro du bon de commande du client, s’il est donné.'},
@@ -241,18 +242,18 @@ async def executer_outil_metier(
         if cloisonne and (not client or arguments.get("contact_id") != client):
             raise HTTPException(400, 'Choisis le client du projet courant pour ce brouillon.')
         devis_id = arguments.get('_devis_origine_id')
+        # Une échéance dite est celle de la facture envoyée ; un délai (« payable à 45 jours ») se recompte à l'envoi.
+        choisie = not arguments.get('_echeance_du_delai')
         if arguments.get('solde_devis'):
             if not isinstance(devis_id, str) or not arguments.get('_solde_attendu'):
                 raise HTTPException(409, 'Demande une nouvelle carte pour vérifier le solde du devis.')
-            finale = await invoices.convert_devis_to_invoice(
-                devis_id, ConvertDevisRequest(solde_attendu=arguments['_solde_attendu']), session)
+            finale = await invoices.convert_devis_to_invoice(devis_id, ConvertDevisRequest(
+                solde_attendu=arguments['_solde_attendu'], due_date=arguments.get('due_date'), echeance_choisie=choisie), session)
             deductions = ', '.join(dict.fromkeys(ligne.description for ligne in finale.lines if ligne.total_ttc < 0))
             montant = f'{finale.total_ttc:.2f}'.replace('.', ',')
             return json.dumps({'success': True, 'invoice_id': finale.id, 'message': (
                 f'Brouillon de solde créé, {montant} {finale.currency} TTC. {deductions}. Le devis est converti. '
                 'Aucune émission ni envoi.')}, ensure_ascii=False)
-        # Une échéance dite est celle de la facture envoyée ; un délai (« payable à 45 jours ») se recompte à l'envoi.
-        choisie = None if arguments.get('_echeance_du_delai') is None else False
         demande_facture = CreateInvoiceRequest.model_validate({**arguments, 'echeance_choisie': choisie})
         if isinstance(devis_id, str) or demande_facture.acompte_sur:
             facture = await invoices._creer_piece(demande_facture, session, devis_id=devis_id, version_acompte=arguments.get('_version_acompte'))
