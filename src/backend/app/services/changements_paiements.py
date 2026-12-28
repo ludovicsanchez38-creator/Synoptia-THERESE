@@ -104,7 +104,8 @@ def _source_du_versement(message: str, extrait: Any, montant: int, jour: date, *
     chercher = extrait is None and plusieurs_jours
     if chercher or (isinstance(extrait, str) and 0 < len(extrait) <= 320):
         # Conserver la virgule décimale, les apostrophes et les mots autour du montant.
-        for morceau in re.split(r"[;!?\n]|[.,](?!\d)", message):
+        morceaux = re.split(r"[;!?\n]|[.,](?!\d)", message)
+        for morceau in morceaux:
             texte = comparer(morceau)
             if not texte or len(morceau.strip()) > 320 or (not chercher and texte != comparer(extrait)):
                 continue
@@ -120,6 +121,16 @@ def _source_du_versement(message: str, extrait: Any, montant: int, jour: date, *
 
             contexte = reglements.MONTANTS.sub("", chiffres_dans_les_sommes(texte))
             if re.search(r"[a-z]", contexte) and reglements.centimes(montants[0][0].replace(" ", "")) == montant:
+                if not jours:
+                    # Une date isolée peut valoir pour le message. Une date donnée
+                    # avec une autre somme ne peut pas être empruntée par la citation.
+                    for autre in morceaux:
+                        partie = comparer(autre)
+                        if not _JOUR.search(partie):
+                            continue
+                        sommes, _ = _montants_du_message(partie)
+                        if any(reglements.centimes(n.replace(" ", "")) != montant for n, _ in sommes):
+                            raise Refus("La date accompagne une autre somme. Vérifie la date et le montant reçus ensemble.")
                 return morceau.strip()
     raise Refus(
         "Le montant ne correspond pas à sa source. Recopie dans extrait_versement la proposition entière "
