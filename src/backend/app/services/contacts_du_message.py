@@ -18,7 +18,7 @@ from typing import Any
 from app.models.entities import Contact
 from app.services.civilite_contact import est_civilite
 from app.services.cloisonnement import cloison_contacts
-from app.services.memory_cards import normaliser
+from app.services.memory_cards import ADRESSES_RE, coordonnees_de, normaliser
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -87,12 +87,15 @@ def _cles(contact: Any) -> dict[str, str]:
     return cles
 
 
-def personnes_nommees(texte: str, contacts: Iterable[Any]) -> dict[str, frozenset[int]]:
-    """Les contacts nommés, et les mots de la demande qui les nomment. « Paul Martin » écarte Anne Martin ; « M. Martin » les garde."""
+def personnes_nommees(texte: str, contacts: Iterable[Any], *, sans_doute: bool = False) -> dict[str, frozenset[int]]:
+    """Les contacts nommés, et les mots de la demande qui les nomment. « Paul Martin » écarte Anne Martin ; « M. Martin » les garde.
+
+    `sans_doute`, avant d'effacer : « Blanc cassé pour les plinthes » commence par une majuscule, ce n'est pas M. Blanc."""
     from app.services.fiches_concernees import MOTS_DE_TOUS_LES_JOURS
 
-    mots = _mots(texte)
-    if not mots:
+    # Les mots d'une adresse mail ne nomment personne : « paul.martin@… » est une seule personne, pas tous les Martin.
+    mots, dites = _mots(ADRESSES_RE.sub(" ; ", texte)), coordonnees_de(texte)
+    if not mots and not dites:
         return {}
     tous = {c.id: c for c in contacts}
     index: dict[str, list[tuple[str, str]]] = {}
@@ -112,6 +115,8 @@ def personnes_nommees(texte: str, contacts: Iterable[Any]) -> dict[str, frozense
             return False
         if any(m.majuscule and not m.debut for m in fenetre):
             return True
+        if sans_doute:
+            return False
         if cle in MOTS_DE_TOUS_LES_JOURS:
             return False
         if fenetre[0].majuscule:
@@ -136,6 +141,11 @@ def personnes_nommees(texte: str, contacts: Iterable[Any]) -> dict[str, frozense
         return avant.majuscule and not avant.debut or (avant.debut or sans_majuscule) and avant.lu in prenoms
 
     places: dict[str, set[int]] = {}
+    # « C'est qui, le 06 12 34 56 78 ? », « réponds à zoe@… » : une coordonnée désigne sa fiche mieux qu'un nom.
+    for rang, coordonnee in enumerate(dites, start=1):
+        for identifiant, contact in tous.items():
+            if coordonnee in coordonnees_de(f"{contact.phone or ''} ; {contact.email or ''}"):
+                places.setdefault(identifiant, set()).add(-rang)
     for debut in range(len(mots)):
         cle = ""
         for fin in range(debut + 1, min(len(mots), debut + _MOTS_D_UN_NOM) + 1):
@@ -157,14 +167,13 @@ def personnes_nommees(texte: str, contacts: Iterable[Any]) -> dict[str, frozense
 def chercher(contacts: Sequence[Any], cherche: str) -> list[Any]:
     """Les fiches que ces mots désignent, la plus juste d'abord : « Roy » ne rend ni Leroy ni Royer quand un Roy existe,
     et « Martin » rend les Martin avant Martine Paul. Vide : rien ne porte ce nom en entier."""
-    morceaux = _morceaux(cherche)
+    morceaux, dites = _morceaux(cherche), set(coordonnees_de(cherche))
     cle, voulus = "".join(morceaux), set(morceaux)
-    adresse = cherche.strip().casefold()
     if not voulus:
         return []
 
     def rang(contact: Any) -> int:
-        if adresse == (contact.email or "").strip().casefold():
+        if dites and dites & set(coordonnees_de(f"{contact.phone or ''} ; {contact.email or ''}")):
             return 0
         if (genre := _cles(contact).get(cle)) and (genre != "entier" or len(morceaux) > 1):  # « Petitjean » n'est pas Jean Petit.
             return {"entier": 0, "nom": 1, "societe": 2, "prenom": 3}.get(genre, 4)
@@ -186,8 +195,8 @@ def chercher(contacts: Sequence[Any], cherche: str) -> list[Any]:
 
 def prenom_a_verifier(texte: str, contact: Any, places: frozenset[int]) -> bool:
     """« Julie Martin veut un devis » commence comme « Appelle Martin » : le premier mot est peut-être un prénom qui n'est pas le sien."""
-    mots, debut = _mots(texte), min(places)
-    if not debut or not mots[debut].colle or (avant := mots[debut - 1]).civilite or not (avant.debut and avant.majuscule):
+    mots, debut = _mots(ADRESSES_RE.sub(" ; ", texte)), min(places)
+    if debut <= 0 or not mots[debut].colle or (avant := mots[debut - 1]).civilite or not (avant.debut and avant.majuscule):
         return False
     return bool(contact.first_name) and avant.lu not in _morceaux(contact.first_name)
 
@@ -217,8 +226,8 @@ async def contacts_du_message(
     def visibles(requete: Any) -> Any:
         return cloison_contacts(requete, scope or "global", scope_id, conversation_id)
 
-    lignes = (await session.execute(visibles(select(
-        col(Contact.id), col(Contact.first_name), col(Contact.last_name), col(Contact.company))))).all()
+    lignes = (await session.execute(visibles(select(  # type: ignore[call-overload]
+        Contact.id, Contact.first_name, Contact.last_name, Contact.company, Contact.phone, Contact.email)))).all()
     nommees = personnes_nommees(message, lignes)
     # Quelqu'un est nommé : lui seul. Sinon l'index propose, et la fiche doit porter les mots de la recherche.
     attendus = partages_attendus(message)

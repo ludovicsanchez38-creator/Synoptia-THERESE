@@ -10693,6 +10693,9 @@ async def delete_conversation(
     # (create_conversation) ; sans la contrepartie ici, elle continuait d'en
     # sortir avec son titre en clair alors que la base ne la connaît plus.
     get_search_index().remove_conversation(conversation_id)
+    from app.services.retrait_index import retirer_les_pieces_du_fil
+
+    await retirer_les_pieces_du_fil(conversation_id)
 
     return {"deleted": True, "id": conversation_id}
 

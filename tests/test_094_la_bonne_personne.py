@@ -91,6 +91,10 @@ async def _part(monkeypatch, phrase, index):
     ("M. Martin a appelé", {"Paul Martin", "Anne Martin", "Jean-Paul Martin"}),
     ("Envoie un mail à Paul Martin", {"Paul Martin"}),
     ("Appelle les Fleurs du Cours", {"Delorme"}),
+    ("C'est qui, le 06.00.00.00.07 ?", {"Zoé Le Goff"}),
+    ("le +33 6 00 00 00 11 a appelé deux fois", {"Claire Roy"}),
+    ("Réponds à client2@exemple.test que c'est d'accord", {"Anne Martin"}),
+    ("Écris à paul.martin@ailleurs.test", set()),
     ("Ajoute Paul Ferrier à mes contacts", set()),
     ("Écris à Julie Martin", set()),
     ("Rappelle-moi de sortir les poubelles", set()),
@@ -166,6 +170,8 @@ async def test_un_projet_sans_rapport_reste_la_ou_il_est(client, monkeypatch):
     ("Petitjean", ["Jeanne Petitjean"]),
     ("Fleurs du Cours", ["Delorme"]),
     ("client7@exemple.test", ["Zoé Le Goff"]),
+    ("06 00 00 00 07", ["Zoé Le Goff"]),
+    ("+33600000011", ["Claire Roy"]),
 ])
 async def test_l_outil_rend_la_plus_juste_d_abord(carnet, cherche, attendus):
     async with get_session_context() as session:

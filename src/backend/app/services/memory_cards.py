@@ -237,24 +237,28 @@ def _numero(texte: str) -> str:
 
 
 _NUMEROS_RE = re.compile(r'(?<!\d)(?:(?:\+|00)33[ .-]?(?:\(0\))?[ .-]?|0)[1-9](?:[ .-]?\d{2}){4}(?!\d)')
-_ADRESSES_RE = re.compile(r'[^\s@<>(),;:«»"]+@[^\s@<>(),;:«»"]+\.\w+')
+ADRESSES_RE = re.compile(r'[^\s@<>(),;:«»"]+@[^\s@<>(),;:«»"]+\.\w+')
+
+
+def coordonnees_de(texte: str) -> list[str]:
+    """Les numéros et les adresses mail d'un texte, sous une seule écriture : « +33 6 12… » et « 06.12… »."""
+    return list(dict.fromkeys([*map(_numero, _NUMEROS_RE.findall(texte)), *(a.casefold().rstrip('.') for a in ADRESSES_RE.findall(texte))]))
 
 
 def _de_qui(f: MemoryCard, contacts: dict[str, Contact]) -> dict[str, Any]:
     """0.94 : « Paie toujours en trois fois » partait sans dire de qui ; et une coordonnée notée ici peut avoir changé au carnet."""
     from app.services.fiches_concernees import personne_de
 
+    note = {'notee_le': date_utc(f.updated_at).date().isoformat()}
     contact = (personne_de(f, contacts) or (None,))[0]
     if contact is None:
-        return {}
-    dit = f'{f.title} {f.content}'
-    numeros, courriels = {_numero(n) for n in _NUMEROS_RE.findall(dit)}, {m.casefold().rstrip('.') for m in _ADRESSES_RE.findall(dit)}
+        return note
+    dites = coordonnees_de(f'{f.title} ; {f.content}')
     ailleurs = {}
-    if numeros and contact.phone and _numero(contact.phone) not in numeros:
-        ailleurs['telephone'] = contact.phone
-    if courriels and contact.email and contact.email.strip().casefold() not in courriels:
-        ailleurs['email'] = contact.email
-    return {'personne': contact.display_name, **({'au_carnet_aujourd_hui': ailleurs, 'notee_le': date_utc(f.updated_at).date().isoformat()} if ailleurs else {})}
+    for nom, valeur, notees in (('telephone', contact.phone, [d for d in dites if '@' not in d]), ('email', contact.email, [d for d in dites if '@' in d])):
+        if notees and valeur and not set(coordonnees_de(valeur)) & set(notees):
+            ailleurs[nom] = valeur
+    return note | {'personne': contact.display_name, **({'au_carnet_aujourd_hui': ailleurs} if ailleurs else {})}
 
 
 async def suivre_le_carnet(session: Any, contact: Contact, avant: dict[str, str | None]) -> int:
@@ -641,10 +645,43 @@ async def _ecrire(session: Any, donnees: dict[str, Any], *, automatique: bool, s
     return resultat
 
 
+async def fiches_au_nom_de(session: Any, contact_id: str) -> list[MemoryCard]:
+    """Les fiches sans lien qui ne parlent que de cette personne, ou portent son numéro ou son adresse.
+
+    « Mme Le Goff préfère le matin, 06… » survivait à l'effacement de Mme Le Goff et repartait au modèle."""
+    from app.services.contacts_du_message import personnes_nommees
+    from app.services.fiches_concernees import personne_de
+
+    contact = await session.get(Contact, contact_id)
+    if contact is None:
+        return []
+    contacts = {c.id: c for c in (await session.execute(select(Contact))).scalars().all()}
+
+    def coordonnees(c: Contact) -> set[str]:
+        return set(coordonnees_de(f"{c.phone or ''} ; {c.email or ''}"))
+
+    # Un numéro partagé (le couple, le standard) ne désigne pas la seule personne effacée.
+    siennes = coordonnees(contact) - set().union(*(coordonnees(c) for c in contacts.values() if c.id != contact_id))
+
+    def de_lui(f: MemoryCard) -> bool:
+        if f.contact_id:
+            return False
+        dit = '\n'.join((f.title, f.content, f.reason or ''))
+        siens = personne_de(f, contacts)
+        return bool(
+            siens is not None and siens[0] is not None and siens[0].id == contact_id
+            or siennes & set(coordonnees_de(dit))
+            or set(personnes_nommees(dit, contacts.values(), sans_doute=True)) == {contact_id})
+
+    return [f for f in (await session.execute(select(MemoryCard))).scalars().all() if de_lui(f)]
+
+
 async def effacer_liees(session: Any, *, contact_id: str | None = None, project_id: str | None = None) -> int:
     clause = clause_du_contact(contact_id) if contact_id else or_(
         col(MemoryCard.project_id) == project_id, (col(MemoryCard.scope) == 'project') & (col(MemoryCard.scope_id) == project_id))
-    lignes = (await session.execute(select(MemoryCard).where(clause))).scalars().all()
+    lignes = list((await session.execute(select(MemoryCard).where(clause))).scalars().all())
+    if contact_id:
+        lignes += [f for f in await fiches_au_nom_de(session, contact_id) if f.id not in {x.id for x in lignes}]
     for f in lignes:
         await _effacer(session, f)
     return len(lignes)

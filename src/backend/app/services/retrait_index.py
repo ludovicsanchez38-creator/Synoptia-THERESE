@@ -20,12 +20,14 @@ Le contrat, dans l'ordre :
 """
 import logging
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from app.models.database import get_session_context
-from app.models.entities import FileMetadata
+from app.models.entities import Conversation, FileMetadata
 from app.services import indexation
 from app.services.indexation import _verrou_de_chemin
-from sqlmodel import select
+from sqlalchemy import and_, or_
+from sqlmodel import col, select
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +55,27 @@ async def retirer_de_lindex(*, file_id_attendu: str) -> RetraitResultat:
         return RetraitResultat(retire=True, deja_absent=True, file_id=file_id_attendu)
 
     return await _retirer_sous_verrou(meta.path, file_id_attendu)
+
+
+async def retirer_les_pieces_du_fil(conversation_id: str) -> int:
+    """0.94 : « Supprimer définitivement cette conversation » laissait le texte de ses pièces jointes dans l'index, à jamais.
+
+    Les pièces des conversations déjà supprimées partent avec elles. Un brouillon en cours, ou un fichier ajouté dans
+    Fichiers, n'est pas à ce fil : il reste. L'original, sur le disque de la personne, n'est jamais touché."""
+    vivantes = select(Conversation.id)
+    hier = datetime.now(UTC) - timedelta(days=1)
+    async with get_session_context() as session:
+        ids = (await session.execute(select(FileMetadata.id).where(FileMetadata.scope == "conversation", or_(
+            FileMetadata.scope_id == conversation_id,
+            and_(col(FileMetadata.scope_id).not_in(vivantes), col(FileMetadata.scope_provisoire).is_(False), col(FileMetadata.indexed_at) < hier),
+        )))).scalars().all()
+    retires = 0
+    for identifiant in ids:
+        try:
+            retires += (await retirer_de_lindex(file_id_attendu=identifiant)).retire
+        except Exception:  # noqa: BLE001 - la ligne reste, la prochaine suppression la reprendra
+            logger.warning("Pièce d'une conversation supprimée encore dans l'index", exc_info=True)
+    return retires
 
 
 async def retirer_par_chemin(
