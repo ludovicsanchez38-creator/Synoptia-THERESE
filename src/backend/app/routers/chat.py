@@ -73,7 +73,7 @@ from app.services.adresse_web_fichiers import (
 )
 from app.services.appel_de_document import FiltreAppelDeDocument
 from app.services.calcul_exact import OUTIL_CALCULER, OUTIL_TOTAUX, outils_de_calcul
-from app.services.champs_presque_justes import champs_d_un_outil, redresser_les_champs
+from app.services.champs_presque_justes import arguments_recus
 from app.services.chat_actions import (
     ParsedChatAction,
     available_actions_text,
@@ -6712,7 +6712,7 @@ async def _executer_outils_et_continuer(
         # Le mail dépend de la pièce créée ou changée, même si le modèle l'a nommé en premier.
         allowed_calls = sorted(allowed_calls, key=lambda a: a.name == "send_email")
     for tc in allowed_calls:
-        tc.arguments = redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name))
+        tc.arguments = arguments_recus(tc.arguments, tools or [], tc.name)
         lecture = tc.arguments.pop(CLE_LECTURE, None)
         if lecture is not None and (mal_lu := lecture_a_revoir(next(iter(_messages_de_la_personne(context, 1)), ""), lecture)) and remaining_iterations > 1 and not any(
                 isinstance(r.result, str) and r.result.startswith(MARQUE_LECTURE) for tour in prior_turns or [] for r in tour.tool_results):

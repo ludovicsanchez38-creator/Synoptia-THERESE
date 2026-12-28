@@ -261,11 +261,15 @@ class PromptSecurityService:
         return f"[Source: {etiquette}]\n{sanitized}\n[End {etiquette}]"
 
     def _sanitize_text(self, text: str) -> str:
-        """Remove dangerous characters from text."""
+        """Remove dangerous characters from text.
+
+        0.94 : le modèle ne lit rien que la personne ne puisse voir (étiquettes et sélecteurs Unicode)."""
+        from app.services.ce_qui_se_voit import texte_visible
+
         result = text
         for char, replacement in DANGEROUS_CHARS.items():
             result = result.replace(char, replacement)
-        return result
+        return texte_visible(result)
 
     def _threat_priority(self, level: ThreatLevel) -> int:
         """Get numeric priority for threat level."""

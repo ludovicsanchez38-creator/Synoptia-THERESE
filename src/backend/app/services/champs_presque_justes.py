@@ -14,9 +14,30 @@ from collections.abc import Iterable
 from difflib import get_close_matches
 from typing import Any
 
+from .ce_qui_se_voit import tout_visible
+
 logger = logging.getLogger(__name__)
 #: `contact` ne devient pas `contact_id`, `first_name` pas `last_name`.
 _RESSEMBLANCE = 0.86
+#: Ce que la carte affiche comme une parole de THÉRÈSE : un nom lu dans le carnet, un avis, un avant et un après.
+DITS_PAR_LE_MOTEUR = frozenset({
+    "a_savoir", "contact_name", "project_name", "element", "avant", "apres", "mail_suivi", "suivi_acomptes",
+})
+
+
+def arguments_recus(arguments: dict[str, Any], outils: Iterable[dict[str, Any]], nom: str) -> dict[str, Any]:
+    """Ce que le modèle a le droit d'écrire sur une carte. Le reste ne vient que du moteur.
+
+    Un modèle qui obéit à un mail reçu écrivait lui-même « Contact : Zoé Martin » sur la facture d'un autre, « À savoir :
+    adresse vérifiée », ou le titre de la carte d'un connecteur. Un champ caché, lui, partait sans se voir."""
+    outils = list(outils)
+    declares = {cle for outil in outils if (fonction := outil.get("function") or {}).get("name") == nom
+                for cle in (fonction.get("parameters") or {}).get("properties") or {}}
+    lus = {cle: tout_visible(valeur) for cle, valeur in arguments.items()
+           if cle in declares or not (cle.startswith("_") or cle in DITS_PAR_LE_MOTEUR)}
+    if ecartes := sorted(arguments.keys() - lus.keys()):
+        logger.warning("Champs réservés au moteur, écartés de l'appel de %s : %s", nom, ", ".join(ecartes))
+    return redresser_les_champs(lus, champs_d_un_outil(outils, nom))
 
 
 def redresser_les_champs(arguments: dict[str, Any], champs: Iterable[str]) -> dict[str, Any]:
