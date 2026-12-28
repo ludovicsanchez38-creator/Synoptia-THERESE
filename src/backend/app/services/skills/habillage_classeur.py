@@ -33,7 +33,7 @@ from app.services.skills.formules_tableur import references_de, valeurs_des_form
 from app.services.style_document import Palette, contraste, lisible_sur, melange, portions_colorees
 from openpyxl.formatting.rule import CellIsRule, FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import get_column_letter, range_boundaries
 
 logger = logging.getLogger(__name__)
 
@@ -331,7 +331,35 @@ def _dit(cellule: Any) -> str:
     return f"{round(float(re.sub(r'[^0-9.-]', '', nombre[1].replace(',', '.'))), 2):g}" if nombre and nombre[1].count(".") <= 1 else texte
 
 
-def _listes(ws: Any, titre: int, lignes: list[int]) -> list[range]:
+def _listes_accolees(titres: list[str], debut: int, criteres: set[str]) -> list[range]:
+    """Deux intitulés communs ancrent les listes, même si les achats diffèrent.
+
+    Le retour du premier intitulé délimite aussi les listes de largeurs
+    différentes. Si le premier titre change, il faut un motif périodique.
+    """
+    largeur = len(titres)
+    departs = [i for i, t in enumerate(titres) if t and t == titres[0]]
+    if len(departs) > 1:
+        bornes = [*departs, largeur]
+        blocs = [range(i, j) for i, j in zip(bornes, bornes[1:], strict=False)]
+        communs = set.intersection(*({titres[i] for i in bloc if titres[i]} for bloc in blocs))
+        if len(communs) >= 2:
+            return [range(debut + b.start, debut + b.stop) for b in blocs]
+    # Le même critère clôt chaque tableau, à intervalles réguliers.
+    if titres[-1] in criteres:
+        fins = [i + 1 for i, t in enumerate(titres) if t == titres[-1]]
+        if len(fins) > 1 and fins[0] >= 2 and fins == list(range(fins[0], largeur + 1, fins[0])):
+            return [range(debut + fin - fins[0], debut + fin) for fin in fins]
+    for pas in range(2, largeur // 2 + 1):
+        if largeur % pas:
+            continue
+        stables = {t for i, t in enumerate(titres[:pas]) if t and all(x == t for x in titres[i::pas])}
+        if len(stables) >= 2:
+            return [range(c, c + pas) for c in range(debut, debut + largeur, pas)]
+    return [range(debut, debut + largeur)]
+
+
+def _listes(ws: Any, titre: int, lignes: list[int], criteres: set[str]) -> list[range]:
     """Une colonne entièrement vide sépare deux listes. Sans gouttière,
     la répétition de la suite des titres marque le début de la suivante."""
     titres = [_plat(c.value) for c in ws[titre]]
@@ -343,21 +371,21 @@ def _listes(ws: Any, titre: int, lignes: list[int]) -> list[range]:
         pleines = {c for c in libres if ws.cell(r, c).value not in (None, "")}
         occupees.update(pleines)
         libres -= pleines
+    # Les bornes fournies par Excel priment sur les ressemblances des titres.
+    tableaux = {a: b + 1 for table in ws.tables.values()
+                for a, r, b, _ in [range_boundaries(table.ref)] if r == titre}
     listes: list[range] = []
     debut = 1
     for fin in range(1, len(titres) + 2):
-        if fin in occupees:
+        if fin < debut or (fin in occupees and fin not in tableaux):
             continue
         if debut < fin:
-            en_tete = titres[debut - 1:fin - 1]
-            largeur = len(en_tete)
-            for pas in range(2, largeur // 2 + 1):
-                if (largeur % pas == 0 and sum(bool(x) for x in en_tete[:pas]) >= 2
-                        and en_tete == en_tete[:pas] * (largeur // pas)):
-                    largeur = pas
-                    break
-            listes.extend(range(c, c + largeur) for c in range(debut, fin, largeur))
-        debut = fin + 1
+            listes.extend(_listes_accolees(titres[debut - 1:fin - 1], debut, criteres))
+        if fin in tableaux:
+            debut = tableaux[fin]
+            listes.append(range(fin, debut))
+        else:
+            debut = fin + 1
     return listes
 
 
@@ -404,7 +432,8 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
             fin = titres[i + 1] if i + 1 < len(titres) else math.inf
             suivantes = sorted({p.ligne for p in poses if p.feuille == ws.title and p.genre in ("donnee", "vide")
                                 and titre < p.ligne < fin})
-            listes = _listes(ws, titre, [r for r in suivantes if (ws.title, r) in donnees])
+            colonnes = {_plat(m["colonne"]) for m in tous if m.get("colonne")}
+            listes = _listes(ws, titre, [r for r in suivantes if (ws.title, r) in donnees], colonnes)
             groupes.extend((titre, suivantes, plage) for plage in listes)
             filtres = [(plage, mot, col, _dit(SimpleNamespace(value=mot["critere"])))
                        for plage in listes for mot in criteres
