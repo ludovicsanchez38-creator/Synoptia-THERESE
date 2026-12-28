@@ -1312,6 +1312,11 @@ async def execute_read_contact(
         # réponse. Sans elle, la fiche existait sans être trouvable.
         or q in _fold(c.email or "")
     ]
+    if matches and len(q.split()) == 1:
+        # « Delorme » seul est peut-être un nom commencé : Delormeau suit, après les fiches justes.
+        justes = {c.id for c in matches}
+        matches = matches + [c for c in contacts if c.id not in justes and any(
+            _fold(nom or "").startswith(q) for nom in (c.first_name, c.last_name, c.company))]
 
     if not matches and (mots_du_nom := _sans_civilite(q)):
         # 0.93 : « Mme Delorme », « M. Rossi », « Delorme Martine » : « voulais-tu dire Martine Delorme ? »
