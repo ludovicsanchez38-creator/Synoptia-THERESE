@@ -489,11 +489,12 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
         raise Refus(str(erreur.detail)) from erreur
     element, maintenant, ensuite = _texte(piece, jour, montant, avant)
     cible = {"id": piece.id, "fil": fil, "projet": projet, "version": piece.updated_at.isoformat(), "client": piece.contact_id}
+    demande = [montant, jour.isoformat()]  # Ce que cet appel voulait noter : un second paiement ne se confond pas avec lui.
     if options:
         # Aucune valeur par défaut, même en cas d’appel direct du moteur.
         avis = ["Le choix du versement proposé automatiquement a été refusé."] if preselection else []
         return _Carte(element, cible, avant=maintenant, a_savoir=[*avis, _CHOISIR],
-                      valeurs={"avant": avant, "choix": options})
+                      valeurs={"avant": avant, "choix": options, "demande": demande})
     changements_factures.verifier_champs(preselection, "pour un versement sans choix")
     avis = ["Vérifie que la somme indiquée a bien été reçue. Le reste n’est pas enregistré."] if montant < avant else []
     if arguments.get("_date_a_verifier"):
@@ -501,7 +502,7 @@ async def preparer(arguments: dict[str, Any], geste: str, session: AsyncSession,
     if source := arguments.get("_source_verifiee"):
         avis.insert(0, f"Versement relevé dans « {source} ».")
     return _Carte(element, cible, avant=maintenant, apres=ensuite, a_savoir=avis,
-                  valeurs={"jour": jour.isoformat(), "centimes": montant, "avant": avant})
+                  valeurs={"jour": jour.isoformat(), "centimes": montant, "avant": avant, "demande": demande})
 
 
 async def faire(geste: str, cible: dict[str, Any], valeurs: dict[str, Any], carte: dict[str, Any], session: AsyncSession) -> str:
