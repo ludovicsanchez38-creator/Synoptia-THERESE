@@ -184,7 +184,9 @@ class TestCliquetMypy:
         # À froid sous Linux, 18 diagnostics retirés et aucun ajouté.
         # 27/12/2026, correction des brouillons. Deux diagnostics en moins
         # dans routers/invoices.py à froid sous Linux, aucun ajouté.
-        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "871"
+        # 28/12/2026, j-courrier-015. Un diagnostic en moins dans
+        # workspace_tools.py, aucun ajouté à froid sous Linux.
+        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "870"
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash requis")
