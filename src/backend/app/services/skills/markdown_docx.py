@@ -226,7 +226,10 @@ def _render_blocks(
             _flush_table(doc, table_buffer, palette)
             fin_tableau = position + 2
             while fin_tableau < len(lignes) and _ligne_de_tableau(lignes[fin_tableau].strip()):
-                if fin_tableau + 1 < len(lignes) and _separe_entete(lignes[fin_tableau], lignes[fin_tableau + 1]):
+                # Dans les données, « | - | - | » peut être une ligne à remplir.
+                if fin_tableau + 1 < len(lignes) and _separe_entete(
+                    lignes[fin_tableau], lignes[fin_tableau + 1], dans_tableau=True
+                ):
                     break
                 fin_tableau += 1
             _flush_table(doc, [ligne.strip() for ligne in lignes[position:fin_tableau]], palette)
@@ -335,10 +338,11 @@ def _ligne_de_tableau(ligne: str) -> bool:
     )
 
 
-def _separe_entete(entete: str, ligne: str) -> bool:
+def _separe_entete(entete: str, ligne: str, *, dans_tableau: bool = False) -> bool:
     cellules = cellules_markdown(ligne)
+    motif = r":?-{3,}:?" if dans_tableau else r":?-+:?"
     return len(cellules) == len(cellules_markdown(entete)) and all(
-        re.fullmatch(r":?-+:?", cellule) for cellule in cellules
+        re.fullmatch(motif, cellule) for cellule in cellules
     )
 
 
