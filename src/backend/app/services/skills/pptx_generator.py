@@ -26,6 +26,7 @@ from app.services.skills.pptx_composition import (
     PointNumerote,
     composer,
     est_un_chiffre,
+    etendue_du_tableau,
     graphiques_annonces,
     sans_marques,
 )
@@ -66,6 +67,8 @@ SYNOPTIA_COLORS = {
 }
 
 
+#: « Voici la présentation demandée : » : le modèle parle, ce n'est pas une couverture.
+_ANNONCE_RE = re.compile(r"\A\W*(?:voici|voil[àa]|je\b|j['’]ai\b|bien s[ûu]r|d['’]accord|parfait)|:\s*\Z", re.IGNORECASE)
 _TITRE_DIESE_RE = re.compile(r"^#{1,3}\s+(.+?)\s*$")
 _TITRE_GRAS_RE = re.compile(r"^(?:\*\*|__)(.+?)(?:\*\*|__)\s*:?\s*$")
 # 0.91 (testeurs du 06/12) : « Diapo 3 — Contexte », « Slide 2 - Offre »,
@@ -756,6 +759,17 @@ def _tenir_dans_les_diapositives(slide_data: dict[str, Any], exact: bool = False
     if exact:
         return [slide_data]
     composition = composer(slide_data["title"], slide_data.get("points", []))
+    if composition.genre == "tableau" and (etendue := etendue_du_tableau(slide_data["points"])):
+        # 0.94 : un tableau suivi de cinq puces, ou deux tableaux, s'affichait en barres verticales : « | Formule | Prix | ». Le
+        # tableau a sa diapositive, avec ce qui le précède ; la suite a la sienne.
+        points, (debut, fin) = slide_data["points"], etendue
+        if debut + len(points) - fin > 4 or etendue_du_tableau(points[fin:]):
+            coupe = debut if debut > 4 else fin
+            if 0 < coupe < len(points):
+                return [
+                    *_tenir_dans_les_diapositives({**slide_data, "points": points[:coupe]}),
+                    *_tenir_dans_les_diapositives({**slide_data, "title": _titre_de_suite(slide_data["title"]), "points": points[coupe:]}),
+                ]
     if composition.genre == "tableau" and len(composition.tableau) > MAX_LIGNES_DE_TABLEAU + 1:
         return _tableau_en_suites(slide_data, composition)
     if composition.genre != "liste":
@@ -950,9 +964,11 @@ def _couverture_ecrite(blocs: list[str], slides: list[dict[str, Any]]) -> tuple[
     trois lignes courtes, sans puce, avant d'autres blocs. Sous un titre
     différent de celui du fichier, il sortait en diapositive 2, juste après
     une couverture vide (Kimi et Qwen, banc du 21/12)."""
-    if len(blocs) < 3 or len(blocs) != len(slides):
+    lignes = [ligne.strip() for ligne in blocs[0].split("\n") if ligne.strip()] if blocs else []
+    # Un bloc sans titre rejoint la diapositive d'avant : les deux comptes diffèrent, la première reste la première.
+    seule = bool(lignes) and len(slides[0]["points"]) == len(lignes) - 1 and _titre_de_diapositive(lignes[0]) == slides[0]["title"]
+    if len(blocs) < 3 or (len(blocs) != len(slides) and not seule):
         return None
-    lignes = [ligne.strip() for ligne in blocs[0].split("\n") if ligne.strip()]
     if not re.match(r"^#{1,2}\s+\S", lignes[0]) or _TITRE_DE_COUVERTURE_RE.match(slides[0]["title"]):
         return None
     suite = lignes[1:]
@@ -1211,6 +1227,13 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                 continue
 
             lines = block.split('\n')
+            sans_titre = not any(_titre_de_diapositive(x.strip()) for x in lines)
+            if sans_titre and not slides:
+                # Une couverture sans dièse garde ses lignes ; « Voici la présentation : » n'en est pas une.
+                premiere, *suite = [x.strip() for x in lines if x.strip()]
+                if len(blocks) > 1 and len(premiere) <= 80 and not _ANNONCE_RE.search(premiere) and not re.match(r"[-*|>]|\d+[.)]\s", premiere):
+                    lines = [f"# {premiere}", *suite]
+                    sans_titre = False
             title = None
             niveau_du_titre = 0
             # Quatrième vague (Karim, 08/12) : niveau du titre de partie dont
@@ -1294,11 +1317,14 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                 elif numerote := re.match(r'^(\d+)\.\s', line):
                     # 0.93 : le point garde son rang (étapes numérotées).
                     points.append(PointNumerote(line[numerote.end():].strip(), int(numerote.group(1))))
-                # Texte normal (traiter comme point si pas de titre encore)
-                elif title and line:
+                # Texte normal. 0.94 : après « --- », un paragraphe ou un tableau sans titre disparaissait de la présentation.
+                elif title or (sans_titre and slides):
                     points.append(line)
 
-            if title or points:
+            if sans_titre and points and slides and not slides[-1]["points"]:
+                # « ## Nos tarifs », « --- », puis les tarifs : une seule diapositive.
+                slides[-1:] = _avec_niveau(_en_lots(slides[-1]["title"], points), slides[-1].get("niveau"))
+            elif title or points:
                 # 0.91 : ni « Slide » ni puces jetées au-delà de six.
                 slides.extend(_avec_niveau(
                     _en_lots(self._titre_ou_suite(title, slides), points),

@@ -56,6 +56,7 @@ from app.services.skills.habillage_classeur import (
 )
 from app.services.skills.logo_office import logo_excel
 from app.services.skills.markdown_table import cellules_markdown
+from app.services.skills.marques_document import liens_en_clair
 from app.services.skills.prompts_de_code import PROMPTS
 from app.services.skills.quantites_ecrites import calculer_les_quantites
 from app.services.skills.tableau_sans_entete import rendre_l_entete_aux_formules
@@ -2194,7 +2195,11 @@ def _valeur_de_cellule(texte: str) -> tuple[Any, dict[str, Any]]:
     formule est gardée telle quelle (traduite et recalée à la pose).
     """
     style: dict[str, Any] = {}
-    brut = texte.strip()
+    brut = liens_en_clair(texte.strip())
+    # « `=SUM(B2:B5)` » restait un texte, et le total ne se calculait pas ; « *Matin* » gardait ses étoiles (0.94).
+    if entoure := re.fullmatch(r"(`|\*\*\*|\*(?!\*)|_(?!_)|~~)(?=\S)(.+?)(?<=\S)\1", brut):
+        style["gras"] = entoure[1] == "***"
+        brut = entoure[2].strip()
     gras = re.fullmatch(r"(\*\*|__)(.+?)\1", brut)
     if gras:
         brut = gras.group(2).strip()

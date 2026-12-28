@@ -36,6 +36,7 @@ _MISE_EN_FORME_RE = re.compile(
     r"\*\*(?P<gras>[^*\n]+)\*\*|__(?P<gras_s>[^_\n]+)__"
     r"|(?<!\*)\*(?P<italique>\S(?:[^*\n]*?\S)?)\*(?!\*)"
     r"|(?<!\w)_(?P<italique_s>\S(?:[^_\n]*?\S)?)_(?!\w)"
+    r"|~~(?P<barre>\S(?:[^~\n]*?\S)?)~~"
     r"|`(?P<code>[^`\n]+)`|\[(?P<lien>[^\]\n]+)\]\((?P<url>https?://[^\s)]+)\)"
     # Cinquième vague (Karim, Mistral ; Camille, Kimi, 08/12) : une adresse
     # écrite en clair restait du texte (0 lien dans le fichier). Elle devient
@@ -67,8 +68,10 @@ def ecrire_texte_formate(paragraphe: Any, texte: str, adresses_nues: bool = Fals
         run = paragraphe.add_run()
         groupes = occurrence.groupdict()
         run.text = next(groupes[cle] for cle in (
-            "gras", "gras_s", "italique", "italique_s", "code", "lien", "url_nue"
+            "gras", "gras_s", "italique", "italique_s", "barre", "code", "lien", "url_nue"
         ) if groupes[cle] is not None)
+        if groupes["barre"] is not None:
+            run._r.get_or_add_rPr().set("strike", "sngStrike")  # « ~~45 €~~ 35 € » : l'ancien prix, barré
         if groupes["gras"] is not None or groupes["gras_s"] is not None:
             run.font.bold = True
         if groupes["italique"] is not None or groupes["italique_s"] is not None:

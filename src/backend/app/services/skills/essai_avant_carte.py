@@ -18,7 +18,6 @@ from app.services.skills.code_executor import (
     CodeExecutionError,
     extract_python_code,
 )
-from app.services.skills.markdown_table import sans_balises_de_retour
 
 #: Ce que le gabarit lit de la carte ; la création transmet les mêmes clés.
 CLES_TRANSMISES = ("_demande_lue", "_style_demande", "_nb_diapositives", "_une_page", "_affiche")
@@ -55,7 +54,7 @@ def _jouer(travail: Coroutine[Any, Any, Any]) -> None:
 def refus_du_clic(arguments: dict[str, Any]) -> str | None:
     """Ce qui arrêterait la création après l'accord, dit au modèle. None : le document se fait."""
     from app.services.retouche.geste import CLE_RETOUCHE
-    from app.services.skills.registry import get_skills_registry
+    from app.services.skills.registry import contenu_du_modele, get_skills_registry
 
     fmt = str(arguments.get("format") or "").strip().lower()
     contenu = str(arguments.get("content") or "").strip()
@@ -65,7 +64,7 @@ def refus_du_clic(arguments: dict[str, Any]) -> str | None:
     skill = registre.get(f"{fmt}-pro")
     if skill is None or not inspect.iscoroutinefunction(skill.execute):
         return None
-    contenu, titre = sans_balises_de_retour(contenu), str(arguments.get("title") or "")
+    contenu, titre = contenu_du_modele(contenu, fmt), str(arguments.get("title") or "")
     params = SkillParams(
         title=titre or registre._extract_title_from_content(contenu) or registre._extract_title(contenu[:120]),
         content=contenu, metadata=contexte_du_document(arguments))

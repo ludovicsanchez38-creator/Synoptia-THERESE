@@ -17,8 +17,20 @@ from app.services.skills.base import (
     SkillResult,
 )
 from app.services.skills.markdown_table import sans_balises_de_retour
+from app.services.skills.marques_document import remettre_au_propre
 
 logger = logging.getLogger(__name__)
+
+
+def contenu_du_modele(contenu: str, fmt: str) -> str:
+    """Le Markdown tel que les gabarits l'attendent. Le code d'une mise en page reste tel quel ; « import de tissus » n'en est pas."""
+    from app.services.skills.code_executor import contenu_ressemble_a_du_python, extract_python_code
+
+    if extract_python_code(contenu) or contenu_ressemble_a_du_python(contenu):
+        return contenu
+    contenu = sans_balises_de_retour(contenu)
+    # Un classeur lit ses cases une à une (`_valeur_de_cellule`).
+    return contenu if fmt == "xlsx" else remettre_au_propre(contenu, fmt)
 
 
 class SkillsRegistry:
@@ -134,8 +146,8 @@ class SkillsRegistry:
                 error=f"Skill '{skill_id}' not found",
             )
 
-        if skill_id in ("docx-pro", "xlsx-pro", "pptx-pro", "pdf-pro") and "import " not in llm_content:
-            llm_content = sans_balises_de_retour(llm_content)
+        if skill_id in ("docx-pro", "xlsx-pro", "pptx-pro", "pdf-pro"):
+            llm_content = contenu_du_modele(llm_content, skill.output_format.value)
         try:
             # Préparer les paramètres
             # Priorité : titre explicite > titre dans le contenu LLM > titre du prompt

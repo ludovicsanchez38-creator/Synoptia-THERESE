@@ -112,6 +112,7 @@ def sans_marques(texte: str) -> str:
     """Le texte sans gras, italique ni code Markdown (les liens restent)."""
     texte = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2), texte)
     texte = re.sub(r"(?<!\*)\*(\S(?:[^*\n]*?\S)?)\*(?!\*)", r"\1", texte)
+    texte = re.sub(r"~~(\S(?:[^~\n]*?\S)?)~~", r"(\1)", texte)  # sans trait possible, l'ancien prix passe entre parenthèses
     return re.sub(r"`([^`]+)`", r"\1", texte).strip()
 
 
@@ -228,16 +229,38 @@ def _sans_redite(points: list[str]) -> list[str]:
 # --- Tableaux et graphiques -----------------------------------------------------------
 
 
-def _tableau_dans(points: list[str]) -> tuple[list[list[str]], list[str]]:
-    """Le premier tableau Markdown des points, et les points restants."""
+def etendue_du_tableau(points: list[str]) -> tuple[int, int] | None:
+    """Rangs du premier tableau Markdown des points : (début, fin exclue)."""
     debut = next((i for i, p in enumerate(points) if p.lstrip().startswith("|") or (
         p.count("|") >= 1 and i + 1 < len(points) and _SEPARATEUR_DE_TABLE_RE.match(points[i + 1])
         and "|" in points[i + 1])), None)
     if debut is None:
-        return [], points
+        return None
     fin = debut
+    # Une seconde ligne « |---|---| » ouvre un autre tableau, collé au premier.
+    separations = 0
     while fin < len(points) and "|" in points[fin]:
+        separations += bool(_SEPARATEUR_DE_TABLE_RE.match(points[fin]))
+        if separations == 2:
+            fin -= 1
+            break
         fin += 1
+    return debut, fin
+
+
+def _sans_barres(points: list[str]) -> list[str]:
+    """Ce qu'on ne sait pas dessiner en tableau se lit en phrases, jamais en barres verticales."""
+    return [
+        p if not p.lstrip().startswith("|") else " · ".join(c for c in cellules_markdown(p) if c)
+        for p in points if not ("|" in p and _SEPARATEUR_DE_TABLE_RE.match(p))
+    ] if any(p.lstrip().startswith("|") for p in points) else points
+
+
+def _tableau_dans(points: list[str]) -> tuple[list[list[str]], list[str]]:
+    """Le premier tableau Markdown des points, et les points restants."""
+    if (etendue := etendue_du_tableau(points)) is None:
+        return [], points
+    debut, fin = etendue
     lignes = [[sans_marques(c) for c in cellules_markdown(p)] for p in points[debut:fin]
               if not _SEPARATEUR_DE_TABLE_RE.match(p)]
     if len(lignes) < 2 or max(len(ligne) for ligne in lignes) < 2:
@@ -277,6 +300,12 @@ def _colonne(nom: str | None, entete: list[str]) -> int | None:
         (i for i, c in enumerate(cles) if voulu and c and (voulu in c or c in voulu)), None)
 
 
+def _periode_et_valeur(point: str) -> tuple[str, str] | None:
+    """« 2024 : 48 200 € », « **Mai 2026** : 12 » : sous une ligne « Graphique : … », une année a sa barre."""
+    trouve = re.fullmatch(r"(?P<periode>[^:\n]{1,30}?)\s*:\s*(?P<valeur>[+\-−]?\d[\d\s\u00a0\u202f.,]*(?:€|%|[^\W\d_]{1,10})?)\.?", sans_marques(point))
+    return (trouve["valeur"].strip(), trouve["periode"].strip()) if trouve else None
+
+
 def _graphique_dans(points: list[str]) -> Composition | None:
     """« Graphique : barres ; X = Trimestre ; Y = CA » et ses données (tableau
     ou lignes « T1 : 82 000 € ») -> un graphique, ou None si rien à tracer."""
@@ -308,7 +337,7 @@ def _graphique_dans(points: list[str]) -> Composition | None:
             return Composition(genre="graphique", graphique=genre, categories=[ligne[x] for ligne in corps],
                                series=series, notes=restants, format_nombre=unite)
         return None
-    paires = [(p, chiffre_et_libelle(p)) for p in autres]
+    paires = [(p, chiffre_et_libelle(p) or _periode_et_valeur(p)) for p in autres]
     lues = [(p, c) for p, c in paires if c]
     # « X = Année (2025, 2026) » nomme les catégories ; sinon, un total ou une
     # progression n'est pas une barre de plus.
@@ -374,8 +403,8 @@ def graphiques_annonces(contenu: str) -> int:
 def composer(titre: str, points: list[str]) -> Composition:
     """La composition d'une diapositive de contenu."""
     # La consigne de graphique n'est jamais du texte à montrer.
-    liste = Composition(notes=[p for p in points if not _GRAPHIQUE_RE.match(p.strip())] or list(points))
-    if not points or any(_LIEN_RE.search(p) for p in points):
+    liste = Composition(notes=_sans_barres([p for p in points if not _GRAPHIQUE_RE.match(p.strip())] or list(points)))
+    if not points or (any(_LIEN_RE.search(p) for p in points) and etendue_du_tableau(points) is None):
         return liste
     points = _sans_redite(points)
     if len(points) >= 2 and all(re.fullmatch(r"\*\*[^*\n]+\*\*[.:]?", p.strip()) for p in points) and not any(
@@ -387,8 +416,9 @@ def composer(titre: str, points: list[str]) -> Composition:
         return graphique
     points = [p for p in points if not _GRAPHIQUE_RE.match(p.strip())] or points
     tableau, restants = _tableau_dans(points)
-    if tableau and len(tableau[0]) <= 8 and len(restants) <= 4:
-        return Composition(genre="tableau", tableau=tableau, notes=restants)
+    if tableau and len(tableau[0]) <= 12:
+        # Plus de quatre remarques, ou un second tableau : `_tenir_dans_les_diapositives` leur donne une diapositive.
+        return Composition(genre="tableau", tableau=tableau, notes=_sans_barres(restants))
     if tableau:
         return liste
 
