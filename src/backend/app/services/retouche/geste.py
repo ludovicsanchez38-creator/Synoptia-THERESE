@@ -598,6 +598,22 @@ async def poser_la_retouche(
     arguments: dict[str, Any], session: Any, conversation_id: str | None, message: str, annonce: str = "",
     *, carnet_autorise: bool = False,
 ) -> str:
+    note = await _poser_la_retouche(arguments, session, conversation_id, message, annonce, carnet_autorise=carnet_autorise)
+    if annonce and str(arguments.get("format") or "").strip().lower() in ("docx", "pdf") and CLE_REFUS not in arguments:
+        from app.services.retouche.annonce import MARQUE_A_REVOIR
+        from app.services.retouche.precisions import verifier_precisions
+
+        if avis := await asyncio.to_thread(verifier_precisions, arguments, annonce):
+            arguments["a_savoir"] = " ".join(filter(None, (arguments.get("a_savoir"), avis)))
+            arguments.setdefault(CLE_A_REVOIR, f"{MARQUE_A_REVOIR} : {avis} Corrige la réponse ou rappelle generate_document selon la demande.")
+            note += f" À dire à l'utilisateur : {avis}"
+    return note
+
+
+async def _poser_la_retouche(
+    arguments: dict[str, Any], session: Any, conversation_id: str | None, message: str, annonce: str,
+    *, carnet_autorise: bool,
+) -> str:
     """Pose sur la carte le fichier à retoucher. Rend ce que le modèle peut en dire.
 
     `annonce` : ce que la réponse a déjà écrit à la personne ; ses montants se comparent à ceux du classeur."""
