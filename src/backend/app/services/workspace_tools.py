@@ -567,13 +567,13 @@ async def execute_workspace_tool(
     if tool_name in NOMS_OUTILS_METIER:
         return str(await executer_outil_metier(tool_name, arguments, session, _dossier, conversation_id))
     if tool_name == "read_emails":
-        return await _read_emails(arguments, session)
+        return await _read_emails(arguments, session, contexte)
     elif tool_name == "summarize_emails":
         return await _summarize_emails(arguments, session)
     elif tool_name == "send_email":
         return await _send_email(arguments, session, conversation_id)
     elif tool_name == "search_emails":
-        return await _search_emails(arguments, session)
+        return await _search_emails(arguments, session, contexte)
     elif tool_name == pieces_recues.OUTIL:
         return await _lire_piece_recue(arguments, session, llm_config)
     elif tool_name == "list_calendar_events":
@@ -1955,7 +1955,12 @@ async def _envoyes_demandes(provider: Any, query: str | None) -> str | None:
         return "La boîte d'envoi n'a pas pu être lue. Dis-le, sans donner de nombre ; l'utilisateur la voit dans Mail, « Envoyés »."
 
 
-async def _read_emails(args: dict, session: AsyncSession) -> str:
+def _noter_les_expediteurs(contexte: ContexteExecution | None, messages: list[Any], textes: dict[str, str]) -> None:
+    if contexte is not None:
+        contexte.expediteurs_lus.update(m.from_email.strip().casefold() for m in messages if m.from_email and m.id in textes)
+
+
+async def _read_emails(args: dict, session: AsyncSession, contexte: ContexteExecution | None = None) -> str:
     """Read recent emails."""
     cible = _id_compte_demande(args=args)
     if cible:
@@ -2002,11 +2007,9 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
         from app.services.prompt_security import get_prompt_security
 
         try:
-            return str(
-                get_prompt_security().sanitize_for_context(
-                    "\n".join(lines), source="email"
-                )
-            )
+            resultat = str(get_prompt_security().sanitize_for_context("\n".join(lines), source="email"))
+            _noter_les_expediteurs(contexte, messages, textes)
+            return resultat
         except Exception:
             logger.warning("Enveloppe des emails impossible, fragment non injecté")
             return "Erreur lors de la lecture des emails."
@@ -2600,7 +2603,7 @@ async def _derniers_recus_faute_de_mieux(provider: Any, query: str) -> str:
             "l'adresse de son expéditeur et continue la demande. Sinon, dis que tu ne trouves pas, sans parler des autres messages.")
 
 
-async def _search_emails(args: dict, session: AsyncSession) -> str:
+async def _search_emails(args: dict, session: AsyncSession, contexte: ContexteExecution | None = None) -> str:
     """Search emails."""
     cible = _id_compte_demande(args=args)
     if cible:
@@ -2651,11 +2654,9 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
         from app.services.prompt_security import get_prompt_security
 
         try:
-            return str(
-                get_prompt_security().sanitize_for_context(
-                    "\n".join(lines), source="email"
-                )
-            )
+            resultat = str(get_prompt_security().sanitize_for_context("\n".join(lines), source="email"))
+            _noter_les_expediteurs(contexte, messages, textes)
+            return resultat
         except Exception:
             logger.warning(
                 "Enveloppe de la recherche emails impossible, fragment non injecté"

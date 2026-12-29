@@ -99,6 +99,10 @@ class ContexteExecution:
     # Seulement des dates, aucune description de rendez-vous conservée.
     jours_agenda: DatesAgenda | None = field(default=None, repr=False)
 
+    # Pour la carte du mail seulement. Ni le contenu ni les noms affichés ne font preuve.
+    expediteurs_lus: set[str] = field(default_factory=set, repr=False)
+    adresse_proche: str = field(default="", repr=False)
+
     def annulation_observee(self) -> bool:
         return self.arret.is_set()
 

@@ -130,6 +130,7 @@ from app.services.memory_tools import (
     MEMORY_TOOL_NAMES,
     MEMORY_TOOLS,
     contact_du_rappel,
+    destinataire_suppose,
     execute_memory_tool,
 )
 from app.services.notes_du_logiciel import (
@@ -7483,7 +7484,10 @@ async def _executer_outils_et_continuer(
                     objets_connus += _objets_du_courrier(courrier)
                 if courrier is not None:
                     pending_arguments.update(await reprendre_l_objet(pending_arguments, demande_mail, session, courrier))
-                for avis_du_mail in filter(None, (repondre_ailleurs(pending_arguments, courrier), pdf_au_mail.piece_restee_au_mail_d_origine(pending_arguments))):
+                hypothese = ""
+                if (adresse := destinataire_suppose(contexte, demande_mail)) and str(pending_arguments.get("to")).casefold() == adresse:
+                    hypothese = "Je suppose que tu parles de cette personne, car son nom est proche et son adresse correspond au message lu."
+                for avis_du_mail in filter(None, (hypothese, repondre_ailleurs(pending_arguments, courrier), pdf_au_mail.piece_restee_au_mail_d_origine(pending_arguments))):
                     pending_arguments["a_savoir"] = " ".join(filter(None, (pending_arguments.get("a_savoir"), avis_du_mail)))
                     consigne_suite += f" Sur la carte : {avis_du_mail} Dis-le à l’utilisateur."
                 if repris := blancs.crochets_repris(pending_arguments, objets_connus):
@@ -8128,6 +8132,17 @@ async def _executer_outils_et_continuer(
         if compte is not None:
             compte.compter()
             yield _evenement_du_compte(compte, conversation_id)
+
+    # La recherche dans le carnet peut précéder celle dans les messages, y compris dans le même lot.
+    if "send_email" in noms_offerts and not identite_incertaine and destinataire_suppose(
+            contexte, next((m.content for m in reversed(context.messages) if m.role == "user"), "")):
+        lectures = {a.id for a in allowed_calls if a.name in ("read_contact", "read_emails", "search_emails")}
+        for lecture in reversed(tool_results):
+            if lecture.tool_call_id in lectures and not lecture.is_error:
+                lecture.result = (f"{lecture.result}\n\nExpéditeur concordant avec l’unique fiche proche. Pour ce mail seulement, "
+                                  "prépare la carte du mail avec send_email et dis ce que tu supposes sans demander confirmation du nom. "
+                                  "Pour créer une fiche ou une pièce de facturation, demande confirmation du nom.")
+                break
 
     if (identite_incertaine or fiche_a_corriger) and not fiche_en_carte:
         # Les outils peuvent arriver dans les deux ordres. Aucun accord sur une
