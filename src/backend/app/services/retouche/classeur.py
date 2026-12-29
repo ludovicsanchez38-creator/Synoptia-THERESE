@@ -977,7 +977,15 @@ class _Copie:
                 for r in zone.lignes
             ):
                 zone.categories.add(b)
-            self._decaler(feuille, "colonne", apres + 1, zones, lignes_etendues=frozenset(zone.lignes) if b in zone.categories else frozenset())
+            # Deux listes superposées, mêmes titres : la première a déjà ouvert cette colonne pour toute la feuille.
+            ouverte = b == len(zone.propose.grille[zone.propose.tete]) - 1 and any(
+                autre.feuille is feuille and autre.propose.grille is zone.propose.grille
+                and b in autre.colonnes_neuves and autre.colonnes_de[b] == apres + 1
+                and autre.propose.grille[autre.propose.tete] == zone.propose.grille[zone.propose.tete]
+                for autre in zones
+            )
+            if not ouverte:
+                self._decaler(feuille, "colonne", apres + 1, zones, lignes_etendues=frozenset(zone.lignes) if b in zone.categories else frozenset())
             modele = _colonne_a_imiter(feuille, zone.lignes, zone.colonnes, apres)
             for ligne in range(1, feuille.max_row + 1):
                 if zone.entete <= ligne <= max([zone.entete, *zone.lignes]):
@@ -990,7 +998,8 @@ class _Copie:
                 feuille.merge_cells(start_row=plage.min_row, end_row=plage.max_row, start_column=plage.min_col, end_column=apres + 1)
             zone.colonnes_de[b] = apres + 1
             zone.colonnes_neuves.add(b)
-            self.bilan.ajoutes.append(f"colonne « {sans_marques(titre)} »")
+            if not ouverte:
+                self.bilan.ajoutes.append(f"colonne « {sans_marques(titre)} »")
 
     def _remplir(self, zone: _Zone, zones: list[_Zone]) -> None:
         videes: list[Any] = []
