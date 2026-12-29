@@ -1565,10 +1565,12 @@ class _Copie:
             nombre = lire_un_nombre(propose)
             if _meme_valeur(valeur, propose, nombre, cellule.number_format):
                 return None
-            if nombre is not None and {nombre, -nombre} & nombres:  # « Une remise de 100 € » s'écrit -100.
-                return _valeur_a_ecrire(propose, cellule.number_format or "")
             avant = self.avant.get(id(cellule), "")
-            if nombre is not None and isinstance(valeur, int | float) and _affiche(nombre).casefold() != avant.casefold():
+            # Un prix dicté peut valoir l'ancien total. Le recopier à l'identique ne demande pas de figer la formule.
+            change = nombre is not None and _affiche(nombre).casefold() != avant.casefold()
+            if change and nombre is not None and {nombre, -nombre} & nombres:  # « Une remise de 100 € » s'écrit -100.
+                return _valeur_a_ecrire(propose, cellule.number_format or "")
+            if change and isinstance(valeur, int | float):
                 nom = _nom_de_la_ligne(zone.propose.grille[_rang_de(zone, cellule.row)])
                 self.bilan.ecarts.append((nom, propose, _dit(valeur, cellule.number_format or "")))
                 self.bilan.formules_gardees.append((nom or "une case", propose, str(cellule.value)))
