@@ -6312,8 +6312,9 @@ def proposer_le_tableau(message: str, reponse: str, fichiers: Sequence[str]) -> 
         return False
     if re.search(r"\b(?:sans (?:modifier|toucher|changer)|ne (?:modifie|change)|juste|seulement|uniquement le résultat)\b", message, re.I):
         return False
-    return bool(re.search(r"\d+(?:[.,]\d+)?\s*(?:%|pour\s*cent?\b)", message, re.I) and re.search(
-        r"[+−-]\s*\d|\b(?:(?:au|o)gm[ea]nt\w*|hausse|baiss\w*|monte\w*|diminu\w*|passe\w* à)\b", message, re.I))
+    taux = r"\d+(?:[.,]\d+)?\s*(?:%|pour\s*cent?\b)"
+    return bool(re.search(taux, message, re.I) and re.search(
+        rf"[+−-]\s*{taux}|\b(?:(?:au|o)gm[ea]nt\w*|hausse|baiss\w*|monte\w*|diminu\w*|passe\w* à)\b", message, re.I))
 
 
 def _document_joint_dans_le_fil(context: Any) -> bool:
