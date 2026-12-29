@@ -1031,7 +1031,7 @@ class _Copie:
                     place = rang.places[c]
                     if place is None:
                         raise NonRetouchable("champ sans case", 1.0)
-                    paragraphe = paragraphes_de(rang.cases[place])[-1]
+                    paragraphe = nouveau.controles.get((r, c), paragraphes_de(rang.cases[place])[-1])
                     if cle(_texte(paragraphe)) != cle(valeur):
                         _ecrire_champ(paragraphe, valeur)
                         self.bilan.modifies.append((ancien.grille[r][c], nouveau.lignes[r][c]))

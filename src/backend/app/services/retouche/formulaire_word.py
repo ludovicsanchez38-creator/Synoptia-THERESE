@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from docx.oxml.ns import qn
 
@@ -23,6 +23,7 @@ class Formulaire(Bloc):
     gardes: list[str] = field(default_factory=list)
     # Seul le paragraphe de valeur doit être récrit, même quand il est vide.
     valeurs: dict[tuple[int, int], str] = field(default_factory=dict)
+    controles: dict[tuple[int, int], Any] = field(default_factory=dict)
 
 
 def _nom(texte: str) -> str:
@@ -118,20 +119,7 @@ def _valeur(texte: str) -> str:
     return "" if re.fullmatch(r"[.…_·\s]{2,}", texte) else sans_marques(texte).strip()
 
 
-def _etiquettes(source: _Unite, blocs: list[Bloc], permis: Permis) -> list[Bloc]:
-    """Un tableau à deux lignes par rang, des paires, ou une valeur par ligne."""
-    champs = {}
-    for r, rang in enumerate(source.rangs):
-        for c, place in enumerate(rang.places):
-            if place is None:
-                continue
-            paragraphes = paragraphes_de(rang.cases[place])
-            nom = _nom(rang.textes[c].partition("\n")[0])
-            if len(paragraphes) != 2 or not nom or nom in champs or paragraphes[0].find(".//" + qn("w:t")) is None:
-                return blocs
-            champs[nom] = (r, c)
-    if len(champs) < 2:
-        return blocs
+def _lire_les_valeurs(blocs: list[Bloc], champs: dict[str, tuple[int, int]]) -> tuple[dict[str, str], list[int]]:
     lus: dict[str, str] = {}
     pris = []
     for i, bloc in enumerate(blocs):
@@ -151,17 +139,60 @@ def _etiquettes(source: _Unite, blocs: list[Bloc], permis: Permis) -> list[Bloc]
             raise NonRetouchable("deux valeurs pour une même case", 1.0)
         lus.update(paires)
         pris.append(i)
+    return lus, pris
+
+
+def _etiquettes(source: _Unite, blocs: list[Bloc], permis: Permis) -> list[Bloc]:
+    """Un intitulé au-dessus du champ, sur sa ligne, ou dans la cellule à gauche."""
+    champs: dict[str, tuple[int, int]] = {}
+    controles: dict[tuple[int, int], Any] = {}
+    for r, rang in enumerate(source.rangs):
+        voisines = len(rang.cases) == 2 and rang.cases[0].find(".//" + qn("w:sdt")) is None and (
+            rang.cases[1].find(".//" + qn("w:sdt")) is not None and len(paragraphes_de(rang.cases[0])) == 1)
+        for c, place in enumerate(rang.places):
+            if place is None or (voisines and place == 0):
+                continue
+            paragraphes = paragraphes_de(rang.cases[place])
+            nom = _nom(rang.textes[c].partition("\n")[0])
+            if len(paragraphes) == 1:
+                # Le contrôle doit être seul après l'intitulé. Ne jamais écrire dans son libellé.
+                sdts = paragraphes[0].findall(qn("w:sdt"))
+                if len(sdts) != 1:
+                    return blocs
+                sdt = sdts[0]
+                avant = "".join(t.text or "" for t in sdt.iter(qn("w:t")))
+                etiquette = rang.textes[c].removesuffix(avant)
+                nom = _nom(rang.textes[0] if voisines else etiquette)
+                alias = sdt.find(f"{qn('w:sdtPr')}/{qn('w:alias')}")
+                if (not rang.textes[c].endswith(avant) or (voisines and etiquette.strip())
+                        or alias is None or _nom(alias.get(qn("w:val"), "")) != nom):
+                    return blocs
+                controles[r, c] = sdt
+            elif voisines or len(paragraphes) != 2 or paragraphes[0].find(".//" + qn("w:t")) is None:
+                return blocs
+            if not nom or nom in champs:
+                return blocs
+            champs[nom] = (r, c)
+    if len(champs) < 2:
+        return blocs
+    lus, pris = _lire_les_valeurs(blocs, champs)
     if len(lus) < 2 or 2 * len(lus) < len(champs) or pris[-1] - pris[0] + 1 != len(pris):
         return blocs
-    fiche = Formulaire("tableau", lignes=[list(ligne) for ligne in source.grille], source=source)
+    fiche = Formulaire("tableau", lignes=[list(ligne) for ligne in source.grille], source=source, controles=controles)
     for nom, (r, c) in champs.items():
-        titre, _, avant = source.grille[r][c].partition("\n")
+        case = source.grille[r][c]
+        if (r, c) in controles:
+            avant = "".join(t.text or "" for t in controles[r, c].iter(qn("w:t")))
+            prefixe = case.removesuffix(avant)
+        else:
+            titre, _, avant = case.partition("\n")
+            prefixe = titre + "\n"
         valeur = _valeur(lus.get(nom, ""))
         if not valeur and avant and not (permis.autre or permis.vide or permis.retire(avant)):
             fiche.gardes.append(avant)
             continue
         fiche.valeurs[r, c] = valeur
-        fiche.lignes[r][c] = f"{titre}\n{valeur}"
+        fiche.lignes[r][c] = prefixe + valeur
     return [*blocs[:pris[0]], fiche, *blocs[pris[-1] + 1:]]
 
 
@@ -190,7 +221,44 @@ def _cadre(source: _Unite, blocs: list[Bloc], permis: Permis) -> None:
     blocs[debut:fin] = [Formulaire("tableau", lignes=[[valeur]], source=source, valeurs={(0, 0): valeur})]
 
 
+def _rubriques_en_gras(anciens: list[_Unite], blocs: list[Bloc]) -> list[Bloc]:
+    """Un groupe de paragraphes avec libellés en gras, recopié en tableau pour un autre destinataire."""
+    champs: dict[str, tuple[int, int]] = {}
+    for i, a in enumerate(anciens):
+        if a.genre != "paragraphe" or a.lignes != 1 or ":" not in a.texte:
+            continue
+        titre = _nom(a.texte.partition(":")[0])
+        debut = a.element.find(qn("w:r"))
+        gras = debut.find(f"{qn('w:rPr')}/{qn('w:b')}") if debut is not None else None
+        if (not titre or gras is None or gras.get(qn("w:val")) in ("0", "false", "off")
+                or _nom("".join(t.text or "" for t in debut.iter(qn("w:t")))) != titre):
+            continue
+        if titre in champs:
+            return blocs
+        champs[titre] = (i, 0)
+    if len(champs) < 2:
+        return blocs
+    indices = [i for i, _ in champs.values()]
+    if indices[-1] - indices[0] + 1 != len(indices):
+        return blocs
+    lus, pris = _lire_les_valeurs(blocs, champs)
+    if len(lus) < 2 or 2 * len(lus) < len(champs) or pris[-1] - pris[0] + 1 != len(pris):
+        return blocs
+    if not any(blocs[i].lignes for i in pris) and len(lus) < len(champs):
+        return blocs  # Un autre paragraphe en gras peut être une condition du contrat.
+    lignes = []
+    for nom, (i, _) in champs.items():
+        titre, _, ancien = anciens[i].texte.partition(":")
+        valeur = _valeur(lus.get(nom, ""))
+        if not valeur and ancien.strip() in ("☑", "☒", "☐"):
+            valeur = "☐"
+        lignes.append(Bloc("texte", f"{titre}: {valeur}".rstrip()))
+    return [*blocs[:pris[0]], *lignes, *blocs[pris[-1] + 1:]]
+
+
 def remplir_les_formulaires(anciens: list[_Unite], nouveaux: list[Bloc], permis: Permis) -> list[Bloc]:
+    if permis.autre or permis.vide:
+        nouveaux = _rubriques_en_gras(anciens, nouveaux)
     for source in anciens:
         if source.genre == "tableau":
             _cadre(source, nouveaux, permis)
