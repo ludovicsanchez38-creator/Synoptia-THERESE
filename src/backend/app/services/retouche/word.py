@@ -720,6 +720,7 @@ class _Copie:
         self.document.save(str(sortie))
 
     def reporter(self, contenu: str, titre: str | None) -> Bilan:
+        calendriers = {d: _texte_du_calendrier(d) for d in self.corps.iter(qn("w:date"))}
         anciens = list(_unites(self.corps))
         if not anciens:
             raise NonRetouchable("document sans texte")
@@ -777,6 +778,9 @@ class _Copie:
             anciens, nouveaux, inverses))
         if self.bilan.retires:
             refermer_les_pages(self.corps, pages)
+        for date, texte in calendriers.items():
+            if (valeur := _texte_du_calendrier(date)) != texte:
+                _dater(date, valeur)
         self._mettre_en_valeur(contenu)
         return self.bilan
 
@@ -1546,16 +1550,27 @@ def _recouper(texte: str, anciennes: list[str]) -> list[str]:
     return [x for a, b in zip(coupes, coupes[1:], strict=False) if (x := texte[a:b].strip())]
 
 
+def _texte_du_calendrier(date: Any) -> str:
+    """Lire le contrôle seul, même lorsque son paragraphe porte deux dates."""
+    controle = date.getparent().getparent()
+    return "".join(t.text or "" for t in controle.iter(qn("w:t"))).strip()
+
+
+def _dater(date: Any, valeur: str) -> None:
+    from app.services.skills.xlsx_generator import _date_a_la_francaise
+
+    jour = _date_a_la_francaise(re.sub(r"^(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\s+", "", valeur, flags=re.IGNORECASE))
+    date.attrib.pop(qn("w:fullDate"), None)
+    if jour is not None:
+        date.set(qn("w:fullDate"), jour.isoformat() + "Z")
+
+
 def _ecrire_champ(paragraphe: Any, valeur: str) -> None:
     """Conserver le contrôle et son style, sans laisser l'ancienne date ou coche dans Word."""
-    from app.services.skills.xlsx_generator import _date_a_la_francaise
 
     date = paragraphe.find(".//" + qn("w:date"))
     if date is not None:
-        jour = _date_a_la_francaise(re.sub(r"^(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\s+", "", valeur, flags=re.IGNORECASE))
-        date.attrib.pop(qn("w:fullDate"), None)
-        if jour is not None:
-            date.set(qn("w:fullDate"), jour.isoformat() + "Z")
+        _dater(date, valeur)
     coche = paragraphe.find(".//" + qn("w14:checked"))
     if coche is not None:
         if valeur not in ("", "☐", "☑", "☒"):
