@@ -78,6 +78,15 @@ _LIGNE_DU_CLIENT_RE = re.compile(r"^(?:client|cliente|destinataire|nom|société
 _GENRES_DE_CLIENTS = frozenset(["Cave", "Hôtel", "Mairie", "Restaurant", "Société", "Garage", "Cabinet", "Agence", "École", "Résidence", "Association", "Maison", "Domaine", "Madame", "Monsieur"])
 _NOTE_RE = re.compile(r"^\s*(?:\[Notes? de (?:bas de page|fin)\]|\[\^\d+\]\s*:)\s*", re.IGNORECASE)
 _APPEL_RE = re.compile(r"(?<=\S)\[\^?\d{1,3}\]")
+#: La demande parle de l'en-tête ou du pied : ce que le modèle y change est voulu.
+_PARLE_DU_BANDEAU_RE = re.compile(r"\b(?:en[- ]?t[êe]tes?|pieds?\s+de\s+pages?|(?:haut|bas)\s+(?:de|des)\s+(?:la\s+|chaque\s+|toutes?\s+(?:les\s+)?)?pages?|num[ée]ros?\s+(?:de\s+|des\s+)?pages?|"
+                                  r"num[ée]rot\w+|pagination|header|footer|bandeau)\b", re.IGNORECASE)
+#: « Enlève mon numéro partout » : une perte y est voulue.
+_RETIRE_RE = re.compile(r"\b(?:enl[èe]v|retir|supprim|effac|vir|[ôo]t|sort)\w*|\bsans\b|\bplus\s+(?:de|d['’]|le|la|les)\b", re.IGNORECASE)
+_PARLE_DU_NUMERO_RE = re.compile(r"\bnum[ée]ros?\s+(?:de\s+|des\s+)?pages?\b|\bnum[ée]rot|\bpagination\b|«\s*pages?\s*»", re.IGNORECASE)
+#: « , page », « Page », « p. » : ce qui précède le numéro que Word calcule ; puis la même fin, avec ce que le modèle en a écrit.
+_AVANT_LE_NUMERO_RE = re.compile(r"[\s,;:·•|–—-]*(?<!\w)(?:pages?|p\.|folio)\s*(?:n°)?\s*$", re.IGNORECASE)
+_FIN_NUMEROTEE_RE = re.compile(r"[\s,;:·•|–—-]*(?<!\w)(?:pages?|p\.|folio)\s*(?:n°)?\s*\d*\s*(?:(?:sur|de|/)\s*\d*\s*)?$", re.IGNORECASE)
 
 
 def _noeuds(paragraphe: Any) -> list[tuple[Any, str]]:
@@ -550,6 +559,52 @@ def _recoller_les_tableaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[
     return rendus
 
 
+def _intitule(ligne: Sequence[str]) -> str:
+    return cle(next((x for x in ligne if x.strip()), ""))
+
+
+def _rentrer_la_case_fusionnee(nouveaux: list[Bloc], anciens: list[_Unite]) -> None:
+    """« Renault Clio », une case à gauche des quatre lignes « Client, Téléphone, Entrée, Sortie » : le modèle en fait une ligne de plus, « Véhicule | … ».
+    Le tableau du nouveau client ne se reconnaissait plus, et celui de l'ancien restait dessous."""
+    for ancien in anciens:
+        grille = ancien.grille
+        if ancien.genre != "tableau" or len(grille) < 3 or len(ancien.rangs) != len(grille) or not all(len(x) == len(grille[0]) >= 3 for x in grille):
+            continue
+        if not grille[0][0].strip() or any(x[0].strip() or r.places[0] is not None for x, r in zip(grille[1:], ancien.rangs[1:], strict=True)):
+            continue
+        noms = [cle(x[1]) for x in grille]
+        for bloc in nouveaux:
+            lignes = bloc.lignes
+            if bloc.genre != "tableau" or len(lignes) != len(grille) + 1 or any(len(x) != len(grille[0]) - 1 for x in lignes):
+                continue
+            en_plus = [r for r, x in enumerate(lignes) if cle(x[0]) not in noms]
+            if len(en_plus) == 1 and [cle(x[0]) for r, x in enumerate(lignes) if r != en_plus[0]] == noms:
+                siennes = next((x for x in lignes[en_plus[0]][1:] if x.strip()), "")
+                bloc.lignes = [[siennes if r == 0 else "", *x] for r, x in enumerate(x for r, x in enumerate(lignes) if r != en_plus[0])]
+
+
+_NOM_ET_NOMBRE_RE = re.compile(r"^\s*(.+?)\s*:\s*(.*\d.*)$", re.DOTALL)
+
+
+def _remettre_les_totaux_sur_leur_ligne(nouveaux: list[Bloc], anciens: list[_Unite]) -> None:
+    """« Total HT : 189,00 € ⇥ TVA 20 % : 37,80 € ⇥ Total TTC : 226,80 € », sur une ligne : le modèle en fait un tableau, les noms puis les montants.
+    L'ancien total restait sous le nouveau."""
+    for ancien in anciens:
+        une_ligne = ancien.genre == "tableau" and len(ancien.grille) == 1
+        cases = ancien.grille[0] if une_ligne else ancien.texte.split("\t") if ancien.genre == "paragraphe" else []
+        lues = [_NOM_ET_NOMBRE_RE.match(x) for x in cases]
+        if len(lues) < 2 or not all(lues):
+            continue
+        noms = [m[1] for m in lues if m]
+        for rang, bloc in enumerate(nouveaux):
+            lignes = bloc.lignes
+            if bloc.genre != "tableau" or len(lignes) != 2 or not len(lignes[0]) == len(lignes[1]) == len(noms):
+                continue
+            if all(ressemblance(cle(a), cle(b)) >= 0.8 for a, b in zip(noms, lignes[0], strict=True)) and all(re.search(r"\d", x) for x in lignes[1]):
+                refaite = [f"{nom} : {sans_marques(valeur).strip()}" for nom, valeur in zip(noms, lignes[1], strict=True)]
+                nouveaux[rang] = Bloc("tableau", lignes=[refaite]) if une_ligne else Bloc("texte", "\t".join(refaite))
+
+
 def _score(ancien: _Unite, nouveau: Bloc) -> float:
     if (ancien.genre == "tableau") != (nouveau.genre == "tableau"):
         return 0.0
@@ -558,8 +613,9 @@ def _score(ancien: _Unite, nouveau: Bloc) -> float:
     note: float = ressemblance(cle(ancien.lecture()), cle(nouveau.lecture()))
     if ancien.genre == "tableau" and nouveau.lignes:
         # Le même en-tête, ou les mêmes intitulés : le même tableau, si court et si changé soit-il.
-        noms = {x for ligne in ancien.grille[1:] if (x := cle(ligne[0]))}
-        communs = noms & {cle(ligne[0]) for ligne in nouveau.lignes if ligne}
+        # Une case fusionnée à gauche (« Renault Clio », sur quatre lignes) laisse la première vide dessous : l'intitulé est alors la suivante.
+        noms = {x for ligne in ancien.grille[1:] if (x := _intitule(ligne))}
+        communs = noms & {_intitule(ligne) for ligne in nouveau.lignes if ligne}
         if (len(ancien.grille) > 1 and _ligne_lue(ancien.grille[0]) == _ligne_lue(nouveau.lignes[0])) or 2 * len(communs) >= max(2, len(noms)):
             note = max(note, 0.6 + 0.4 * note)
     return note
@@ -740,6 +796,8 @@ class _Copie:
         nouveaux = _tableaux_dits_en_lignes(nouveaux, anciens)
         nouveaux = _separer_les_tableaux(nouveaux, anciens)
         nouveaux = _recoller_les_tableaux(nouveaux, anciens)
+        _rentrer_la_case_fusionnee(nouveaux, anciens)
+        _remettre_les_totaux_sur_leur_ligne(nouveaux, anciens)
         nouveaux = _rentrer_la_ligne_sortie(nouveaux, anciens)
         nouveaux = _rentrer_les_totaux(nouveaux, anciens)
         nouveaux = self._hors_du_corps(nouveaux, anciens)
@@ -853,6 +911,7 @@ class _Copie:
                 for unite in _unites(zone._element):
                     restants += [("bandeau", x) for x in (unite.rangs if unite.genre == "tableau" else [unite.element]) if not any(x is y for _, y in restants)]
         self.bandeaux = [x for _, x in restants if not isinstance(x, _Rang)]
+        dits_ailleurs = " ".join(_ligne_lue(x.textes) if isinstance(x, _Rang) else _texte(x) for _, x in restants)
         restants += [("note", p) for _, racine in self.notes for note in racine if note.get(qn("w:type")) in (None, "normal")
                      for p in note.iter(qn("w:p")) if _texte(p).strip()]
         nouveaux = _recoller_les_bandeaux(nouveaux, [_lu_hors_corps(x) for _, x in restants], {cle(a.lecture()) for a in anciens})
@@ -876,6 +935,11 @@ class _Copie:
                     self._cases(cible, dict(zip(pleines, cases, strict=True)))
                 return
             avant = _texte(cible)
+            if self._simple_recopie(avant, " ".join(cases), dits_ailleurs):
+                return
+            # « … SIRET 908 315 472 00018, page 2 » : le numéro est un champ que le modèle ne voit pas, il ôtait « , page » et le 2 se collait au SIRET.
+            if (fin := _fin_numerotee(cible)) and not _PARLE_DU_NUMERO_RE.search(self.permis.message):
+                cases = [*cases[:-1], _FIN_NUMEROTEE_RE.sub("", sans_marques(cases[-1])).rstrip() + fin]
             # « Tél : … | SIRET : … » : les barres sont les siennes. Prises pour des colonnes, elles disparaissaient du pied à chaque retouche (passe 11).
             barres = "|" in avant and "\t" not in avant
             if cle(avant) != cle((" | " if barres else " ").join(cases)) and poser_le_texte(
@@ -893,7 +957,7 @@ class _Copie:
                 return False
             cible, r, avant = morceaux.pop(-rang)
             restants[:] = [(s, x) for s, x in restants if x is not cible]
-            if cle(avant) == texte:
+            if cle(avant) == texte or self._simple_recopie(avant, ecrit, dits_ailleurs):
                 return True
             if isinstance(cible, _Rang):
                 self._cases(cible, {r: ecrit})
@@ -940,6 +1004,20 @@ class _Copie:
                 continue
             gardes.append(bloc)
         return gardes
+
+    def _simple_recopie(self, avant: str, ecrit: str, bandeaux: str) -> bool:
+        """« Révision à 178 €, touche à rien d'autre » : le modèle recopie l'en-tête et le pied dans son texte, souvent à moitié ou à deux sur une ligne.
+        Rien de neuf n'y est écrit : ils restent tels quels, sauf si la demande parle d'eux ou retire quelque chose."""
+        message = self.permis.message
+        if self.permis.traduction or _PARLE_DU_BANDEAU_RE.search(message):
+            return False
+
+        def mots(texte: str) -> Counter[str]:
+            return Counter(re.findall(r"\w+", cle(texte)))
+
+        if set(mots(ecrit)) - set(mots(bandeaux)):
+            return False
+        return bool(mots(ecrit) - mots(avant)) or not _RETIRE_RE.search(message)
 
     def _bandeaux_traduits(self, nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
         """Un en-tête ou un pied traduits ne se reconnaissent plus à leur texte : ils sont
@@ -1214,7 +1292,10 @@ class _Copie:
         for rang, ligne in zip(rangs, neuve, strict=True):
             texte = ligne[b] if b < len(ligne) else ""
             place = min(max(b - 1, 0), len(rang.places) - 1)
-            voisine = rang.cases[next(r for c in range(place, -1, -1) if (r := rang.places[c]) is not None)]
+            gauche = next((r for c in range(place, -1, -1) if (r := rang.places[c]) is not None), None)
+            if gauche is None:
+                raise NonRetouchable("colonne à ajouter dans une case fusionnée", 1.0)
+            voisine = rang.cases[gauche]
             if b and b < len(rang.places) and rang.places[b] is None and voisine.grid_span > 1:
                 if texte.strip():
                     raise NonRetouchable("valeur sous une case fusionnée", 1.0)
@@ -1471,6 +1552,24 @@ def _teindre(cases: list[Any], avant: Sequence[tuple[str | None, str]], teintes:
 
 def _lu(element: Any) -> str:
     return "\n".join(u.lecture() for u in _unites(element))
+
+
+def _fin_numerotee(paragraphe: Any) -> str:
+    """« , page 2 », « Page 2 sur 5 » en bout de ligne : le mot, et le numéro que Word y calcule et y laisse. Vide sinon."""
+    avant, trouve = "", False
+    for x in paragraphe.iter():
+        if x.tag in (qn("w:instrText"), qn("w:fldSimple")):
+            champ = (x.text if x.tag == qn("w:instrText") else x.get(qn("w:instr"))) or ""
+            if trouve := re.match(r"\s*(?:PAGE|NUMPAGES|SECTIONPAGES)\b", champ, re.IGNORECASE) is not None:
+                break
+        elif x.tag == qn("w:t"):
+            avant += x.text or ""
+        elif x.tag == qn("w:tab") and x.getparent().tag == qn("w:r"):
+            avant += "\t"
+    mot, lu = _AVANT_LE_NUMERO_RE.search(avant) if trouve else None, _texte(paragraphe)
+    if mot is None or not lu.startswith(avant) or not re.fullmatch(r"\s*\d*\s*(?:(?:sur|de|/)\s*\d*\s*)?", lu[len(avant):], re.IGNORECASE):
+        return ""  # Du texte après le numéro (« page 2, version de mars ») : il ne se recolle pas en bout de ligne.
+    return lu[mot.start():]
 
 
 def _lu_hors_corps(cible: Any) -> str:
