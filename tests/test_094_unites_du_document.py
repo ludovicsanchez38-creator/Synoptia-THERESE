@@ -1,6 +1,7 @@
 """Les heures données restent des heures et les tarifs horaires le disent."""
 import pytest
 from app.services.skills import init_skills
+from app.services.tarifs import respecter_unites
 
 from tests.test_092_relance_annoncee_sans_outil import _jouer, flux_texte
 from tests.test_093_changer_depuis_la_conversation import outils
@@ -8,6 +9,12 @@ from tests.test_093_changer_depuis_la_conversation import outils
 RETRAIT = "| Poste | Durée (h) | Déduction (h) | Net (h) |\n|---|---|---|---|\n| Four | 6 | 0.5 | =B2-C2 |"
 HEURES = "| Poste | Durée (h) |\n|---|---|\n| Four | 6 |"
 TARIF = "| Service | Coût |\n|---|---|\n| Tirage | 80 € |\n| Retouche | 50 € |"
+
+
+@pytest.mark.parametrize("nom", ["broderie", "gravure", "retouche"])
+def test_le_tarif_horaire_qui_suit_un_forfait(nom):
+    demande = f"mes tarifs emballage vingt euros l'heure de {nom} cinquante euros"
+    assert respecter_unites(f"Emballage : 20 €/h\n{nom} : 50 €/h", [demande]) == f"Emballage : 20 €\n{nom} : 50 €/h"
 
 
 def _appel(contenu):

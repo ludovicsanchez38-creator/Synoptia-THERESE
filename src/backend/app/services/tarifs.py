@@ -32,7 +32,8 @@ _HEURE = r"(?:(?:/\s*|par\s+)h(?:eure)?|(?:de |[àa] )?l['’]heure)\b"
 _MONTANT = re.compile(
     rf"\b(?P<prix>{_CHIFFRES}|{'|'.join(sorted(_LETTRES, key=len, reverse=True))})\b"
     r"(?:\s*(?:€|euros?\b))?(?:\s*(?:ttc|ht)\b)?"
-    rf"(?P<h>\s*\(?{_HEURE}\)?)?"
+    # Sans virgule, « l'heure de dessin » ouvre le libellé du prix suivant.
+    rf"(?P<h>\s*\(?(?!l['’]heure\s+(?:de\b|d['’])){_HEURE}\)?)?"
 )
 _HORAIRE = re.compile(r"\b(?:heures?|horaires?)\b|(?:/\s*|par )h\b", re.I)
 _GLOBAL = re.compile(
