@@ -107,6 +107,7 @@ REFAIT = (
     "ne sont pas repris.")
 REFAIT_EN_CLASSEUR = "« {nom} » est rendu en classeur Excel, pas dans son format d'origine."
 CALCULS_PERDUS = " Ses formules ne sont pas toutes reprises : des calculs deviennent de simples nombres, qui ne changeront plus tout seuls."
+_COPIE_IDENTIQUE = "La copie est identique à l’original. Aucune correction n’a été appliquée."
 
 
 def _refait(nom: str, chemin: Path, contenu: str) -> str:
@@ -179,6 +180,9 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
         from app.services.retouche.une_page import tenir
 
         tenir(fmt, sortie, bilan)
+    if fmt == "xlsx" and bilan.avis and not bilan.change():
+        # Si les listes ne se séparent pas, le bilan de la copie porte le même avertissement que la carte.
+        bilan.avis.append(_COPIE_IDENTIQUE)
     return bilan
 
 
@@ -737,8 +741,8 @@ async def poser_la_retouche(
         }
         if fmt in ("docx", "pptx") and bilan.gardes:
             bilan.avis.append("Ces passages de l’original restent dans la copie : " + " / ".join(bilan.gardes))
-        if not bilan.change():
-            bilan.avis.append("La copie est identique à l’original. Aucune correction n’a été appliquée.")
+        if not bilan.change() and _COPIE_IDENTIQUE not in bilan.avis:
+            bilan.avis.append(_COPIE_IDENTIQUE)
         # Ce qui contredit la réponse se lit sur la carte, pas seulement sous le fichier une fois créé.
         if a_lire := [x for x in (couleurs_refusees, avis_annonce, bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "", *bilan.avis) if x]:
             arguments[CLE_ECRAN]["avis"] = a_lire
