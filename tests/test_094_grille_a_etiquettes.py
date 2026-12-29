@@ -127,3 +127,19 @@ def test_sans_controle_les_lignes_vides_restent_disponibles(tmp_path, demande, m
     assert grille.cell(0, 1).text == "Atelier\nLyon"
     assert lignes.cell(1, 0).text == produit
     assert len(lignes.rows) == 4 and all(c.text == "" for r in lignes.rows[2:] for c in r.cells)
+
+
+@pytest.mark.parametrize("mode", ["texte", "paires"])
+def test_une_valeur_par_ligne_rejoint_aussi_la_grille(tmp_path, mode):
+    source = _fiche(tmp_path)
+    sortie = tmp_path / "rempli.docx"
+    paires = [("Maison", "Mauve"), ("Collection", "Lin"), ("Retrait", "05/09/2027"),
+              ("Manche", "48 cm"), ("Coupe", "Droite"), ("Doublure", "☐")]
+    champs = "\n".join(f"{n} : {v}" for n, v in paires) if mode == "texte" else (
+        "| | |\n|---|---|\n" + "\n".join(f"| {n} | {v} |" for n, v in paires))
+    contenu = f"# Essayage\n\n{champs}\n\n## Retouches\n\n........"
+    retoucher("docx", source, contenu, sortie, message="Une fiche pour Mauve", comprise={"reprise": "autre_destinataire"})
+    grille, _, cadre = Document(sortie).tables
+    assert _lire(grille.cell(0, 0)) == ["Maison", "Mauve"]
+    assert _lire(grille.cell(1, 2)) == ["Manche", "48 cm"]
+    assert _lire(cadre.cell(0, 0)) == [""]

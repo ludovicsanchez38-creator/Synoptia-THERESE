@@ -119,7 +119,7 @@ def _valeur(texte: str) -> str:
 
 
 def _etiquettes(source: _Unite, blocs: list[Bloc], permis: Permis) -> list[Bloc]:
-    """Un tableau à deux lignes dicté pour chaque rang de cases à deux paragraphes."""
+    """Un tableau à deux lignes par rang, des paires, ou une valeur par ligne."""
     champs = {}
     for r, rang in enumerate(source.rangs):
         for c, place in enumerate(rang.places):
@@ -135,15 +135,21 @@ def _etiquettes(source: _Unite, blocs: list[Bloc], permis: Permis) -> list[Bloc]
     lus: dict[str, str] = {}
     pris = []
     for i, bloc in enumerate(blocs):
-        if isinstance(bloc, Formulaire) or len(bloc.lignes) != 2:
+        if isinstance(bloc, Formulaire):
             continue
-        titres, valeurs = bloc.lignes
-        noms = [_nom(t) for t in titres]
-        if not noms or len(noms) != len(valeurs) or not all(n in champs for n in noms):
+        if not bloc.lignes:
+            etiquette, sep, valeur = sans_marques(bloc.texte).partition(":")
+            paires = [(_nom(etiquette), valeur.strip())] if sep and _nom(etiquette) in champs else []
+        elif len(bloc.lignes) == 2 and all(_nom(t) in champs for t in bloc.lignes[0]):
+            titres, valeurs = bloc.lignes
+            paires = list(zip(map(_nom, titres), valeurs, strict=True)) if len(titres) == len(valeurs) else []
+        else:
+            paires = _paires(bloc, champs)
+        if not paires:
             continue
-        if len(set(noms)) != len(noms) or any(n in lus for n in noms):
+        if len(dict(paires)) != len(paires) or any(n in lus for n, _ in paires):
             raise NonRetouchable("deux valeurs pour une même case", 1.0)
-        lus.update(zip(noms, valeurs, strict=True))
+        lus.update(paires)
         pris.append(i)
     if len(lus) < 2 or 2 * len(lus) < len(champs) or pris[-1] - pris[0] + 1 != len(pris):
         return blocs
