@@ -11,6 +11,7 @@ from app.services.retouche.rang import rang_dit
 
 _SEPARATION = re.compile(r"(?m)^[ \t]*-{3,}[ \t]*$")
 _MOTS = re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)?|[\w]+|[%€]")
+_SOMME = re.compile(r"=(?:SUM|SOMME)\(([A-Z]{1,3})2:\1(\d+)\)", re.I)
 
 
 def _citation(texte: str) -> list[str]:
@@ -18,9 +19,35 @@ def _citation(texte: str) -> list[str]:
     return _MOTS.findall(sans_marques(texte).casefold())
 
 
+def _ajuster_sommes(lignes: list[str], retraits: set[int]) -> bool:
+    """Un seul tableau, dont la dernière ligne additionne chaque colonne entière."""
+    from app.services.skills.markdown_table import cellules_markdown
+    from openpyxl.utils import get_column_letter
+
+    rangs = [i for i, ligne in enumerate(lignes) if "|" in ligne]
+    if not any("=" in lignes[i] for i in rangs):
+        return not any(ligne.lstrip().startswith("=") for ligne in lignes)
+    if not retraits.issubset(rangs[2:-1]) or len(retraits) >= len(rangs) - 3:
+        return False
+    if rangs[-1] - rangs[0] + 1 != len(rangs) or not re.fullmatch(r"[ |:\t-]+", lignes[rangs[1]]):
+        return False
+    if any("=" in lignes[i] for i in rangs[:-1]):
+        return False
+    fin = len(rangs) - 2
+    total = lignes[rangs[-1]]
+    for colonne, case in enumerate(cellules_markdown(total), 1):
+        if not case or (colonne == 1 and "=" not in case):
+            continue
+        somme = _SOMME.fullmatch(case)
+        if not somme or somme[1].upper() != get_column_letter(colonne) or somme[2] != str(fin):
+            return False
+    lignes[rangs[-1]] = _SOMME.sub(lambda m: f"=SUM({m[1]}2:{m[1]}{fin - len(retraits)})", total)
+    return True
+
+
 def _sans_les_citations(fmt: str, contenu: str, cites: list[str], message: str) -> str | None:
-    """Uniquement des unités entières, identifiées une seule fois. Ne jamais décaler une formule."""
-    if not cites or (fmt == "xlsx" and "=" in contenu):
+    """Uniquement des unités entières, identifiées une seule fois."""
+    if not cites:
         return None
     diapos = fmt == "pptx"
     parties = _SEPARATION.split(contenu) if diapos else contenu.splitlines()
@@ -35,6 +62,8 @@ def _sans_les_citations(fmt: str, contenu: str, cites: list[str], message: str) 
             return None  # Une tête de tableau n'est pas une ligne de données.
         retraits.add(place)
     if diapos and (rang := rang_dit(message, len(parties))) is not None and retraits != {rang}:
+        return None
+    if fmt == "xlsx" and "=" in contenu and not _ajuster_sommes(parties, retraits):
         return None
     reste = [p for i, p in enumerate(parties) if i not in retraits]
     if not any(_citation(p) for p in reste) or (diapos and len(reste) < 2):

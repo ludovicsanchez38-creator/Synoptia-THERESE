@@ -250,7 +250,7 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
 _MENTION_RE = re.compile(r"(?im)^[ \t>*_|]*r[ée]dig[ée]e?s? (?:avec|par) l['’]ia de th[ée]r[èe]se[ \t.*_|]*$\n?")
 
 
-def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str], *, deja_rendu: bool = False) -> None:
+def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str], *, deja_rendu: bool = False, contenu_precedent: str | None = None) -> None:
     """Pose sur la carte ce que la personne a demandé. Les clés sont toujours
     celles du moteur : celles que le modèle aurait écrites sont retirées.
 
@@ -296,8 +296,11 @@ def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str], *, deja
     if comprise:
         lues[CLE_COMPRISE] = comprise
     arguments.update(lues)
-    if deja_rendu and fmt == "pptx" and comprise.get("a_retirer"):
+    if deja_rendu and fmt in ("pptx", "docx", "pdf", "xlsx") and comprise.get("a_retirer"):
+        from app.services.retouche.commun import cle as cle_du_texte
         from app.services.retouche.retrait_du_fil import retirer_les_citations
 
-        retirer_les_citations(arguments, fmt, messages[0] if messages else "")
+        # Un doublon peut avoir déjà disparu de la proposition. Ne jamais retirer le second.
+        if contenu_precedent is None or cle_du_texte(contenu_precedent) == cle_du_texte(str(arguments.get("content") or "")):
+            retirer_les_citations(arguments, fmt, messages[0] if messages else "")
     arguments[DEMANDE_LUE] = True

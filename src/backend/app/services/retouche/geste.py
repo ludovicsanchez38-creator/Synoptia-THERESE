@@ -369,9 +369,13 @@ async def poser_la_demande_du_fil(arguments: dict[str, Any], messages: Sequence[
 
     fmt = str(arguments.get("format") or "").strip().lower()
     rendu: Path | None = None
-    if fmt in FORMATS and conversation_id and isinstance(session, AsyncSession):
-        rendu = next((s.chemin for s in await fichiers_du_fil(session, conversation_id, fmt) if s.produit), None)
-    poser_la_demande(arguments, messages, deja_rendu=rendu is not None)
+    precedent = ""
+    if fmt in _SUFFIXES and conversation_id and isinstance(session, AsyncSession):
+        sources = await fichiers_du_fil(session, conversation_id, fmt)
+        rendu = next((s.chemin for s in sources if s.produit), None)
+        if sources and sources[0].du_gabarit:
+            precedent = sources[0].contenu
+    poser_la_demande(arguments, messages, deja_rendu=rendu is not None, contenu_precedent=precedent)
     if rendu is not None and fmt == "docx":
         affiche, taille = await asyncio.to_thread(_affiche_reprise, rendu, str(arguments.get("content") or ""))
         if affiche:
@@ -735,8 +739,6 @@ async def poser_la_retouche(
         }
         if fmt in ("docx", "pptx") and bilan.gardes:
             bilan.avis.append("Ces passages de l’original restent dans la copie : " + " / ".join(bilan.gardes))
-        if not bilan.change():
-            bilan.avis.append("La copie est identique à l’original. Aucune correction n’a été appliquée.")
         # Ce qui contredit la réponse se lit sur la carte, pas seulement sous le fichier une fois créé.
         if a_lire := [x for x in (couleurs_refusees, avis_annonce, bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "", *bilan.avis) if x]:
             arguments[CLE_ECRAN]["avis"] = a_lire
@@ -747,6 +749,7 @@ async def poser_la_retouche(
             arguments[CLE_REFUS] = await asyncio.to_thread(rien_a_resserrer, source.nom, fmt, source.chemin, bilan)
             return ""
         if not bilan.change():
+            arguments["a_savoir"] = " ".join(filter(None, (arguments.get("a_savoir"), "La copie est identique à l’original. Aucune correction n’a été appliquée.")))
             return (f" Attention : ce contenu est identique à « {source.nom} », le fichier ne changera pas. "
                     f"{bilan.perdus_en_clair() + ' ' if bilan.perdus else ''}Si une "
                     "modification était demandée, rappelle l'outil avec le contenu modifié.")
