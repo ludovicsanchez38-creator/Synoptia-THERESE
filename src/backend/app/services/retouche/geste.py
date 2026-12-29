@@ -653,8 +653,8 @@ async def _poser_la_retouche(
                 continue
             avis = (f"Je reprends le texte de « {piece.nom} » dans un nouveau PDF. Sa mise en page, ses couleurs, son logo, "
                     "ses images et ses champs ne sont pas repris. L’original reste intact.")
-            for cle in (ASPECT_INCHANGE, "a_savoir"):
-                arguments[cle] = " ".join(filter(None, (arguments.get(cle), avis)))
+            for champ in (ASPECT_INCHANGE, "a_savoir"):
+                arguments[champ] = " ".join(filter(None, (arguments.get(champ), avis)))
             return f" À dire à l'utilisateur : {avis} N'annonce pas que le papier d'origine est conservé."
         return ""
     siens = [s for s in sources if not s.du_gabarit]
