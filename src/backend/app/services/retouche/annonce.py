@@ -44,6 +44,8 @@ def montants_absents(annonce: str, message: str, bilan: Bilan) -> list[str]:
 
 def avis_des_montants(absents: list[str], bilan: Bilan) -> str:
     """Ce que la personne lit sur la carte, avant de confirmer."""
+    if bilan.erreurs_de_calcul:
+        return "À vérifier avant d'accepter : " + " ; ".join(bilan.erreurs_de_calcul[:3]) + "."
     if not absents:
         return ""
     dits = " et ".join([", ".join(absents[:3][:-1]), absents[:3][-1]]) if len(absents) > 1 else absents[0]
@@ -61,6 +63,9 @@ def _formules_a_ecrire(bilan: Bilan) -> str:
 
 def a_revoir(absents: list[str], bilan: Bilan, nom: str) -> str:
     """Rendu une fois au modèle, sans carte : sa formule contredit sa réponse, ou ce qu'il a écrit ne change rien."""
+    if bilan.erreurs_de_calcul:
+        return (f"{MARQUE_A_REVOIR} : dans la copie de « {nom} », {' ; '.join(bilan.erreurs_de_calcul[:3])}. "
+                "Vérifie les montants et rappelle generate_document avec tout le contenu. Ne change pas un montant imposé par l'utilisateur.")
     if bilan.change() and not (absents and (bilan.calcules or bilan.formules_gardees)):
         return ""
     if not bilan.change():

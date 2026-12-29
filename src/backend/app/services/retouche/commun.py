@@ -53,6 +53,8 @@ class Bilan:
     avis: list[str] = field(default_factory=list)
     #: Classeur : nom de la ligne, formule écrite par le modèle, ce qu'elle donne ; puis tous les nombres de la copie, et ceux d'avant.
     calcules: list[tuple[str, str, str]] = field(default_factory=list)
+    #: Incohérences vérifiées dans les cellules de la copie, même sans montant dans la réponse.
+    erreurs_de_calcul: list[str] = field(default_factory=list)
     #: Ce que les formules donnent maintenant, ligne par ligne, pour la réponse : « Bol : Marge 4,28 €, Marge % 50,4 % ».
     recalcules: list[str] = field(default_factory=list)
     #: Et les formules d'origine gardées malgré le nombre écrit à leur place : nom de la ligne, nombre écrit, formule.
