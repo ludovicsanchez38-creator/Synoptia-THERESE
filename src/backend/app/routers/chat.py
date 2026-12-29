@@ -5254,6 +5254,15 @@ async def _do_stream_response(
             full_content += phrase_vraie
             yield f"data: {json.dumps(StreamChunk(type='text', content=phrase_vraie, conversation_id=conversation_id).model_dump())}\n\n"
 
+    if ((reponse_complete or any(nom == "calculer" for nom, _, _ in tool_outcomes)) and not echec_suite
+            and dossier is None and not _annulation_observee() and file_contexts and not file_errors
+            and "generate_document" in noms_offerts and not en_attente_du_fil(conversation_id)
+            and not any(nom == "generate_document" or erreur for nom, _, erreur in tool_outcomes)
+            and proposer_le_tableau(detection_source, full_content, [*_documents_joints, *(path for _, path in file_commands)])):
+        proposition = "\n\nVeux-tu que je prépare une copie du tableau avec ces nouvelles valeurs ?"
+        full_content += proposition
+        yield f"data: {json.dumps(StreamChunk(type='text', content=proposition, conversation_id=conversation_id).model_dump())}\n\n"
+
     if sans_fichier := carte_executable.document_sans_carte(tool_outcomes, full_content):
         # 0.94 : « Ton classeur est prêt », alors que chaque essai a été rendu au modèle.
         full_content += sans_fichier
@@ -6293,6 +6302,18 @@ _RECHERCHE_VIDE_AVEC_DOCUMENT = (
     "l'utilisateur vient de joindre. Le document joint est plus haut dans la conversation : réponds à sa "
     "demande à partir de ce document, sans dire que rien n'a été trouvé.\n"
 )
+
+
+def proposer_le_tableau(message: str, reponse: str, fichiers: Sequence[str]) -> bool:
+    """Un nouveau taux appliqué au classeur joint, mais la réponse donne seulement le résultat."""
+    if not any(str(nom).lower().endswith((".xlsx", ".xlsm", ".csv")) for nom in fichiers):
+        return False
+    if not re.search(r"\d", reponse) or re.search(r"\?|(?:tableau|classeur|fichier) (?:mis à jour|modifié)", reponse, re.I):
+        return False
+    if re.search(r"\b(?:sans (?:modifier|toucher|changer)|ne (?:modifie|change)|juste|seulement|uniquement le résultat)\b", message, re.I):
+        return False
+    return bool(re.search(r"\d+(?:[.,]\d+)?\s*(?:%|pour\s*cent?\b)", message, re.I) and re.search(
+        r"[+−-]\s*\d|\b(?:(?:au|o)gm[ea]nt\w*|hausse|baiss\w*|monte\w*|diminu\w*|passe\w* à)\b", message, re.I))
 
 
 def _document_joint_dans_le_fil(context: Any) -> bool:
