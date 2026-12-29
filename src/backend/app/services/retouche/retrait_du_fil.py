@@ -42,6 +42,22 @@ def _sans_les_citations(fmt: str, contenu: str, cites: list[str], message: str) 
     return "\n\n---\n\n".join(p.strip() for p in reste) if diapos else "\n".join(reste).strip()
 
 
+def retirer_les_citations(arguments: dict[str, Any], fmt: str, message: str) -> bool:
+    contenu = str(arguments.get("content") or "")
+    cites = (arguments.get(CLE_COMPRISE) or {}).get("a_retirer") or []
+    if not (corrige := _sans_les_citations(fmt, contenu, cites, message)):
+        return False
+    if fmt == "pptx":
+        from app.services.skills.pptx_generator import diapositives_annoncees
+
+        # Après un retrait, deux blocs peuvent être pris pour deux pages de corps
+        # précédées d'une couverture supplémentaire. Le plan initial levait ce doute.
+        if diapositives_annoncees(contenu):
+            arguments["_nb_diapositives"] = len(_SEPARATION.split(corrige))
+    arguments["content"] = corrige
+    return True
+
+
 def verifier_la_reprise(arguments: dict[str, Any], fmt: str, avant: str, message: str) -> str:
     """Rendre un avis seulement si le contenu ne change pas et qu'un changement de texte est attendu."""
     demande = arguments.get(CLE_COMPRISE) or {}
@@ -52,14 +68,6 @@ def verifier_la_reprise(arguments: dict[str, Any], fmt: str, avant: str, message
     if not cites and (demande.get("reprise") == REFAIRE or arguments.get("style") or arguments.get("_style_demande")
                       or any(demande.get(c) for c in ("couleur", "a_colorer", "une_page", "texte_plus_grand", "paysage"))):
         return ""
-    if corrige := _sans_les_citations(fmt, contenu, cites, message):
-        if fmt == "pptx":
-            from app.services.skills.pptx_generator import diapositives_annoncees
-
-            # Après un retrait, deux blocs peuvent être pris pour deux pages de corps
-            # précédées d'une couverture supplémentaire. Le plan initial levait ce doute.
-            if diapositives_annoncees(avant):
-                arguments["_nb_diapositives"] = len(_SEPARATION.split(corrige))
-        arguments["content"] = corrige
+    if retirer_les_citations(arguments, fmt, message):
         return ""
     return "Le contenu est identique à celui du fichier précédent. La correction demandée n’y figure pas."

@@ -296,4 +296,8 @@ def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str], *, deja
     if comprise:
         lues[CLE_COMPRISE] = comprise
     arguments.update(lues)
+    if deja_rendu and fmt == "pptx" and comprise.get("a_retirer"):
+        from app.services.retouche.retrait_du_fil import retirer_les_citations
+
+        retirer_les_citations(arguments, fmt, messages[0] if messages else "")
     arguments[DEMANDE_LUE] = True
