@@ -792,12 +792,14 @@ class _Copie:
         if len({_fond(c) for c in voisines[1:]}) > 1 or len(portees - {texte}) == 1:  # Une ligne tout entière d'une couleur : la couleur est à la ligne.
             cellule.fill = copy.copy(semblables[0].fill)
 
-    def _memes_fusions(self, feuille: Any, modele: int, place: int) -> None:
+    def _memes_fusions(self, feuille: Any, modele: int, place: int, entete: int | None = None) -> None:
         """La désignation occupe cinq colonnes sur chaque ligne : la nouvelle ligne aussi. « Congés »,
         sur cinq jours d'un planning, n'appartient qu'à la sienne."""
         for fusion in [m.bounds for m in feuille.merged_cells.ranges if m.min_row == m.max_row == modele]:
             porteuse = feuille.cell(modele, fusion[0])
-            if id(porteuse) not in self.porteuses:
+            # Deux cases distinctes plus haut (client et nom) ne séparent pas une désignation fusionnée dès son en-tête.
+            titre_commun = any(m.bounds == (fusion[0], entete, fusion[2], entete) for m in feuille.merged_cells.ranges)
+            if id(porteuse) not in self.porteuses or titre_commun:
                 feuille.merge_cells(start_row=place, end_row=place, start_column=fusion[0], end_column=fusion[2])
 
     @staticmethod
@@ -899,7 +901,7 @@ class _Copie:
             for colonne in range(bande[0], bande[1] + 1) if bande else range(1, zone.feuille.max_column + 1):
                 _copier_l_aspect(zone.feuille.cell(modele, colonne), zone.feuille.cell(place, colonne))
             if bande is None:
-                self._memes_fusions(zone.feuille, modele, place)
+                self._memes_fusions(zone.feuille, modele, place, zone.entete)
             self._prolonger_la_famille(zone, rang, place)
             if bande is None and (hauteur := zone.feuille.row_dimensions[modele].height) and modele != zone.entete:
                 zone.feuille.row_dimensions[place].height = hauteur
