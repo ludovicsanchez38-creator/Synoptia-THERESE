@@ -248,6 +248,9 @@ def _rubriques_en_gras(anciens: list[_Unite], blocs: list[Bloc]) -> list[Bloc]:
         return blocs  # Un autre paragraphe en gras peut être une condition du contrat.
     lignes = []
     for nom, (i, _) in champs.items():
+        if nom not in lus and re.match(r"(?:conditions?|clauses?|modalités?)\b", nom):
+            # Une clause omise reste un paragraphe, soumis aux règles de retrait et de bilan.
+            continue
         titre, _, ancien = anciens[i].texte.partition(":")
         valeur = _valeur(lus.get(nom, ""))
         if not valeur and ancien.strip() in ("☑", "☒", "☐"):
