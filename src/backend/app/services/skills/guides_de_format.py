@@ -70,8 +70,11 @@ _MOTS_DE_FORMAT = ("powerpoint", "diaporama", "diapo", "diapositive", "excel", "
 def guide_pour(messages: Sequence[str]) -> str:
     """Le guide du format dont parle la personne, dans son dernier message qui
     en nomme un (« vas-y » après « fais-moi un PowerPoint » le garde)."""
+    signature = ""
     for message in messages:
         guides = [guide for motif, guide in _FORMATS if entendu(motif, message or "", _MOTS_DE_FORMAT)]
+        if re.search(r"\b(?:[àa] (?:faire )?signer|on (?:le |la )?signe|signons)\b", message or "", re.I):
+            signature = "\n- Un papier où chacun s’engage porte la signature de chacun."
         if guides:
-            return "\n".join(guides[:2])
-    return ""
+            return "\n".join(guides[:2]) + (signature if GUIDE_WORD in guides[:2] else "")
+    return signature
