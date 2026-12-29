@@ -8,6 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from app.services.skills.additions import TARIF_SANS_UNITE
+
 _AJOUT = re.compile(
     r"""\b(?:j['’](?:ajoute|inscris|écris|indique)|je (?:précise|rajoute|mets|note|mentionne|fais figurer))\s+"""
     r"""(?:(?:la |une )?(?:précision|mention|ligne|phrase|formule|indication)\s*:?\s*)?"""
@@ -65,8 +67,8 @@ def verifier_precisions(arguments: dict[str, Any], annonce: str) -> str:
     for cite in dict.fromkeys(cites):
         cherche = " ".join(cite.casefold().replace("’", "'").split())
         if _HEURE.fullmatch(cherche):
-            if not _HEURE.search(texte):
-                avis.append("La réponse annonce un tarif à l’heure. Je ne retrouve pas cette unité dans le document.")
+            if not _HEURE.search(texte) and TARIF_SANS_UNITE.capitalize() not in avis:
+                avis.append(TARIF_SANS_UNITE.capitalize())
         elif not re.search(r"(?<!\w)" + re.escape(cherche) + r"(?!\w)", plat):
             avis.append(f"Je ne retrouve pas la mention annoncée « {cite.strip()} » dans le document.")
     if compte and nombre is not None:

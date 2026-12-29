@@ -7584,9 +7584,13 @@ async def _executer_outils_et_continuer(
                     continue
                 if CLE_RETOUCHE not in pending_arguments and (reserve := " ".join(filter(None, (heures, additions.reserve_sur_les_additions(texte_propose))))):
                     # 0.94 : le modèle garde ses montants. La personne le lit avant son oui, puis sur le reçu.
-                    pending_arguments["a_savoir"] = " ".join(filter(None, (pending_arguments.get("a_savoir"), f"{reserve[:1].upper()}{reserve[1:]}")))
+                    # Une unité absente a pu être signalée en relisant la promesse de la réponse.
+                    deja_dit = pending_arguments.get("a_savoir") or ""
+                    nouveau = reserve.removeprefix(heures).strip() if heures and heures.capitalize() in deja_dit else reserve
+                    if nouveau:
+                        pending_arguments["a_savoir"] = " ".join(filter(None, (deja_dit, nouveau[:1].upper() + nouveau[1:])))
+                        note_d_aspect += f" À dire à l'utilisateur, {nouveau}"
                     pending_arguments[ASPECT_INCHANGE] = " ".join(filter(None, (pending_arguments.get(ASPECT_INCHANGE), reserve)))
-                    note_d_aspect += f" À dire à l'utilisateur, {reserve}"
                 pending_arguments.pop("_filtres_colonnes", None)
                 pending_arguments.pop("_echeance_30_jours", None)
                 if str(pending_arguments.get("format", "")).strip().lower() == "xlsx":

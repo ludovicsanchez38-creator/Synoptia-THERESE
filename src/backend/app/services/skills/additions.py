@@ -240,6 +240,9 @@ def erreurs_des_tableaux(tableaux: list[list[list[str]]], *, entete_facultative:
     return list(dict.fromkeys(dits))
 
 
+TARIF_SANS_UNITE = "à vérifier, le tarif à l’heure a perdu son unité dans le document."
+
+
 def reserve_sur_les_heures(demande: str, contenu: str) -> str:
     """Un total juste peut inclure une retenue inventée, ou perdre l'unité d'un tarif."""
     if (re.search(r"\b(?:heures?|durées?)\b|\d\s*h\b", demande, re.I)
@@ -250,7 +253,7 @@ def reserve_sur_les_heures(demande: str, contenu: str) -> str:
     if (re.search(r"\b(?:l['’]heure de|par heure|tarif horaire)\b|€/h\b", demande, re.I)
             and re.search(r"€|\beuros?\b", demande, re.I) and re.search(r"€|\beuros?\b", contenu, re.I)
             and not re.search(r"\b(?:heures?|horaire|h)\b", contenu, re.I)):
-        return "à vérifier, le tarif à l’heure a perdu son unité dans le document."
+        return TARIF_SANS_UNITE
     return ""
 
 
