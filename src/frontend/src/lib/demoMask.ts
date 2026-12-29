@@ -22,7 +22,7 @@ export const DEMO_PERSONAS: DemoPersona[] = [
   { firstName: 'Julien', lastName: 'Dupont', company: 'Dupont Coaching', sector: 'Coach pro', email: 'julien@dupontcoaching.fr' },
   { firstName: 'Nathalie', lastName: 'Lefebvre', company: 'NL Conseil', sector: 'Consultante RH', email: 'nathalie@nlconseil.fr' },
   { firstName: 'Antoine', lastName: 'Bernard', company: 'Bernard & Fils', sector: 'Ébéniste', email: 'antoine@bernardetfils.fr' },
-  { firstName: 'Sophie', lastName: 'Martin', company: 'Fleur de Sel', sector: 'Traiteur', email: 'sophie@fleurdesel.fr' },
+  { firstName: 'Sophie', lastName: 'Martin', company: 'Fleur de Sel', sector: 'Épicerie fine', email: 'sophie@fleurdesel.fr' },
   { firstName: 'Thomas', lastName: 'Petit', company: 'TP Digital', sector: 'Consultant SEO', email: 'thomas@tpdigital.fr' },
   { firstName: 'Claire', lastName: 'Robert', company: 'Claire Robert Photo', sector: 'Photographe', email: 'claire@clairerobert.fr' },
   { firstName: 'Maxime', lastName: 'Dubois', company: 'Dubois Formation', sector: 'Formateur', email: 'maxime@duboisformation.fr' },

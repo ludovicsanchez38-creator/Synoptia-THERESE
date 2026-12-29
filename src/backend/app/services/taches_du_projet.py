@@ -1,6 +1,6 @@
 """Rattacher les tâches au projet demandé dans la même phrase (0.93, Plateau, passe 3).
 
-« Crée un projet Vélos à l'hôtel avec trois tâches » créait les quatre, sans
+« Crée un projet Salon du livre avec trois tâches » créait les quatre, sans
 lien : la fiche du projet n'en montrait aucune. Le nom du projet se lit sur la
 carte de chaque tâche. Les cartes se confirment dans l'ordre que la personne
 veut : celle qui passe en second fait le lien.
