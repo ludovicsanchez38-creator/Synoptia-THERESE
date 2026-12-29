@@ -217,7 +217,8 @@ def demande_de_couleur(message: str, style: dict[str, Any] | None = None, fichie
             reste = re.sub(rf"\b{mot}\b", " ", reste)
     parties = [m["c"] or m["c2"] or m["c3"] for m in _ANCIENNE_RE.finditer(plat)] or [m["c"] for m in _BOUDEE_RE.finditer(plat) if m["c"]]
     anciennes = _nommees(parties)
-    exceptes = " et ".join(_dites(message, x) for x in laisses if not _UNE_COULEUR_RE.search(x) and not _JAMAIS_TOUCHE_RE.search(x))
+    exceptes = " et ".join(_dites(message, x) for x in laisses if not _UNE_COULEUR_RE.search(x) and not _JAMAIS_TOUCHE_RE.search(x)
+                           and not re.fullmatch(r"(?:a )?(?:la |sa )?(?:presentation|disposition)", x))
     return DemandeDeCouleur(vives[:2], _dites(message, plates.strip()) or "cette couleur", titres, anciennes,
                             _dites(message, parties[0]) if parties else "", not _AUTRE_CHANGEMENT_RE.search(reste),
                             _nommees(laisses), exceptes,
