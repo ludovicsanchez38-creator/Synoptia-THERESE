@@ -263,6 +263,11 @@ def _sortir_les_choix(anciens: list[_Unite], blocs: list[Bloc]) -> list[Bloc]:
                if a.grille and b.genre == "paragraphe" and ":" in b.texte and coches.search(b.texte)]
     if not voisins:
         return blocs
+
+    def cocher(ligne: str, choix: str) -> str:
+        valeurs = iter(coches.findall(choix))
+        return coches.sub(lambda _: next(valeurs), ligne)
+
     rendus = []
     for bloc in blocs:
         rendus.append(bloc)
@@ -274,9 +279,8 @@ def _sortir_les_choix(anciens: list[_Unite], blocs: list[Bloc]) -> list[Bloc]:
         propose = cle(coches.sub("☐", f"{titre.rstrip(' :')} : {choix}"))
         trouves = [p for p in voisins if cle(coches.sub("☐", p)) == propose]
         if len(trouves) == 1:
-            valeurs = iter(coches.findall(choix))
             rendus[-1] = Bloc("tableau", lignes=bloc.lignes[:-1])
-            rendus.append(Bloc("texte", coches.sub(lambda _: next(valeurs), trouves[0])))
+            rendus.append(Bloc("texte", cocher(trouves[0], choix)))
     return rendus
 
 

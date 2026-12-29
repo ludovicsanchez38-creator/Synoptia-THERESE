@@ -168,10 +168,10 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
         from app.services.retouche.recoloriage import demande_de_couleur
 
         if retour_demande(arguments.get(CLE_COMPRISE)) or retour_aux_couleurs(dernier_message):
-            avis = "Ce PDF garde les couleurs du gabarit standard. Aucun retour aux couleurs précédentes n’est appliqué."
-            arguments[ASPECT_INCHANGE] = avis
-            arguments["a_savoir"] = " ".join(filter(None, (arguments.get("a_savoir"), avis)))
-            return f" {avis} Dis-le sans annoncer de changement de couleur."
+            avis_pdf = "Ce PDF garde les couleurs du gabarit standard. Aucun retour aux couleurs précédentes n’est appliqué."
+            arguments[ASPECT_INCHANGE] = avis_pdf
+            arguments["a_savoir"] = " ".join(filter(None, (arguments.get("a_savoir"), avis_pdf)))
+            return f" {avis_pdf} Dis-le sans annoncer de changement de couleur."
         couleur_pdf = demande_de_couleur(dernier_message) is not None
     if not avant and not couleur_pdf and not parle_d_aspect(dernier_message) and not (style and (arguments.get("style") or (arguments.get(CLE_COMPRISE) or {}).get("a_colorer"))):
         return ""
