@@ -135,8 +135,9 @@ def capacites_outils(
     if "create_calendar_event" in tool_names:
         capabilities += (
             "- **create_calendar_event** : Préparer un nouveau rendez-vous à confirmer. "
-            "Pour un premier rendez-vous dans l’agenda local, appelle cet outil si les informations "
-            "sont fournies. Si aucun agenda n’existe, la confirmation peut créer « Mon calendrier » "
+            "Même pour un premier rendez-vous, attends que la personne demande de l’inscrire. "
+            "Un horaire indiqué pour un mail ou un rappel ne suffit pas. "
+            "Si aucun agenda n’existe, la confirmation peut créer « Mon calendrier » "
             "en même temps que le rendez-vous.\n"
         )
     if "list_tasks" in tool_names:
