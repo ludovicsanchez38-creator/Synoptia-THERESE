@@ -30,6 +30,10 @@ def _sons(texte: str, minimum: int = 5) -> set[str]:
 
 def evoque(message: str, titre: str) -> bool:
     """Un mot du titre, hors son verbe (« Appeler… », « Envoyer… »), s'entend dans le message."""
+    # Un article vendu à deux personnes ne lie pas leurs commandes. Le titre
+    # de la tâche de l'une devenait le libellé de la facture de l'autre.
+    if _PIECE_RE.search(message) and not _TACHE_RE.search(message):
+        return False
     sujet = re.sub(r"^\s*\w+(?:er|ir|re)\b\s*", "", titre, count=1)
     decolle = " ".join(_COLLE_RE.sub("", m) for m in mots(message))
     if _sons(sujet) & (_sons(message) | _sons(decolle)):
@@ -60,10 +64,6 @@ def relecture_de_tache(message: str, reponse: str, note: str) -> str:
 async def note_des_taches(session: Any, message: str, project_id: str | None = None) -> str:
     """Les tâches ouvertes que ce message évoque, pour le modèle. Rien si aucune ne ressemble."""
     if not isinstance(session, AsyncSession) or not message.strip() or not _sons(message, 4):
-        return ""
-    # Un article vendu à deux personnes ne lie pas leurs commandes. Le titre
-    # de la tâche de l'une devenait le libellé de la facture de l'autre.
-    if _PIECE_RE.search(message) and not _TACHE_RE.search(message):
         return ""
     lignes = (await session.execute(
         select(Task).where(col(Task.status).in_(("todo", "in_progress")),
