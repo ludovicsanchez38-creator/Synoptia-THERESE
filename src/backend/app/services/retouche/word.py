@@ -25,6 +25,8 @@ from app.services.retouche.commun import (
     cle,
     morceaux_en_gras,
     mots,
+    passage_deplace,
+    ranger_colonnes,
     rendre_la_case_vide,
     ressemblance,
     sans_marques,
@@ -946,6 +948,8 @@ class _Copie:
 
     def _rapprocher(self, anciens: list[_Unite], nouveaux: list[Bloc]) -> list[tuple[int, int]]:
         if self.permis.traduction and [a.genre == "tableau" for a in anciens] == [b.genre == "tableau" for b in nouveaux]:
+            if passage_deplace([a.lecture() for a in anciens], [b.lecture() for b in nouveaux]):
+                raise NonRetouchable("passages déplacés dans la traduction")
             return [(r, r) for r in range(len(anciens))]
         couples = aligner(anciens, nouveaux, lambda x: cle(x.lecture()), _score)
         if self._meme_plan(anciens, nouveaux, couples):
@@ -970,6 +974,8 @@ class _Copie:
         total = sum(len(a.lecture()) for a in anciens)
         retrouve = sum(len(anciens[i].lecture()) for i, _ in couples)
         if len(anciens) != len(nouveaux) or len(anciens) < 5 or not 0.15 * total <= retrouve < 0.7 * total:
+            return False
+        if passage_deplace([a.lecture() for a in anciens], [b.lecture() for b in nouveaux]):
             return False
 
         def forme(texte: str, tableau: bool) -> tuple[bool, int, bool]:
@@ -1063,6 +1069,8 @@ class _Copie:
         if not grille or not neuve:
             return
         largeur = max(len(x) for x in grille)
+        if len(grille) > 1 and len(neuve) > 1:
+            neuve = ranger_colonnes(grille[0], neuve)
         colonnes = {b: a for a, b in aligner(grille[0], neuve[0], cle, ressemblance)}
         if largeur == len(neuve[0]):
             colonnes = {r: r for r in range(largeur)}
@@ -1081,6 +1089,8 @@ class _Copie:
 
         paires = aligner([_ligne_lue(x) for x in grille], [communes(x) for x in neuve], str, meme_ligne)
         if self.permis.traduction and len(grille) == len(neuve):
+            if passage_deplace([x[0] for x in grille], [x[0] for x in neuve]):
+                raise NonRetouchable("lignes déplacées dans la traduction")
             paires = [(r, r) for r in range(len(neuve))]
         # Un tableau sans en-tête, dont le modèle a oublié la première ligne : « Date » reste « Date ».
         decales = [a for a, b in paires if b == 0 and a and intitules[_ligne_lue(grille[a]).partition(" | ")[0]] == 1 and _ligne_lue(

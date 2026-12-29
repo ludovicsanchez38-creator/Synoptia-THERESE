@@ -128,6 +128,27 @@ def cle(texte: str) -> str:
     return texte.strip()
 
 
+def passage_deplace(avant: Sequence[str], apres: Sequence[str]) -> bool:
+    """Un passage inchangé a quitté son rang. Ne pas compter deux fois les répétitions restées en place."""
+    ecarts = [(a, b) for a, b in zip(map(cle, avant), map(cle, apres), strict=True) if a != b]
+    return bool({a for a, _ in ecarts if a} & {b for _, b in ecarts})
+
+
+def ranger_colonnes(titres: list[str], grille: list[list[str]]) -> list[list[str]]:
+    """Conserver les colonnes du fichier quand les mêmes titres ont changé de place."""
+    if len(titres) != len(grille[0]):
+        return grille
+    avant = [cle(x).casefold() for x in titres]
+    apres = [cle(x).casefold() for x in grille[0]]
+    if not passage_deplace(avant, apres):
+        return grille
+    places = {x: i for i, x in enumerate(apres)}
+    if (len(places) != len(avant) or "" in places or set(avant) != set(places)
+            or any(len(ligne) != len(avant) for ligne in grille)):
+        raise NonRetouchable("ordre des colonnes ambigu", 1.0)
+    return [[ligne[places[x]] for x in avant] for ligne in grille]
+
+
 def ressemblance(a: str, b: str) -> float:
     if a == b:
         return 1.0

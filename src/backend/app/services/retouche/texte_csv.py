@@ -26,6 +26,7 @@ from app.services.retouche.commun import (
     aligner,
     blocs,
     cle,
+    ranger_colonnes,
     ressemblance,
     sans_marques,
 )
@@ -142,6 +143,7 @@ def retoucher_csv(chemin: Path, contenu: str, sortie: Path, *, permis: Permis | 
 
     if max(len(x) for x in nouvelles) != largeur:
         raise NonRetouchable("colonnes différentes de celles du fichier", 1.0)
+    nouvelles = ranger_colonnes(anciennes[0], nouvelles)
 
     def lue(ligne: list[str]) -> tuple[str, ...]:
         return tuple(_valeur_lue(x).casefold() for x in [*ligne, *[""] * (largeur - len(ligne))])

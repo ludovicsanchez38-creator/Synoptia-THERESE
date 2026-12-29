@@ -37,6 +37,7 @@ from app.services.retouche.commun import (
     aligner,
     blocs,
     cle,
+    passage_deplace,
     ressemblance,
     sans_marques,
 )
@@ -342,7 +343,13 @@ class _Copie:
                 couvertes = sum((ligne, c) in self.couvertes[feuille.title] for c in pleines)
                 for tete in tetes:
                     titres_ecrits = [_valeur_lue(t) if _DATE_ISO_RE.match(t.strip()) else t for t in propose.grille[tete]]
-                    couples = aligner([textes[c] for c in pleines], titres_ecrits, _sans_unite, _note_d_entete)
+                    lus = [textes[c] for c in pleines]
+                    couples = aligner(lus, titres_ecrits, _sans_unite, _note_d_entete)
+                    if len(lus) == len(titres_ecrits) and lus != titres_ecrits:
+                        places = {_sans_unite(t): a for a, t in enumerate(lus)}
+                        dits = list(map(_sans_unite, titres_ecrits))
+                        if len(places) == len(lus) and set(places) == set(dits):
+                            couples = [(places[t], b) for b, t in enumerate(dits)]
                     couples = [(a, b) for a, b in couples if propose.grille[tete][b].strip()]
                     note = 2 * len(couples) / (len(pleines) + sum(bool(t.strip()) for t in propose.grille[tete]))
                     note += 0.05 if cle(propose.nom).casefold() == cle(feuille.title).casefold() else 0
@@ -360,6 +367,11 @@ class _Copie:
         if meilleure is None or meilleure[5] < 0.5:
             raise NonRetouchable("tableau introuvable dans le classeur")
         _, feuille, entete, colonnes_de, propose.tete, note = meilleure
+        titres_lus = [_sans_unite(self._texte(feuille, entete, c)) for c in range(1, feuille.max_column + 1) if self._texte(feuille, entete, c)]
+        titres_dits = [_sans_unite(x) for x in propose.grille[propose.tete] if x.strip()]
+        if (len(titres_lus) == len(titres_dits) and passage_deplace(titres_lus, titres_dits)
+                and (len(set(titres_lus)) != len(titres_lus) or set(titres_lus) != set(titres_dits))):
+            raise NonRetouchable("ordre des colonnes ambigu", 1.0)
         if len(ecarts := {c - b for b, c in colonnes_de.items()}) == 1:
             # « Taux de TVA | 20 % » dans la ligne d'en-tête : un nombre qui change garde sa colonne.
             place = ecarts.pop()
@@ -754,6 +766,8 @@ class _Copie:
         ecarts: Counter[int] = Counter()
         for a, b in paires:
             ligne, cases = anciennes[a]
+            if len(cases) == len(nouvelles[b]) and passage_deplace([x for _, x in cases], [x for _, x in nouvelles[b]]):
+                raise NonRetouchable("ordre des cases ambigu hors tableau", 1.0)
             couples = list(zip(cases, nouvelles[b], strict=True)) if len(cases) == len(nouvelles[b]) else [
                 (cases[i], nouvelles[b][j]) for i, j in aligner(
                     [cle(t).casefold() for _, t in cases], [_valeur_lue(t).casefold() for _, t in nouvelles[b]], str, ressemblance)]

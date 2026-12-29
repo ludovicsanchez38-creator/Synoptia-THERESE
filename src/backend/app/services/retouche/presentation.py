@@ -51,6 +51,8 @@ from app.services.retouche.commun import (
     cle,
     morceaux_en_gras,
     mots,
+    passage_deplace,
+    ranger_colonnes,
     rendre_la_case_vide,
     ressemblance,
     sans_marques,
@@ -281,6 +283,8 @@ class _Copie:
     def _rapprocher(self, lues: list[list[_Ligne]], proposees: list[_Proposee]) -> dict[int, int]:
         lignes = [p.lignes() for p in proposees]
         if self.permis.traduction and len(lues) == len(lignes) and all(abs(len(x) - len(y)) <= max(0, len(x) // 6) for x, y in zip(lues, lignes, strict=True)):
+            if passage_deplace([x[0].texte if x else "" for x in lues], [y[0].texte if y else "" for y in lignes]):
+                raise NonRetouchable("diapositives déplacées dans la traduction")
             return {r: r for r in range(len(lues))}
         notes = []
         for i, ancienne in enumerate(lues):
@@ -356,11 +360,14 @@ class _Copie:
                                                # Une formule par colonne : celle qui arrive ou s'en va peut être la première.
                                                and 2 * len(toutes & {cle(y).casefold() for x in bloc.lignes for y in x}) < len(toutes)):
                     continue
+                if len(grille[0]) == len(bloc.lignes[0]):
+                    bloc.lignes = ranger_colonnes(grille[0], bloc.lignes)
+                    break
                 tete = bloc.lignes[0]
                 connues = {b: a for a, b in aligner(grille[0], tete, cle, ressemblance)}
                 en_trop = [a for a in range(len(grille[0])) if a not in connues.values()]
                 neuves = [b for b in range(len(tete)) if b not in connues]
-                if len(tete) == len(grille[0]) or (en_trop and neuves) or (en_trop and not self.permis.retrait):
+                if en_trop and (neuves or not self.permis.retrait):
                     break
                 if any(tc.get("gridSpan") or tc.get("hMerge") or tc.get("vMerge") for tc in tableau.iter(qn("a:tc"))):
                     raise NonRetouchable("colonne à changer dans un tableau à cases fusionnées", 1.0)
@@ -608,6 +615,9 @@ class _Copie:
     def _reporter_dans(self, anciennes: list[_Ligne], proposee: _Proposee) -> None:
         nouvelles = proposee.lignes()
         nouvelles = _separer_les_lignes_jointes(anciennes, nouvelles, traduites=self.permis.traduction and len(nouvelles) < len(anciennes))
+        if self.permis.traduction and len(anciennes) == len(nouvelles) and passage_deplace(
+                [a.texte for a in anciennes], [b.texte for b in nouvelles]):
+            raise NonRetouchable("passages déplacés dans la traduction")
         couples = [(r, r) for r in range(len(anciennes))] if (
             self.permis.traduction and len(anciennes) == len(nouvelles)) else _couples(anciennes, nouvelles)
         bornes = [(-1, -1), *couples, (len(anciennes), len(nouvelles))]

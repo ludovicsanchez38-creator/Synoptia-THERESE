@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from io import BytesIO
 from typing import Any
 
-from app.services.retouche.commun import Bilan, Permis, cle
+from app.services.retouche.commun import Bilan, NonRetouchable, Permis, cle, passage_deplace, ranger_colonnes
 
 logger = logging.getLogger(__name__)
 
@@ -88,10 +88,13 @@ def corriger_un_graphique(graphique: Any, lignes: list[list[str]], permis: Permi
     grille = grille_du_graphique(graphique)
     if not grille or not lignes or len(lignes[0]) != len(grille[0]):
         return
+    lignes = ranger_colonnes(grille[0], lignes)
     formats = [_format(s) for s in _series(graphique)]
     noms = [n if permis.traduction or permis.renomme(str(a), n) else a for a, n in zip(grille[0], lignes[0], strict=True)]
     connues = {cle(ligne[0]).casefold(): ligne for ligne in grille[1:]}
     en_rang = permis.traduction and len(lignes) == len(grille)
+    if en_rang and passage_deplace([x[0] for x in grille], [x[0] for x in lignes]):
+        raise NonRetouchable("catégories déplacées dans la traduction")
     neuve: list[list[Any]] = []
     vues: set[str] = set()
     for rang, propose in enumerate(lignes[1:], 1):
