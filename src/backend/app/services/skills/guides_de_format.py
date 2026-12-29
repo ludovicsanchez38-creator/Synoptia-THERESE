@@ -28,7 +28,7 @@ GUIDE_POWERPOINT = f"""
 L'application compose et dessine les diapositives à partir de `content`.
 - Une diapositive = un bloc entre deux lignes ---, ouvert par un seul titre ##. Le premier bloc est la couverture : le titre, puis une ou deux lignes courtes. Un nombre demandé compte la couverture ; pas de diapositive « Merci ».
 - Un titre dit l'idée (« Un quatrième trimestre record »), sauf si l'utilisateur a nommé ses diapositives : garde alors ses noms.
-- Une idée par diapositive. Cinq points au plus, douze mots au plus par point.
+- Une idée par diapositive. Quand il y a autant d'idées que de diapositives demandées, la couverture présente la première idée avec son titre et sa donnée clé. Réserve ensuite un bloc entier à chacune des autres idées. Cinq points au plus, douze mots au plus par point.
 - Change de forme d'une diapositive à l'autre, selon l'idée :
   - chiffres clés, de deux à quatre : `- **12 500 €** : chiffre d'affaires de mai`
   - points forts, de deux à quatre : `- **Un seul interlocuteur** : une phrase courte`
