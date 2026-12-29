@@ -185,6 +185,8 @@ def _dits(demande: str, aujourd_hui: date) -> Iterator[date]:
         for numero in re.findall(r"\d{1,2}", liste):
             yield from (j for j in dans(*range(-30, 335)) if (j.day, j.month) == (int(numero), _MOIS_LUS[mois]))
     # « Je ferme le 15 », sans mois : le prochain 15.
+    # Dans « du 8 au 17 avril », le 8 a déjà reçu le mois du 17.
+    texte = _DATE.sub(lambda m: "#" if m["debut"] and m["mois"] else m[0], texte)
     for quantieme in re.findall(rf"\b(?:le|du|au) (premier|\d{{1,2}})(?:er)?\b(?! ?(?:h\b|heures?|euros?|€|%|ans|[./-]?\d|(?:{suivi})\b))", texte):
         numero = _jour(quantieme)
         yield from [j for j in dans(*range(0, 62)) if j.day == numero][:1]
