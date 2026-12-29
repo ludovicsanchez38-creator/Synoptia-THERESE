@@ -42,9 +42,11 @@ def test_chaque_nom_et_son_etat_sur_la_meme_ligne(tmp_path, metier, message, lar
                     cases.update((r + 2 + j, c + b) for b in range(3))
     source, copie = tmp_path / "carnet.xlsx", tmp_path / "copie.xlsx"
     w.save(source)
+    original = source.read_bytes()
     texte = extract_text(source)
     mot = {"colonne": "Acquitté", "valeur": "non", "couleur": "rouge", "surligner": True}
     bilan = retoucher("xlsx", source, texte, copie, message=message, passages=mots_a_colorer([mot], "xlsx"), comprise={"reprise": "corriger"})
     assert extract_text(copie) == texte
     assert Counter(bilan.aspects) == Counter(voulus)
-    assert {(c.row, c.column) for l in load_workbook(copie).active for c in l if c.fill.fgColor.rgb == "00C2282D"} == cases
+    assert {(c.row, c.column) for ligne in load_workbook(copie).active for c in ligne if c.fill.fgColor.rgb == "00C2282D"} == cases
+    assert source.read_bytes() == original
