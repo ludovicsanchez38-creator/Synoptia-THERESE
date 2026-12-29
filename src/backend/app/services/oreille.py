@@ -46,7 +46,8 @@ _AU_SON_RE = re.compile(r"(?<![\w'’-])(?:é|[cdfjklmsv]é|k(?:e|i|el|an|oi|on|
 NOTE_AU_SON = """
 ## Ce message est écrit au son
 Avant d'agir, relis-le à voix haute et récris-le pour toi en français correct, mot par mot, sans en laisser un de côté.
-- « lé », « dé », « mé » sont des pluriels : les, des, mes. « é » vaut et, est ou ai ; « on » vaut on ou ont ; « a » vaut a ou à. Une liaison se colle au mot : « dé zami » = des amis.
+- Devant un nom, « lé », « dé », « mé », « sé » sont des pluriels (les, des, mes, ses ou ces). Conserve le pluriel dans ta lecture et applique la demande à toutes les lignes concernées, y compris celles déjà présentes. Selon la phrase, « sé » peut aussi vouloir dire « c'est » et « mé » vouloir dire « mets ».
+- « é » vaut et, est ou ai. « on » vaut on ou ont. « a » vaut a ou à. Une liaison se colle au mot comme dans « dé zami » (des amis).
 - Un mot que tu ne reconnais pas a la bonne prononciation et la mauvaise orthographe : cherche tous les mots qui sonnent pareil (« kour » : cour, cours, court) et garde celui qui va avec la phrase et le métier de la personne, même s'il est rare. C'est presque toujours un mot courant ou un mot du métier, pas le nom de quelqu'un. Vérifie-le en le prononçant : les mêmes sons, dans le même ordre (« ch » reste « ch », « oi » diffère de « io », « on » et « om » peuvent finir un mot de même son). Un mot qui sonne autrement est faux.
 - Dans le mail, le rappel ou le document, écris le mot juste, et n'en remplace aucun par autre chose.
 - Encore un doute ? Agis avec la lecture la plus probable et dis-la en une phrase."""
@@ -150,8 +151,28 @@ def mots_mal_lus(message: str, lecture: str) -> list[str]:
     return manquent
 
 
+_DETERMINANTS = {"lé": ("les", "le la l"), "dé": ("des", "du"), "mé": ("mes", "mon ma"), "sé": ("ses ou ces", "son sa ce cet cette")}
+
+
+def _pluriel_perdu(message: str, lecture: str) -> str | None:
+    """Un déterminant singulier suivi du même mot, sans confondre « mé » avec le verbe « mets »."""
+    groupes = re.findall(r"\b([ldms]é)\s+([^\W\d_]+)", _sans_adresse_ni_piece(message).casefold())
+    if not groupes:
+        return None
+    lus = re.findall(r"[^\W\d_]+", lecture.casefold())
+    for article, nom in groupes:
+        pluriel, singuliers = _DETERMINANTS[article]
+        proches = {a for a, n in zip(lus, lus[1:], strict=False) if _son_de_lecture(n) == _son_de_lecture(nom)}
+        if proches.intersection(singuliers.split()) and not proches.intersection(pluriel.split()):
+            return (f"{MARQUE_LECTURE} : relis « {article} {nom} » au pluriel ({pluriel}). Vérifie la portée du changement "
+                    "sur toutes les lignes concernées et rappelle l’outil avec la lecture et les champs corrigés.")
+    return None
+
+
 def lecture_a_revoir(message: str, lecture: Any) -> str | None:
     """Pour le modèle, à la place de la carte."""
+    if isinstance(lecture, str) and (avis := _pluriel_perdu(message, lecture)):
+        return avis
     if not isinstance(lecture, str) or not (mots := mots_mal_lus(message, lecture)) or len(mots) > 4:
         return None  # Trop de mots d'écart : il a résumé, il n'a pas mal lu.
     dits = " ; ".join(f"« {m} » se dit « {_syllabes(m)} »" + (f", ou « {_syllabes(m[1:])} » après une liaison" if m[0] in "znt" and len(m) > 4 else "") for m in mots)
