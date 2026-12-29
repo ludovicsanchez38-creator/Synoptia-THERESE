@@ -20,6 +20,7 @@ from app.services.demande_comprise import (
     retour_demande,
 )
 from app.services.skills.couleur_d_etat import entetes_du_contenu, etat_vise
+from app.services.skills.marques_document import sans_reperes_word
 from app.services.skills.une_page import une_page_demandee
 from app.services.style_document import (
     aspects_hors_de_portee,
@@ -265,10 +266,12 @@ def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str], *, deja
     for cle in CLES_DE_LA_DEMANDE:
         arguments.pop(cle, None)
     comprise = prendre(arguments)
+    fmt = str(arguments.get("format") or "").strip().lower()
     if isinstance(arguments.get("content"), str):
         arguments["content"] = _MENTION_RE.sub("", arguments["content"]).rstrip()
+        if fmt in ("docx", "pdf"):
+            arguments["content"] = sans_reperes_word(arguments["content"]).rstrip()
     style = arguments.get("style")
-    fmt = str(arguments.get("format") or "").strip().lower()
     retour = retour_demande(comprise)
     if retour and messages and retour_aux_couleurs(messages[0]) is None:
         # « Remé comme au debu » : le modèle l'a compris, le moteur relit la phrase qu'il connaît.

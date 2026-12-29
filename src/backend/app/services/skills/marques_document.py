@@ -122,6 +122,18 @@ def _sans_bloc_de_texte(contenu: str, fmt: str) -> str:
     return contenu if _BLOC_GARDE_RE.search(contenu) else _BLOC_JAMAIS_FERME_RE.sub("", contenu)
 
 
+_REPERE_WORD = re.compile(
+    r"(?im)^[ \t]*(?:#{1,6}[ \t]+)?[*_]{0,2}\[(?:en-tête|pied de page)(?: de première page| de page paire)?,"
+    r"[ \t]*section [0-9]+\][*_]{0,2}[ \t]*\r?$")
+
+
+def sans_reperes_word(contenu: str) -> str:
+    """Seules les lignes ajoutées par la lecture des sections disparaissent. Garder leur contenu."""
+    if not _REPERE_WORD.search(contenu):
+        return contenu
+    return "".join(bloc if i % 2 else _REPERE_WORD.sub("", bloc) for i, bloc in enumerate(_BLOC_GARDE_RE.split(contenu)))
+
+
 def remettre_au_propre(contenu: str, fmt: str) -> str:
     """0.94 : ce que les modèles écrivent en plus du Markdown attendu. Tout s'imprimait en clair chez le client, ou, entre deux ```,
     disparaissait du Word et sortait en police de machine à écrire dans le PDF."""
@@ -133,6 +145,8 @@ def remettre_au_propre(contenu: str, fmt: str) -> str:
 
 
 def _texte_au_propre(contenu: str, fmt: str) -> str:
+    if fmt in ("docx", "pdf"):
+        contenu = _REPERE_WORD.sub("", contenu)
     # « * * * », « ___ » : un filet. Dans une présentation, seul « --- » sépare deux diapositives.
     contenu = _FILET_RE.sub("" if fmt == "pptx" else "---", contenu)
     if "<" in contenu or "&" in contenu:
