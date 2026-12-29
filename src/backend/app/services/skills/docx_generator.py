@@ -224,6 +224,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             if not re.search(r"(?m)^\s*#{1,3}\s+\S", contenu):
                 # Sans titre écrit, sa première ligne l'est : le nom du fichier s'imprimait au-dessus.
                 contenu = re.sub(r"\A\s*(?:\*\*)?(.+?)(?:\*\*)?[ \t]*(?=\n|\Z)", r"# \1", contenu, count=1)
+        signatures: list[Any] = []
         if est_une_lettre(contenu):
             rendre_la_lettre(doc, contenu, accent=palette.accent_texte if palette.origine == "demande" else None)
         else:
@@ -243,7 +244,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             self._add_content(
                 doc, contenu, titre_deja_pose=titre_du_contenu is None, palette=palette
             )
-            self._resserrer(doc)
+            signatures = self._resserrer(doc)
             self._titre_sur_une_ligne(doc)
 
         agrandir = affiche and style and (style.get("agrandir_affiche") or any(m.get("grand") for m in style.get("mots", [])))
@@ -259,7 +260,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         # Ajouter le footer Synoptia
         self._add_footer(doc, palette)
 
-        avis = tenir_sur_une_page(doc) if affiche or params.metadata.get("_une_page") else None
+        avis = tenir_sur_une_page(doc, signatures=signatures) if affiche or params.metadata.get("_une_page") else None
         if affiche and avis is None and (style or {}).get("grand"):
             remplir_la_page(doc)
 
@@ -408,7 +409,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
                     run.font.size = Pt(math.floor(taille * utile / large * 2) / 2)
 
     @staticmethod
-    def _resserrer(doc: Any) -> None:
+    def _resserrer(doc: Any) -> list[Any]:
         """« **Date :** … » puis « **Lieu :** … » : un seul bloc de repères,
         pas un paragraphe espacé par ligne."""
         def repere(paragraphe: Any) -> bool:
@@ -430,6 +431,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         # La mise en page Markdown ne conserve pas les lignes vides entre
         # deux paragraphes. Réserver la place au bas de chaque bloc à signer.
         signature = re.compile(r"^(?:(?:nom|date|cachet) et )?signatures?\b(?! (?:électronique|numérique))", re.I)
+        emplacements = []
         for i, p in enumerate(paragraphes):
             ligne = p.text.strip()
             if len(ligne) > 90 or not signature.match(ligne) or ligne.endswith((".", "!", "?")):
@@ -438,6 +440,8 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
                                                          for q in paragraphes[i + 1:i + 3]):
                 continue
             p.paragraph_format.space_after = Cm(2.4)
+            emplacements.append(p)
+        return emplacements
 
     def controler_livrable(self, chemin: Path, *, du_code: bool) -> list[str]:
         """Relance 0.91 : le Word du code python-docx (macOS et Windows)

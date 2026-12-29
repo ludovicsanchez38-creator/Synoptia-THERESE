@@ -245,7 +245,7 @@ def mettre_en_paysage(document: Any) -> bool:
     return bool(droites)
 
 
-def tenir_sur_une_page(document: Any, *, echelle: float = 1.0) -> str | None:
+def tenir_sur_une_page(document: Any, *, echelle: float = 1.0, signatures: list[Any] | None = None) -> str | None:
     """Resserre le document. Rend l'avis à montrer si rien n'y fait. `echelle` : ce que le calcul ne voit pas (une image, un en-tête haut)."""
     sauts = [n for n in document.element.body.iter(qn("w:br")) if n.get(qn("w:type")) == "page"]
     for saut in sauts:
@@ -265,6 +265,10 @@ def tenir_sur_une_page(document: Any, *, echelle: float = 1.0) -> str | None:
         for noeud, attribut, valeur in mesures:
             part = taille if noeud.tag in (qn("w:sz"), qn("w:szCs")) else espace
             noeud.set(attribut, str(max(1 if part == taille else 0, round(valeur * part))))
+        # Le blanc pour signer doit encore être disponible une fois la page resserrée.
+        for paragraphe in signatures or ():
+            disposition = paragraphe.paragraph_format
+            disposition.space_after = max(disposition.space_after, Cm(2))
         if marge is not None:
             _elargir_les_tableaux(document)
         if (pages := pages_estimees(document) * echelle) <= 0.95:
