@@ -332,6 +332,7 @@ class _Copie:
                     continue
                 if len(pleines) > 1 and len({textes[c] for c in pleines}) == 1:
                     continue  # « Eau chaude », fusionné sur toute la largeur, se lit six fois : le nom d'un lot, pas un en-tête.
+                couvertes = sum((ligne, c) in self.couvertes[feuille.title] for c in pleines)
                 for tete in tetes:
                     titres_ecrits = [_valeur_lue(t) if _DATE_ISO_RE.match(t.strip()) else t for t in propose.grille[tete]]
                     couples = aligner([textes[c] for c in pleines], titres_ecrits, _sans_unite, _note_d_entete)
@@ -342,7 +343,11 @@ class _Copie:
                     note += 0.01 * min(len(couples), 20)
                     # « Total | 264 | 2 714,90 € » se recopie mot pour mot, un en-tête à qui on ajoute une colonne, non.
                     note -= 0.3 * sum(lire_un_nombre(textes[c]) is not None and not _ANNEE_RE.match(textes[c]) for c in pleines) / len(pleines)
-                    choix = note - 0.3 * creux[tete]
+                    # Les titres répétés à l'identique se départagent par leur position dans la feuille recopiée.
+                    # Un bandeau fusionné au-dessus ne porte pas autant de titres que de cases.
+                    choix = note - 0.3 * creux[tete] - 0.1 * couvertes / max(1, len(pleines))
+                    if propose.debut and ligne == tete + 1:
+                        choix += 0.001
                     if len(couples) >= max(1, len(pleines) / 2) and (meilleure is None or choix > meilleure[0] + 1e-9):
                         meilleure = (choix, feuille, ligne, {b: pleines[a] for a, b in couples}, tete, note)
         if meilleure is None or meilleure[5] < 0.5:
@@ -841,9 +846,18 @@ class _Copie:
     def _mettre_en_valeur(self, contenu: str, zones: list[_Zone]) -> None:
         from app.services.skills.habillage_classeur import retoucher_l_aspect
 
-        poses = list(dict.fromkeys(_Pose(z.feuille.title, ligne, genre) for z in zones for genre, lignes in (
-            ("entete", [z.entete]), ("donnee", sorted({*z.lignes, *z.lignes_de.values()} - {z.entete}))) for ligne in lignes))
-        for mot in self.permis.mises_en_valeur(contenu):
+        mots = self.permis.mises_en_valeur(contenu)
+        if not mots:
+            return
+        poses = []
+        for z in zones:
+            # Sans ligne vide, la liste suivante peut avoir interverti deux colonnes.
+            titres = Counter(z.feuille.cell(z.entete, c).value for c in z.colonnes)
+            for ligne in sorted({z.entete, *z.lignes, *z.lignes_de.values()}):
+                entete = ligne == z.entete or (len(titres) >= 2 and Counter(z.feuille.cell(ligne, c).value for c in z.colonnes) == titres)
+                poses.append(_Pose(z.feuille.title, ligne, "entete" if entete else "donnee"))
+        poses = list(dict.fromkeys(poses))
+        for mot in mots:
             dites: list[str] = []
             vues: set[str] = set()
             avis: list[str] = []
