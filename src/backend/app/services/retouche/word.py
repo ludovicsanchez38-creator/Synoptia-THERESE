@@ -560,7 +560,8 @@ def _recoller_les_tableaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[
 
 
 def _intitule(ligne: Sequence[str]) -> str:
-    return cle(next((x for x in ligne if x.strip()), ""))
+    lu: str = cle(next((x for x in ligne if x.strip()), ""))
+    return lu
 
 
 def _rentrer_la_case_fusionnee(nouveaux: list[Bloc], anciens: list[_Unite]) -> None:
