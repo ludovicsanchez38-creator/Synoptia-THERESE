@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from .commun import Bloc, cle, sans_marques
+from docx.oxml.ns import qn
+
+from .commun import Bloc, NonRetouchable, Permis, cle, sans_marques
+from .texte_xml import paragraphes_de
 
 if TYPE_CHECKING:
     from app.services.retouche.word import _Unite
@@ -17,6 +21,8 @@ class Formulaire(Bloc):
 
     source: _Unite | None = None
     gardes: list[str] = field(default_factory=list)
+    # Seul le paragraphe de valeur doit être récrit, même quand il est vide.
+    valeurs: dict[tuple[int, int], str] = field(default_factory=dict)
 
 
 def _nom(texte: str) -> str:
@@ -108,8 +114,80 @@ def _remplir(source: _Unite, blocs: list[Bloc]) -> list[Bloc]:
     return [*blocs[:debut], Formulaire("tableau", lignes=grille, source=source, gardes=gardes), *blocs[fin + 1:]]
 
 
-def remplir_les_formulaires(anciens: list[_Unite], nouveaux: list[Bloc]) -> list[Bloc]:
+def _valeur(texte: str) -> str:
+    return "" if re.fullmatch(r"[.…_·\s]{2,}", texte) else sans_marques(texte).strip()
+
+
+def _etiquettes(source: _Unite, blocs: list[Bloc], permis: Permis) -> list[Bloc]:
+    """Un tableau à deux lignes dicté pour chaque rang de cases à deux paragraphes."""
+    champs = {}
+    for r, rang in enumerate(source.rangs):
+        for c, place in enumerate(rang.places):
+            if place is None:
+                continue
+            paragraphes = paragraphes_de(rang.cases[place])
+            nom = _nom(rang.textes[c].partition("\n")[0])
+            if len(paragraphes) != 2 or not nom or nom in champs or paragraphes[0].find(".//" + qn("w:t")) is None:
+                return blocs
+            champs[nom] = (r, c)
+    if len(champs) < 2:
+        return blocs
+    lus: dict[str, str] = {}
+    pris = []
+    for i, bloc in enumerate(blocs):
+        if isinstance(bloc, Formulaire) or len(bloc.lignes) != 2:
+            continue
+        titres, valeurs = bloc.lignes
+        noms = [_nom(t) for t in titres]
+        if not noms or len(noms) != len(valeurs) or not all(n in champs for n in noms):
+            continue
+        if len(set(noms)) != len(noms) or any(n in lus for n in noms):
+            raise NonRetouchable("deux valeurs pour une même case", 1.0)
+        lus.update(zip(noms, valeurs, strict=True))
+        pris.append(i)
+    if len(lus) < 2 or 2 * len(lus) < len(champs) or pris[-1] - pris[0] + 1 != len(pris):
+        return blocs
+    fiche = Formulaire("tableau", lignes=[list(ligne) for ligne in source.grille], source=source)
+    for nom, (r, c) in champs.items():
+        titre, _, avant = source.grille[r][c].partition("\n")
+        valeur = _valeur(lus.get(nom, ""))
+        if not valeur and avant and not (permis.autre or permis.vide or permis.retire(avant)):
+            fiche.gardes.append(avant)
+            continue
+        fiche.valeurs[r, c] = valeur
+        fiche.lignes[r][c] = f"{titre}\n{valeur}"
+    return [*blocs[:pris[0]], fiche, *blocs[pris[-1] + 1:]]
+
+
+def _cadre(source: _Unite, blocs: list[Bloc], permis: Permis) -> None:
+    """Un champ seul dans son cadre, identifié par son titre dans le texte."""
+    if len(source.rangs) != 1 or len(source.rangs[0].cases) != 1:
+        return
+    case = source.rangs[0].cases[0]
+    alias = case.find(f".//{qn('w:sdtPr')}/{qn('w:alias')}")
+    if alias is None or len(paragraphes_de(case)) != 1:
+        return
+    nom = _nom(alias.get(qn("w:val"), ""))
+    titres = [i for i, b in enumerate(blocs) if nom and _nom(b.texte) == nom]
+    if len(titres) != 1:
+        return
+    debut = titres[0] + 1
+    if debut >= len(blocs) or blocs[debut].genre != "texte":
+        return
+    valeur = _valeur(blocs[debut].texte)
+    fin = debut + 1
+    if not valeur:
+        if not (permis.autre or permis.vide or permis.retire(source.grille[0][0])):
+            return
+        while fin < len(blocs) and blocs[fin].genre == "texte" and not _valeur(blocs[fin].texte):
+            fin += 1
+    blocs[debut:fin] = [Formulaire("tableau", lignes=[[valeur]], source=source, valeurs={(0, 0): valeur})]
+
+
+def remplir_les_formulaires(anciens: list[_Unite], nouveaux: list[Bloc], permis: Permis) -> list[Bloc]:
     for source in anciens:
         if source.genre == "tableau":
-            nouveaux = _remplir(source, nouveaux)
+            _cadre(source, nouveaux, permis)
+            replie = _etiquettes(source, nouveaux, permis)
+            nouveaux = _remplir(source, nouveaux) if replie is nouveaux else replie
     return nouveaux

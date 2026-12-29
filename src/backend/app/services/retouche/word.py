@@ -739,7 +739,16 @@ class _Copie:
         if self.permis.traduction:
             nouveaux = self._bandeaux_traduits(nouveaux, anciens)
         nouveaux = _tableaux_d_une_ligne(nouveaux, anciens)
-        nouveaux = remplir_les_formulaires(anciens, nouveaux)
+        nouveaux = remplir_les_formulaires(anciens, nouveaux, self.permis)
+        if any(isinstance(b, Formulaire) and b.valeurs for b in nouveaux):
+            # Un titre ajouté juste au-dessus de la même tête de colonne.
+            titres = {cle(a.texte) for a in anciens if a.genre == "paragraphe"}
+            nouveaux = [b for i, b in enumerate(nouveaux) if not (
+                b.genre == "titre" and cle(b.texte) not in titres and i + 1 < len(nouveaux)
+                and nouveaux[i + 1].lignes and cle(b.texte) == cle(nouveaux[i + 1].lignes[0][0]))]
+            for b in nouveaux:
+                if "☐" in b.texte or "☒" in b.texte:
+                    b.texte = b.texte.replace("&nbsp;", " ")
         couples = self._rapprocher(anciens, nouveaux)
         self._verifier(anciens, couples)
         connus = dict(couples)
@@ -1016,6 +1025,18 @@ class _Copie:
     def _tableau(self, ancien: _Unite, nouveau: Bloc, totaux: tuple[list[str], list[str]] | None) -> None:
         if isinstance(nouveau, Formulaire) and nouveau.source is ancien:
             self.bilan.gardes.extend(nouveau.gardes)
+            if nouveau.valeurs:
+                for (r, c), valeur in nouveau.valeurs.items():
+                    rang = ancien.rangs[r]
+                    place = rang.places[c]
+                    if place is None:
+                        raise NonRetouchable("champ sans case", 1.0)
+                    paragraphe = paragraphes_de(rang.cases[place])[-1]
+                    avant = _texte(paragraphe)
+                    if cle(avant) != cle(valeur):
+                        _ecrire_champ(paragraphe, valeur)
+                        self.bilan.modifies.append((ancien.grille[r][c], nouveau.lignes[r][c]))
+                return
             for rang, ligne in zip(ancien.rangs, nouveau.lignes, strict=True):
                 self._cases(rang, dict(enumerate(ligne)))
             return
@@ -1097,7 +1118,7 @@ class _Copie:
             # « Le même pour Mme X : plaquettes et disques » : les travaux du premier client laissent la place aux siens.
             d_un_autre = self.permis.autre and (len(connues) < len(neuve) or any(
                 r and cle(neuve[k][0] if neuve[k] else "") != cle(grille[r][0]) for k, r in connues.items() if grille[r]))
-            if d_un_autre or self.permis.retire(" | ".join(x for x in grille[a] if x)) or _sortie_du_total(preuve_avant, preuve_apres, a):
+            if (d_un_autre and dite.strip()) or self.permis.retire(dite) or _sortie_du_total(preuve_avant, preuve_apres, a):
                 self.bilan.retires.append(dite)
                 rang.element.getparent().remove(rang.element)
             elif dite:
@@ -1483,6 +1504,31 @@ def _recouper(texte: str, anciennes: list[str]) -> list[str]:
     if texte[:debuts[0]].strip():
         coupes.insert(0, 0)
     return [x for a, b in zip(coupes, coupes[1:], strict=False) if (x := texte[a:b].strip())]
+
+
+def _ecrire_champ(paragraphe: Any, valeur: str) -> None:
+    """Conserver le contrôle et son style, sans laisser l'ancienne date ou coche dans Word."""
+    from app.services.skills.xlsx_generator import _date_a_la_francaise
+
+    date = paragraphe.find(".//" + qn("w:date"))
+    if date is not None:
+        jour = _date_a_la_francaise(re.sub(r"^(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\s+", "", valeur, flags=re.IGNORECASE))
+        date.attrib.pop(qn("w:fullDate"), None)
+        if jour is not None:
+            date.set(qn("w:fullDate"), jour.isoformat() + "Z")
+    coche = paragraphe.find(".//" + qn("w14:checked"))
+    if coche is not None:
+        if valeur not in ("", "☐", "☑", "☒"):
+            raise NonRetouchable("valeur de case à cocher ambiguë", 1.0)
+        coche.set(qn("w14:val"), "1" if valeur in ("☑", "☒") else "0")
+        valeur = valeur or "☐"
+    if not _noeuds(paragraphe):
+        cible = paragraphe.find(".//" + qn("w:sdtContent"))
+        cible = cible if cible is not None else paragraphe
+        cible.append(parse_xml(f'<w:r {nsdecls("w")}><w:t/></w:r>'))
+    poser_le_texte(_noeuds(paragraphe), valeur)
+    if cle(_texte(paragraphe)) != cle(valeur):
+        raise NonRetouchable("champ non modifiable", 1.0)
 
 
 def _ecrire_case(case: Any, texte: str) -> None:
