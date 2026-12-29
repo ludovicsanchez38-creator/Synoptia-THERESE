@@ -300,7 +300,9 @@ async def _couleurs_d_avant(
     depuis = "\n".join([*(d or "" for d in dits[-12:]), message])[-4000:]
     bilan: Bilan | None = None
     try:
-        bilan = await asyncio.to_thread(_essayer, fmt, source, contenu, titre, depuis, [])
+        # « Raté, remets mon vert » : les mêmes mots que sa feuille, rien à y reporter.
+        bilan = Bilan() if await asyncio.to_thread(_memes_mots, source.chemin, contenu) else await asyncio.to_thread(
+            _essayer, fmt, source, contenu, titre, depuis, [])
     except Exception:  # noqa: BLE001 - le texte d'aujourd'hui ne s'y reporte pas : la version d'avant, telle quelle, et c'est dit
         logger.info("Couleurs d'avant : la version est rendue sans report de texte")
     perdu = bilan is None and not await asyncio.to_thread(_meme_texte, source.chemin, meme[0].chemin)
@@ -322,7 +324,12 @@ async def _couleurs_d_avant(
             + (f" À dire à l'utilisateur : {avis}" if avis else ""))
 
 
-async def _redemande_sa_couleur(siens: Sequence[_Source], demande: DemandeDeCouleur, fmt: str) -> bool:
+#: « Remets mon vert » : sa couleur à elle, même loin du vert du catalogue. Un vert olive passait pour une autre couleur.
+_LA_SIENNE_RE = re.compile(r"\b(?:mon|ma|mes|notre|nos)\s+(?:(?:beau|joli|petit|vieux|bon)\s+)?(?:couleurs?|teintes?|verts?|bleus?|rouges?|oranges?|jaunes?|violets?|roses?|marrons?|bruns?|bordeaux|turquoise)\b",
+                           re.IGNORECASE)
+
+
+async def _redemande_sa_couleur(siens: Sequence[_Source], demande: DemandeDeCouleur, fmt: str, message: str = "") -> bool:
     """« Oh là non, remets mon vert », après un essai en orange : sa couleur à elle, pas un vert de catalogue posé sur l'orange (passe 11). Le fichier d'origine
     le dit : sa couleur dominante est de cette teinte, celle de la copie n'en est plus."""
     precise = demande.exceptes or demande.titres or demande.titres_en or demande.tableaux or demande.nuance or demande.anciennes or len(demande.cibles) != 1
@@ -332,7 +339,8 @@ async def _redemande_sa_couleur(siens: Sequence[_Source], demande: DemandeDeCoul
     if origine is None:
         return False
     sienne, actuelle = [await asyncio.to_thread(couleur_principale, fmt, s.chemin) for s in (origine, siens[0])]
-    return bool(sienne and actuelle and meme_teinte(sienne, demande.cibles[0]) and not meme_teinte(actuelle, demande.cibles[0]))
+    admis = 0.2 if _LA_SIENNE_RE.search(message) else 0.1
+    return bool(sienne and actuelle and meme_teinte(sienne, demande.cibles[0], admis=admis) and not meme_teinte(actuelle, demande.cibles[0]))
 
 
 def _meme_texte(a: Path, b: Path) -> bool:
@@ -346,7 +354,8 @@ def _memes_mots(source: Path, contenu: str) -> bool:
     from app.services.file_parser import extract_text
 
     def lus(texte: str) -> list[str]:
-        return sorted(re.findall(r"\w+", sans_marques(texte).casefold()))
+        # « Renault Clio<br>HK-418-RB » : le retour à la ligne d'une case n'est pas un mot que le modèle aurait oublié.
+        return sorted(re.findall(r"\w+", re.sub(r"(?i)<br\s*/?>", " ", sans_marques(texte)).casefold()))
 
     return lus(extract_text(source) or "") == lus(contenu)
 
@@ -681,7 +690,7 @@ async def _poser_la_retouche(
         elif (demande and lue and len(lue.cibles) == 1 and len(demande.cibles) > 1
               and lue.cibles[0] in demande.cibles and all(meme_teinte(c, lue.cibles[0]) for c in demande.cibles)):
             demande = replace(demande, cibles=lue.cibles, dites=lue.dites)
-    if demande is not None and await _redemande_sa_couleur(siens, demande, fmt) and (
+    if demande is not None and await _redemande_sa_couleur(siens, demande, fmt, message) and (
             note := await _couleurs_d_avant(arguments, session, conversation_id, message, fmt, contenu, "origine")) is not None:
         return note
     if demande is not None and (note := await _poser_les_couleurs(arguments, session, conversation_id, message, fmt, contenu, demande, annonce)) is not None:

@@ -371,11 +371,11 @@ def palette(fmt: str, chemin: Path) -> frozenset[str]:
     return frozenset(directes) | frozenset(du_theme)
 
 
-def meme_teinte(a: str, b: str) -> bool:
-    """Un vert sapin et un vert pomme ; ni un gris, ni un noir."""
+def meme_teinte(a: str, b: str, *, admis: float = 0.1) -> bool:
+    """Un vert sapin et un vert pomme ; ni un gris, ni un noir. `admis` : l'écart sur la roue des couleurs."""
     teintes = [colorsys.rgb_to_hls(*(int(x[i:i + 2], 16) / 255 for i in (0, 2, 4))) for x in (a, b)]
     ecart = abs(teintes[0][0] - teintes[1][0])
-    return all(s > 0.12 for _, _, s in teintes) and min(ecart, 1 - ecart) <= 0.1
+    return all(s > 0.12 for _, _, s in teintes) and min(ecart, 1 - ecart) <= admis
 
 
 def couleur_principale(fmt: str, chemin: Path) -> str | None:

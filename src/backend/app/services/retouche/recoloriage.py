@@ -40,7 +40,7 @@ from app.services.style_document import (
 
 #: Les fichiers d'une entreprise, en plus de ceux que `style_document` nomme.
 _FICHIERS = (rf"(?:{_DOCUMENTS}|devis|factures?|contrats?|planning|budget|courriers?|lettre|menu|offre|proposition|catalogue|grille|bilan|"
-             r"compte[- ]rendu|bons?(?: de \w+)?|ordre(?: de \w+)?|releve|rapport|formulaire|inventaire|etiquettes?|attestation|affiche|flyer|cv|suivi|tableaux|version|copie|page|fiche|ensemble|reste|doc|carte|programme|convention|brochure|depliant|guide|notice)")
+             r"compte[- ]rendu|bons?(?: de \w+)?|ordre(?: de \w+)?|releve|rapport|formulaire|inventaire|etiquettes?|attestation|affiche|flyer|cv|suivi|tableaux|version|copie|page|feuilles?|fiche|ensemble|reste|doc|carte|programme|convention|brochure|depliant|guide|notice)")
 _TOUT_EN_RE = re.compile(
     rf"\b(?:tout|toute|(?:le|la|les|l'|mon|ma|mes|ce|cette|cet|notre|nos|meme|memes|une?)\s*{_FICHIERS}|le|la|refais|(?:les|ses|mes|nos)\s+couleurs|couleurs?)"
     rf"(?:\s+(?:tout|joint|entier|mais|plutot|exactement|passent?|passees?|soi(?:en)?t))*\s+(?:en|au|a la|vers le|dans (?:les|des|un)(?:\s+(?:tons?|teintes?|nuances?|camaieu)(?:\s+de)?)?)\s+(?P<c>{_SUITE_DE_COULEURS})"
