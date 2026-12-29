@@ -427,6 +427,17 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         # Une ligne ne reste pas seule sur la dernière page.
         for paragraphe in [p for p in paragraphes if p.text.strip()][-3:-1]:
             paragraphe.paragraph_format.keep_with_next = True
+        # La mise en page Markdown ne conserve pas les lignes vides entre
+        # deux paragraphes. Réserver la place au bas de chaque bloc à signer.
+        signature = re.compile(r"^(?:(?:nom|date|cachet) et )?signatures?\b(?! (?:électronique|numérique))", re.I)
+        for i, p in enumerate(paragraphes):
+            ligne = p.text.strip()
+            if len(ligne) > 90 or not signature.match(ligne) or ligne.endswith((".", "!", "?")):
+                continue
+            if p.style.name.startswith("Heading") and any(signature.match(q.text.strip()) and not q.style.name.startswith("Heading")
+                                                         for q in paragraphes[i + 1:i + 3]):
+                continue
+            p.paragraph_format.space_after = Cm(2.4)
 
     def controler_livrable(self, chemin: Path, *, du_code: bool) -> list[str]:
         """Relance 0.91 : le Word du code python-docx (macOS et Windows)
