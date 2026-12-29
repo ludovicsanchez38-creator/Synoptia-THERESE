@@ -107,6 +107,7 @@ REFAIT = (
     "ne sont pas repris.")
 REFAIT_EN_CLASSEUR = "« {nom} » est rendu en classeur Excel, pas dans son format d'origine."
 CALCULS_PERDUS = " Ses formules ne sont pas toutes reprises : des calculs deviennent de simples nombres, qui ne changeront plus tout seuls."
+_COPIE_IDENTIQUE = "La copie est identique à l’original. Aucune correction n’a été appliquée."
 
 
 def _refait(nom: str, chemin: Path, contenu: str) -> str:
@@ -179,6 +180,9 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
         from app.services.retouche.une_page import tenir
 
         tenir(fmt, sortie, bilan)
+    if fmt == "xlsx" and bilan.avis and not bilan.change():
+        # Si les listes ne se séparent pas, le bilan de la copie porte le même avertissement que la carte.
+        bilan.avis.append(_COPIE_IDENTIQUE)
     return bilan
 
 
@@ -745,7 +749,9 @@ async def _poser_la_retouche(
             bilan.avis += [x[0].upper() + x[1:] + "." for x in bilan.introuvables[:2]]
         elif bilan.gardes and comprise.get("reprise") and not comprise.get("a_retirer") and (not bilan.change() or demande_un_retrait(message)):
             # « Enlève la dernière diapo » : le modèle l'a ôtée de son texte sans la citer. La copie sortait identique, et il lisait « ce contenu est identique ».
-            oublies = " ni ".join(f"« {' '.join(x.split())[:80]} »" for x in bilan.gardes[:3])
+            # « diapositive » explique le retrait sur la carte, mais ne fait pas partie du titre à recopier dans a_retirer.
+            citations = [re.sub(r"^diapositive « (.+) »$", r"\1", x) if fmt == "pptx" else x for x in bilan.gardes[:3]]
+            oublies = " ni ".join(f"« {' '.join(x.split())[:80]} »" for x in citations)
             arguments[CLE_A_REVOIR] = (
                 f"{MARQUE_A_REVOIR} : ton texte n'a plus {oublies}, mais a_retirer est vide : ce passage resterait dans « {source.nom} ». Aucune carte n'est posée. "
                 "Si l'utilisateur veut l'enlever, rappelle generate_document avec le même contenu et ce passage recopié dans a_retirer. Sinon, remets-le dans content.")
@@ -775,7 +781,8 @@ async def _poser_la_retouche(
             arguments[CLE_REFUS] = await asyncio.to_thread(rien_a_resserrer, source.nom, fmt, source.chemin, bilan)
             return ""
         if not bilan.change():
-            arguments["a_savoir"] = " ".join(filter(None, (arguments.get("a_savoir"), "La copie est identique à l’original. Aucune correction n’a été appliquée.")))
+            if _COPIE_IDENTIQUE not in bilan.avis:  # Déjà dit par le bilan d'un classeur aux listes ambiguës : une seule fois sur la carte.
+                arguments["a_savoir"] = " ".join(filter(None, (arguments.get("a_savoir"), _COPIE_IDENTIQUE)))
             return (f" Attention : ce contenu est identique à « {source.nom} », le fichier ne changera pas. "
                     f"{bilan.perdus_en_clair() + ' ' if bilan.perdus else ''}Si une "
                     "modification était demandée, rappelle l'outil avec le contenu modifié.")

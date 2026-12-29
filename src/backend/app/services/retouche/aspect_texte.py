@@ -8,6 +8,7 @@ indépendants des tableaux et des formes.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from math import ceil
 from pathlib import Path
 from typing import Any
@@ -160,7 +161,15 @@ def _powerpoint(source: Path, fond: str, grand: bool, changements: dict[str, byt
     from app.services.skills.pptx_mise_en_page import couleur as couleur_pptx
     from app.services.skills.pptx_mise_en_page import taille_qui_tient
     from pptx import Presentation
+    from pptx.shapes.group import GroupShape
     from pptx.util import Pt
+
+    def cadres(formes: Any) -> Iterator[Any]:
+        for forme in formes:
+            if isinstance(forme, GroupShape):
+                yield from cadres(forme.shapes)
+            elif forme.has_text_frame and forme.text.strip():
+                yield forme
 
     presentation = Presentation(str(source))
     agrandis = bloques = 0
@@ -171,9 +180,7 @@ def _powerpoint(source: Path, fond: str, grand: bool, changements: dict[str, byt
                 raise NonRetouchable("une diapositive a déjà une image de fond à conserver", 1.0)
             diapo.background.fill.solid()
             diapo.background.fill.fore_color.rgb = couleur_pptx(fond)
-        for forme in diapo.shapes:
-            if not forme.has_text_frame or not forme.text.strip():
-                continue
+        for forme in cadres(diapo.shapes):
             cadre = forme.text_frame
             propre = forme._element.find(f"{_P}spPr/{_A}solidFill")
             surface = fond

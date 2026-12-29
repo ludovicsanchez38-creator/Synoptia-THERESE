@@ -168,8 +168,15 @@ def _proposes(contenu: str, connues: frozenset[str] = frozenset()) -> tuple[list
         annonce, titree = "", False
         largeur = max(len(x) for x in bloc.lignes)
         grille = [[*x, *[""] * (largeur - len(x))] for x in bloc.lignes]
-        remplies = [[x for x in ligne if x.strip()] for ligne in grille]
         debut = 0
+        # Le modèle ouvre parfois son tableau Markdown juste après le total placé au-dessus des titres.
+        # Ce total isolé appartient aux mêmes colonnes, même si sa valeur a changé.
+        if lus and (haut := lus[-1]).nom == nom and haut.debut + 1 == haut.fin == len(haut.grille) and (
+                len(haut.grille[-1]) == largeur and _TOTAL_RE.match(_nom_de_la_ligne(haut.grille[-1]))):
+            debut = lus.pop().debut
+            haut.grille.extend(grille)
+            grille = haut.grille
+        remplies = [[x for x in ligne if x.strip()] for ligne in grille]
         while debut < len(grille):
             fin = next((r for r in range(debut, len(grille)) if not remplies[r]), len(grille))
             if largeur > 1 and all(len(x) == 1 for x in remplies[debut:fin]):
@@ -332,6 +339,7 @@ class _Copie:
                     continue
                 if len(pleines) > 1 and len({textes[c] for c in pleines}) == 1:
                     continue  # « Eau chaude », fusionné sur toute la largeur, se lit six fois : le nom d'un lot, pas un en-tête.
+                couvertes = sum((ligne, c) in self.couvertes[feuille.title] for c in pleines)
                 for tete in tetes:
                     titres_ecrits = [_valeur_lue(t) if _DATE_ISO_RE.match(t.strip()) else t for t in propose.grille[tete]]
                     couples = aligner([textes[c] for c in pleines], titres_ecrits, _sans_unite, _note_d_entete)
@@ -342,7 +350,11 @@ class _Copie:
                     note += 0.01 * min(len(couples), 20)
                     # « Total | 264 | 2 714,90 € » se recopie mot pour mot, un en-tête à qui on ajoute une colonne, non.
                     note -= 0.3 * sum(lire_un_nombre(textes[c]) is not None and not _ANNEE_RE.match(textes[c]) for c in pleines) / len(pleines)
-                    choix = note - 0.3 * creux[tete]
+                    # Les titres répétés à l'identique se départagent par leur position dans la feuille recopiée.
+                    # Un bandeau fusionné au-dessus ne porte pas autant de titres que de cases.
+                    choix = note - 0.3 * creux[tete] - 0.1 * couvertes / max(1, len(pleines))
+                    if propose.debut and ligne == tete + 1:
+                        choix += 0.001
                     if len(couples) >= max(1, len(pleines) / 2) and (meilleure is None or choix > meilleure[0] + 1e-9):
                         meilleure = (choix, feuille, ligne, {b: pleines[a] for a, b in couples}, tete, note)
         if meilleure is None or meilleure[5] < 0.5:
@@ -724,6 +736,21 @@ class _Copie:
             return max(note, 0.9 if meme_nom else 0.0)
 
         paires = aligner(anciennes, nouvelles, lambda x: ecrit(x[1], True) if isinstance(x, tuple) else ecrit(x, False), score)
+        if self.permis.autre:
+            # Un nom seul sous son étiquette peut n'avoir aucune lettre en commun avec le précédent.
+            # Même colonne, même étiquette, un seul trou et tous les mots nouveaux dans la demande.
+            bornes = [*paires, (len(anciennes), len(nouvelles))]
+            for (a, b), (fin_a, fin_b) in zip(bornes, bornes[1:], strict=False):
+                if fin_a - a != 2 or fin_b - b != 2:
+                    continue
+                ligne, dessus = anciennes[a]
+                dessous, cases = anciennes[a + 1]
+                if dessous != ligne + 1 or not all(len(x) == 1 for x in (dessus, cases, nouvelles[b], nouvelles[b + 1])):
+                    continue
+                if (dessus[0][0] == cases[0][0] and nouvelles[b][0][0] == nouvelles[b + 1][0][0]
+                        and ecrit(dessus, True) == ecrit(nouvelles[b], False) and self.permis.renomme(cases[0][1], nouvelles[b + 1][0][1])):
+                    paires.append((a + 1, b + 1))
+            paires.sort()
         ecarts: Counter[int] = Counter()
         for a, b in paires:
             ligne, cases = anciennes[a]
@@ -792,12 +819,14 @@ class _Copie:
         if len({_fond(c) for c in voisines[1:]}) > 1 or len(portees - {texte}) == 1:  # Une ligne tout entière d'une couleur : la couleur est à la ligne.
             cellule.fill = copy.copy(semblables[0].fill)
 
-    def _memes_fusions(self, feuille: Any, modele: int, place: int) -> None:
+    def _memes_fusions(self, feuille: Any, modele: int, place: int, entete: int | None = None) -> None:
         """La désignation occupe cinq colonnes sur chaque ligne : la nouvelle ligne aussi. « Congés »,
         sur cinq jours d'un planning, n'appartient qu'à la sienne."""
         for fusion in [m.bounds for m in feuille.merged_cells.ranges if m.min_row == m.max_row == modele]:
             porteuse = feuille.cell(modele, fusion[0])
-            if id(porteuse) not in self.porteuses:
+            # Deux cases distinctes plus haut (client et nom) ne séparent pas une désignation fusionnée dès son en-tête.
+            titre_commun = any(m.bounds == (fusion[0], entete, fusion[2], entete) for m in feuille.merged_cells.ranges)
+            if id(porteuse) not in self.porteuses or titre_commun:
                 feuille.merge_cells(start_row=place, end_row=place, start_column=fusion[0], end_column=fusion[2])
 
     @staticmethod
@@ -839,9 +868,18 @@ class _Copie:
     def _mettre_en_valeur(self, contenu: str, zones: list[_Zone]) -> None:
         from app.services.skills.habillage_classeur import retoucher_l_aspect
 
-        poses = list(dict.fromkeys(_Pose(z.feuille.title, ligne, genre) for z in zones for genre, lignes in (
-            ("entete", [z.entete]), ("donnee", sorted({*z.lignes, *z.lignes_de.values()} - {z.entete}))) for ligne in lignes))
-        for mot in self.permis.mises_en_valeur(contenu):
+        mots = self.permis.mises_en_valeur(contenu)
+        if not mots:
+            return
+        poses = []
+        for z in zones:
+            # Sans ligne vide, la liste suivante peut avoir interverti deux colonnes.
+            titres = Counter(z.feuille.cell(z.entete, c).value for c in z.colonnes)
+            for ligne in sorted({z.entete, *z.lignes, *z.lignes_de.values()}):
+                entete = ligne == z.entete or (len(titres) >= 2 and Counter(z.feuille.cell(ligne, c).value for c in z.colonnes) == titres)
+                poses.append(_Pose(z.feuille.title, ligne, "entete" if entete else "donnee"))
+        poses = list(dict.fromkeys(poses))
+        for mot in mots:
             dites: list[str] = []
             vues: set[str] = set()
             avis: list[str] = []
@@ -899,7 +937,7 @@ class _Copie:
             for colonne in range(bande[0], bande[1] + 1) if bande else range(1, zone.feuille.max_column + 1):
                 _copier_l_aspect(zone.feuille.cell(modele, colonne), zone.feuille.cell(place, colonne))
             if bande is None:
-                self._memes_fusions(zone.feuille, modele, place)
+                self._memes_fusions(zone.feuille, modele, place, zone.entete)
             self._prolonger_la_famille(zone, rang, place)
             if bande is None and (hauteur := zone.feuille.row_dimensions[modele].height) and modele != zone.entete:
                 zone.feuille.row_dimensions[place].height = hauteur
@@ -939,7 +977,15 @@ class _Copie:
                 for r in zone.lignes
             ):
                 zone.categories.add(b)
-            self._decaler(feuille, "colonne", apres + 1, zones, lignes_etendues=frozenset(zone.lignes) if b in zone.categories else frozenset())
+            # Deux listes superposées, mêmes titres : la première a déjà ouvert cette colonne pour toute la feuille.
+            ouverte = b == len(zone.propose.grille[zone.propose.tete]) - 1 and any(
+                autre.feuille is feuille and autre.propose.grille is zone.propose.grille
+                and b in autre.colonnes_neuves and autre.colonnes_de[b] == apres + 1
+                and autre.propose.grille[autre.propose.tete] == zone.propose.grille[zone.propose.tete]
+                for autre in zones
+            )
+            if not ouverte:
+                self._decaler(feuille, "colonne", apres + 1, zones, lignes_etendues=frozenset(zone.lignes) if b in zone.categories else frozenset())
             modele = _colonne_a_imiter(feuille, zone.lignes, zone.colonnes, apres)
             for ligne in range(1, feuille.max_row + 1):
                 if zone.entete <= ligne <= max([zone.entete, *zone.lignes]):
@@ -952,7 +998,8 @@ class _Copie:
                 feuille.merge_cells(start_row=plage.min_row, end_row=plage.max_row, start_column=plage.min_col, end_column=apres + 1)
             zone.colonnes_de[b] = apres + 1
             zone.colonnes_neuves.add(b)
-            self.bilan.ajoutes.append(f"colonne « {sans_marques(titre)} »")
+            if not ouverte:
+                self.bilan.ajoutes.append(f"colonne « {sans_marques(titre)} »")
 
     def _remplir(self, zone: _Zone, zones: list[_Zone]) -> None:
         videes: list[Any] = []
@@ -1549,10 +1596,12 @@ class _Copie:
             nombre = lire_un_nombre(propose)
             if _meme_valeur(valeur, propose, nombre, cellule.number_format):
                 return None
-            if nombre is not None and {nombre, -nombre} & nombres:  # « Une remise de 100 € » s'écrit -100.
-                return _valeur_a_ecrire(propose, cellule.number_format or "")
             avant = self.avant.get(id(cellule), "")
-            if nombre is not None and isinstance(valeur, int | float) and _affiche(nombre).casefold() != avant.casefold():
+            # Un prix dicté peut valoir l'ancien total. Le recopier à l'identique ne demande pas de figer la formule.
+            change = nombre is not None and _affiche(nombre).casefold() != avant.casefold()
+            if change and nombre is not None and {nombre, -nombre} & nombres:  # « Une remise de 100 € » s'écrit -100.
+                return _valeur_a_ecrire(propose, cellule.number_format or "")
+            if change and isinstance(valeur, int | float):
                 nom = _nom_de_la_ligne(zone.propose.grille[_rang_de(zone, cellule.row)])
                 self.bilan.ecarts.append((nom, propose, _dit(valeur, cellule.number_format or "")))
                 self.bilan.formules_gardees.append((nom or "une case", propose, str(cellule.value)))

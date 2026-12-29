@@ -400,7 +400,7 @@ class _Copie:
     def _cartes(self, diapo: Any, proposee: _Proposee) -> None:
         """« Ajoute une formule Solo » : une carte de plus, à l'image de ses voisines."""
         arbre = diapo.shapes._spTree
-        composee = grille(arbre)
+        composee = grille(arbre, retrait=bool(self.permis.a_retirer or self.permis.retrait))
         if composee is not None:
             self._cartes_composees(arbre, composee, proposee)
         deja = {id(f) for f in composee.formes} if composee is not None else set()

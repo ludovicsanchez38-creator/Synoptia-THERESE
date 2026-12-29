@@ -130,6 +130,9 @@ def _tableaux(chemin: Path) -> list[tuple[str, list[str], list[list[str]]]]:
             feuilles.append((feuille.title, [["" if v is None else _ecrite(v) for v in rang] for rang in rangs]))
     lus = []
     for nom, lignes in feuilles:
+        if mensuel := _listes_mensuelles(lignes[:_LIGNES_MAX]):
+            lus.append((nom, *mensuel))
+            continue
         debut = _rang_des_titres(lignes)
         titres = lignes[debut] if debut < len(lignes) else []
         corps = [ligne for ligne in lignes[debut + 1:_LIGNES_MAX] if any(ligne)]
@@ -148,6 +151,41 @@ _MOIS = {m: r for r, noms in enumerate((
     for m in noms.split()}
 _NOMS_DES_MOIS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
 _GRAINS_RE = re.compile(r"\s*\b(?:par|au|a la|a l)\s+(jour|semaine|mois|trimestre|an|annee)s?$")
+
+
+def _listes_mensuelles(lignes: list[list[str]]) -> tuple[list[str], list[list[str]]] | None:
+    """Un bandeau de mois, puis les mêmes colonnes, en pile ou côte à côte. Chaque liste garde son ordre de colonnes."""
+    bandes: list[tuple[int, list[tuple[int, str]]]] = []
+    for r, ligne in enumerate(lignes):
+        pleines = [(c, t) for c, t in enumerate(ligne) if t]
+        if pleines and all((m := re.fullmatch(r"([a-z]+)(?: \d{4})?", _cle(t))) and m[1] in _MOIS for _, t in pleines):
+            bandes.append((r, pleines))
+    if sum(len(mois) for _, mois in bandes) < 2:
+        return None
+    titres: list[str] = []
+    corps: list[list[str]] = []
+    for i, (debut, mois) in enumerate(bandes):
+        fin = bandes[i + 1][0] if i + 1 < len(bandes) else len(lignes)
+        tete = next((r for r in range(debut + 1, fin) if any(lignes[r])), fin)
+        if tete == fin:
+            return None
+        for j, (gauche, nom) in enumerate(mois):
+            droite = mois[j + 1][0] if j + 1 < len(mois) else len(lignes[tete])
+            cases = [(c, t) for c, t in enumerate(lignes[tete][gauche:droite], gauche) if t]
+            places = {_cle(t): c for c, t in cases}
+            if not titres:
+                titres = [t for _, t in cases]
+            if len(places) < 2 or len(places) != len(cases) or not all(re.search("[a-z]", t) for t in places) or set(places) != {_cle(t) for t in titres}:
+                return None
+            colonnes = [places[_cle(t)] for t in titres]
+            for ligne in lignes[tete + 1:fin]:
+                premier = next((t for t in ligne[gauche:droite] if t), "")
+                if not premier or re.match(r"(?:sous )?tota(?:l|ux)\b", _cle(premier)):
+                    continue
+                corps.append([ligne[c] if c < len(ligne) else "" for c in colonnes] + ([] if "mois" in places else [nom]))
+    if "mois" not in {_cle(t) for t in titres}:
+        titres.append("Mois")
+    return (titres, corps) if corps else None
 
 
 def _jour(texte: str) -> date | None:

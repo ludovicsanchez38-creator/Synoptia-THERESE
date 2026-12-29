@@ -293,24 +293,25 @@ def _liens(formes: list[tuple[Any, Mesure]], grille: Grille) -> list[Any]:
     return trouves
 
 
-def _groupes_en_damier(formes: list[tuple[Any, Mesure]]) -> Grille | None:
-    """Quatre cartes groupées en carré : chaque groupe est une carte entière. La cinquième s'écrivait dans la case du prix de la quatrième."""
+def _groupes_en_damier(formes: list[tuple[Any, Mesure]], retrait: bool) -> Grille | None:
+    """Chaque groupe du damier est une carte entière. Pour les retraits, une simple file aussi."""
     groupes = [(f, m) for f, m in formes if f.tag == qn("p:grpSp") and _texte(f)]
     lignes = [sum(bool(_texte(p)) for p in f.iter(qn("a:p"))) for f, _ in groupes]
-    if len(groupes) < 4 or len(set(lignes)) > 1 or lignes[0] < 2 or (rangees := _damier(groupes)) is None:
+    if len(groupes) < (3 if retrait else 4) or len(set(lignes)) > 1 or lignes[0] < 2 or (rangees := _damier(groupes)) is None:
         return None
     ordre, xs, ys = rangees
-    if len(xs) < 2 or len(ys) < 2:
-        return None  # Une seule file : `cartes.rangees` la connaît.
+    if not retrait and (len(xs) < 2 or len(ys) < 2):
+        return None  # Une seule file : `cartes.rangees` sait l'agrandir.
     large, haut = median(m[2] for _, m in ordre), median(m[3] for _, m in ordre)
-    return Grille([[f] for f, _ in ordre], len(xs), (xs[0] - large / 2, ys[0] - haut / 2), (xs[1] - xs[0], ys[1] - ys[0]), (large, haut))
+    pas = (xs[1] - xs[0] if len(xs) > 1 else 0, ys[1] - ys[0] if len(ys) > 1 else 0)
+    return Grille([[f] for f, _ in ordre], len(xs), (xs[0] - large / 2, ys[0] - haut / 2), pas, (large, haut))
 
 
-def grille(arbre: Any) -> Grille | None:
+def grille(arbre: Any, *, retrait: bool = False) -> Grille | None:
     """Les cartes de la diapositive : au moins trois (ou deux formules à prix), chacune d'au moins deux cadres, au même pas."""
     formes = [(f, m) for f in arbre.iterchildren(*(qn(x) for x in _CADRES))
               if f.find(f".//{qn('p:nvPr')}/{qn('p:ph')}") is None and (m := _mesures(f)) is not None]
-    trouvee = _groupes_en_damier(formes) or _sur_des_fonds(formes) or _sans_fond([x for x in formes if x[0].tag != qn("p:cxnSp")]) or _deux_formules(formes)
+    trouvee = _groupes_en_damier(formes, retrait) or _sur_des_fonds(formes) or _sans_fond([x for x in formes if x[0].tag != qn("p:cxnSp")]) or _deux_formules(formes)
     if trouvee is not None:
         trouvee.liens = _liens(formes, trouvee)
     return trouvee
