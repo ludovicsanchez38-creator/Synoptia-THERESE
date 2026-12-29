@@ -139,7 +139,7 @@ def mots_mal_lus(message: str, lecture: str) -> list[str]:
     suites = {"".join(lus[i:i + n]) for n in (1, 2, 3) for i in range(len(lus) - n + 1)}
     if not suites:
         return []
-    manquent = []
+    manquent = [perdu[0]] if (perdu := _pluriel_perdu(message, lecture)) else []
     for mot in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", _sans_adresse_ni_piece(message))):
         son = _son_de_lecture(mot)
         if len(son) < 2 or not re.search(r"[aeiouy]", normaliser(mot)):
@@ -154,7 +154,7 @@ def mots_mal_lus(message: str, lecture: str) -> list[str]:
 _DETERMINANTS = {"lé": ("les", "le la l"), "dé": ("des", "du"), "mé": ("mes", "mon ma"), "sé": ("ses ou ces", "son sa ce cet cette")}
 
 
-def _pluriel_perdu(message: str, lecture: str) -> str | None:
+def _pluriel_perdu(message: str, lecture: str) -> tuple[str, str, str] | None:
     """Un déterminant singulier suivi du même mot, sans confondre « mé » avec le verbe « mets »."""
     groupes = re.findall(r"\b([ldms]é)\s+([^\W\d_]+)", _sans_adresse_ni_piece(message).casefold())
     if not groupes:
@@ -164,17 +164,18 @@ def _pluriel_perdu(message: str, lecture: str) -> str | None:
         pluriel, singuliers = _DETERMINANTS[article]
         proches = {a for a, n in zip(lus, lus[1:], strict=False) if _son_de_lecture(n) == _son_de_lecture(nom)}
         if proches.intersection(singuliers.split()) and not proches.intersection(pluriel.split()):
-            return (f"{MARQUE_LECTURE} : relis « {article} {nom} » au pluriel ({pluriel}). Vérifie la portée du changement "
-                    "sur toutes les lignes concernées et rappelle l’outil avec la lecture et les champs corrigés.")
+            return article, nom, pluriel
     return None
 
 
 def lecture_a_revoir(message: str, lecture: Any) -> str | None:
     """Pour le modèle, à la place de la carte."""
-    if isinstance(lecture, str) and (avis := _pluriel_perdu(message, lecture)):
-        return avis
     if not isinstance(lecture, str) or not (mots := mots_mal_lus(message, lecture)) or len(mots) > 4:
         return None  # Trop de mots d'écart : il a résumé, il n'a pas mal lu.
+    if mots[0] in _DETERMINANTS and (perdu := _pluriel_perdu(message, lecture)):
+        article, nom, pluriel = perdu
+        return (f"{MARQUE_LECTURE} : relis « {article} {nom} » au pluriel ({pluriel}). Vérifie la portée du changement "
+                "sur toutes les lignes concernées et rappelle l’outil avec la lecture et les champs corrigés.")
     dits = " ; ".join(f"« {m} » se dit « {_syllabes(m)} »" + (f", ou « {_syllabes(m[1:])} » après une liaison" if m[0] in "znt" and len(m) > 4 else "") for m in mots)
     return (f"{MARQUE_LECTURE} : aucun mot de ta lecture ne sonne comme {'celui-ci' if len(mots) == 1 else 'ceux-ci'} : {dits}. Aucune carte n'est posée. "
             "Cherche le mot français qui a exactement ces sons, consonnes comprises, et qui va avec sa phrase et son métier, puis rappelle l'outil corrigé, tout le reste inchangé. "
