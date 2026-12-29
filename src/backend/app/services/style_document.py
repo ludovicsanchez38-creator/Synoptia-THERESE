@@ -794,6 +794,22 @@ def passages_presents(demande: dict[str, Any] | None, contenu: str) -> tuple[lis
     return presents, absents
 
 
+def noms_de_la_colonne(mots: list[dict[str, Any]], contenu: str, message: str) -> None:
+    """Limiter la couleur aux libellés entiers si tous les noms cités occupent la première colonne."""
+    demande = _plat(message)
+    if not re.search(r"\b(?:noms?|intitules?|libelles?)\b", demande) or re.search(r"\b(?:partout|occurrences?|texte|phrases?)\b", demande):
+        return
+    noms = {_plat(m["texte"]) for m in mots}
+    if len(noms) < 2:
+        return
+    from app.services.retouche.commun import blocs, sans_marques
+
+    if any(noms <= {_plat(sans_marques(ligne[0]).strip()) for ligne in bloc.lignes[1:] if ligne}
+           for bloc in blocs(contenu) if bloc.genre == "tableau"):
+        for mot in mots:
+            mot["libelle_entier"] = True
+
+
 def portions_colorees(texte: str, demande: dict[str, Any] | None) -> list[tuple[int, int, dict[str, Any]]]:
     """(début, fin, passage) de chaque passage à colorer ou à graisser dans ce
     texte, sans recouvrement, dans l'ordre."""
@@ -801,6 +817,8 @@ def portions_colorees(texte: str, demande: dict[str, Any] | None) -> list[tuple[
     prises: list[tuple[int, int, dict[str, Any]]] = []
     # Le plus long d'abord : « Rouge », pris avant « Rouge, magnum », laissait « magnum » en noir (0.93, passe 8).
     for mot in sorted((demande or {}).get("mots") or [], key=lambda m: -len(m["texte"])):
+        if mot.get("libelle_entier") and plat.strip() != _lettre_a_lettre(mot["texte"]):
+            continue
         motif = _MONTANT_ECRIT_RE if mot["texte"] == PRIX else re.compile(rf"(?<!\w){re.escape(_lettre_a_lettre(mot['texte']))}(?!\w)")
         for trouve in motif.finditer(texte if mot["texte"] == PRIX else plat):
             if all(trouve.end() <= a or trouve.start() >= b for a, b, _ in prises):

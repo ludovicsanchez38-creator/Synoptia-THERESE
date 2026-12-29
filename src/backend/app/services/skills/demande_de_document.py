@@ -29,6 +29,7 @@ from app.services.style_document import (
     fond_de_page,
     mise_en_valeur_demandee,
     mots_a_colorer,
+    noms_de_la_colonne,
     parle_d_aspect,
     passages_presents,
     retour_aux_couleurs,
@@ -298,6 +299,8 @@ def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str], *, deja
         if not lues["_style_demande"]:
             del lues["_style_demande"]
     if siens := mots_a_colorer(comprise.get("a_colorer") or [], fmt):
+        if fmt == "docx" and messages:
+            noms_de_la_colonne(siens, str(arguments.get("content") or ""), messages[0])
         demande = dict(lues.get("_style_demande") or {})
         if set(demande.get("accents") or []) <= {m.get("couleur") for m in siens}:
             demande.pop("accents", None)  # « Les impayés en rouge » : le rouge est à ces lignes, pas au document.
