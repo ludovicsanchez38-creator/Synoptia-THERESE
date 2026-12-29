@@ -743,6 +743,15 @@ class _Copie:
         if any(isinstance(b, Formulaire) and b.valeurs for b in nouveaux):
             # Un titre ajouté juste au-dessus de la même tête de colonne.
             titres = {cle(a.texte) for a in anciens if a.genre == "paragraphe"}
+            for titre_propose, tableau in zip(nouveaux, nouveaux[1:], strict=False):
+                if not self.permis.autre or titre_propose.genre != "titre" or cle(titre_propose.texte) in titres or not tableau.lignes:
+                    continue
+                tete = tableau.lignes[0]
+                # L'ancienne première colonne est devenue un titre, les autres sont à leur place.
+                if (len(tete) >= 3 and cle(tete[0]).casefold() not in cle(self.permis.message).casefold()
+                        and any(a.grille and cle(a.grille[0][0]) == cle(titre_propose.texte)
+                                and list(map(cle, a.grille[0][1:])) == list(map(cle, tete[1:])) for a in anciens)):
+                    tete[0] = titre_propose.texte
             nouveaux = [b for i, b in enumerate(nouveaux) if not (
                 b.genre == "titre" and cle(b.texte) not in titres and i + 1 < len(nouveaux)
                 and nouveaux[i + 1].lignes and cle(b.texte) == cle(nouveaux[i + 1].lignes[0][0]))]
@@ -1019,7 +1028,17 @@ class _Copie:
             avant = list(lignes)
             for rang, texte in changes:
                 lignes[rang] = sans_marques(texte)
-            if poser_le_texte(_noeuds(paragraphe), "\n".join(lignes)):
+            proposition = "\n".join(lignes)
+            controles = [s for s in paragraphe.iter(qn("w:sdt")) if s.find(".//" + qn("w14:checked")) is not None]
+            if controles and re.sub("[☒☐☑]", "☐", proposition) == re.sub("[☒☐☑]", "☐", "\n".join(avant)):
+                coches = re.findall("[☒☐☑]", proposition)
+                if len(coches) != len(controles):
+                    raise NonRetouchable("plusieurs cases à cocher ambiguës", 1.0)
+                for controle, valeur in zip(controles, coches, strict=True):
+                    _ecrire_champ(controle, valeur)
+            elif not poser_le_texte(_noeuds(paragraphe), proposition):
+                continue
+            if lignes != avant:
                 self.bilan.modifies += [(avant[rang], lignes[rang]) for rang, _ in changes]
 
     def _tableau(self, ancien: _Unite, nouveau: Bloc, totaux: tuple[list[str], list[str]] | None) -> None:

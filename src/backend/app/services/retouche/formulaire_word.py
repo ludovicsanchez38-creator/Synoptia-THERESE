@@ -256,7 +256,32 @@ def _rubriques_en_gras(anciens: list[_Unite], blocs: list[Bloc]) -> list[Bloc]:
     return [*blocs[:pris[0]], *lignes, *blocs[pris[-1] + 1:]]
 
 
+def _sortir_les_choix(anciens: list[_Unite], blocs: list[Bloc]) -> list[Bloc]:
+    """Le dernier couple de la grille peut être une rangée de coches sous le cadre."""
+    coches = re.compile("[☒☐☑]")
+    voisins = [b.texte for a, b in zip(anciens, anciens[1:], strict=False)
+               if a.grille and b.genre == "paragraphe" and ":" in b.texte and coches.search(b.texte)]
+    if not voisins:
+        return blocs
+    rendus = []
+    for bloc in blocs:
+        rendus.append(bloc)
+        if len(bloc.lignes) < 3 or len(bloc.lignes[-1]) != 2:
+            continue
+        titre, choix = map(sans_marques, bloc.lignes[-1])
+        if not coches.search(choix):
+            continue
+        propose = cle(coches.sub("☐", f"{titre.rstrip(' :')} : {choix}"))
+        trouves = [p for p in voisins if cle(coches.sub("☐", p)) == propose]
+        if len(trouves) == 1:
+            valeurs = iter(coches.findall(choix))
+            rendus[-1] = Bloc("tableau", lignes=bloc.lignes[:-1])
+            rendus.append(Bloc("texte", coches.sub(lambda _: next(valeurs), trouves[0])))
+    return rendus
+
+
 def remplir_les_formulaires(anciens: list[_Unite], nouveaux: list[Bloc], permis: Permis) -> list[Bloc]:
+    nouveaux = _sortir_les_choix(anciens, nouveaux)
     if permis.autre or permis.vide:
         nouveaux = _rubriques_en_gras(anciens, nouveaux)
     for source in anciens:
