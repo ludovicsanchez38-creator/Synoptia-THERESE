@@ -23,4 +23,3 @@ def test_date_isolee_en_plus_de_la_periode():
     assert jours_dits("Essai le 8, salon du 8 au 17 avril", DEPART) == {
         date(2027, 3, 8), date(2027, 4, 8), date(2027, 4, 17),
     }
-

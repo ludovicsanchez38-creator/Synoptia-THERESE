@@ -20,4 +20,3 @@ def test_un_numero_a_cote_du_taux_ne_propose_pas_de_modifier_le_fichier(demande)
 ])
 def test_un_taux_signe_reste_une_hypothese(demande):
     assert chat.proposer_le_tableau(demande, "On obtient 27 €.", ["recap.xlsx"])
-

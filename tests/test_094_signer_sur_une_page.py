@@ -17,4 +17,3 @@ def test_garder_les_deux_emplacements_au_resserrement(tmp_path, titre, champ, no
     assert avis is None and pages_estimees(doc) <= 0.95
     assert all(p.paragraph_format.space_after.cm >= 2 for p in doc.paragraphs[-2:])
     assert doc.styles["Normal"].font.size.pt >= 8
-

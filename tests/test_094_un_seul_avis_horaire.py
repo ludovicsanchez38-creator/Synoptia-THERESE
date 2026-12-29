@@ -26,4 +26,3 @@ async def test_un_avis_sur_la_carte_et_sur_le_recu(client, monkeypatch, nom, dem
         "confirmation_id": carte["confirmation"]["confirmation_id"], "conversation_id": carte["conversation_id"], "approved": True,
     })
     assert oui.json()["result"].count("tarif à l’heure") == 1
-

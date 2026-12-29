@@ -31,4 +31,3 @@ def test_la_premiere_somme_et_la_base_de_taxe(tmp_path, metier, demande, lignes,
     bilan = retoucher("docx", source, texte, copie, message=demande, comprise={"reprise": "corriger"})
     assert bilan.modifies
     assert bool(bilan.erreurs_de_calcul) is faux
-
