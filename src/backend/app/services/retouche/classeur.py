@@ -168,8 +168,15 @@ def _proposes(contenu: str, connues: frozenset[str] = frozenset()) -> tuple[list
         annonce, titree = "", False
         largeur = max(len(x) for x in bloc.lignes)
         grille = [[*x, *[""] * (largeur - len(x))] for x in bloc.lignes]
-        remplies = [[x for x in ligne if x.strip()] for ligne in grille]
         debut = 0
+        # Le modèle ouvre parfois son tableau Markdown juste après le total placé au-dessus des titres.
+        # Ce total isolé appartient aux mêmes colonnes, même si sa valeur a changé.
+        if lus and (haut := lus[-1]).nom == nom and haut.debut + 1 == haut.fin == len(haut.grille) and (
+                len(haut.grille[-1]) == largeur and _TOTAL_RE.match(_nom_de_la_ligne(haut.grille[-1]))):
+            debut = lus.pop().debut
+            haut.grille.extend(grille)
+            grille = haut.grille
+        remplies = [[x for x in ligne if x.strip()] for ligne in grille]
         while debut < len(grille):
             fin = next((r for r in range(debut, len(grille)) if not remplies[r]), len(grille))
             if largeur > 1 and all(len(x) == 1 for x in remplies[debut:fin]):
