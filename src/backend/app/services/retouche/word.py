@@ -33,7 +33,7 @@ from app.services.retouche.commun import (
     une_case,
 )
 from app.services.retouche.couleurs import ouvrir
-from app.services.retouche.formulaire_word import Formulaire, remplir_les_formulaires
+from app.services.retouche.formulaire_word import Formulaire, remplir_les_formulaires, rubriques_superposees
 from app.services.retouche.nombres_word import nombres_seuls
 from app.services.retouche.numerotation import Numerotation
 from app.services.retouche.pages_word import pages_pleines, refermer_les_pages
@@ -760,7 +760,13 @@ class _Copie:
             for b in nouveaux:
                 if "☐" in b.texte or "☒" in b.texte:
                     b.texte = b.texte.replace("&nbsp;", " ")
-        couples = self._rapprocher(anciens, nouveaux)
+        fixes = rubriques_superposees(anciens, nouveaux, self.permis)
+        libres = [i for i in range(len(anciens)) if i not in fixes]
+        couples = [(libres[i], j) for i, j in self._rapprocher([anciens[i] for i in libres], nouveaux)]
+        self.deplaces = {j: libres[i] for j, i in self.deplaces.items()}
+        for i, valeur in fixes.items():
+            couples.append((i, len(nouveaux)))
+            nouveaux.append(Bloc("texte", valeur))
         self._verifier(anciens, couples)
         connus = dict(couples)
         inverses = {j: i for i, j in couples}
@@ -1284,6 +1290,12 @@ class _Copie:
                 self.puces_ecrites and _est_puce(pareil)):
             return pareil  # Quand le modèle marque ses puces, une ligne sans puce n'en est pas une.
         tous = [p for p in self.corps.iterchildren(qn("w:p")) if _texte(p).strip()]
+        if not tous:
+            # La page entière est parfois un tableau. Rester dans la case d’insertion,
+            # sans prendre les contrôles du formulaire comme modèles de texte.
+            case = apres.getparent() if apres is not None else next(self.corps.iter(qn("w:tc")), None)
+            if case is not None and case.tag == qn("w:tc"):
+                tous = [p for p in case.iterchildren(qn("w:p")) if _texte(p).strip() and p.find(qn("w:sdt")) is None]
         if bloc.liste and (soeurs := [p for p in tous if self.numerotation.forme(p) == bloc.liste]):
             return next((p for p in reversed(soeurs) if p is apres or (apres is not None and _precede(p, apres))), soeurs[0])
         rang = next((r for r, p in enumerate(tous) if p is apres), None)

@@ -123,11 +123,21 @@ def _lire_les_valeurs(blocs: list[Bloc], champs: dict[str, tuple[int, int]]) -> 
     lus: dict[str, str] = {}
     pris = []
     for i, bloc in enumerate(blocs):
-        if isinstance(bloc, Formulaire):
+        if isinstance(bloc, Formulaire) or (pris and pris[-1] == i):
             continue
+        fin = i
         if not bloc.lignes:
             etiquette, sep, valeur = sans_marques(bloc.texte).partition(":")
-            paires = [(_nom(etiquette), valeur.strip())] if sep and _nom(etiquette) in champs else []
+            nom = _nom(etiquette)
+            if nom not in champs:
+                continue
+            if not valeur.strip() and i + 1 < len(blocs) and blocs[i + 1].genre == "texte" and _nom(
+                    blocs[i + 1].texte.partition(":")[0]) not in champs:
+                fin += 1
+                valeur = blocs[fin].texte
+            elif not sep:
+                continue
+            paires = [(nom, valeur.strip())]
         elif len(bloc.lignes) == 2 and all(_nom(t) in champs for t in bloc.lignes[0]):
             titres, valeurs = bloc.lignes
             paires = list(zip(map(_nom, titres), valeurs, strict=True)) if len(titres) == len(valeurs) else []
@@ -138,8 +148,54 @@ def _lire_les_valeurs(blocs: list[Bloc], champs: dict[str, tuple[int, int]]) -> 
         if len(dict(paires)) != len(paires) or any(n in lus for n, _ in paires):
             raise NonRetouchable("deux valeurs pour une même case", 1.0)
         lus.update(paires)
-        pris.append(i)
+        pris.extend(range(i, fin + 1))
     return lus, pris
+
+
+def rubriques_superposees(anciens: list[_Unite], blocs: list[Bloc], permis: Permis) -> dict[int, str]:
+    """Isoler les paires avant l’alignement du corps, même si la colonne a été dictée en dernier."""
+    champs: dict[str, tuple[int, int]] = {}
+    controles: set[str] = set()
+    doubles: set[str] = set()
+    for i, (titre, valeur) in enumerate(zip(anciens, anciens[1:], strict=False)):
+        if (titre.genre != "paragraphe" or valeur.genre != "paragraphe" or titre.lignes != 1 or valeur.lignes != 1
+                or titre.element.getparent() is not valeur.element.getparent() or titre.element.find(qn("w:sdt")) is not None):
+            continue
+        nom = _nom(titre.texte)
+        if not nom or len(nom) > 60:
+            continue
+        controle = valeur.element.find(qn("w:sdt"))
+        if controle is not None:
+            alias = controle.find(f"{qn('w:sdtPr')}/{qn('w:alias')}")
+            if (alias is not None and _nom(alias.get(qn("w:val"), "")) != nom
+                    or "".join(t.text or "" for t in controle.iter(qn("w:t"))) != valeur.texte):
+                continue
+            controles.add(nom)
+        elif (titre.element.getparent().tag != qn("w:tc") or not (titre.texte.isupper() or titre.texte.endswith(":")
+                or titre.element.find(f"{qn('w:r')}/{qn('w:rPr')}/{qn('w:b')}") is not None)):
+            continue
+        if nom in champs:
+            doubles.add(nom)
+        champs[nom] = (i, i + 1)
+    if not champs:
+        return {}
+    lus, pris = _lire_les_valeurs(blocs, champs)
+    if not lus or (len(lus) < 2 and not controles.intersection(lus)):
+        return {}
+    places = {champs[nom][0] for nom in lus}
+    voisines = {nom for nom, (i, _) in champs.items() if i - 2 in places or i + 2 in places}
+    if doubles.intersection(lus) or (permis.autre and (controles | voisines) - lus.keys()):
+        raise NonRetouchable("rubriques ambiguës ou incomplètes", 1.0)
+    fixes: dict[int, str] = {}
+    for nom, texte in lus.items():
+        i, j = champs[nom]
+        if i in fixes or j in fixes:
+            raise NonRetouchable("rubriques superposées ambiguës", 1.0)
+        fixes[i] = anciens[i].texte
+        fixes[j] = texte if _valeur(texte) or permis.autre or permis.vide or permis.retire(anciens[j].texte) else anciens[j].texte
+    for rang in reversed(pris):
+        blocs.pop(rang)
+    return fixes
 
 
 def _etiquettes(source: _Unite, blocs: list[Bloc], permis: Permis) -> list[Bloc]:
