@@ -27,6 +27,7 @@ from .ce_qui_se_voit import cite
 from .iban import comptes_bancaires
 from .mcp_odoo import OUTILS_LECTURE_ODOO
 from .memory_cards import normaliser
+from .sommes_dictees import _DIZAINES
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,8 @@ _MOTS_DES_PIECES = frozenset(["paiement", "facture", "devis", "brouillon", "avoi
 _ADRESSE = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 _LIEN = re.compile(r"(?:https?://|\bwww\.)([^\s/<>\"')\]}?#]+)|(?<![@\w.-])((?:[a-z0-9-]+\.)+[a-z]{2,})/[^\s<]", re.IGNORECASE)
 _TELEPHONE = re.compile(r"\+?\d(?:[ .()\-\u00a0\u202f]{0,2}\d){8,14}")
+_DEBUT_NUMERO = re.compile(r"\bzero[ ,]+(" + "|".join(m for m, n in _DIZAINES.items() if 1 <= n <= 9) + r")\b")
+_GROUPE_NUMERO = re.compile(r"[ ,]+(" + "|".join(sorted(_DIZAINES, key=len, reverse=True)) + r")\b")
 
 
 @dataclass
@@ -86,7 +89,21 @@ def _seul(texte: str) -> str:
 
 
 def _numeros(texte: str) -> set[str]:
-    return {re.sub(r"\D", "", m[0])[-9:] for m in _TELEPHONE.finditer(texte)}
+    numeros = {re.sub(r"\D", "", m[0])[-9:] for m in _TELEPHONE.finditer(texte)}
+    dits = normaliser(texte)
+    if "zero" not in dits:
+        return numeros
+    # Un seul énoncé, dix chiffres, sans franchir la frontière entre deux messages.
+    dits = re.sub(r"[ ‑‐-]+", " ", dits).replace("vingts", "vingt")
+    for debut in _DEBUT_NUMERO.finditer(dits):
+        suite = str(_DIZAINES[debut[1]])
+        position = debut.end()
+        while len(suite) <= 9 and (groupe := _GROUPE_NUMERO.match(dits, position)):
+            suite += str(_DIZAINES[groupe[1]])
+            position = groupe.end()
+        if len(suite) == 9:
+            numeros.add(suite)
+    return numeros
 
 
 def _sites(texte: str) -> list[str]:
