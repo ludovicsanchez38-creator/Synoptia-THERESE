@@ -33,7 +33,11 @@ from app.services.retouche.commun import (
     une_case,
 )
 from app.services.retouche.couleurs import ouvrir
-from app.services.retouche.formulaire_word import Formulaire, remplir_les_formulaires, rubriques_superposees
+from app.services.retouche.formulaire_word import (
+    Formulaire,
+    remplir_les_formulaires,
+    rubriques_superposees,
+)
 from app.services.retouche.nombres_word import nombres_seuls
 from app.services.retouche.numerotation import Numerotation
 from app.services.retouche.pages_word import pages_pleines, refermer_les_pages

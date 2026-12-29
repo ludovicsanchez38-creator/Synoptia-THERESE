@@ -8,7 +8,14 @@ from datetime import datetime, timedelta
 from io import BytesIO
 from typing import Any
 
-from app.services.retouche.commun import Bilan, NonRetouchable, Permis, cle, passage_deplace, ranger_colonnes
+from app.services.retouche.commun import (
+    Bilan,
+    NonRetouchable,
+    Permis,
+    cle,
+    passage_deplace,
+    ranger_colonnes,
+)
 
 logger = logging.getLogger(__name__)
 
