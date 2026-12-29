@@ -4586,11 +4586,13 @@ async def _do_stream_response(
             _messages_de_la_personne(context, 2),
             document="generate_document" in noms_offerts and _document_joint_dans_le_fil(context),
         )
+    taches_citees = ""
     if changements.OUTIL in noms_offerts and dossier is None:
-        from app.services.taches_evoquees import note_des_taches
+        from app.services.taches_evoquees import note_des_taches, relecture_de_tache
 
-        context.system_prompt = (context.system_prompt or "") + await note_des_taches(
+        taches_citees = await note_des_taches(
             session, detection_source, _perimetre_conv_id if _perimetre_conv == "project" else None)
+        context.system_prompt = (context.system_prompt or "") + taches_citees
     if "generate_document" in noms_offerts and dossier is None:
         # 0.93 : les données déjà reçues restent utilisables au message suivant.
         context.system_prompt = (context.system_prompt or "") + note_des_depots(conversation_id)
@@ -5119,6 +5121,7 @@ async def _do_stream_response(
     # la personne chercher une carte qui n'existe pas. Une relance, une seule,
     # et seulement sur détection ; sinon une phrase vraie à la suite.
     outils_relance: list[dict[str, Any]] = []
+    relance_tache = ""
     consigne_relance = _RELANCE_ANNONCE_SANS_OUTIL
     carte_absente = False
     if (reponse_complete and not tool_calls_collected and not tool_outcomes
@@ -5154,6 +5157,10 @@ async def _do_stream_response(
                 "version, appelle generate_document avec cette version complète, sans les notes du logiciel. "
                 "N’annonce pas de fichier créé avant son accord."
             )
+        elif tools and taches_citees and not en_attente_du_fil(conversation_id) and (
+                relance_tache := relecture_de_tache(detection_source, contenu_modele, taches_citees)):
+            outils_relance = [outil for outil in tools if _nom_d_outil(outil) == changements.OUTIL]
+            consigne_relance = relance_tache
         elif tools and dossier is None and _annonce_sans_outil(contenu_modele):
             outils_relance = _outils_pour_relancer_l_annonce(
                 tools, en_attente_du_fil(conversation_id), contenu_modele, user_message,
@@ -5208,6 +5215,9 @@ async def _do_stream_response(
         reprise_relance = True
         # Comme au premier tour, attendre la fin du lot. Un appel complet
         # peut précéder une coupure de la réponse du fournisseur.
+        if relance_tache:
+            appels_relance = [a for a in appels_relance if a.name == changements.OUTIL and isinstance(a.arguments, dict) and a.arguments.get("quoi") == "tache"
+                              and a.arguments.get("geste") == "terminer" and f"« {a.arguments.get('cible')} »" in relance_tache][:1]
         if appels_relance and motif_relance in ("tool_calls", "tool_use"):
             try:
                 async for evenement in _execute_tools_and_continue(
@@ -5239,7 +5249,8 @@ async def _do_stream_response(
                 return
         if not any(_ATTENTE_CONFIRMATION in resultat for _, resultat, erreur in tool_outcomes if not erreur):
             arret = _phrase_arret(motif_relance)
-            phrase_vraie = "\n\n" + (f"Aucune carte n’a été préparée. {arret}" if arret else _PHRASE_ANNONCE_SANS_OUTIL)
+            phrase_vraie = "\n\n" + ("La tâche reste ouverte." if relance_tache else
+                                     f"Aucune carte n’a été préparée. {arret}" if arret else _PHRASE_ANNONCE_SANS_OUTIL)
             full_content += phrase_vraie
             yield f"data: {json.dumps(StreamChunk(type='text', content=phrase_vraie, conversation_id=conversation_id).model_dump())}\n\n"
 
