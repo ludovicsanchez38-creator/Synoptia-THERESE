@@ -221,6 +221,20 @@ def additions_fausses(contenu: str) -> list[str]:
     return list(dict.fromkeys(dits))
 
 
+def reserve_sur_les_heures(demande: str, contenu: str) -> str:
+    """Un total juste peut inclure une retenue inventée, ou perdre l'unité d'un tarif."""
+    if (re.search(r"\b(?:heures?|durées?)\b|\d\s*h\b", demande, re.I)
+            and re.search(r"\b(?:retrait|déduction|retenue|pause)s?\b", contenu, re.I)
+            and re.search(r"=[^|\n]*-\s*[$\dA-Z]", contenu, re.I)
+            and not re.search(r"\b(?:dédui\w*|décomp\w*|déduction\w*|retrai\w*|retir\w*|retenue\w*|pause\w*|enlèv\w*|soustra\w*|minutes?|min)\b", demande, re.I)):
+        return "à vérifier, le tableau applique une déduction sur les heures que je ne retrouve pas dans la demande."
+    if (re.search(r"\b(?:l['’]heure de|par heure|tarif horaire)\b|€/h\b", demande, re.I)
+            and re.search(r"€|\beuros?\b", demande, re.I) and re.search(r"€|\beuros?\b", contenu, re.I)
+            and not re.search(r"\b(?:heures?|horaire|h)\b", contenu, re.I)):
+        return "à vérifier, le tarif à l’heure a perdu son unité dans le document."
+    return ""
+
+
 def addition_a_revoir(contenu: str) -> str | None:
     """Pour le modèle, à la place de la carte."""
     from app.services.retouche.annonce import MARQUE_A_REVOIR

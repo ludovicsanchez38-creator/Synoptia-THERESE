@@ -17,6 +17,7 @@ from app.services.oreille import entendu
 _COMMUN = """
 - Écris le document fini, tel que son lecteur le lira. Aucun commentaire sur le document, aucune consigne de mise en page : si l'utilisateur demande un aspect (couleurs, fond, police), il va dans `style`.
 - Reprends chaque chiffre, date et nom donnés, exactement. Calcule totaux, écarts et pourcentages, et relis-les un par un avant d'envoyer.
+- Conserve les unités de chaque tarif. Pour des durées, additionne les heures indiquées sans inventer de pause ou de retenue. Un nombre sans unité ne désigne pas des minutes à soustraire.
 - Le lecteur du document est un tiers : vouvoie-le, même si tu tutoies l'utilisateur, sauf s'il demande le tutoiement.
 - N'invente ni prix, ni unité (« de l'heure » non dit), ni référence, ni engagement, ni article de loi, ni délai, ni garantie, ni assurance, ni taux de satisfaction ou de ponctualité : le lecteur les croirait. Reprends les mots de la personne quand ils suffisent, sans inventer de précision. Omets toute mention facultative inconnue. Ce qui manque se demande dans ta réponse, jamais dans le document, même entre crochets. Pour un modèle à remplir, laisse des pointillés ou des cases vides.
 - Une demande courte suffit presque toujours : prépare le document maintenant avec ce que tu as, puis propose en une phrase ce qui l'améliorerait. Ne pose une question d'abord que si le sujet lui-même manque.

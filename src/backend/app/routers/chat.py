@@ -7532,10 +7532,15 @@ async def _executer_outils_et_continuer(
                     tool_results.append(ToolResult(tool_call_id=tc.id, result=couleurs_refusees, is_error=True))
                     exec_records.append((tc.name, "couleurs inchangées", True))
                     continue
+                texte_propose = str(pending_arguments.get("content") or "")
+                heures = "" if CLE_RETOUCHE in pending_arguments else additions.reserve_sur_les_heures(demande_document, texte_propose)
                 formule_a_revoir = pending_arguments.pop(CLE_A_REVOIR, None) or affiche_en_pdf(pending_arguments, demande_document) or document_a_revoir(
                     demande_document, str(pending_arguments.get("title") or ""), str(pending_arguments.get("content") or "")
                 ) or await rang_a_revoir(pending_arguments, session, conversation_id, demande_document) or (
-                    None if CLE_RETOUCHE in pending_arguments else additions.addition_a_revoir(str(pending_arguments.get("content") or "")))
+                    None if CLE_RETOUCHE in pending_arguments else additions.addition_a_revoir(texte_propose))
+                if heures and not formule_a_revoir:
+                    formule_a_revoir = (f"{MARQUE_A_REVOIR} : {heures} Rappelle generate_document avec les unités données et sans déduction "
+                                       "non demandée. Reprends les calculs et les graphiques sur ces valeurs.")
                 deja_rendus = [r.result for tour in prior_turns or [] for r in tour.tool_results
                                if isinstance(r.result, str) and r.result.startswith(MARQUE_A_REVOIR)]
                 if formule_a_revoir and remaining_iterations > 1 and len(deja_rendus) < 2 and formule_a_revoir not in deja_rendus:
@@ -7545,7 +7550,7 @@ async def _executer_outils_et_continuer(
                     tool_results.append(ToolResult(tool_call_id=tc.id, result=formule_a_revoir, is_error=True))
                     exec_records.append((tc.name, "document à revoir", True))
                     continue
-                if CLE_RETOUCHE not in pending_arguments and (reserve := additions.reserve_sur_les_additions(str(pending_arguments.get("content") or ""))):
+                if CLE_RETOUCHE not in pending_arguments and (reserve := " ".join(filter(None, (heures, additions.reserve_sur_les_additions(texte_propose))))):
                     # 0.94 : le modèle garde ses montants. La personne le lit avant son oui, puis sur le reçu.
                     pending_arguments["a_savoir"] = " ".join(filter(None, (pending_arguments.get("a_savoir"), f"{reserve[:1].upper()}{reserve[1:]}")))
                     pending_arguments[ASPECT_INCHANGE] = " ".join(filter(None, (pending_arguments.get(ASPECT_INCHANGE), reserve)))
