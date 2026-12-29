@@ -260,7 +260,12 @@ async def _projection(session: AsyncSession, piece: Invoice) -> Invoice:
     return copie
 
 
-_ANNONCE = re.compile(r"\b(?:ci[- ]joint\w*|pieces? jointes?|en pj|joint(?:e|s|es)? (?:a ce|au present) (?:mail|message|courriel)|je (?:vous |te |le |la |les )*joins)\b")
+_PAPIER = r"(?:devis|factures?|avoir|attestation|contrat|bon|releve|rib|plan|dossier|document|fichier|tableau|programme|proposition|photos?|recu|compte[- ]rendu)"
+#: « Je te remets la facture », « voici le devis » : la pièce est promise sans le mot « joint ».
+_ANNONCE = re.compile(
+    r"\b(?:ci[- ]joint\w*|pieces? jointes?|en pj|joint(?:e|s|es)? (?:a ce|au present) (?:mail|message|courriel)|je (?:vous |te |le |la |les )*joins|"
+    rf"je (?:vous |te )(?:remets|renvoie|envoie|transmets|adresse|laisse|glisse|mets) (?:de nouveau |a nouveau |aussi |donc )?(?:le |la |les |l[’']|un |une |mon |ma |mes |votre |ton |ta |notre )*{_PAPIER}|"
+    rf"voici (?:le |la |les |l[’']|un |une |mon |ma |mes |votre |ton |ta |notre )*{_PAPIER})\b")
 #: Le texte d'un autre, rapporté : entre guillemets, ou à la suite d'un message transféré.
 _CITATION = re.compile(r"«[^»]*»|“[^”]*”|^\s*>.*$", re.MULTILINE)
 _DEBUT_DU_TRANSFERT = re.compile(
