@@ -715,7 +715,9 @@ async def poser_la_retouche(
             bilan.avis += [x[0].upper() + x[1:] + "." for x in bilan.introuvables[:2]]
         elif bilan.gardes and comprise.get("reprise") and not comprise.get("a_retirer") and (not bilan.change() or demande_un_retrait(message)):
             # « Enlève la dernière diapo » : le modèle l'a ôtée de son texte sans la citer. La copie sortait identique, et il lisait « ce contenu est identique ».
-            oublies = " ni ".join(f"« {' '.join(x.split())[:80]} »" for x in bilan.gardes[:3])
+            # « diapositive » explique le retrait sur la carte, mais ne fait pas partie du titre à recopier dans a_retirer.
+            citations = [re.sub(r"^diapositive « (.+) »$", r"\1", x) if fmt == "pptx" else x for x in bilan.gardes[:3]]
+            oublies = " ni ".join(f"« {' '.join(x.split())[:80]} »" for x in citations)
             arguments[CLE_A_REVOIR] = (
                 f"{MARQUE_A_REVOIR} : ton texte n'a plus {oublies}, mais a_retirer est vide : ce passage resterait dans « {source.nom} ». Aucune carte n'est posée. "
                 "Si l'utilisateur veut l'enlever, rappelle generate_document avec le même contenu et ce passage recopié dans a_retirer. Sinon, remets-le dans content.")
