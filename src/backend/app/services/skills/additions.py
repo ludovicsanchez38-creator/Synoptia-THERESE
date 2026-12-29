@@ -149,6 +149,12 @@ def _lectures(avant: list[_Case]) -> set[Decimal]:
 def _totaux(cases: list[_Case]) -> list[str]:
     dits = []
     taxes = sum(c.genre == "tva" for c in cases)
+    # Un total général isolé peut précéder le détail ou s'intercaler entre deux lignes.
+    if not taxes and len(cases) >= 3 and sum(c.genre == "total" for c in cases) == 1:
+        for i, c in enumerate(cases[:-1]):
+            if c.genre == "total" and c.libelle.casefold() == "total général":
+                cases = [*cases[:i], *cases[i + 1:], c]
+                break
     for i, case in enumerate(cases):
         avant = cases[:i]
         if case.valeur is None or not avant:
@@ -207,8 +213,13 @@ def _produits(rangs: list[list[str]]) -> list[str]:
 
 def additions_fausses(contenu: str) -> list[str]:
     """Une phrase par calcul qui ne tombe pas juste."""
+    return erreurs_des_tableaux([*_tableaux(contenu), *_listes(contenu)])
+
+
+def erreurs_des_tableaux(tableaux: list[list[list[str]]]) -> list[str]:
+    """Relire les colonnes d'une proposition ou celles du fichier réellement composé."""
     dits: list[str] = []
-    for rangs in [*_tableaux(contenu), *_listes(contenu)]:
+    for rangs in tableaux:
         if len(rangs) < 3 or any(c.startswith("=") for r in rangs[1:] for c in r):
             continue  # les formules ont leur propre contrôle
         dits += _produits(rangs)

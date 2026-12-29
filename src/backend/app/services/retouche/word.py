@@ -1564,6 +1564,8 @@ def _ecrire_case(case: Any, texte: str) -> None:
 
 
 def retoucher_word(chemin: Path, contenu: str, sortie: Path, *, titre: str | None = None, permis: Permis | None = None) -> Bilan:
+    from app.services.skills.additions import erreurs_des_tableaux
+
     copie = _Copie(chemin, permis or Permis())
     droits = copie.permis
     bilan = None
@@ -1571,5 +1573,16 @@ def retoucher_word(chemin: Path, contenu: str, sortie: Path, *, titre: str | Non
         bilan = nombres_seuls(copie.document, contenu, _noeuds)
     if bilan is None:
         bilan = copie.reporter(contenu, titre)
+    if bilan.modifies or bilan.ajoutes or bilan.retires:
+        grilles = []
+        for unite in _unites(copie.corps):
+            grille = unite.grille
+            if not grille or not any("€" in case for ligne in grille for case in ligne):
+                continue
+            if sum(bool(c.strip()) for c in grille[0]) == 1:
+                grille = grille[1:]  # Un bandeau fusionné au-dessus des en-têtes.
+            if len(grille) >= 3 and all(len(r) == len(grille[0]) for r in grille):
+                grilles.append(grille)
+        bilan.erreurs_de_calcul = erreurs_des_tableaux(grilles)
     copie.enregistrer(sortie)
     return bilan
