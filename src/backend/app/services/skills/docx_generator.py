@@ -432,16 +432,21 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         # deux paragraphes. Réserver la place au bas de chaque bloc à signer.
         signature = re.compile(r"^(?:(?:nom|date|cachet) et )?signatures?\b(?! (?:électronique|numérique))", re.I)
         emplacements = []
-        for i, p in enumerate(paragraphes):
+        deja_prevue = False
+        for p in reversed(paragraphes):
             ligne = p.text.strip()
+            titre = p.style.name.startswith("Heading")
+            if titre:
+                # Les champs d’identité peuvent séparer le titre de la ligne à signer.
+                ligne_dans_la_section, deja_prevue = deja_prevue, False
+                if ligne_dans_la_section:
+                    continue
             if len(ligne) > 90 or not signature.match(ligne) or ligne.endswith((".", "!", "?")):
                 continue
-            if p.style.name.startswith("Heading") and any(signature.match(q.text.strip()) and not q.style.name.startswith("Heading")
-                                                         for q in paragraphes[i + 1:i + 3]):
-                continue
+            deja_prevue = not titre
             p.paragraph_format.space_after = Cm(2.4)
             emplacements.append(p)
-        return emplacements
+        return emplacements[::-1]
 
     def controler_livrable(self, chemin: Path, *, du_code: bool) -> list[str]:
         """Relance 0.91 : le Word du code python-docx (macOS et Windows)
