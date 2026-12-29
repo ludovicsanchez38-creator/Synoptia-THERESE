@@ -1058,7 +1058,7 @@ def destinataire_suppose(contexte: ContexteExecution | None, demande: str) -> st
     if not re.search(r"\b(?:relanc\w*|repond\w*|ecri\w*)\b|\b(?:envoi\w*|envoy\w*|redig\w*|prepar\w*|fai\w*)\b"
                      rf".{{0,30}}\b{courrier}\b|^\s*(?:un |une )?{courrier}\b", texte):
         return ""
-    return contexte.adresse_proche
+    return str(contexte.adresse_proche)
 
 
 def _close_matches(folded_query: str, contacts: list[Contact], contexte: ContexteExecution | None = None) -> list[str]:
