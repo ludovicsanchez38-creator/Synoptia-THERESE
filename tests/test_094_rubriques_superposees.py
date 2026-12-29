@@ -93,3 +93,21 @@ def test_un_dossier_omis_ne_revient_pas_chez_un_autre_titulaire(tmp_path, champ)
         retoucher("docx", source, "Atelier de création\n\nTitulaire\n\nMaëlle\n\nDos\n\nRond\n\n"
                   "Ouvert le samedi\n\nReliure\n\nExemplaire à conserver\n\n| Pièce | État |\n|---|---|\n| Essai | Prêt |\n\n"
                   "Retrait à l’atelier sur présentation du reçu.", tmp_path / "copie.docx", comprise={"reprise": "autre_destinataire"})
+
+
+@pytest.mark.parametrize(("activite", "rubrique", "valeur", "demande"), CAS)
+def test_les_pointilles_explicites_remplacent_aussi_une_note_libre(tmp_path, activite, rubrique, valeur, demande):
+    source = _registre(tmp_path, activite, rubrique, False)
+    doc = Document(source)
+    droite = doc.tables[0].cell(0, 1)
+    droite.add_paragraph().add_run("Observations").bold = True
+    droite.add_paragraph("Le titulaire précédent a laissé son double au dépôt.")
+    doc.save(source)
+    sortie = tmp_path / "copie.docx"
+    texte = (f"Atelier de création\n\nTitulaire\n\nMaëlle\n\n{rubrique}\n\n{valeur}\n\nDossier\n\nZY-349\n\n"
+             f"Ouvert le samedi\n\n# {activite}\n\nExemplaire à conserver\n\n| Pièce | État |\n|---|---|\n| Essai | Prêt |\n\n"
+             "Retrait à l’atelier sur présentation du reçu.\n\n## Observations\n\n..............")
+    retoucher("docx", source, texte, sortie, message=demande)
+    corps = Document(sortie).tables[0].cell(0, 1)
+    assert corps.paragraphs[-1].text == ".............."
+    assert "précédent" not in corps.text

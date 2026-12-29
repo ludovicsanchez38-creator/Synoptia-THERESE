@@ -121,7 +121,7 @@ def _valeur(texte: str) -> str:
 
 def _lire_les_valeurs(blocs: list[Bloc], champs: dict[str, tuple[int, int]]) -> tuple[dict[str, str], list[int]]:
     lus: dict[str, str] = {}
-    pris = []
+    pris: list[int] = []
     for i, bloc in enumerate(blocs):
         if isinstance(bloc, Formulaire) or (pris and pris[-1] == i):
             continue
@@ -192,7 +192,8 @@ def rubriques_superposees(anciens: list[_Unite], blocs: list[Bloc], permis: Perm
         if i in fixes or j in fixes:
             raise NonRetouchable("rubriques superposées ambiguës", 1.0)
         fixes[i] = anciens[i].texte
-        fixes[j] = texte if _valeur(texte) or permis.autre or permis.vide or permis.retire(anciens[j].texte) else anciens[j].texte
+        # Des pointillés explicites remplacent le paragraphe, comme dans le corps du document.
+        fixes[j] = texte if texte.strip() or permis.autre or permis.vide or permis.retire(anciens[j].texte) else anciens[j].texte
     for rang in reversed(pris):
         blocs.pop(rang)
     return fixes
