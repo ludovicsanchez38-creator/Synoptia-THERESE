@@ -21,7 +21,8 @@ from app.services.skills.quantites_ecrites import nombre_avec_son_unite
 _SEPARATION = re.compile(r"\|?(?:\s*:?-{2,}:?\s*\|?)+")
 _VIDE = {"", "-", "–", "—", "/", "x"}
 _QUALITE = (r"(?: (?:général|ht|ttc|h\.t\.|t\.t\.c\.|hors taxes?|toutes taxes comprises|net|net ht|net ttc|à payer|à régler|du devis|de la commande|de la facture|des (?:travaux|fournitures|achats|ventes|charges|"
-            r"dépenses|recettes|heures|prestations)|recettes|dépenses|charges|achats|ventes|heures|fournitures|matériel|main d['’]œuvre|semaine|mois|année|annuel|t[1-4]|(?:1er|[2-4]e) trimestre))*")
+            r"dépenses|recettes|heures|prestations)|recettes|dépenses|charges|achats|ventes|heures|fournitures|matériel|main d['’]œuvre|semaine|mois|année|annuel|"
+            r"de l['’]année|de la semaine|du (?:mois|trimestre)|t[1-4]|(?:1er|[2-4]e) trimestre))*")
 _TOTAL = re.compile(rf"(?:montant |prix )?(?:sous-|sous )?total{_QUALITE}(?: \([^)]*\))?|(?:montant )?net (?:ht|ttc|à payer|à régler)", re.IGNORECASE)
 _TVA = re.compile(r"(?:montant )?(?:de la )?t\.?v\.?a\.?(?: à| au taux de)? ?\(?(?P<taux>\d{1,2}(?:[.,]\d{1,2})?) ?%\)?", re.IGNORECASE)
 _AUTRE_TVA = re.compile(r"\bt\.?v\.?a\b", re.IGNORECASE)
@@ -170,6 +171,10 @@ def _totaux(cases: list[_Case]) -> list[str]:
                 juste = sum((c.valeur or Decimal(0) for c in avant), Decimal(0))
             elif net and acomptes and (rang is None or len(acomptes) == len(suite)):
                 juste = sum((_montant_net(c) for c in avant[rang or 0:]), Decimal(0))
+            elif (rang is not None and avant[rang].libelle.casefold() == "total ht" and case.libelle.casefold() == "total ttc"
+                  and suite and all(c.genre == "tva" and c.taux is not None for c in suite)):
+                # Aucun taux ne peut être omis pour retrouver le TTC d'un récapitulatif.
+                juste = sum((c.valeur or Decimal(0) for c in avant[rang:]), Decimal(0))
             elif any(abs(case.valeur - lue) <= _CENTIME for lue in _lectures(avant)):
                 continue
             else:
@@ -216,10 +221,13 @@ def additions_fausses(contenu: str) -> list[str]:
     return erreurs_des_tableaux([*_tableaux(contenu), *_listes(contenu)])
 
 
-def erreurs_des_tableaux(tableaux: list[list[list[str]]]) -> list[str]:
+def erreurs_des_tableaux(tableaux: list[list[list[str]]], *, entete_facultative: bool = False) -> list[str]:
     """Relire les colonnes d'une proposition ou celles du fichier réellement composé."""
     dits: list[str] = []
     for rangs in tableaux:
+        # Une grille Word peut commencer par un poste chiffré, voire par le HT du récapitulatif.
+        if entete_facultative and rangs and any("€" in c and _nombre(c) for c in rangs[0]):
+            rangs = [[""] * len(rangs[0]), *rangs]
         if len(rangs) < 3 or any(c.startswith("=") for r in rangs[1:] for c in r):
             continue  # les formules ont leur propre contrôle
         dits += _produits(rangs)

@@ -1602,6 +1602,6 @@ def retoucher_word(chemin: Path, contenu: str, sortie: Path, *, titre: str | Non
                 grille = grille[1:]  # Un bandeau fusionné au-dessus des en-têtes.
             if len(grille) >= 3 and all(len(r) == len(grille[0]) for r in grille):
                 grilles.append(grille)
-        bilan.erreurs_de_calcul = erreurs_des_tableaux(grilles)
+        bilan.erreurs_de_calcul = erreurs_des_tableaux(grilles, entete_facultative=True)
     copie.enregistrer(sortie)
     return bilan
