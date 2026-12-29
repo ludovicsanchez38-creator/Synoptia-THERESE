@@ -15,6 +15,7 @@ from html import unescape
 from .civil_time import _JOURS, _MOIS
 from .contexte_execution import DatesAgenda
 from .memory_cards import normaliser
+from .oreille import bien_ecrit
 from .tarifs import _en_lettres
 
 _MOIS_LUS = {normaliser(forme): n for n, mois in enumerate(_MOIS, 1) for forme in (mois, mois[:4], mois[:3])}
@@ -75,6 +76,8 @@ def _date_en_chiffres(lu: re.Match[str]) -> bool:
 
 def _dates(texte: str) -> Iterator[_Mention]:
     texte = normaliser(texte).replace("*", "")
+    # Les traits d'union d'un quantième écrit en lettres ne séparent pas deux dates.
+    texte = re.sub(rf"\b(?:{_EN_LETTRES})\b", lambda m: m[0].replace("-", " "), texte)
     for lu in _DATE.finditer(texte):
         if lu["court"]:
             yield _Mention(_jour(lu["court"]), None, None, lu["jour1"])
@@ -156,6 +159,7 @@ def _dits(demande: str, aujourd_hui: date) -> Iterator[date]:
         yield from (j for j in proches if mention.designe(j)) if mention.annee is None else (
             [jour] if (jour := _jour_exact(mention)) else [])
     texte = " ".join(normaliser(demande).replace("-", " ").split())
+    texte = bien_ecrit(texte, ("demain",))
 
     def dans(*jours: int) -> Iterator[date]:
         return (aujourd_hui + timedelta(days=n) for n in jours)
