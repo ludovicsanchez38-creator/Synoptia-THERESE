@@ -33,7 +33,7 @@ def test_les_quantites_suivent_les_intitules_inverses(tmp_path, extension):
     source, copie = (tmp_path / f"{nom}.{extension}" for nom in ("tirages", "copie"))
     lignes = [["Série", "Affiches", "Cartons"], ["Azur", 11, 54], ["Corail", 24, 76]]
     if extension == "csv":
-        source.write_text("".join(";".join(map(str, ligne)) + "\n" for ligne in lignes))
+        source.write_text("".join(";".join(map(str, ligne)) + "\n" for ligne in lignes), encoding="utf-8")
     else:
         livre = Workbook()
         for ligne in lignes:
