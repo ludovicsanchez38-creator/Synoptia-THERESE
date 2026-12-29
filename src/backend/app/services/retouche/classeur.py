@@ -736,6 +736,21 @@ class _Copie:
             return max(note, 0.9 if meme_nom else 0.0)
 
         paires = aligner(anciennes, nouvelles, lambda x: ecrit(x[1], True) if isinstance(x, tuple) else ecrit(x, False), score)
+        if self.permis.autre:
+            # Un nom seul sous son étiquette peut n'avoir aucune lettre en commun avec le précédent.
+            # Même colonne, même étiquette, un seul trou et tous les mots nouveaux dans la demande.
+            bornes = [*paires, (len(anciennes), len(nouvelles))]
+            for (a, b), (fin_a, fin_b) in zip(bornes, bornes[1:], strict=False):
+                if fin_a - a != 2 or fin_b - b != 2:
+                    continue
+                ligne, dessus = anciennes[a]
+                dessous, cases = anciennes[a + 1]
+                if dessous != ligne + 1 or not all(len(x) == 1 for x in (dessus, cases, nouvelles[b], nouvelles[b + 1])):
+                    continue
+                if (dessus[0][0] == cases[0][0] and nouvelles[b][0][0] == nouvelles[b + 1][0][0]
+                        and ecrit(dessus, True) == ecrit(nouvelles[b], False) and self.permis.renomme(cases[0][1], nouvelles[b + 1][0][1])):
+                    paires.append((a + 1, b + 1))
+            paires.sort()
         ecarts: Counter[int] = Counter()
         for a, b in paires:
             ligne, cases = anciennes[a]
