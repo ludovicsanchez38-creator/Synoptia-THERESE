@@ -7547,7 +7547,7 @@ async def _executer_outils_et_continuer(
                     continue
                 if CLE_RETOUCHE not in pending_arguments and (reserve := additions.reserve_sur_les_additions(str(pending_arguments.get("content") or ""))):
                     # 0.94 : le modèle garde ses montants. La personne le lit avant son oui, puis sur le reçu.
-                    pending_arguments["a_savoir"] = f"{reserve[:1].upper()}{reserve[1:]}"
+                    pending_arguments["a_savoir"] = " ".join(filter(None, (pending_arguments.get("a_savoir"), f"{reserve[:1].upper()}{reserve[1:]}")))
                     pending_arguments[ASPECT_INCHANGE] = " ".join(filter(None, (pending_arguments.get(ASPECT_INCHANGE), reserve)))
                     note_d_aspect += f" À dire à l'utilisateur, {reserve}"
                 pending_arguments.pop("_filtres_colonnes", None)

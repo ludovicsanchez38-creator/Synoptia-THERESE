@@ -81,7 +81,7 @@ CLE_A_REVOIR = "_retouche_a_revoir"
 CLE_D_AVANT = "couleurs_d_avant"
 FORMATS = frozenset({"docx", "xlsx", "pptx"})
 #: Un classeur à macros reste un classeur à macros : son bouton continue de marcher.
-_SUFFIXES = {"docx": (".docx",), "xlsx": (".xlsx", ".xlsm", ".csv", ".tsv"), "pptx": (".pptx",)}
+_SUFFIXES = {"docx": (".docx",), "xlsx": (".xlsx", ".xlsm", ".csv", ".tsv"), "pptx": (".pptx",), "pdf": (".pdf",)}
 _MIMES = {".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12", ".csv": "text/csv", ".tsv": "text/tab-separated-values"}
 #: « Fais-en un Excel » : le .csv n'est alors que la matière d'un classeur neuf.
 _EN_CLASSEUR_RE = re.compile(r"\b(?:excel|xlsx|classeur|graphi\w+|formule\w*|feuille\w*|onglet\w*|couleur\w*)\b", re.IGNORECASE)
@@ -130,6 +130,7 @@ class _Source:
     du_gabarit: bool = False
     #: Rendu par THÉRÈSE dans ce fil, et non joint par la personne.
     produit: bool = False
+    contenu: str = ""
 
 
 def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str | None = None, message: str = "",
@@ -184,6 +185,7 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
 async def fichiers_du_fil(session: AsyncSession, conversation_id: str, fmt: str) -> list[_Source]:
     """Les fichiers de ce format, joints ou produits ici, du plus récent au plus ancien."""
     from app.services.path_security import validate_file_path
+    from app.services.recu_du_document import CLE_CONTENU
     from app.services.skills import get_skills_registry
 
     bruts = (await session.execute(
@@ -204,7 +206,9 @@ async def fichiers_du_fil(session: AsyncSession, conversation_id: str, fmt: str)
             chemin = Path(get_skills_registry().output_dir) / Path(nom).name
             if nom and chemin.suffix.lower() in _SUFFIXES[fmt] and str(chemin) not in vus and chemin.is_file():
                 vus.add(str(chemin))
-                sources.append(_Source(chemin, str(fichier.get("retouche_de") or nom), not fichier.get("retouche_de"), True))
+                contenu = donnees.get(CLE_CONTENU)
+                sources.append(_Source(chemin, str(fichier.get("retouche_de") or nom), not fichier.get("retouche_de"), True,
+                                       contenu if isinstance(contenu, str) else ""))
         for piece in donnees.get("attachments") or []:
             brute = str((piece or {}).get("path") or "") if isinstance(piece, dict) else ""
             if not brute.lower().endswith(_SUFFIXES[fmt]) or brute in vus:
@@ -605,9 +609,21 @@ async def poser_la_retouche(
         arguments.pop(posee, None)
     fmt = str(arguments.get("format") or "").strip().lower()
     contenu = str(arguments.get("content") or "")
-    if fmt not in FORMATS or not conversation_id or not contenu.strip() or not isinstance(session, AsyncSession):
+    if fmt not in _SUFFIXES or not conversation_id or not contenu.strip() or not isinstance(session, AsyncSession):
         return ""
-    siens = [s for s in await fichiers_du_fil(session, conversation_id, fmt) if not s.du_gabarit]
+    sources = await fichiers_du_fil(session, conversation_id, fmt)
+    if sources and sources[0].du_gabarit and sources[0].contenu:
+        from app.services.retouche.retrait_du_fil import verifier_la_reprise
+
+        if avis_reprise := verifier_la_reprise(arguments, fmt, sources[0].contenu, message):
+            arguments["a_savoir"] = " ".join(filter(None, (arguments.get("a_savoir"), avis_reprise)))
+            arguments[CLE_A_REVOIR] = (f"{MARQUE_A_REVOIR} : {avis_reprise} Rappelle generate_document avec le changement dans content. "
+                                       "Si le retrait est ambigu, demande une précision.")
+            return f" À dire à l'utilisateur : {avis_reprise} N'annonce aucune correction."
+        contenu = str(arguments["content"])
+    if fmt == "pdf":
+        return ""
+    siens = [s for s in sources if not s.du_gabarit]
     noms = [s.nom for s in siens]
     comprise: dict[str, Any] = arguments.get(CLE_COMPRISE) or {}
     if siens and (retour := retour_aux_couleurs(message) or retour_demande(comprise)) and (
@@ -667,7 +683,7 @@ async def poser_la_retouche(
         not str(arguments.get("style") or "").strip()) and not any(style.get(x) for x in ("theme", "police", "grand", "centre"))
     proche: _Source | None = None
     lectrices: tuple[str, ...] = ()
-    for source in await fichiers_du_fil(session, conversation_id, fmt):
+    for source in sources:
         if source.chemin.suffix.lower() in (".csv", ".tsv") and (_EN_CLASSEUR_RE.search(message) or refaire or comprise.get("une_page")):
             continue
         try:
@@ -719,6 +735,8 @@ async def poser_la_retouche(
         }
         if fmt in ("docx", "pptx") and bilan.gardes:
             bilan.avis.append("Ces passages de l’original restent dans la copie : " + " / ".join(bilan.gardes))
+        if not bilan.change():
+            bilan.avis.append("La copie est identique à l’original. Aucune correction n’a été appliquée.")
         # Ce qui contredit la réponse se lit sur la carte, pas seulement sous le fichier une fois créé.
         if a_lire := [x for x in (couleurs_refusees, avis_annonce, bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "", *bilan.avis) if x]:
             arguments[CLE_ECRAN]["avis"] = a_lire
