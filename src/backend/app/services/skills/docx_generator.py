@@ -432,18 +432,26 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         # deux paragraphes. Réserver la place au bas de chaque bloc à signer.
         signature = re.compile(r"^(?:(?:nom|date|cachet) et )?signatures?\b(?! (?:électronique|numérique))", re.I)
         emplacements = []
-        deja_prevue = False
-        for p in reversed(paragraphes):
+        prochaine: int | None = None
+        for i in reversed(range(len(paragraphes))):
+            p = paragraphes[i]
             ligne = p.text.strip()
             titre = p.style.name.startswith("Heading")
+            emplacement = len(ligne) <= 90 and signature.match(ligne) and not ligne.endswith((".", "!", "?"))
             if titre:
                 # Les champs d’identité peuvent séparer le titre de la ligne à signer.
-                ligne_dans_la_section, deja_prevue = deja_prevue, False
-                if ligne_dans_la_section:
+                fin, prochaine = prochaine, None
+                if emplacement and fin is not None:
+                    for j in reversed(range(i + 1, fin)):
+                        champ = paragraphes[j]
+                        if len(champ.text) > 90 or champ._p.getnext() is not paragraphes[j + 1]._p:
+                            break
+                        champ.paragraph_format.keep_with_next = True
                     continue
-            if len(ligne) > 90 or not signature.match(ligne) or ligne.endswith((".", "!", "?")):
+            elif emplacement:
+                prochaine = i
+            if not emplacement:
                 continue
-            deja_prevue = not titre
             p.paragraph_format.space_after = Cm(2.4)
             emplacements.append(p)
         return emplacements[::-1]

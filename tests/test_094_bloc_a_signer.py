@@ -15,3 +15,12 @@ def test_un_blanc_par_bloc(tmp_path, titre, reperes, ligne):
     doc, _ = DocxSkill(tmp_path).composer(SkillParams(title=titre, content=texte))
     libres = [p.text for p in doc.paragraphs if p.paragraph_format.space_after and p.paragraph_format.space_after.cm >= 2]
     assert libres == [ligne, "Signature du déposant", "Signature :"]
+
+
+@pytest.mark.parametrize("titre", ["Dépôt de reliures", "Prêt de bracelets", "Remise des affiches"])
+def test_le_nom_reste_sur_la_page_de_la_signature(tmp_path, titre):
+    texte = (f"# {titre}\n\n## Signatures\n\nPropriétaire\n\nIdentité : ............\n\nSignature :\n\n"
+             "Responsable de l’atelier\n\nNom et signature :")
+    doc, _ = DocxSkill(tmp_path).composer(SkillParams(title=titre, content=texte))
+    assert all(p.paragraph_format.keep_with_next for p in doc.paragraphs[2:4])
+    assert [p.text for p in doc.paragraphs[2:4]] == ["Propriétaire", "Identité : ............"]
