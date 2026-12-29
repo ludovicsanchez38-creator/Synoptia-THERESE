@@ -5,7 +5,7 @@ Les mutations sont appelées uniquement par le portillon de confirmation du chat
 """
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from app.models.schemas import ConvertDevisRequest, CreateInvoiceRequest, CreateTaskRequest
@@ -163,12 +163,16 @@ async def _mention_de_tva_a_declarer(tva_applicable: bool, session: AsyncSession
 _MOTIF_SANS_TVA_RE = re.compile(r'autoliquidation|exon[ée]r|293 ?B|article \d|\bart\. ?\d|reverse charge', re.IGNORECASE)
 
 
-def _jour_de_l_echeance(due_date: str | None) -> dict[str, str]:
+def _jour_de_l_echeance(due_date: str | None, statut: str = "todo") -> dict[str, str]:
     """Le jour de la semaine avec la date : le modèle qui le calcule se trompe d'un jour."""
     if not due_date:
         return {}
     jour = datetime.fromisoformat(due_date.replace('Z', '')).date()
-    return {'echeance': f'{jour_en_clair(jour)} {jour.year}'}
+    resultat = {'echeance': f'{jour_en_clair(jour)} {jour.year}'}
+    if statut in ("todo", "in_progress"):
+        delai = (jour - date.today()).days
+        resultat["situation_echeance"] = "en retard" if delai < 0 else {0: "aujourd’hui", 1: "demain"}.get(delai, "à venir")
+    return resultat
 
 
 async def _projets_en_cours(session: AsyncSession, project_id: str | None) -> dict[str, Any]:
@@ -217,7 +221,7 @@ async def executer_outil_metier(
                 portee['portee_des_taches'] = f"{limite} Pour les voir toutes, ouvre « Tâches »."
             return json.dumps({
                 **portee,
-                'tasks': [t.model_dump() | _jour_de_l_echeance(t.due_date) for t in lignes], 'limit': 200, **await _programme(session, arguments.get('status')),
+                'tasks': [t.model_dump() | _jour_de_l_echeance(t.due_date, t.status) for t in lignes], 'limit': 200, **await _programme(session, arguments.get('status')),
                 **(await _projets_en_cours(session, project_id) if arguments.get('status') in (None, 'todo', 'in_progress') else {}),
             }, ensure_ascii=False)
         if nom == 'create_task':
