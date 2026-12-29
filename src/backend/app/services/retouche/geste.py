@@ -820,6 +820,9 @@ async def _poser_la_retouche(
             "ou en retirant aussi les lignes qui s'en servent si l'utilisateur l'a demandé, ou en écrivant dans ces cases la formule qui s'en passe. "
             "Si tu ne peux pas choisir à sa place, dis-lui quelles lignes s'en servent et demande-lui.")
     avis = _refait(proche.nom, proche.chemin, contenu)
+    if fmt == "docx":
+        avis += " Les images et les champs Word du modèle ne sont pas repris. L’original reste intact."
+        arguments["a_savoir"] = " ".join(filter(None, (arguments.get("a_savoir"), avis)))
     arguments[ASPECT_INCHANGE] = " ".join(p for p in (arguments.get(ASPECT_INCHANGE), avis) if p)
     return f" À dire à l'utilisateur : {avis} N'écris pas que le reste est conservé tel quel."
 
