@@ -337,7 +337,9 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
 
 
 def _plat(texte: Any) -> str:
-    return "".join(c for c in unicodedata.normalize("NFKD", str(texte if texte is not None else "").casefold()) if not unicodedata.combining(c)).strip()
+    # « Lozac'h » que le modèle recopie, « Lozac’h » dans le fichier : la même personne.
+    lu = unicodedata.normalize("NFKD", str(texte if texte is not None else "").casefold())
+    return re.sub("[’‘ʼ`´]", "'", "".join(c for c in lu if not unicodedata.combining(c))).strip()
 
 
 def _dit(cellule: Any) -> str:
@@ -421,6 +423,34 @@ def _colonnes_du_critere(ws: Any, titre: int, colonnes: range, nom: str) -> list
         c for c, t in titres.items() if t and nom and (t in nom or nom in t)]
 
 
+#: « samedi 5 décembre », « lundi », « 9 h 30 », « semaine 12 » : le titre d'une colonne de planning. Une ligne y tient plusieurs personnes.
+_MOMENT_RE = re.compile(
+    r"^(?:(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)s?|(?:lun|mar|mer|jeu|ven|sam|dim)\.?)\b|"
+    r"\b(?:janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)\b|"
+    r"^(?:semaine|sem\.?|s)\s*\d{1,2}\b|^\d{1,2}\s*h(?:\s*\d{2})?\b|^\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?$|^(?:matin|midi|apres-midi|soir)\b")
+#: Ce qui dit l'état d'une ligne entière, et non le nom de quelqu'un.
+_ETAT_RE = re.compile(r"^(?:oui|non|x|ok|ko|vide|libre|(?:pas |non |deja )?(?:regle|paye|impaye|solde|fait|livre|signe|rendu|valide|recu)e?s?|a \w+|en \w+(?: \w+)?|annule\w*|[\W\d]*)$")
+
+
+#: « Mme Lozac’h », « M. Riou », « Dr Blanc ».
+_PERSONNE_RE = re.compile(r"^(?:m\.|mr|mme|mlle|monsieur|madame|dr|me)\s+\w")
+
+
+def _seulement_la_case(ws: Any, titre: int, plage: range, col: int, voulu: str, lignes: Sequence[int]) -> bool:
+    """« Leurs noms en rouge », sur un planning de trois samedis : chaque ligne tient trois clients, seule la case nommée se colore.
+
+    Toute la ligne prise, sept clients à jour passaient pour des impayés. Dans une liste ordinaire (« Réglé : non »), la ligne reste celle d'une personne."""
+    if _ETAT_RE.match(voulu):
+        return False
+    titres = {c: _plat(ws.cell(titre, c).value) for c in plage}
+    # « samedi 5 décembre », « samedi 12 décembre » ; « Pont 1 », « Pont 2 » : des colonnes qui se valent.
+    racines = {c: "moment" if _MOMENT_RE.search(t) else re.sub(r"\s*(?:n°\s*)?(?:\d+|\b[a-z])$", "", t) for c, t in titres.items() if t}
+    if racines.get(col) and racines[col] != titres[col] and sum(r == racines[col] for r in racines.values()) >= 2:
+        return True
+    # Un nom désigné, et d'autres personnes dans une autre colonne de la même liste.
+    return _PERSONNE_RE.match(voulu) is not None and any(_PERSONNE_RE.match(_plat(ws.cell(r, c).value)) for c in plage if c != col for r in lignes)
+
+
 def _nom_de_ligne(ws: Any, titre: int, ligne: int, colonnes: range, *, par_critere: bool) -> str:
     """Conserver la référence citée. Pour un critère, préférer le nom dans les limites de la liste."""
     noms = [c for c in colonnes if _plat(ws.cell(titre, c).value) in ("nom", "client")] if par_critere else []
@@ -462,6 +492,7 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
     for ws in wb.worksheets:
         a_colorer: dict[tuple[int, int], dict[str, Any]] = {}
         par_ligne: dict[int, list[range]] = {}
+        cases_nommees: set[tuple[int, int]] = set()
         groupes: list[tuple[int, list[int], range]] = []
         citees = [(mot, [v for x in mot["texte"].split("|") if (v := _dit(SimpleNamespace(value=x.strip())))])
                   for mot in demande["mots"] if "|" in mot["texte"]]
@@ -493,6 +524,7 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
             filtres = [(plage, mot, col, _dit(SimpleNamespace(value=mot["critere"])))
                        for plage in listes for mot in criteres
                        for col in _colonnes_du_critere(ws, titre, plage, _plat(mot["colonne"]))]
+            par_case = {(plage, col, voulu) for plage, _, col, voulu in filtres if _seulement_la_case(ws, titre, plage, col, voulu, suivantes)}
             for ligne in suivantes:
                 if (ws.title, ligne) not in donnees:
                     continue
@@ -507,8 +539,11 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
                     if vues is not None:
                         vues.add(str(lue if dit else "vide"))
                     if dit == voulu:
-                        for c in plage:
+                        nommee = (plage, col, voulu) in par_case
+                        for c in [col] if nommee else plage:
                             a_colorer.setdefault((ligne, c), mot)
+                        if nommee:
+                            cases_nommees.add((ligne, col))
                 for mot, voulues in citees:
                     for plage in listes:
                         if len(voulues) >= 2 and [v for c in plage if (v := _dit(ws.cell(ligne, c)))][:len(voulues)] == voulues:
@@ -548,6 +583,9 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
             for titre, lignes, plage in groupes:
                 for ligne in lignes:
                     if ligne not in par_ligne:
+                        continue
+                    if nommees := [c for c in plage if (ligne, c) in cases_nommees]:
+                        dites.extend(str(ws.cell(ligne, c).value) for c in nommees)
                         continue
                     marque = next((a_colorer[ligne, c] for c in plage if (ligne, c) in a_colorer), None)
                     if marque is not None:
