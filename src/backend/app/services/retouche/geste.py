@@ -626,6 +626,16 @@ async def poser_la_retouche(
             return f" À dire à l'utilisateur : {avis_reprise} N'annonce aucune correction."
         contenu = str(arguments["content"])
     if fmt == "pdf":
+        # Un PDF joint est recomposé, même si une première copie existe déjà dans le fil.
+        for piece in (s for s in sources if not s.du_gabarit):
+            if not (piece.nom in message or (piece is sources[0] and (arguments.get(CLE_COMPRISE) or {}).get("reprise"))
+                    or await asyncio.to_thread(_meme_document, piece.chemin, contenu)):
+                continue
+            avis = (f"Je reprends le texte de « {piece.nom} » dans un nouveau PDF. Sa mise en page, ses couleurs, son logo, "
+                    "ses images et ses champs ne sont pas repris. L’original reste intact.")
+            for cle in (ASPECT_INCHANGE, "a_savoir"):
+                arguments[cle] = " ".join(filter(None, (arguments.get(cle), avis)))
+            return f" À dire à l'utilisateur : {avis} N'annonce pas que le papier d'origine est conservé."
         return ""
     siens = [s for s in sources if not s.du_gabarit]
     noms = [s.nom for s in siens]

@@ -162,16 +162,22 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
     fmt = str(arguments.get("format") or "").strip().lower()
     style = arguments.get("_style_demande") or {}
     avant = arguments.get("_titre_affiche_avant")
-    if not avant and not parle_d_aspect(dernier_message) and not (style and (arguments.get("style") or (arguments.get(CLE_COMPRISE) or {}).get("a_colorer"))):
+    couleur_pdf = False
+    if fmt == "pdf":
+        from app.services.retouche.recoloriage import demande_de_couleur
+
+        couleur_pdf = demande_de_couleur(dernier_message) is not None
+    if not avant and not couleur_pdf and not parle_d_aspect(dernier_message) and not (style and (arguments.get("style") or (arguments.get(CLE_COMPRISE) or {}).get("a_colorer"))):
         return ""
     if (arguments.get(CLE_COMPRISE) or {}).get("reprise") == REFAIRE and not style.get("mots"):
         return ""  # « Plus joli » : ce que le fichier devient se dit avec la retouche, une fois ses couleurs lues.
     # « La couleur à 35 € », « 1 fond 200 x 80 » : un mot du métier, peut-être pas une demande. Le reçu ne reproche rien, le modèle tranche (0.94).
-    certain = bool(style) or demande_un_aspect(dernier_message)
+    certain = couleur_pdf or bool(style) or demande_un_aspect(dernier_message)
     if fmt == "pdf" and not certain:
         return " Aspect : ce PDF garde la mise en page standard. Si le message demandait une couleur ou une taille, dis-le et propose un Word ; sinon n'en parle pas."
     if fmt == "pdf":
         arguments[ASPECT_INCHANGE] = "ce PDF garde la mise en page standard, sans l'aspect demandé. Un Word peut le porter."
+        arguments["a_savoir"] = " ".join(filter(None, (arguments.get("a_savoir"), arguments[ASPECT_INCHANGE])))
         return (" Aspect : ce PDF garde la mise en page standard, sans la couleur ni la taille demandées. "
                 "Dis-le, et propose un Word si l'aspect compte.")
     appliques, absents = [], []
