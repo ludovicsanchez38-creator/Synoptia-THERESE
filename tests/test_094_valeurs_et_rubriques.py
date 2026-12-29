@@ -43,7 +43,7 @@ def test_les_quantites_suivent_les_intitules_inverses(tmp_path, extension):
     contenu = "| Série | Cartons | Affiches |\n|---|---|---|\n| Azur | 54 | 18 |\n| Corail | 76 | 24 |"
     retoucher("xlsx", source, contenu, copie, message="Passe le tirage Azur à 18 affiches.")
     if extension == "csv":
-        lus = list(csv.reader(copie.read_text().splitlines(), delimiter=";"))
+        lus = list(csv.reader(copie.read_text(encoding="utf-8").splitlines(), delimiter=";"))
     else:
         lus = [list(map(str, r)) for r in load_workbook(copie).active.values]
     assert lus == [lignes[0], ["Azur", "18", "54"], ["Corail", "24", "76"]]
